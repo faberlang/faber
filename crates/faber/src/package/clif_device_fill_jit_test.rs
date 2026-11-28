@@ -1,0 +1,381 @@
+//! End-to-end host tensor Fill through the JIT and registered bridge.
+
+use super::*;
+use radix::module::lexer::{Interner, Span};
+use radix_mir::*;
+use radix_types::{Primitive, Type, TypeTable};
+
+fn span() -> Span {
+    Span::default()
+}
+
+fn statement(kind: MirStatementKind) -> MirStatement {
+    MirStatement { kind, span: span() }
+}
+
+fn terminator(kind: MirTerminatorKind) -> MirTerminator {
+    MirTerminator { kind, span: span() }
+}
+
+fn block(id: u32, statements: Vec<MirStatement>, kind: MirTerminatorKind) -> MirBlock {
+    MirBlock {
+        id: MirBlockId(id),
+        statements,
+        terminator: terminator(kind),
+        span: span(),
+    }
+}
+
+fn assign(place: MirPlace, id: u32, ty: MirType, kind: MirValueKind) -> MirStatement {
+    statement(MirStatementKind::Assign {
+        place,
+        value: MirValue {
+            id: MirValueId(id),
+            kind,
+            ty,
+            span: span(),
+        },
+    })
+}
+
+fn nota(operand: MirOperand, unit: MirType) -> MirStatement {
+    statement(MirStatementKind::RuntimeCall {
+        destination: None,
+        call: MirRuntimeCall {
+            intrinsic: MirIntrinsic::Diagnostic(MirDiagnosticKind::Nota),
+            args: vec![operand],
+            return_ty: unit,
+        },
+    })
+}
+
+fn function(
+    id: u32,
+    params: Vec<MirParam>,
+    locals: Vec<MirLocal>,
+    temps: Vec<MirTemp>,
+    blocks: Vec<MirBlock>,
+    return_ty: MirType,
+) -> MirFunction {
+    MirFunction {
+        id: MirFunctionId(id),
+        source: None,
+        name: None,
+        params,
+        locals,
+        temps,
+        blocks,
+        return_ty,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span: span(),
+    }
+}
+
+struct FillProgram {
+    receiver_shape: Vec<i64>,
+    fill_data: Vec<MirConstant>,
+    fill_shape: Vec<i64>,
+    fill_scalar: Option<MirConstant>,
+}
+
+fn fill_row_program(case: &FillProgram, types: &mut TypeTable) -> (MirProgram, TypeTable) {
+    let float_id = types.primitive(Primitive::Fractus);
+    let integer_id = types.primitive(Primitive::Numerus);
+    let receiver_axes: Vec<_> = case
+        .receiver_shape
+        .iter()
+        .map(|extent| radix_types::IndexExpr::Literal(*extent as u64))
+        .map(|expr| types.intern_index(expr))
+        .collect();
+    let tensor_element = types.intern_index(radix_types::IndexExpr::Tuple(receiver_axes));
+    let receiver_id = types.intern(Type::Tensor(float_id, tensor_element));
+    let receiver = MirType::semantic(receiver_id);
+    let fill_axes: Vec<_> = case
+        .fill_shape
+        .iter()
+        .map(|extent| radix_types::IndexExpr::Literal(*extent as u64))
+        .map(|expr| types.intern_index(expr))
+        .collect();
+    let fill_extents = types.intern_index(radix_types::IndexExpr::Tuple(fill_axes));
+    let fill_tensor = MirType::semantic(types.intern(Type::Tensor(float_id, fill_extents)));
+    let shape_list = MirType::semantic(types.array(integer_id));
+    let data_list = MirType::semantic(types.array(float_id));
+    let float = MirType::semantic(float_id);
+    let unit = MirType::semantic(types.primitive(Primitive::Vacuum));
+
+    let place = |id| MirPlace::local(MirLocalId(id));
+    let construct = |id, ty, kind, items| {
+        statement(MirStatementKind::Construct {
+            destination: place(id),
+            aggregate: MirAggregate {
+                kind,
+                ty,
+                fields: MirAggregateFields::Ordered(items),
+            },
+        })
+    };
+    let call = |destination: Option<MirPlace>,
+                intrinsic: MirIntrinsic,
+                args: Vec<MirOperand>,
+                return_ty: MirType| {
+        statement(MirStatementKind::RuntimeCall {
+            destination,
+            call: MirRuntimeCall {
+                intrinsic,
+                args,
+                return_ty,
+            },
+        })
+    };
+    let list_items = |items: &[MirConstant]| {
+        items
+            .iter()
+            .map(|item| MirAggregateItem::Operand(MirOperand::Constant(item.clone())))
+            .collect()
+    };
+    let fill_operand = case
+        .fill_scalar
+        .clone()
+        .map(MirOperand::Constant)
+        .unwrap_or_else(|| MirOperand::Place(place(3)));
+    let statements = vec![
+        construct(0, receiver, MirAggregateKind::Tensor, vec![]),
+        construct(
+            1,
+            shape_list,
+            MirAggregateKind::Array,
+            list_items(
+                &case
+                    .receiver_shape
+                    .iter()
+                    .map(|extent| MirConstant::Int(*extent))
+                    .collect::<Vec<_>>(),
+            ),
+        ),
+        assign(
+            place(2),
+            0,
+            float,
+            MirValueKind::Operand(MirOperand::Constant(MirConstant::Float(0.0))),
+        ),
+        call(
+            Some(place(0)),
+            MirIntrinsic::Collection(MirCollectionOp::TensorCreate),
+            vec![
+                MirOperand::Place(place(0)),
+                MirOperand::Place(place(2)),
+                MirOperand::Place(place(1)),
+            ],
+            receiver,
+        ),
+        construct(3, fill_tensor, MirAggregateKind::Tensor, vec![]),
+        construct(
+            4,
+            data_list,
+            MirAggregateKind::Array,
+            list_items(&case.fill_data),
+        ),
+        construct(
+            5,
+            shape_list,
+            MirAggregateKind::Array,
+            list_items(
+                &case
+                    .fill_shape
+                    .iter()
+                    .map(|extent| MirConstant::Int(*extent))
+                    .collect::<Vec<_>>(),
+            ),
+        ),
+        call(
+            Some(place(3)),
+            MirIntrinsic::Collection(MirCollectionOp::TensorFromFlat),
+            vec![
+                MirOperand::Place(place(3)),
+                MirOperand::Place(place(4)),
+                MirOperand::Place(place(5)),
+            ],
+            fill_tensor,
+        ),
+        // The bound fill must leave the receiver untouched.
+        call(
+            Some(place(6)),
+            MirIntrinsic::Collection(MirCollectionOp::TensorFill),
+            vec![MirOperand::Place(place(0)), fill_operand],
+            receiver,
+        ),
+        nota(MirOperand::Place(place(6)), unit),
+        nota(MirOperand::Place(place(0)), unit),
+    ];
+    let locals = [
+        receiver,
+        shape_list,
+        float,
+        fill_tensor,
+        data_list,
+        shape_list,
+        receiver,
+    ]
+    .into_iter()
+    .zip(0..)
+    .map(|(ty, id)| MirLocal {
+        id: MirLocalId(id),
+        name: None,
+        ty,
+        mutable: false,
+        span: span(),
+    })
+    .collect();
+    (
+        MirProgram {
+            functions: vec![function(
+                1,
+                vec![],
+                locals,
+                vec![],
+                vec![block(0, statements, MirTerminatorKind::Return(None))],
+                unit,
+            )],
+        },
+        types.clone(),
+    )
+}
+
+struct Case {
+    shape: Vec<i64>,
+    fill_shape: Vec<i64>,
+    fill: Vec<f64>,
+    scalar: bool,
+}
+
+fn cases() -> Vec<Case> {
+    vec![
+        Case {
+            shape: vec![2, 3],
+            fill_shape: vec![2],
+            fill: vec![1.5, 2.5],
+            scalar: false,
+        },
+        Case {
+            shape: vec![4],
+            fill_shape: vec![],
+            fill: vec![3.5],
+            scalar: false,
+        },
+        Case {
+            shape: vec![2, 0],
+            fill_shape: vec![2],
+            fill: vec![1.5, 2.5],
+            scalar: false,
+        },
+        Case {
+            shape: vec![2, 3, 4],
+            fill_shape: vec![2, 3],
+            fill: vec![1.5, 2.5, 3.5, 4.5, 5.5, 6.5],
+            scalar: false,
+        },
+        Case {
+            shape: vec![2, 3],
+            fill_shape: vec![2],
+            fill: vec![7.5, 8.5],
+            scalar: true,
+        },
+    ]
+}
+
+// Compute from the receiver coordinates, independently of the bridge's traversal.
+fn expected(case: &Case) -> String {
+    let count = case.shape.iter().map(|&n| n as usize).product::<usize>();
+    let width = *case.shape.last().unwrap() as usize;
+    let values: Vec<_> = (0..count)
+        .map(|index| {
+            if case.scalar {
+                case.fill[0]
+            } else {
+                case.fill[index / width]
+            }
+        })
+        .collect();
+    let dense = format!(
+        "[{}]\n",
+        values
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    let zeros = format!("[{}]\n", vec!["0.0"; count].join(", "));
+    format!("{dense}{zeros}")
+}
+
+#[test]
+fn tensor_fill_row_broadcast_real_bridge_jit() {
+    const CHILD: &str = "FABER_FILL_JIT_CASE";
+    let cases = cases();
+    if let Ok(index) = std::env::var(CHILD) {
+        let case = &cases[index.parse::<usize>().expect("case index")];
+        let mut types = TypeTable::new();
+        let fixture = FillProgram {
+            receiver_shape: case.shape.clone(),
+            fill_shape: case.fill_shape.clone(),
+            fill_data: case.fill.iter().copied().map(MirConstant::Float).collect(),
+            fill_scalar: case.scalar.then_some(MirConstant::Float(case.fill[0])),
+        };
+        let (program, types) = fill_row_program(&fixture, &mut types);
+        let interner = Interner::new();
+        let mut context = MirValidationContext::new(&types);
+        context.interner = MirInterner::Borrowed(&interner);
+        let validated = ValidatedMir::new(program, context).expect("fill MIR validates");
+        let mut symbols = faber_rt_clif::runtime_symbols();
+        symbols.extend(bridge_symbols());
+        let route = radix_mir_clif::capability::DeviceRoute::default();
+        let image = radix_mir_clif::emit_jit_function(
+            &validated,
+            &interner,
+            &symbols,
+            Some(&route),
+            MirFunctionId(1),
+        )
+        .expect("fill JIT emission");
+        install_host_tensors_with_record_specs(
+            &validated,
+            &interner,
+            Vec::new(),
+            PathBuf::from("tensor-fill-jit-test"),
+            FailureRendering {
+                mode: radix::services::DiagnosticMode::Normal,
+                pack: None,
+            },
+        );
+        // SAFETY: the image and registered bridge live for the duration of this run.
+        let status = unsafe { faber_rt_clif::run_program(Vec::new(), image.incipit()) };
+        BRIDGE.with(|bridge| *bridge.borrow_mut() = None);
+        assert_eq!(status, 0);
+        return;
+    }
+    for (index, case) in cases.iter().enumerate() {
+        let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+            .args([
+                "--exact",
+                &format!(
+                    "{}::tensor_fill_row_broadcast_real_bridge_jit",
+                    module_path!().split_once("::").expect("crate module").1
+                ),
+                "--nocapture",
+            ])
+            .env(CHILD, index.to_string())
+            .output()
+            .expect("run JIT child");
+        assert!(output.status.success(), "case {index}: {output:?}");
+        let stdout = String::from_utf8(output.stdout).expect("UTF-8 stdout");
+        assert!(stdout.contains(&expected(case)), "case {index}: {stdout:?}");
+        assert!(
+            output.stderr.is_empty(),
+            "case {index}: {:?}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}

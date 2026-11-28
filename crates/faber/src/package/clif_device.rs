@@ -2519,6 +2519,10 @@ unsafe extern "C" fn entry_args(arena: *const Arena) -> *mut List {
 }
 
 #[cfg(test)]
+#[path = "clif_device_fill_jit_test.rs"]
+mod fill_jit_test;
+
+#[cfg(test)]
 #[path = "clif_device_fill_test.rs"]
 mod fill_test;
 
