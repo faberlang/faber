@@ -8,16 +8,14 @@ use radix_hir::{
 };
 use radix_lexer::Span;
 
-#[test]
-fn implied_range_witness_requires_an_interval_with_literal_zero_start() {
+fn range_start(start: HirLiteral, witnesses: &[HirId]) -> Result<(), HirArtifactError> {
     let mut artifact = stub_artifact();
-    let range_id = HirId(77);
     let range = HirExpression {
-        id: range_id,
+        id: HirId(77),
         kind: HirExpressionKind::Intervallum {
             start: Box::new(HirExpression {
                 id: HirId(78),
-                kind: HirExpressionKind::Literal(HirLiteral::Int(1)),
+                kind: HirExpressionKind::Literal(start),
                 ty: None,
                 span: Span::default(),
             }),
@@ -41,15 +39,52 @@ fn implied_range_witness_requires_an_interval_with_literal_zero_start() {
         Some(Box::new(range)),
         Span::default(),
     ));
-    artifact.presentation.implied_range_starts.push(range_id);
+    artifact
+        .presentation
+        .implied_range_starts
+        .extend_from_slice(witnesses);
 
     let bytes = encode(&artifact).expect("encode artifact");
-    let error = decode(&bytes).expect_err("nonzero implied start must be rejected");
+    decode(&bytes).map(|_| ())
+}
+
+#[test]
+fn implied_range_witness_requires_an_interval_with_literal_zero_start() {
+    let error = range_start(HirLiteral::Int(1), &[HirId(77)])
+        .expect_err("nonzero implied start must be rejected");
     assert!(matches!(
         error,
         HirArtifactError::InvalidPresentation {
             issue: "implied_range_start_not_zero",
             anchor: 77
         }
+    ));
+}
+
+#[test]
+fn witness_validation_cases() {
+    range_start(HirLiteral::Int(0), &[HirId(77)]).expect("zero start is valid");
+    // Explicit intervals do not require a zero lower bound.
+    range_start(HirLiteral::Int(1), &[]).expect("explicit nonzero start is valid");
+    assert!(matches!(
+        range_start(HirLiteral::Bool(false), &[HirId(77)]),
+        Err(HirArtifactError::InvalidPresentation {
+            issue: "implied_range_start_not_zero",
+            anchor: 77
+        })
+    ));
+    assert!(matches!(
+        range_start(HirLiteral::Int(0), &[HirId(78)]),
+        Err(HirArtifactError::InvalidPresentation {
+            issue: "implied_range_start_not_range",
+            anchor: 78
+        })
+    ));
+    assert!(matches!(
+        range_start(HirLiteral::Int(0), &[HirId(77), HirId(77)]),
+        Err(HirArtifactError::InvalidPresentation {
+            issue: "duplicate_implied_range_start",
+            anchor: 77
+        })
     ));
 }

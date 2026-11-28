@@ -308,4 +308,15 @@ fn implied_range_loop_keeps_its_word_and_explicit_range_keeps_its_glyph() {
 
     let long = emit(false, false);
     assert!(long.starts_with("for range 0 ‥ n let i {"), "{long:?}");
+
+    let inclusive_sugar = emit(true, true);
+    assert!(
+        inclusive_sugar.starts_with("for inclusive n let i {"),
+        "{inclusive_sugar:?}"
+    );
+    let inclusive_long = emit(true, false);
+    assert!(
+        inclusive_long.starts_with("for range 0 … n let i {"),
+        "{inclusive_long:?}"
+    );
 }
