@@ -2895,6 +2895,18 @@ help = "ระบุอาร์กิวเมนต์ชนิด tensor ท�
 message = "{formata} ไม่รับอาร์กิวเมนต์ค่า; ใช้ grid.{reshape}(shape) เพื่อปรับรูปร่างระหว่างรันไทม์"
 help = "ใช้ grid.{reshape}(shape) เพื่อปรับรูปร่างระหว่างรันไทม์"
 
+[diagnostics.SEM011.issues.rope_dim_required]
+message = "rope ต้องมีอาร์กิวเมนต์เจเนอริก `{magnitudo}` สำหรับมิติการหมุน; ใช้ `x.rope<{magnitudo} dim>(pos, table)`"
+help = "ระบุมิติการหมุนเป็นอาร์กิวเมนต์เจเนอริก `{magnitudo}`: `x.rope<{magnitudo} dim>(pos, table)`"
+
+[diagnostics.SEM011.issues.rope_generic_arity]
+message = "rope รับอาร์กิวเมนต์เจเนอริก `{magnitudo}` สำหรับมิติการหมุนได้เพียงหนึ่งตัว"
+help = "ส่งอาร์กิวเมนต์เจเนอริก `{magnitudo}` เพียงหนึ่งตัว: `x.rope<{magnitudo} dim>(pos, table)`"
+
+[diagnostics.SEM011.issues.rope_value_arity]
+message = "rope ต้องมีอาร์กิวเมนต์ค่าสองตัว: ตำแหน่งและตารางการหมุน"
+help = "ส่งตำแหน่งและตารางการหมุน: `x.rope<{magnitudo} dim>(pos, table)`"
+
 [diagnostics.SEM011.issues.tensor_type_arg_incomplete]
 message = "อาร์กิวเมนต์ชนิด tensor ต้องเป็นชนิด tensor ที่สมบูรณ์ เช่น tf32[2, 2] หรือ tensor<numerus, [4]>"
 help = "รวมทั้งชนิดองค์ประกอบและรูปร่างไว้ในอาร์กิวเมนต์ชนิด tensor"
@@ -4252,7 +4264,7 @@ exemplars = ["./exemplars/salve-munde.th-TH.fab"]
 # resolution means a missing row makes the member unusable in this locale, so
 # intrinsic_pack_completeness_test.rs fails on any missing row. Surfaces are
 # NFKC-normalized. MACHINE-CHOSEN, NEEDS NATIVE REVIEW. Identity rows remain
-# only for the technical names en also keeps (rms_norm, rope_norm, gelu, silu,
+# only for the technical names en also keeps (rms_norm, rope, gelu, silu,
 # swizzle).
 [intrinsics]
 compare_exchange = "เทียบแล้วสลับ"
@@ -4354,16 +4366,16 @@ count_nonzero = "count_nonzero"
 ponde = "กําหนด"
 reshape = "reshape"
 addita_bias = "เพิ่มไบแอส"
-matmul = "คูณเมทริกซ์"
+matmul = "matmul"
 mean = "mean"
 maxima = "ค่าสูงสุด_แกน"
 minima = "ค่าต่ําสุด_แกน"
 reple = "เติม"
 crea = "สร้าง"
 flatten = "flatten"
-gather = "รวบรวม"
+gather = "gather"
 rms_norm = "rms_norm"
-rope_norm = "rope_norm"
+rope = "rope"
 rope_half = "rope_half"
 softmax_causal = "softmax_causal"
 gelu = "gelu"
@@ -4399,7 +4411,7 @@ transpose = "transpose"
 expande = "ขยายมุมมอง"
 disloco = "เลื่อน"
 limes = "ขอบ"
-laminatio = "เลเยอร์นอร์ม"
+layer_norm = "layer_norm"
 materialize = "materialize"
 # `formata` is the static type-directed reshape that keeps the element count;
 # the run-time form is `forma`.

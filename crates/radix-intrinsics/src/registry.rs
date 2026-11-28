@@ -1245,7 +1245,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     },
     MethodIntrinsic {
         receiver: IntrinsicReceiver::Tensor,
-        faber_name: "rope_norm",
+        faber_name: "rope",
         generic: &[CatalogGenericParam::magnitudo("dim")],
         arg_count: 2,
         params: &[
@@ -1254,9 +1254,9 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         ],
         return_kind: IntrinsicReturnKind::SameAsReceiver,
         mir_kind: IntrinsicMirKind::Collection(MirCollectionOp::TensorRope),
-        missing_generic_issue: Some("rope_norm_dim_required"),
-        excess_generic_issue: Some("rope_norm_generic_arity"),
-        value_arity_issue: Some("rope_norm_value_arity"),
+        missing_generic_issue: Some("rope_dim_required"),
+        excess_generic_issue: Some("rope_generic_arity"),
+        value_arity_issue: Some("rope_value_arity"),
         failable: false,
         range_checked_arg: None,
         axis_arg: None,
@@ -1366,7 +1366,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         axis_arg: Some(0),
         ..intrinsic!(
             Tensor,
-            "laminatio",
+            "layer_norm",
             2,
             &[IntrinsicParamKind::NumerusIndex, IntrinsicParamKind::Inner],
             SameAsReceiver,
@@ -1377,7 +1377,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         axis_arg: Some(0),
         ..intrinsic!(
             Tensor,
-            "laminatio",
+            "layer_norm",
             3,
             &[
                 IntrinsicParamKind::NumerusIndex,
@@ -1392,7 +1392,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         axis_arg: Some(0),
         ..intrinsic!(
             Tensor,
-            "laminatio",
+            "layer_norm",
             4,
             &[
                 IntrinsicParamKind::NumerusIndex,

@@ -48,7 +48,7 @@ fn axis_builtin_rms_norm_axis_marker_accepted() {
 #[test]
 fn axis_builtin_laminatio_axis_marker_accepted() {
     let source = r"functio norm(tf32[2, 8] x, tf32[8] gamma, tf32[8] beta) → tf32[2, 8] {
-    redde x.laminatio(axis 1, 1e-5, gamma, beta)
+    redde x.layer_norm(axis 1, 1e-5, gamma, beta)
 }";
     let _ = analyze_ok_la(source);
 }

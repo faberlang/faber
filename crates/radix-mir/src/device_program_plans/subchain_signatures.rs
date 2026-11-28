@@ -1807,7 +1807,7 @@ fn apply_transformer_union_dispatch(signature: &mut MirKernelSignature) {
 /// input discovery. Existing axis-extent resources are excluded from storage-input counting and
 /// renumbered after the last output, keeping their order: the data-flow inputs and the moved
 /// output take the bindings after the recipe's own operands, which an extent appended earlier
-/// may already hold (a run-time `norm_layer`'s weight and bias did). `outputs[0]` is ignored
+/// may already hold (a run-time `layer_norm`'s weight and bias did). `outputs[0]` is ignored
 /// because the recipe owns the primary;
 /// an empty list still keeps it. No binding-uniqueness validation occurs in this helper.
 ///

@@ -1,0 +1,45 @@
++++ toml
+term = "tensor"
+kind = "method"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "shape_suffix", "figura", "figura_list", "array_literal", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
+category = "tensor"
+canonical = false
+summary = "Normalization and rotary position embedding methods over a tensor: layer_norm, rms_norm and rope."
+syntax = "tensor.layer_norm(axis n, eps, w, b) | tensor.rms_norm(axis n, eps, w) | tensor.rope<size dim>(pos, table)"
+related = ["tensor", "fractus", "lista"]
+locale = "en"
+
++++ faber
+# =============================================================================
+# tensor — normalization and rotary position embedding methods.
+# =============================================================================
+#
+# What this teaches:
+#   • layer_norm and rms_norm normalize each row along the last axis
+#   • rope<size dim> rotates consecutive pairs using a precomputed [rows, dim/2, 3] table
+#   • All three keep their standard names untranslated in every locale pack
+#
+# See also: tensor, fractus, lista
+# =============================================================================
+
+main {
+    let list<f32> src_n ← [1.0, 2.0, 3.0, 4.0]
+    let tf32[2, 2] n ← src_n ↦ tensor<f32, [2, 2]>
+    let list<f32> src_w ← [1.0, 1.0]
+    let tf32[2] w ← src_w ↦ tensor<f32, [2]>
+    let list<f32> src_b ← [0.0, 0.0]
+    let tf32[2] b ← src_b ↦ tensor<f32, [2]>
+    print n.layer_norm(axis 1, 0.00001, w, b).flatten()
+    print n.rms_norm(axis 1, 0.00001, w).flatten()
+
+    let list<f32> flat ← [1.0, 0.0, 0.0, 0.0]
+    let tensor<f32, [4]> x ← flat ↦ tensor<f32, [4]>
+    let list<f32> table_flat ← [0.0, 0.0, 1.0, 0.0, 0.0, 1.0]
+    let tensor<f32, [1, 2, 3]> rope_table ← table_flat ↦ tensor<f32, [1, 2, 3]>
+    print x.rope<size 4>(0, rope_table).flatten()
+}
+
++++ text stdout
+[-0.99998, 0.99998, -0.99998, 0.99998]
+[0.6324543, 1.2649086, 0.8485278, 1.1313704]
+[0.0, 1.0, 0.0, 0.0]

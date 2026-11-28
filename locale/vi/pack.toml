@@ -2916,6 +2916,18 @@ help = "cung cấp một đối số kiểu tensor đầy đủ"
 message = "{formata} không nhận đối số giá trị; dùng grid.{reshape}(shape) để reshape runtime"
 help = "dùng grid.{reshape}(shape) để reshape runtime"
 
+[diagnostics.SEM011.issues.rope_dim_required]
+message = "rope cần đối số generic `{magnitudo}` cho chiều xoay; dùng `x.rope<{magnitudo} dim>(pos, table)`"
+help = "truyền chiều xoay dưới dạng đối số generic `{magnitudo}`: `x.rope<{magnitudo} dim>(pos, table)`"
+
+[diagnostics.SEM011.issues.rope_generic_arity]
+message = "rope chỉ nhận một đối số generic `{magnitudo}` cho chiều xoay"
+help = "truyền đúng một đối số generic `{magnitudo}`: `x.rope<{magnitudo} dim>(pos, table)`"
+
+[diagnostics.SEM011.issues.rope_value_arity]
+message = "rope cần hai đối số giá trị: vị trí và bảng xoay"
+help = "truyền vị trí và bảng xoay: `x.rope<{magnitudo} dim>(pos, table)`"
+
 [diagnostics.SEM011.issues.tensor_type_arg_incomplete]
 message = "đối số kiểu tensor phải là kiểu tensor đầy đủ như tf32[2, 2] hoặc tensor<numerus, [4]>"
 help = "bao gồm cả kiểu phần tử và shape trong đối số kiểu tensor"
@@ -4272,7 +4284,7 @@ exemplars = ["./exemplars/salve-munde.vi.fab"]
 # resolution means a missing row makes the member unusable in this locale, so
 # intrinsic_pack_completeness_test.rs fails on any missing row. Surfaces are
 # NFKC-normalized. MACHINE-CHOSEN, NEEDS NATIVE REVIEW. Identity rows remain
-# only for the technical names en also keeps (rms_norm, rope_norm, gelu, silu,
+# only for the technical names en also keeps (rms_norm, rope, gelu, silu,
 # swizzle).
 [intrinsics]
 compare_exchange = "so_sánh_và_đổi"
@@ -4374,16 +4386,16 @@ count_nonzero = "count_nonzero"
 ponde = "thiết_lập"
 reshape = "reshape"
 addita_bias = "đã_thêm_độ_lệch"
-matmul = "nhân_ma_trận"
+matmul = "matmul"
 mean = "mean"
 maxima = "lớn_nhất_theo_trục"
 minima = "nhỏ_nhất_theo_trục"
 reple = "điền"
 crea = "tạo"
 flatten = "flatten"
-gather = "thu_thập"
+gather = "gather"
 rms_norm = "rms_norm"
-rope_norm = "rope_norm"
+rope = "rope"
 rope_half = "rope_half"
 softmax_causal = "softmax_causal"
 gelu = "gelu"
@@ -4419,7 +4431,7 @@ transpose = "transpose"
 expande = "mở_rộng"
 disloco = "dịch"
 limes = "biên"
-laminatio = "chuẩn_hóa_lớp"
+layer_norm = "layer_norm"
 materialize = "materialize"
 # `formata` is the static type-directed reshape that keeps the element count;
 # the run-time form is `forma`.

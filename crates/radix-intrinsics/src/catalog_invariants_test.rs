@@ -61,7 +61,7 @@ fn macro_rows_keep_default_policy_unless_named() {
         (IntrinsicReceiver::Tensor, "sectio", 3),
         (IntrinsicReceiver::Tensor, "ponde", 2),
         (IntrinsicReceiver::Tensor, "formata", 0),
-        (IntrinsicReceiver::Tensor, "rope_norm", 2),
+        (IntrinsicReceiver::Tensor, "rope", 2),
         (IntrinsicReceiver::Tensor, "rope_half", 2),
         (IntrinsicReceiver::Tensor, "limes", 0),
         (IntrinsicReceiver::Matrix, "apud", 1),
@@ -100,10 +100,7 @@ fn empty_generic_rows_reject_angle_brackets_and_declared_rows_are_explicit() {
     assert_eq!(limes.generic_arity(), 1);
     assert_eq!(limes.generic[0].sort, GenericParamSort::Typus);
     for entry in INTRINSICS {
-        if matches!(
-            entry.faber_name,
-            "formata" | "rope_norm" | "rope_half" | "limes"
-        ) {
+        if matches!(entry.faber_name, "formata" | "rope" | "rope_half" | "limes") {
             continue;
         }
         assert!(
@@ -159,10 +156,10 @@ fn lookup_generic_arity_distinguishes_empty_rows() {
         lookup_method_generic(IntrinsicReceiver::Lista, "longitudo", 1, 0).is_none(),
         "empty-generic rows do not match a nonempty generic arity"
     );
-    let rope = lookup_method_generic(IntrinsicReceiver::Tensor, "rope_norm", 1, 2)
-        .expect("generic rope_norm row");
+    let rope =
+        lookup_method_generic(IntrinsicReceiver::Tensor, "rope", 1, 2).expect("generic rope row");
     assert_eq!(rope.generic[0].sort, GenericParamSort::Magnitudo);
-    assert!(lookup_method_generic(IntrinsicReceiver::Tensor, "rope_norm", 0, 2).is_none());
+    assert!(lookup_method_generic(IntrinsicReceiver::Tensor, "rope", 0, 2).is_none());
 }
 
 #[test]

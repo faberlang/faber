@@ -5,8 +5,8 @@
   "lane": "hir",
   "generatedBy": "scripta/emit-compat-json.py",
   "summary": {
-    "capable": 637,
-    "analyzable": 637
+    "capable": 634,
+    "analyzable": 634
   },
   "terms": [
     {
@@ -292,19 +292,7 @@
       "analyzable": 1
     },
     {
-      "term": "fient",
-      "rule": "keyword",
-      "capable": 1,
-      "analyzable": 1
-    },
-    {
       "term": "fiet",
-      "rule": "keyword",
-      "capable": 1,
-      "analyzable": 1
-    },
-    {
-      "term": "figendum",
       "rule": "keyword",
       "capable": 1,
       "analyzable": 1
@@ -330,8 +318,8 @@
     {
       "term": "fiunt",
       "rule": "keyword",
-      "capable": 2,
-      "analyzable": 2
+      "capable": 3,
+      "analyzable": 3
     },
     {
       "term": "fixum",
@@ -443,12 +431,6 @@
     },
     {
       "term": "in",
-      "rule": "keyword",
-      "capable": 1,
-      "analyzable": 1
-    },
-    {
-      "term": "incipiet",
       "rule": "keyword",
       "capable": 1,
       "analyzable": 1
@@ -772,12 +754,6 @@
       "analyzable": 4
     },
     {
-      "term": "reddet",
-      "rule": "keyword",
-      "capable": 1,
-      "analyzable": 1
-    },
-    {
       "term": "reducta-first",
       "rule": "concept",
       "capable": 1,
@@ -936,8 +912,8 @@
     {
       "term": "tensor",
       "rule": "type",
-      "capable": 34,
-      "analyzable": 34
+      "capable": 35,
+      "analyzable": 35
     },
     {
       "term": "textus",
@@ -1004,12 +980,6 @@
       "rule": "keyword",
       "capable": 2,
       "analyzable": 2
-    },
-    {
-      "term": "variandum",
-      "rule": "keyword",
-      "capable": 1,
-      "analyzable": 1
     },
     {
       "term": "vector",

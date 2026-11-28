@@ -499,7 +499,7 @@ impl FunctionBuilder<'_> {
                 return self.lower_tensor_limes(receiver, args, expr);
             }
         }
-        if method_name == "rope_norm" || method_name == "rope_half" {
+        if method_name == "rope" || method_name == "rope_half" {
             return self.lower_tensor_rope(receiver, method, &method_name, generic_args, args, expr);
         }
         if let Some(lowered) = self.lower_sermo_method(receiver, &method_name, args, expr) {

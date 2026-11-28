@@ -294,7 +294,7 @@ main {
 }
 ```
 
-Row operations likewise: `.softmax()`, `.norm_rms(...)`, `.norm_layer(...)`
+Row operations likewise: `.softmax()`, `.rms_norm(...)`, `.layer_norm(...)`
 own their parallel bodies (a row's statistics shared per workgroup when the
 width divides it; a fixed fold order that any launch width computes
 identically). Softmax at `[256, 49152]` went from 14.37 ms to 0.415 ms when

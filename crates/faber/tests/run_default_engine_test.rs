@@ -3199,13 +3199,13 @@ fn rows_into<size R, size C>(tensor<f32, [R, C]> s, mut tensor<f32, [R, C]> o) �
 @ kernel
 @ public
 fn rms<size R, size C>(tensor<f32, [R, C]> s, tensor<f32, [C]> w) → tensor<f32, [R, C]> {
-    return s.norm_rms(axis 1, 0.00001, w)
+    return s.rms_norm(axis 1, 0.00001, w)
 }
 
 @ kernel
 @ public
 fn lay<size R, size C>(tensor<f32, [R, C]> s, tensor<f32, [C]> w, tensor<f32, [C]> b) → tensor<f32, [R, C]> {
-    return s.norm_layer(axis 1, 0.00001, w, b)
+    return s.layer_norm(axis 1, 0.00001, w, b)
 }
 
 fn score(int h, int c) → f64 {

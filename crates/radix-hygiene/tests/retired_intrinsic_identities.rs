@@ -12,7 +12,8 @@
 //! `productum`, `transversum`, `media`, `magnitudines`, `nonnihil` and
 //! `normalizata` became `relu`, `softmax`, `cross_entropy`, `transpose`,
 //! `reshape`, `flatten`, `dot`, `cross`, `mean`, `shape`, `count_nonzero`
-//! and `normalize`. A later alias or lookup by a retired spelling is a
+//! and `normalize`; `laminatio` and `rope_norm` became `layer_norm` and
+//! `rope`. A later alias or lookup by a retired spelling is a
 //! failure here, not a number to raise. `radix`, `signum`, `forma` and
 //! `media` are not on the retired list: `radix` is the live annotation
 //! keyword and project name, `signum` stays the MIR collection op and
@@ -54,6 +55,8 @@ const RETIRED: &[&str] = &[
     "magnitudines",
     "nonnihil",
     "normalizata",
+    "laminatio",
+    "rope_norm",
 ];
 
 /// One hit: the retired spelling and the file that still quotes it.

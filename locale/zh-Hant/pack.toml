@@ -2920,6 +2920,18 @@ help = "提供完整的張量型別引數"
 message = "{formata} 不接受值引數；執行期重塑請使用 grid.{reshape}(shape)"
 help = "執行期重塑請使用 grid.{reshape}(shape)"
 
+[diagnostics.SEM011.issues.rope_dim_required]
+message = "rope 需要一個泛型 `{magnitudo}` 引數來指定旋轉維度；請使用 `x.rope<{magnitudo} dim>(pos, table)`"
+help = "將旋轉維度作為泛型 `{magnitudo}` 引數傳入：`x.rope<{magnitudo} dim>(pos, table)`"
+
+[diagnostics.SEM011.issues.rope_generic_arity]
+message = "rope 僅接受一個泛型 `{magnitudo}` 引數來指定旋轉維度"
+help = "僅傳入一個泛型 `{magnitudo}` 引數：`x.rope<{magnitudo} dim>(pos, table)`"
+
+[diagnostics.SEM011.issues.rope_value_arity]
+message = "rope 需要兩個值引數：位置與旋轉表"
+help = "傳入位置與旋轉表：`x.rope<{magnitudo} dim>(pos, table)`"
+
 [diagnostics.SEM011.issues.tensor_type_arg_incomplete]
 message = "張量型別引數必須是完整的張量型別，例如 tf32[2, 2] 或 tensor<numerus, [4]>"
 help = "在張量型別引數中同時包含元素型別與形狀"
@@ -4277,7 +4289,7 @@ exemplars = ["./exemplars/salve-munde.zh-Hant.fab"]
 # resolution means a missing row makes the member unusable in this locale, so
 # intrinsic_pack_completeness_test.rs fails on any missing row. Surfaces are
 # NFKC-normalized. MACHINE-CHOSEN, NEEDS NATIVE REVIEW. Identity rows remain
-# only for the technical names en also keeps (rms_norm, rope_norm, gelu, silu,
+# only for the technical names en also keeps (rms_norm, rope, gelu, silu,
 # swizzle).
 [intrinsics]
 compare_exchange = "比較並交換"
@@ -4379,16 +4391,16 @@ count_nonzero = "count_nonzero"
 ponde = "設定"
 reshape = "reshape"
 addita_bias = "加偏置"
-matmul = "矩陣乘法"
+matmul = "matmul"
 mean = "mean"
 maxima = "最大軸"
 minima = "最小軸"
 reple = "填充"
 crea = "建立"
 flatten = "flatten"
-gather = "收集"
+gather = "gather"
 rms_norm = "rms_norm"
-rope_norm = "rope_norm"
+rope = "rope"
 rope_half = "rope_half"
 softmax_causal = "softmax_causal"
 gelu = "gelu"
@@ -4424,7 +4436,7 @@ transpose = "transpose"
 expande = "擴展"
 disloco = "平移"
 limes = "邊界"
-laminatio = "層正規化"
+layer_norm = "layer_norm"
 materialize = "materialize"
 # `formata` is the static type-directed reshape that keeps the element count;
 # the run-time form is `forma`.

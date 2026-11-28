@@ -119,9 +119,12 @@ const EN_KEPT_IDENTITY: &[&str] = &[
     "gather",
     "materialize",
     "union",
-    // intrinsics — algorithm and shader-domain terms of art (operator ruling
-    // 2026-10-27): industry names with no settled English replacement.
+    // intrinsics — algorithm and shader-domain terms of art (operator rulings
+    // 2026-10-27 and 2026-11-25): standard names with no settled replacement.
     "matmul",
+    "layer_norm",
+    "rms_norm",
+    "rope",
     "rope_half",
     "softmax_causal",
     "gelu",
@@ -215,42 +218,16 @@ fn en_identity_rows_are_english_terms() {
     );
 }
 
-/// Technical names en keeps as identity rows and the translated packs keep
-/// too (algorithm and shader-domain identifiers with no settled native term).
-/// Every other canonical must carry a translated surface in every non-la pack.
-const KEPT_IDENTITY: &[&str] = &[
-    "rms_norm",
-    "rope_norm",
-    "rope_half",
-    "gelu",
-    "silu",
-    "swizzle",
-    // Math built-ins keep the industry name (operator ruling 2026-10-27).
-    "rank",
-    "norm",
-    // The trigonometric family's canonical keys are the standard math names
-    // (operator ruling 2026-11-09); a pack may keep them or translate them.
-    "sin",
-    "cos",
-    "tan",
-    "asin",
-    "acos",
-    "atan",
-    "sinh",
-    "cosh",
-    "tanh",
-    "asinh",
-    "acosh",
-    "atanh",
-    "atan2",
-    "sigmoid",
-];
+/// Non-standard technical names en keeps as identity rows and the translated
+/// packs may keep too (`formata`, `swizzle`). Every other non-standard
+/// canonical must carry a translated surface in every non-la pack.
+const KEPT_IDENTITY: &[&str] = &["formata", "swizzle"];
 
-/// The standard math names every non-la pack ships untranslated: the lifted
-/// math family's canonical keys and the two reduction names that already kept
-/// the industry name (2026-10-27), the elementary exponential/logarithm
-/// four of the ruled elementary math surface (operator ruling 2026-11-25),
-/// plus `softmax_causal` and `materialize` (ruling #504).
+/// The standard math and tensor built-in names every non-la pack ships
+/// untranslated (operator rulings 2026-10-27 and 2026-11-25, #504): lifted
+/// math, scalar numeric, trigonometric/hyperbolic, tensor/ML, normalizations,
+/// rotary embeddings, `softmax_causal`, `materialize`, `matmul`, `gather`,
+/// `rank`, `norm`, `exp2`, `log2`, `expm1`, `log1p`, and `hypot`.
 const STANDARD_NAME_UNTRANSLATED: &[&str] = &[
     "sqrt",
     "cbrt",
@@ -277,6 +254,28 @@ const STANDARD_NAME_UNTRANSLATED: &[&str] = &[
     "shape",
     "count_nonzero",
     "normalize",
+    "layer_norm",
+    "rms_norm",
+    "rope",
+    "rope_half",
+    "gelu",
+    "silu",
+    "matmul",
+    "gather",
+    "sin",
+    "cos",
+    "tan",
+    "asin",
+    "acos",
+    "atan",
+    "sinh",
+    "cosh",
+    "tanh",
+    "asinh",
+    "acosh",
+    "atanh",
+    "atan2",
+    "sigmoid",
     "rank",
     "norm",
     "exp2",

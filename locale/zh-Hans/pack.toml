@@ -2928,6 +2928,18 @@ help = "提供完整的 tensor type argument"
 message = "{formata} 不接受 value arguments；runtime reshape 请使用 grid.{reshape}(shape)"
 help = "runtime reshape 使用 grid.{reshape}(shape)"
 
+[diagnostics.SEM011.issues.rope_dim_required]
+message = "rope 需要一个泛型 `{magnitudo}` 参数来指定旋转维度；请使用 `x.rope<{magnitudo} dim>(pos, table)`"
+help = "将旋转维度作为泛型 `{magnitudo}` 参数传入：`x.rope<{magnitudo} dim>(pos, table)`"
+
+[diagnostics.SEM011.issues.rope_generic_arity]
+message = "rope 仅接受一个泛型 `{magnitudo}` 参数来指定旋转维度"
+help = "仅传入一个泛型 `{magnitudo}` 参数：`x.rope<{magnitudo} dim>(pos, table)`"
+
+[diagnostics.SEM011.issues.rope_value_arity]
+message = "rope 需要两个值参数：位置和旋转表"
+help = "传入位置和旋转表：`x.rope<{magnitudo} dim>(pos, table)`"
+
 [diagnostics.SEM011.issues.tensor_type_arg_incomplete]
 message = "tensor type argument 必须是完整的 tensor type，例如 tf32[2, 2] 或 tensor<numerus, [4]>"
 help = "在 tensor type argument 中同时包含 element type 和 shape"
@@ -4285,7 +4297,7 @@ exemplars = ["./exemplars/salve-munde.zh-Hans.fab"]
 # resolution means a missing row makes the member unusable in this locale, so
 # intrinsic_pack_completeness_test.rs fails on any missing row. Surfaces are
 # NFKC-normalized. MACHINE-CHOSEN, NEEDS NATIVE REVIEW. Identity rows remain
-# only for the technical names en also keeps (rms_norm, rope_norm, gelu, silu,
+# only for the technical names en also keeps (rms_norm, rope, gelu, silu,
 # swizzle).
 [intrinsics]
 compare_exchange = "比较并交换"
@@ -4387,16 +4399,16 @@ count_nonzero = "count_nonzero"
 ponde = "设置"
 reshape = "reshape"
 addita_bias = "加偏置"
-matmul = "矩阵乘法"
+matmul = "matmul"
 mean = "mean"
 maxima = "最大轴"
 minima = "最小轴"
 reple = "填充"
 crea = "创建"
 flatten = "flatten"
-gather = "收集"
+gather = "gather"
 rms_norm = "rms_norm"
-rope_norm = "rope_norm"
+rope = "rope"
 rope_half = "rope_half"
 softmax_causal = "softmax_causal"
 gelu = "gelu"
@@ -4432,7 +4444,7 @@ transpose = "transpose"
 expande = "扩展"
 disloco = "平移"
 limes = "边界"
-laminatio = "层归一化"
+layer_norm = "layer_norm"
 materialize = "materialize"
 # `formata` is the static type-directed reshape that keeps the element count;
 # the run-time form is `forma`.

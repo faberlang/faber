@@ -1208,6 +1208,15 @@ fn semantic_invalid_operand_types_help(args: &[DiagnosticArg]) -> Option<String>
             Some("provide a complete tensor type argument".to_owned())
         }
         "tensor_formata_forbids_value_args" => Some("use grid.reshape(shape) for runtime reshape".to_owned()),
+        "rope_dim_required" => {
+            Some("supply the rotary dimension as a generic size argument: x.rope<size dim>(pos, table)".to_owned())
+        }
+        "rope_generic_arity" => {
+            Some("pass exactly one generic size argument for the rotary dimension: x.rope<size dim>(pos, table)".to_owned())
+        }
+        "rope_value_arity" => {
+            Some("pass the position and rotary table: x.rope<size dim>(pos, table)".to_owned())
+        }
         "tensor_type_arg_incomplete" => {
             Some("include both element type and shape in the tensor type argument".to_owned())
         }

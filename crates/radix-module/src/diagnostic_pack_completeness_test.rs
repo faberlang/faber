@@ -408,3 +408,48 @@ fn en_via_bits_retired_help_equals_the_catalog_help() {
     .expect("catalog carries help for conversio_via_bits_retired");
     assert_eq!(installed_cell("en", "SEM016", "conversio_via_bits_retired", "help"), catalog);
 }
+
+#[test]
+fn sem011_rope_issue_rows_exist_and_render_in_every_installed_pack() {
+    const ROPE_ISSUES: &[&str] = &["rope_dim_required", "rope_generic_arity", "rope_value_arity"];
+
+    for &locale in INSTALLED_LOCALES {
+        let pack = owned_installed_pack(locale);
+        let sem011 = pack.diagnostics.get("SEM011").expect("SEM011 family row");
+        for &issue in ROPE_ISSUES {
+            assert!(sem011.issues.contains_key(issue), "{locale} is missing SEM011.{issue}");
+            assert!(
+                !installed_cell(locale, "SEM011", issue, "message")
+                    .trim()
+                    .is_empty(),
+                "{locale} SEM011.{issue} needs a nonempty message"
+            );
+            assert!(
+                !installed_cell(locale, "SEM011", issue, "help")
+                    .trim()
+                    .is_empty(),
+                "{locale} SEM011.{issue} needs a nonempty help"
+            );
+
+            let diagnostic = radix_diagnostics::Diagnostic::error("placeholder")
+                .with_phase(radix_diagnostics::DiagnosticPhase::Analysis)
+                .with_code("SEM011")
+                .with_arg("issue", issue);
+            let rendered = pack
+                .render_diagnostic_text(&diagnostic)
+                .unwrap_or_else(|err| panic!("{locale} SEM011.{issue} failed to render: {err:?}"))
+                .unwrap_or_else(|| panic!("{locale} SEM011.{issue} rendered None"));
+            let radix_semantic::locale::RenderedDiagnosticText { message: rendered_body, help: rendered_hint } =
+                rendered;
+            assert!(
+                !rendered_body.trim().is_empty() && !rendered_body.contains('{'),
+                "{locale} SEM011.{issue} rendered invalid body: {rendered_body:?}"
+            );
+            let rendered_hint = rendered_hint.unwrap_or_else(|| panic!("{locale} SEM011.{issue} rendered no hint"));
+            assert!(
+                !rendered_hint.trim().is_empty() && !rendered_hint.contains('{'),
+                "{locale} SEM011.{issue} rendered invalid hint: {rendered_hint:?}"
+            );
+        }
+    }
+}

@@ -4,8 +4,8 @@ kind = "method"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "shape_suffix", "figura", "figura_list", "array_literal", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
 category = "tensor"
 canonical = false
-summary = "Activation and normalization methods over a tensor: relu, gelu, silu, softmax, softmax_causal, norm_rms, norm_layer, cross_entropy."
-syntax = "tensor.relu() | tensor.gelu() | tensor.silu() | tensor.softmax() | tensor.softmax_causal() | tensor.norm_rms(axis n, eps, w) | tensor.norm_layer(axis n, eps, w) | tensor.cross_entropy(target)"
+summary = "Activation and normalization methods over a tensor: relu, gelu, silu, softmax, softmax_causal, rms_norm, layer_norm, cross_entropy."
+syntax = "tensor.relu() | tensor.gelu() | tensor.silu() | tensor.softmax() | tensor.softmax_causal() | tensor.rms_norm(axis n, eps, w) | tensor.layer_norm(axis n, eps, w) | tensor.cross_entropy(target)"
 related = ["tensor", "fractus", "lista"]
 locale = "en"
 
@@ -17,7 +17,7 @@ locale = "en"
 # What this teaches:
 #   • relu, gelu and silu apply per element and keep the shape
 #   • softmax and softmax_causal normalize each row; the causal form masks ahead
-#   • norm_rms and norm_layer take an axis, an epsilon and a weight vector
+#   • rms_norm and layer_norm take an axis, an epsilon and a weight vector
 #   • cross_entropy compares a prediction row against a target row
 #
 # See also: tensor, fractus, lista
@@ -35,8 +35,8 @@ main {
     let tf32[2, 2] n ← src_n ↦ tensor<f32, [2, 2]>
     let list<f32> src_w ← [1.0, 1.0]
     let tf32[2] w ← src_w ↦ tensor<f32, [2]>
-    print n.norm_rms(axis 1, 0.00001, w).flatten()
-    print n.norm_layer(axis 1, 0.00001, w).flatten()
+    print n.rms_norm(axis 1, 0.00001, w).flatten()
+    print n.layer_norm(axis 1, 0.00001, w).flatten()
     let list<f32> src_p ← [1.0, 2.0, 3.0, 4.0]
     let tf32[4] p ← src_p ↦ tensor<f32, [4]>
     let list<f32> src_t ← [0.0, 0.0, 1.0, 0.0]

@@ -452,8 +452,8 @@ reple = "fill"
 crea = "create"
 flatten = "flatten"
 gather = "gather"
-rms_norm = "norm_rms"
-rope_norm = "norm_rope"
+rms_norm = "rms_norm"
+rope = "rope"
 rope_half = "rope_half"
 softmax_causal = "softmax_causal"
 gelu = "gelu"
@@ -492,7 +492,7 @@ transpose = "transpose"
 expande = "expanded"
 disloco = "shift"
 limes = "edge"
-laminatio = "norm_layer"
+layer_norm = "layer_norm"
 materialize = "materialize"
 # `formata` is the static type-directed reshape that keeps the element count;
 # the run-time form is `forma` (`reshape`).
@@ -4265,6 +4265,18 @@ help = "pass a complete type, such as `grid.{formata}<tf32[2, 3]>()` for a six-e
 [diagnostics.SEM011.issues.tensor_formata_forbids_value_args]
 message = "{formata} does not accept value arguments; use grid.{reshape}(shape) for a run-time reshape"
 help = "use `grid.{reshape}(shape)` for a run-time reshape"
+
+[diagnostics.SEM011.issues.rope_dim_required]
+message = "rope requires a rotary dimension generic `{magnitudo}` argument; use `x.rope<{magnitudo} dim>(pos, table)`"
+help = "supply the rotary dimension as a generic `{magnitudo}` argument: `x.rope<{magnitudo} dim>(pos, table)`"
+
+[diagnostics.SEM011.issues.rope_generic_arity]
+message = "rope accepts only one generic `{magnitudo}` argument for the rotary dimension"
+help = "pass a single generic `{magnitudo}` argument: `x.rope<{magnitudo} dim>(pos, table)`"
+
+[diagnostics.SEM011.issues.rope_value_arity]
+message = "rope requires two value arguments: a position and a rotary table"
+help = "pass the position and rotary table: `x.rope<{magnitudo} dim>(pos, table)`"
 
 [diagnostics.SEM011.issues.tensor_type_arg_incomplete]
 message = "tensor type argument must be a complete tensor type such as tf32[2, 2] or tensor<int, [4]>"

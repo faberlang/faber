@@ -45,12 +45,12 @@ const ALLOWED_TENSOR_INTRINSICS: &[&str] = &[
     "silu",
     "activatio_tanh",
     "softmax",
-    "laminatio",
+    "layer_norm",
     "summa_axis",
     "cross_entropy",
     // Forward admission does not promise a reverse rule for normalization or gather.
     "rms_norm",
-    "rope_norm",
+    "rope",
     "gather",
     // Higher-order callbacks need their own AIR checks; name admission alone cannot
     // establish that a combine is an AIR function or an eligible capture-free closure.

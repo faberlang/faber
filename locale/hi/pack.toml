@@ -2895,6 +2895,18 @@ help = "complete tensor type argument दें"
 message = "{formata} value arguments स्वीकार नहीं करती; runtime reshape के लिए grid.{reshape}(shape) का उपयोग करें"
 help = "runtime reshape के लिए grid.{reshape}(shape) का उपयोग करें"
 
+[diagnostics.SEM011.issues.rope_dim_required]
+message = "rope को रोटरी आयाम के लिए जेनेरिक `{magnitudo}` तर्क चाहिए; `x.rope<{magnitudo} dim>(pos, table)` का उपयोग करें"
+help = "रोटरी आयाम को जेनेरिक `{magnitudo}` तर्क के रूप में दें: `x.rope<{magnitudo} dim>(pos, table)`"
+
+[diagnostics.SEM011.issues.rope_generic_arity]
+message = "rope रोटरी आयाम के लिए केवल एक जेनेरिक `{magnitudo}` तर्क स्वीकार करता है"
+help = "केवल एक जेनेरिक `{magnitudo}` तर्क दें: `x.rope<{magnitudo} dim>(pos, table)`"
+
+[diagnostics.SEM011.issues.rope_value_arity]
+message = "rope को दो मान तर्क चाहिए: स्थिति और रोटरी तालिका"
+help = "स्थिति और रोटरी तालिका पास करें: `x.rope<{magnitudo} dim>(pos, table)`"
+
 [diagnostics.SEM011.issues.tensor_type_arg_incomplete]
 message = "tensor type argument complete tensor type होना चाहिए, जैसे tf32[2, 2] या tensor<numerus, [4]>"
 help = "tensor type argument में element type और shape दोनों शामिल करें"
@@ -4252,7 +4264,7 @@ exemplars = ["./exemplars/salve-munde.hi.fab"]
 # resolution means a missing row makes the member unusable in this locale, so
 # intrinsic_pack_completeness_test.rs fails on any missing row. Surfaces are
 # NFKC-normalized. MACHINE-CHOSEN, NEEDS NATIVE REVIEW. Identity rows remain
-# only for the technical names en also keeps (rms_norm, rope_norm, gelu, silu,
+# only for the technical names en also keeps (rms_norm, rope, gelu, silu,
 # swizzle).
 [intrinsics]
 compare_exchange = "तुलना_और_बदलो"
@@ -4354,16 +4366,16 @@ count_nonzero = "count_nonzero"
 ponde = "निर्धारित_करो"
 reshape = "reshape"
 addita_bias = "बायस_जोड़ा"
-matmul = "आव्यूह_गुणन"
+matmul = "matmul"
 mean = "mean"
 maxima = "अधिकतम_अक्ष"
 minima = "न्यूनतम_अक्ष"
 reple = "भरो"
 crea = "बनाओ"
 flatten = "flatten"
-gather = "एकत्र_करो"
+gather = "gather"
 rms_norm = "rms_norm"
-rope_norm = "rope_norm"
+rope = "rope"
 rope_half = "rope_half"
 softmax_causal = "softmax_causal"
 gelu = "gelu"
@@ -4399,7 +4411,7 @@ transpose = "transpose"
 expande = "फैलाओ"
 disloco = "खिसकाओ"
 limes = "किनारा"
-laminatio = "परत_सामान्यीकरण"
+layer_norm = "layer_norm"
 materialize = "materialize"
 # `formata` is the static type-directed reshape that keeps the element count;
 # the run-time form is `forma`.

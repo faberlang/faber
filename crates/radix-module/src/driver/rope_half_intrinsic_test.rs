@@ -107,7 +107,7 @@ fn rope_half_rotates_half_split_pairs() {
 /// `(0, 1)`), proving the two spellings select different pairings.
 #[test]
 fn rope_norm_on_same_input_rotates_consecutive_pairs() {
-    let observed = run_unit_rope("rope_norm");
+    let observed = run_unit_rope("rope");
     assert_tensor("rope_norm", &observed, &[0.0, 1.0, 0.0, 0.0]);
     assert!(
         observed[1] > 0.5,

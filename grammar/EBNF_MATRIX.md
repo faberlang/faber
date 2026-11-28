@@ -33,23 +33,23 @@ pages of the documentation site.
 
 | target | capable | analyzable | % |
 |---|---|---|---|
-| rust | 637 | 637 | 100% |
-| go | 570 | 637 | 89% |
-| ts | 637 | 637 | 100% |
-| faber | 637 | 637 | 100% |
+| rust | 634 | 634 | 100% |
+| go | 567 | 634 | 89% |
+| ts | 634 | 634 | 100% |
+| faber | 634 | 634 | 100% |
 
 **Systems lane (MIR → device/IR artifacts)**
 
 | target | capable | analyzable | % |
 |---|---|---|---|
-| llvm-text | 592 | 645 | 92% |
-| wasm-text | 527 | 645 | 82% |
-| wasm | 527 | 645 | 82% |
-| metal-text | 10 | 645 | 2% |
-| wgsl-text | 5 | 645 | 1% |
-| sexp-struct | 598 | 645 | 93% |
-| sexp | 591 | 645 | 92% |
-| interpreter | 551 | 645 | 85% |
+| llvm-text | 588 | 642 | 92% |
+| wasm-text | 523 | 642 | 81% |
+| wasm | 523 | 642 | 81% |
+| metal-text | 10 | 642 | 2% |
+| wgsl-text | 5 | 642 | 1% |
+| sexp-struct | 594 | 642 | 93% |
+| sexp | 587 | 642 | 91% |
+| interpreter | 548 | 642 | 85% |
 
 ## Keywords — application lane
 
@@ -86,9 +86,7 @@ pages of the documentation site.
 | <a id="exitus"></a>`exitus` | ✓ | ✓ | ✓ | ✓ |
 | <a id="fac"></a>`fac` | ✓ | ✓ | ✓ | ✓ |
 | <a id="falsum"></a>`falsum` | ✓ | ✓ | ✓ | ✓ |
-| <a id="fient"></a>`fient` | ✓ | ✓ | ✓ | ✓ |
 | <a id="fiet"></a>`fiet` | ✓ | ✓ | ✓ | ✓ |
-| <a id="figendum"></a>`figendum` | ✓ | ✓ | ✓ | ✓ |
 | <a id="finge"></a>`finge` | ✓ | ✓ | ✓ | ✓ |
 | <a id="fiunt"></a>`fiunt` | ✓ | ✓ | ✓ | ✓ |
 | <a id="fixum"></a>`fixum` | ✓ | ✓ | ✓ | ✓ |
@@ -105,7 +103,6 @@ pages of the documentation site.
 | <a id="implet"></a>`implet` | ✓ | ✓ | ✓ | ✓ |
 | <a id="importa"></a>`importa` | ✓ | ✓ | ✓ | ✓ |
 | <a id="in"></a>`in` | ✓ | ✓ | ✓ | ✓ |
-| <a id="incipiet"></a>`incipiet` | ✓ | ✓ | ✓ | ✓ |
 | <a id="incipit"></a>`incipit` | ✓ | ✓ | ✓ | ✓ |
 | <a id="insere"></a>`insere` | ✓ | ✓ | ✓ | ✓ |
 | <a id="instans"></a>`instans` | ✓ | ✓ | ✓ | ✓ |
@@ -142,7 +139,6 @@ pages of the documentation site.
 | <a id="publica"></a>`publica` | ✓ | ✓ | ✓ | ✓ |
 | <a id="ratio"></a>`ratio` | ✓ | ✓ | ✓ | ✓ |
 | <a id="redde"></a>`redde` | ✓ | ✓ | ✓ | ✓ |
-| <a id="reddet"></a>`reddet` | ✓ | ✓ | ✓ | ✓ |
 | <a id="reice"></a>`reice` | ✓ | ✓ | ✓ | ✓ |
 | <a id="repete"></a>`repete` | ✓ | ✓ | ✓ | ✓ |
 | <a id="requirit"></a>`requirit` | ✓ | ✓ | ✓ | ✓ |
@@ -170,7 +166,6 @@ pages of the documentation site.
 | <a id="ut"></a>`ut` | ✓ | ✓ | ✓ | ✓ |
 | <a id="vacuum"></a>`vacuum` | ✓ | ✓ | ✓ | ✓ |
 | <a id="varia"></a>`varia` | ✓ | ✓ | ✓ | ✓ |
-| <a id="variandum"></a>`variandum` | ✓ | ✓ | ✓ | ✓ |
 | <a id="verum"></a>`verum` | ✓ | ✓ | ✓ | ✓ |
 | <a id="vide"></a>`vide` | ✓ | ✓ | ✓ | ✓ |
 | <a id=""></a>`∪` | ✓ | ✓ | ✓ | ✓ |
@@ -272,9 +267,7 @@ pages of the documentation site.
 | <a id="exitus"></a>`exitus` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="fac"></a>`fac` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="falsum"></a>`falsum` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
-| <a id="fient"></a>`fient` | ✕ | ✕ | ✕ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="fiet"></a>`fiet` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
-| <a id="figendum"></a>`figendum` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="finge"></a>`finge` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="fiunt"></a>`fiunt` | ◐ | ◐ | ◐ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="fixum"></a>`fixum` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
@@ -291,7 +284,6 @@ pages of the documentation site.
 | <a id="implet"></a>`implet` | ◐ | ◐ | ◐ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="importa"></a>`importa` | ◐ | ◐ | ◐ | ✕ | ✕ | ◐ | ◐ | ◐ |
 | <a id="in"></a>`in` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
-| <a id="incipiet"></a>`incipiet` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="incipit"></a>`incipit` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="insere"></a>`insere` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="instans"></a>`instans` | ✓ | ✕ | ✕ | ✕ | ✕ | ◐ | ◐ | ◐ |
@@ -328,7 +320,6 @@ pages of the documentation site.
 | <a id="publica"></a>`publica` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="ratio"></a>`ratio` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="redde"></a>`redde` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ◐ |
-| <a id="reddet"></a>`reddet` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="reice"></a>`reice` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="repete"></a>`repete` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✕ |
 | <a id="requirit"></a>`requirit` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
@@ -356,7 +347,6 @@ pages of the documentation site.
 | <a id="ut"></a>`ut` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="vacuum"></a>`vacuum` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="varia"></a>`varia` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
-| <a id="variandum"></a>`variandum` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="verum"></a>`verum` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="vide"></a>`vide` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id=""></a>`∪` | ✓ | ✓ | ✓ | ✕ | ✕ | ◐ | ◐ | ✓ |

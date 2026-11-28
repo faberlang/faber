@@ -2880,6 +2880,18 @@ help = "قدم complete tensor type argument"
 message = "{formata} لا يقبل value arguments؛ استخدم grid.{reshape}(shape) لـ runtime reshape"
 help = "استخدم grid.{reshape}(shape) لـ runtime reshape"
 
+[diagnostics.SEM011.issues.rope_dim_required]
+message = "يتطلب rope وسيط `{magnitudo}` عامًا لبُعد الدوران؛ استخدم `x.rope<{magnitudo} dim>(pos, table)`"
+help = "مرّر بُعد الدوران كوسيط `{magnitudo}` عام: `x.rope<{magnitudo} dim>(pos, table)`"
+
+[diagnostics.SEM011.issues.rope_generic_arity]
+message = "يقبل rope وسيط `{magnitudo}` عامًا واحدًا فقط لبُعد الدوران"
+help = "مرّر وسيط `{magnitudo}` عامًا واحدًا: `x.rope<{magnitudo} dim>(pos, table)`"
+
+[diagnostics.SEM011.issues.rope_value_arity]
+message = "يتطلب rope وسيطَي قيمة: الموضع وجدول الدوران"
+help = "مرّر الموضع وجدول الدوران: `x.rope<{magnitudo} dim>(pos, table)`"
+
 [diagnostics.SEM011.issues.tensor_type_arg_incomplete]
 message = "tensor type argument يجب أن يكون complete tensor type مثل tf32[2, 2] أو tensor<{numerus}, [4]>"
 help = "ضمن element type و shape في tensor type argument"
@@ -4276,7 +4288,7 @@ exemplars = ["./exemplars/salve-munde.ar.fab"]
 # resolution means a missing row makes the member unusable in this locale, so
 # intrinsic_pack_completeness_test.rs fails on any missing row. Surfaces are
 # NFKC-normalized. MACHINE-CHOSEN, NEEDS NATIVE REVIEW. Identity rows remain
-# only for the technical names en also keeps (rms_norm, rope_norm, gelu, silu,
+# only for the technical names en also keeps (rms_norm, rope, gelu, silu,
 # swizzle).
 [intrinsics]
 compare_exchange = "قارن_وبدل"
@@ -4378,16 +4390,16 @@ count_nonzero = "count_nonzero"
 ponde = "اضبط"
 reshape = "reshape"
 addita_bias = "مضاف_الانحياز"
-matmul = "ضرب_المصفوفات"
+matmul = "matmul"
 mean = "mean"
 maxima = "قيمة_العظمى"
 minima = "قيمة_الصغرى"
 reple = "املأ"
 crea = "أنشئ"
 flatten = "flatten"
-gather = "اجمع_بالفهرس"
+gather = "gather"
 rms_norm = "rms_norm"
-rope_norm = "rope_norm"
+rope = "rope"
 rope_half = "rope_half"
 softmax_causal = "softmax_causal"
 gelu = "gelu"
@@ -4423,7 +4435,7 @@ transpose = "transpose"
 expande = "وسع"
 disloco = "أزح"
 limes = "حافة"
-laminatio = "تطبيع_الطبقة"
+layer_norm = "layer_norm"
 materialize = "materialize"
 # `formata` is the static type-directed reshape that keeps the element count;
 # the run-time form is `forma`.
