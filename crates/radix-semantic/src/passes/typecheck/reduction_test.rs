@@ -234,20 +234,32 @@ fn range_reduction_first_selects_integer_members_and_requires_boolean_predicates
         "reducta_term_type_not_bool",
     );
     assert_rejects_with_issue_la(
+        "incipit { nota reducta via prima ex 3 ‥ 0 sit i si i { redde i ≻ 0 } }",
+        "expression_type_mismatch",
+    );
+    assert_rejects_with_issue_la(
         "incipit { sit numerus x ← reducta via prima ante 1 sit i { redde i ≻ 0 } }",
         "reducta_nullable_result_requires_coalesce",
     );
 }
 
 #[test]
-fn range_reduction_first_bodyless_is_optional() {
-    use crate::test_support::{analyze_ok_la, assert_rejects_with_issue_la};
+fn range_reduction_first_bodyless_requires_a_predicate_body() {
+    use crate::test_support::assert_rejects_with_issue_la;
 
     for source in ["ante 4", "usque 0", "ex 0 ‥ 4", "ex 3 … 0"] {
-        let program = format!("incipit {{ sit numerus ∪ nihil x ← reducta via prima {source} }}");
-        let _ = analyze_ok_la(&program);
-        let nonoptional = format!("incipit {{ sit numerus x ← reducta via prima {source} }}");
-        assert_rejects_with_issue_la(&nonoptional, "reducta_nullable_result_requires_coalesce");
+        let program = format!("incipit {{ nota reducta via prima {source} }}");
+        assert_rejects_with_issue_la(&program, "reducta_range_source_requires_body");
+    }
+}
+
+#[test]
+fn range_reduction_bodyless_written_count_requires_a_predicate_body() {
+    use crate::test_support::assert_rejects_with_issue_la;
+
+    for source in ["ex 0 ‥ 4", "ex 0 … 4", "ex 3 ‥ 0"] {
+        let program = format!("incipit {{ nota reducta via numeratio {source} }}");
+        assert_rejects_with_issue_la(&program, "reducta_range_source_requires_body");
     }
 }
 

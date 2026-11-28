@@ -1248,12 +1248,14 @@ pub(super) fn check_reduction_expr(
 ///
 /// The binder walks the range as a `for range` binder does, with the same type and the same
 /// interval facts, so a body indexing a tensor by `k` is proved by the range's bounds. The
-/// Numeric ranges can be folded directly when no term body is written; an authored body instead
-/// receives the range value as its binder and yields the term.
+/// Numeric ranges can be folded directly when no term body is written, except that a bodyless
+/// `count` folds only an implied zero-start range and a written two-bound count needs its
+/// predicate body; an authored body instead receives the range value as its binder and yields
+/// the term.
 ///
 /// A range has no coordinates, no buckets and no lanes, so `at`, `per` and `thread` are
-/// refused by name. Positional arg-extrema are refused; `first` selects the first matching
-/// range value (or the first value without a body). Extrema are optional unless an identity is
+/// refused by name. Positional arg-extrema are refused; `first` selects the first range value
+/// matching its predicate, or the first value when bodyless. Extrema are optional unless an identity is
 /// written or the range's constant bounds prove it nonempty.
 #[allow(clippy::too_many_arguments)]
 fn check_range_reduction_expr(
@@ -1300,9 +1302,7 @@ fn check_range_reduction_expr(
                     | HirReductionOp::Product
                     | HirReductionOp::Max
                     | HirReductionOp::Min
-                    | HirReductionOp::Count
-                    | HirReductionOp::First
-            ) =>
+            ) || (op == HirReductionOp::Count && implied_start_range(source)) =>
         {
             checker.constant_range_loop_type(source, bound)
         }
@@ -1345,8 +1345,7 @@ fn check_range_reduction_expr(
         op,
         HirReductionOp::All | HirReductionOp::Any | HirReductionOp::Count | HirReductionOp::First
     ) {
-        let bodyless_fold =
-            bodyless_value && matches!(op, HirReductionOp::Count | HirReductionOp::First);
+        let bodyless_fold = bodyless_value && op == HirReductionOp::Count;
         if !bodyless_fold && term_ty != boolean {
             refuse(checker, "reducta_term_type_not_bool");
         }
@@ -1397,6 +1396,17 @@ fn check_range_reduction_expr(
         return nullable;
     }
     result
+}
+
+/// Whether a written range source is an implied zero-start range (`exclusive` / `inclusive`).
+fn implied_start_range(source: &HirExpression) -> bool {
+    matches!(
+        &source.kind,
+        HirExpressionKind::Intervallum {
+            implied_start: true,
+            ..
+        }
+    )
 }
 
 /// Whether a written range's constant bounds prove it yields at least one value.
