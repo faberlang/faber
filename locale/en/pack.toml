@@ -5834,6 +5834,10 @@ help = "{head} is a resource with identity: share the value without `{copy}`, or
 message = "cannot capture a bounded-buffer value from named place `{name}`"
 help = "bounded buffers are explicit values: bind with `{copy}`, `{own}`, or `{de}`, or pass the buffer as a closure parameter instead"
 
+[diagnostics.SEM067.issues.bounded_buffer_named_place]
+message = "cannot use bounded-buffer value from named place `{name}` without an explicit acquisition"
+help = "bounded buffers are explicit values: bind with `{copy}`, `{own}`, or `{de}`"
+
 [diagnostics.SEM067.issues.bounded_buffer_capture]
 message = "cannot capture a bounded-buffer value from named place `{name}`"
 help = "bounded buffers are explicit values: bind with `{copy}`, `{own}`, or `{de}`, or pass the buffer as a closure parameter instead"

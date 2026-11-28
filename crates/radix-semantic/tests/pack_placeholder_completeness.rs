@@ -57,6 +57,8 @@ const SUPPLIED: &[(&str, &[&str])] = &[
     // nonduplicable-member refusal always supplies its head and, when nested,
     // its member path.
     ("SEM066", &["head", "path"]),
+    // Borrow analysis reports the named root for bounded-value refusals.
+    ("SEM067", &["name"]),
     // radix-module diagnostics/convert.rs: convert_from_mixed_script_advisory
     ("LOCALE004", &["identifier", "scripts"]),
     // faber package/device/split_advice.rs: advice_diagnostic passes the
@@ -85,7 +87,8 @@ const KNOWN_GAPS: &[(&str, &str)] = &[];
 /// INFO001 is `la`/`en` only for the same reason: the six others count its rows
 /// into `locale/absent-rows-budget.toml`. ENGINE001 and ENGINE002 are `la`/`en` only
 /// likewise.
-const ROW_IN_LA_AND_EN_ONLY: &[&str] = &["LOCALE003", "INFO001", "ENGINE001", "ENGINE002"];
+const ROW_IN_LA_AND_EN_ONLY: &[&str] =
+    &["LOCALE003", "INFO001", "ENGINE001", "ENGINE002", "SEM067"];
 
 fn load_pack(locale: &str) -> LocalePack {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -443,5 +446,35 @@ fn declaration_parse_messages_use_the_pack_keyword() {
             "{code}: {}",
             rendered.message
         );
+    }
+}
+
+#[test]
+fn bounded_named_place_and_capture_render_localized_guidance() {
+    for locale in ["en", "la"] {
+        let pack = load_pack(locale);
+        for issue in ["bounded_buffer_named_place", "bounded_buffer_capture"] {
+            let diagnostic = Diagnostic::error("SEM067")
+                .with_code("SEM067")
+                .with_arg("issue", issue)
+                .with_arg("name", "values");
+            let rendered = pack.render_diagnostic_text(&diagnostic).unwrap().unwrap();
+            assert!(rendered.message.contains("values"));
+            let help = rendered.help.unwrap();
+            for keyword in if locale == "en" {
+                ["copy", "own", "ref"]
+            } else {
+                ["exemplum", "penes", "de"]
+            } {
+                assert!(help.contains(keyword), "{locale} {issue}: {help}");
+            }
+            if issue == "bounded_buffer_capture" {
+                assert!(help.contains(if locale == "en" {
+                    "closure parameter"
+                } else {
+                    "clausurae parametrum"
+                }));
+            }
+        }
     }
 }

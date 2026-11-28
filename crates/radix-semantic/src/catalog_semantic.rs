@@ -477,7 +477,11 @@ pub fn semantic_help(kind: SemanticErrorKind, args: &[DiagnosticArg]) -> Option<
         SemanticErrorKind::ConstSharedIntoVar => Some(semantic_const_shared_into_var_help(args)),
         SemanticErrorKind::CopyNonduplicable => Some(semantic_copy_nonduplicable_help(args)),
         SemanticErrorKind::BoundedBufferCapture => Some(
-            "bounded buffers are explicit values: bind with `copy`, `own`, or `ref`, or pass the buffer as a closure parameter instead".to_owned(),
+            if arg_value(args, "issue") == Some("bounded_buffer_named_place") {
+                "bounded buffers are explicit values: bind with `copy`, `own`, or `ref`"
+            } else {
+                "bounded buffers are explicit values: bind with `copy`, `own`, or `ref`, or pass the buffer as a closure parameter instead"
+            }.to_owned(),
         ),
         SemanticErrorKind::Warning(WarningKind::MonomorphicHoleSolvedToUnion) => {
             semantic_monomorphic_hole_solved_to_union_help(args)

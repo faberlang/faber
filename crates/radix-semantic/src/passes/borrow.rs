@@ -1162,6 +1162,26 @@ impl<'a> BorrowChecker<'a> {
     /// Borrowing locals supply a region key; ordinary reads and ownership
     /// acquisitions do not create a borrow just because they initialize a local.
     fn check_local_init(&mut self, local: &radix_hir::HirLocal, init: &HirExpression) {
+        // A named-place bind of a bounded value must choose an acquisition mode.
+        if let Some(source) = Self::root_def_id(init)
+            && self.named_roots.contains(&source)
+            && init
+                .ty
+                .is_some_and(|ty| is_sem067_bounded_buffer(ty, self.types))
+            && !local.ty.is_some_and(|ty| {
+                self.types.is_ref_view(ty)
+                    || self.types.is_copy_view(ty)
+                    || self.types.is_own_view(ty)
+            })
+        {
+            let mut error =
+                SemanticError::structured(SemanticErrorKind::BoundedBufferCapture, init.span)
+                    .with_arg("issue", "bounded_buffer_named_place");
+            if let Some(name) = self.def_spelling(source) {
+                error = error.with_arg("name", name);
+            }
+            self.errors.push(error);
+        }
         if local.ty.is_some_and(|ty| self.types.is_mut_view(ty))
             && let Some(param) = Self::root_def_id(init).and_then(|d| self.nonmut_tensor_origin(d))
         {

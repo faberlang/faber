@@ -36,11 +36,11 @@ fn queue_and_stack_declarations_lower_to_distinct_kinds() {
 fn bounded_queue_and_stack_push_use_alternate_exit_but_pop_stays_nullable() {
     for source in [
         r"functio queue_push(varia queue<numerus, magnitudo 2> q) → vacuum {
-    varia queue<numerus, magnitudo 2> values ← q
+    varia queue<numerus, magnitudo 2> values ← exemplum q
     values.appende(1)
 }",
         r#"functio stack_push(varia stack<textus, magnitudo 2> s) → vacuum {
-    varia stack<textus, magnitudo 2> values ← s
+    varia stack<textus, magnitudo 2> values ← exemplum s
     values.appende("top")
 }"#,
     ] {
@@ -48,12 +48,12 @@ fn bounded_queue_and_stack_push_use_alternate_exit_but_pop_stays_nullable() {
     }
     crate::test_support::assert_accepts_la(
         r"functio queue_pop(varia queue<numerus, magnitudo 2> q) → numerus ∪ nihil {
-    varia queue<numerus, magnitudo 2> values ← q
+    varia queue<numerus, magnitudo 2> values ← exemplum q
     redde values.decapita()
 }
 
 functio stack_pop(varia stack<textus, magnitudo 2> s) → textus ∪ nihil {
-    varia stack<textus, magnitudo 2> values ← s
+    varia stack<textus, magnitudo 2> values ← exemplum s
     redde values.detrahe()
 }",
     );

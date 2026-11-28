@@ -959,7 +959,7 @@ fn bounded_lista_ex_inference_chain_preserves_fullness_fact() {
 functio bounded_chain() → vacuum ⇥ textus {
     sit lista<f32> raw ← [1.0, 2.0, 3.0, 4.0]
     sit lista<f32, magnitudo 4> full ← raw ↦ lista<f32, magnitudo 4>
-    sit lista<f32, magnitudo 4> alias ← full
+    sit lista<f32, magnitudo 4> alias ← penes full
     itera ex alias sit value { }
 }
 "#,

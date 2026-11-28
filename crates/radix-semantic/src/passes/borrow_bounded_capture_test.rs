@@ -96,3 +96,86 @@ fn closure_local_and_parameter_bounded_buffers_are_not_outer_captures() {
         result.diagnostics
     );
 }
+
+#[test]
+fn bounded_named_path_bind_is_sem067() {
+    let result = analyze(
+        "main {\n    let list<int, size 4> a ← [1]\n    let list<int, size 4> b ← a\n    print b[0]\n}\n",
+    );
+    let errors: Vec<_> = result
+        .diagnostics
+        .iter()
+        .filter(|d| issue(d) == Some("bounded_buffer_named_place"))
+        .collect();
+    assert_eq!(errors.len(), 1, "{:?}", result.diagnostics);
+    assert_eq!(crate::semantic_spec(errors[0].kind).code, "SEM067");
+    let help = crate::catalog_semantic::semantic_help(errors[0].kind, &errors[0].args).unwrap();
+    for choice in ["`copy`", "`own`", "`ref`"] {
+        assert!(help.contains(choice));
+    }
+    assert!(!help.contains("closure parameter"));
+}
+
+#[test]
+fn bounded_explicit_copy_and_fresh_bind_are_allowed() {
+    let result = analyze(
+        "main {\n    let list<int, size 4> a ← [1]\n    let list<int, size 4> b ← copy a\n    print b[0]\n}\n",
+    );
+    assert!(
+        !result
+            .diagnostics
+            .iter()
+            .any(crate::SemanticError::is_error),
+        "{:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn bounded_projected_bind_is_sem067() {
+    let result = analyze(
+        "class Holder {\n    mut list<int, size 4> values\n}\nmain {\n    let Holder h ← Holder { values = [1] }\n    let list<int, size 4> b ← h.values\n    print b[0]\n}\n",
+    );
+    assert_eq!(
+        result
+            .diagnostics
+            .iter()
+            .filter(|d| issue(d) == Some("bounded_buffer_named_place"))
+            .count(),
+        1,
+        "{:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn bounded_own_ref_and_argument_borrows_are_allowed() {
+    let result = analyze(
+        "fn read(list<int, size 4> values) → int { return values[0] }\nmain {\n    let list<int, size 4> a ← [1]\n    let ref list<int, size 4> r ← a\n    print read(r)\n    let list<int, size 4> b ← own a\n    print b[0]\n}\n",
+    );
+    assert!(
+        !result
+            .diagnostics
+            .iter()
+            .any(crate::SemanticError::is_error),
+        "{:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn bounded_parameter_bind_is_refused() {
+    let result = analyze(
+        "fn f(list<int, size 4> a) → int {\n    let list<int, size 4> b ← a\n    return b[0]\n}\nmain { print f([1]) }\n",
+    );
+    assert_eq!(
+        result
+            .diagnostics
+            .iter()
+            .filter(|d| issue(d) == Some("bounded_buffer_named_place"))
+            .count(),
+        1,
+        "{:?}",
+        result.diagnostics
+    );
+}

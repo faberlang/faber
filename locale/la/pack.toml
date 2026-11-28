@@ -5295,6 +5295,10 @@ help = "{head} res cum identitate est: valorem sine `{copy}` communicato, aut re
 message = "valoris finitimi capi ex loco nominato `{name}` non licet"
 help = "buffers finiti sunt valores expliciti: liga per `{copy}`, `{own}` aut `{de}`, vel buffer ut clausurae parametrum transi"
 
+[diagnostics.SEM067.issues.bounded_buffer_named_place]
+message = "valorem finitum ex loco nominato `{name}` sine modo explicito accipere non licet"
+help = "buffers finiti sunt valores expliciti: liga per `{copy}`, `{own}` aut `{de}`"
+
 [diagnostics.SEM067.issues.bounded_buffer_capture]
 message = "valoris finitimi capi ex loco nominato `{name}` non licet"
 help = "buffers finiti sunt valores expliciti: liga per `{copy}`, `{own}` aut `{de}`, vel buffer ut clausurae parametrum transi"
