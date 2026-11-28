@@ -492,6 +492,10 @@ locale pack.
 
 ## Generic Parameters
 
+Policy generics (`via V` in a declaration, `<via sum>` on a call) are not yet
+implemented. The policy belongs inside angle brackets, not after the call;
+conversion `via` clauses retain their existing syntax.
+
 Generic parameters follow the declaration name in `<>`, with type parameters before `size`
 parameters: `fn f<T, size N>(...)` (la `functio f<T, magnitudo N>(...)`). A float-constrained
 parameter puts the selected locale's float type word before its name: `fn keep<float F>(F value) → F`

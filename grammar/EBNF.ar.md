@@ -1201,6 +1201,9 @@ pack from disk. Prefer the language corpus + EBNF for new reference work.
 
 ## Program Structure
 
+Policy parameters (`عبر V`) and call arguments (`<عبر sum>`) are not yet
+implemented. They belong inside angle brackets, not after a call.
+
 Faber source files are raw text peeled by the driver before lexing. File
 sections and their TOML header are not part of the token grammar. Within Faber syntax, spaces,
 tabs, and newlines are trivia unless a production explicitly names `NEWLINE`.

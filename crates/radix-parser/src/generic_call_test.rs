@@ -249,3 +249,22 @@ fn parses_double_less_than_as_comparison_not_broken_type_args() {
     let init = var.init.as_ref().expect("initializer");
     assert!(matches!(init.kind, ExprKind::Binary(_)));
 }
+
+#[test]
+fn contextual_via_name_remains_a_generic_argument() {
+    let result = parse_ok_la(
+        r"incipit {
+    sit _ x ← receiver.method<via, magnitudo n>(data)
+}",
+    );
+    let call = first_call_expr(&result);
+    assert_eq!(call.type_args.len(), 2);
+    assert!(matches!(
+        generic_arg_type(&call.type_args[0]).kind,
+        TypeExprKind::Named(_, _)
+    ));
+    assert!(matches!(
+        size_lift(&call.type_args[1]),
+        radix_syntax::LiftExtent::Name(_)
+    ));
+}
