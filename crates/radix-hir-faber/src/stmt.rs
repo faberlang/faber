@@ -828,18 +828,13 @@ impl super::FaberCodegen<'_> {
                 // Authored discard binding (`sit T ? ← expr` or `sit T ? ↢ future`):
                 // lowering drops the declaration, so presentation facts restore it.
                 if let Some(discard) = self.discard_bindings.get(&expr.id) {
-                    let keyword =
-                        match (discard.is_await, discard.await_assignment, discard.mutable) {
-                            (true, true, false) => surface.contextual_keyword("sit"),
-                            (true, true, true) => surface.contextual_keyword("varia"),
-                            (true, false, false) => surface.contextual_keyword("figendum"),
-                            (true, false, true) => surface.contextual_keyword("variandum"),
-                            (false, _, false) if discard.ty.is_some() => {
-                                surface.contextual_keyword("sit")
-                            }
-                            (false, _, false) => surface.contextual_keyword("fixum"),
-                            (false, _, true) => surface.contextual_keyword("varia"),
-                        };
+                    let keyword = match (discard.is_await, discard.mutable) {
+                        (true, false) => surface.contextual_keyword("sit"),
+                        (true, true) => surface.contextual_keyword("varia"),
+                        (false, false) if discard.ty.is_some() => surface.contextual_keyword("sit"),
+                        (false, false) => surface.contextual_keyword("fixum"),
+                        (false, true) => surface.contextual_keyword("varia"),
+                    };
                     writer.write(keyword);
                     writer.write(" ");
                     if let Some(ty) = discard.ty {
@@ -851,11 +846,7 @@ impl super::FaberCodegen<'_> {
                         writer.write(&rendered);
                         writer.write(" ");
                     }
-                    writer.write(if discard.is_await && discard.await_assignment {
-                        "? ↢ "
-                    } else {
-                        "? ← "
-                    });
+                    writer.write(if discard.is_await { "? ↢ " } else { "? ← " });
                     self.write_expr(expr, names, surface, writer);
                     writer.newline();
                     return;
@@ -869,7 +860,9 @@ impl super::FaberCodegen<'_> {
                     ..
                 }) = value
                 {
-                    writer.write(surface.contextual_keyword("reddet"));
+                    writer.write(surface.contextual_keyword("redde"));
+                    writer.write(" ");
+                    writer.write(surface.contextual_keyword("tacebit"));
                     writer.write(" ");
                     self.write_expr(future, names, surface, writer);
                     writer.newline();
@@ -1019,15 +1012,11 @@ impl super::FaberCodegen<'_> {
                 self.render_type_at(&site, ty, names, surface)
                     .starts_with(&ref_prefix)
             });
-        let keyword = match (local.is_await, await_assignment, local.mutable) {
-            (false, _, false) | (true, true, false) if !compile_time => {
-                surface.contextual_keyword("sit")
-            }
-            (true, true, false) | (false, _, false) => surface.contextual_keyword("fixum"),
-            (false, _, true) if ref_local => "",
-            (true, true, true) | (false, _, true) => surface.contextual_keyword("varia"),
-            (true, false, false) => surface.contextual_keyword("figendum"),
-            (true, false, true) => surface.contextual_keyword("variandum"),
+        let keyword = match (local.is_await, local.mutable) {
+            (_, false) if !compile_time => surface.contextual_keyword("sit"),
+            (_, false) => surface.contextual_keyword("fixum"),
+            (false, true) if ref_local => "",
+            (_, true) => surface.contextual_keyword("varia"),
         };
         if !keyword.is_empty() {
             writer.write(keyword);
@@ -1096,7 +1085,7 @@ impl super::FaberCodegen<'_> {
             } else {
                 let glyph = if self.compile_time_locals.contains(&local.def_id) {
                     " = "
-                } else if await_assignment {
+                } else if local.is_await || await_assignment {
                     " ↢ "
                 } else {
                     " ← "
@@ -1125,11 +1114,10 @@ pub(super) fn destructure_keyword<'s>(
     binding: &radix_hir::HirDestructureBinding,
     surface: &'s impl KeywordSurface,
 ) -> &'s str {
-    match (binding.is_await, binding.mutable) {
-        (false, false) => surface.contextual_keyword("sit"),
-        (false, true) => surface.contextual_keyword("varia"),
-        (true, false) => surface.contextual_keyword("figendum"),
-        (true, true) => surface.contextual_keyword("variandum"),
+    if binding.mutable {
+        surface.contextual_keyword("varia")
+    } else {
+        surface.contextual_keyword("sit")
     }
 }
 

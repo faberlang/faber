@@ -7,7 +7,7 @@ category = "function"
 canonical = true
 summary = "Sets the exit code or exit expression for an entry point."
 syntax = "incipit argumenta <name> exitus <expr> <block>"
-related = ["incipit", "incipiet", "argumenta"]
+related = ["incipit", "fiet", "argumenta"]
 locale = "en"
 no_expected = "prints-nothing"
 
@@ -22,12 +22,12 @@ exit = 1
 #
 # What this teaches:
 #   • Sets the exit code or exit expression for an entry point.
-#   • Related keywords: incipit, incipiet, argumenta
+#   • Related keywords: incipit, fiet, argumenta
 #
 # Common mistakes:
 #   • Using `iace` without a `⇥` on the enclosing function — `iace` requires an enclosing function with a `⇥` alternate-exit type (SEM010).
 #
-# See also: incipit, incipiet, argumenta
+# See also: incipit, fiet, argumenta
 # =============================================================================
 
 # exitus — CLI exit code on entry

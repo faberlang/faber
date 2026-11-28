@@ -1,11 +1,11 @@
 +++ toml
 term = "iace"
 kind = "reject"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "figendum_decl", "redde_stmt", "incipit_stmt", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "sit_decl", "redde_stmt", "incipit_stmt", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
 category = "error"
 summary = "An await binder needs an async context; a synchronous body has no suspension point."
 syntax = "let int v ↢ work()"
-related = ["iace", "figendum", "async"]
+related = ["iace", "↢", "async"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM010:await_bind_requires_async_context"

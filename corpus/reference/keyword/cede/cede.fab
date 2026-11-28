@@ -8,7 +8,7 @@ canonical = true
 summary = "Yields one value from a generator."
 syntax = "cede <expression>"
 aliases = ["yield"]
-related = ["cursor", "fiunt", "fient"]
+related = ["cursor", "fiunt", "fiet"]
 locale = "en"
 
 +++ faber
@@ -17,15 +17,15 @@ locale = "en"
 # =============================================================================
 #
 # What this teaches:
-#   • Yield — `cede <expression>` emits one item from a `fiunt` or `fient`
+#   • Yield — `cede <expression>` emits one item from a `fiunt` or `fiet fiunt`
 #     callable
-#   • Async values use `figendum`, `variandum`, `reddet`, or `tacebit`; `cede`
+#   • Async values use `sit`/`varia … ↢`, `redde tacebit`, or `tacebit`; `cede`
 #     is not an await form
 #
 # Common mistakes:
 #   • using `cede` outside a generator body
 #
-# See also: cursor, fiunt, fient
+# See also: cursor, fiunt, fiet
 # =============================================================================
 
 # cede — yield from a stream function

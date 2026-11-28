@@ -7,7 +7,7 @@ canonical = false
 summary = "The former async posture annotation is retired."
 syntax = "@ future"
 diagnostics = ["PARSE010:future_annotation_retired"]
-related = ["fiet", "fient"]
+related = ["fiet", "fiunt"]
 locale = "en"
 
 [case.expect]

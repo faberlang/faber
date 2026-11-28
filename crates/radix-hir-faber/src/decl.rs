@@ -1227,21 +1227,23 @@ impl super::FaberCodegen<'_> {
         surface: &impl KeywordSurface,
         writer: &mut CodeWriter,
     ) {
-        if posture == CallablePosture::AsyncStream && surface.uses_composed_async_surface() {
-            writer.write(" ");
-            writer.write(surface.contextual_keyword("fiet"));
-            writer.write(" ");
-            writer.write(surface.contextual_keyword("fiunt"));
-            return;
+        match posture {
+            CallablePosture::SyncFinite => {}
+            CallablePosture::AsyncFinite => {
+                writer.write(" ");
+                writer.write(surface.contextual_keyword("fiet"));
+            }
+            CallablePosture::SyncStream => {
+                writer.write(" ");
+                writer.write(surface.contextual_keyword("fiunt"));
+            }
+            CallablePosture::AsyncStream => {
+                writer.write(" ");
+                writer.write(surface.contextual_keyword("fiet"));
+                writer.write(" ");
+                writer.write(surface.contextual_keyword("fiunt"));
+            }
         }
-        let keyword = match posture {
-            CallablePosture::SyncFinite => return,
-            CallablePosture::AsyncFinite => "fiet",
-            CallablePosture::SyncStream => "fiunt",
-            CallablePosture::AsyncStream => "fient",
-        };
-        writer.write(" ");
-        writer.write(surface.contextual_keyword(keyword));
     }
 
     /// Append a localized test-modifier keyword and a double-quoted interned payload.

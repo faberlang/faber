@@ -1457,17 +1457,126 @@ fn discard_binding_round_trips() {
 }
 
 #[test]
-fn await_assignment_and_morphology_keep_their_authored_forms() {
+fn await_composed_forms_keep_their_authored_surface() {
     let code = assert_idempotent(
-        "functio fetch() fiet → numerus {\n    redde 7\n}\n\nfunctio use_both() fiet → numerus {\n    sit numerus arrow ↢ fetch()\n    figendum numerus morphology ← fetch()\n    redde arrow + morphology\n}\n",
+        "functio fetch() fiet → numerus {\n    redde 7\n}\n\nfunctio stream() fiet fiunt → numerus {\n    sit numerus first ↢ fetch()\n    cede first\n}\n\nfunctio forward() fiet → numerus {\n    redde tacebit fetch()\n}\n\nincipit fiet {\n    sit numerus arrow ↢ fetch()\n    varia numerus mutable ↢ forward()\n    sit numerus ? ↢ fetch()\n    nota arrow + mutable\n}\n",
     );
+    assert!(
+        code.contains("functio stream() fiet fiunt → numerus"),
+        "composed async generator posture must survive:\n{code}"
+    );
+    assert!(
+        code.contains("redde tacebit fetch()"),
+        "composed await-return must survive:\n{code}"
+    );
+    assert!(code.contains("incipit fiet {"), "composed async entry must survive:\n{code}");
     assert!(
         code.contains("sit numerus arrow ↢ fetch()"),
-        "await-directed assignment must survive:\n{code}"
+        "immutable await-directed assignment must survive:\n{code}"
     );
     assert!(
-        code.contains("figendum numerus morphology ← fetch()"),
-        "morphological await binding must remain unchanged:\n{code}"
+        code.contains("varia numerus mutable ↢ forward()"),
+        "mutable await-directed assignment must survive:\n{code}"
+    );
+    assert!(
+        code.contains("sit numerus ? ↢ fetch()"),
+        "discard await-directed assignment must survive:\n{code}"
+    );
+}
+
+#[test]
+fn composed_async_surface_round_trips_across_locales() {
+    // Issue #2739 / #3138: la -> en -> la (and la -> zh-Hans -> la) conversion
+    // of the full composed async surface succeeds without CODEGEN006 and
+    // preserves the composed forms in every locale.
+    let la_source = "\
+functio fetch() fiet → numerus {
+    redde 7
+}
+
+functio stream() fiet fiunt → numerus {
+    sit numerus first ↢ fetch()
+    cede first
+}
+
+functio forward() fiet → numerus {
+    redde tacebit fetch()
+}
+
+incipit fiet {
+    sit numerus a ↢ fetch()
+    varia numerus b ↢ forward()
+    sit numerus ? ↢ fetch()
+    tacebit fetch()
+    nota a + b
+}
+";
+    let la_pack = crate::locale::latin_locale_pack();
+    let en_pack = crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+        .expect("installed en pack loads");
+    let zh_pack = crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("zh-Hans"))
+        .expect("installed zh-Hans pack loads");
+
+    let convert = |source_pack: &crate::locale::LocalePack,
+                   target_pack: &crate::locale::LocalePack,
+                   label: &str,
+                   src: &str|
+     -> String {
+        let session = Session::new(
+            Config::default()
+                .with_latin_locale()
+                .with_resolved_locale_pack(source_pack.clone()),
+        );
+        let result = reemit_faber(&session, target_pack, label, src);
+        assert!(
+            result.success(),
+            "{label} conversion failed: {:?}",
+            result
+                .diagnostics
+                .iter()
+                .map(|diag| (diag.code, diag.issue(), diag.args.clone()))
+                .collect::<Vec<_>>()
+        );
+        result.output.expect("converted source").code
+    };
+
+    // la -> en
+    let en_code = convert(&la_pack, &en_pack, "async-la-to-en.fab", la_source);
+    for needle in [
+        "fn stream() async generator → int",
+        "return await fetch()",
+        "main async {",
+        "let int a ↢ fetch()",
+        "mut int b ↢ forward()",
+        "let int ? ↢ fetch()",
+        "await fetch()",
+    ] {
+        assert!(en_code.contains(needle), "la->en output missing `{needle}`:\n{en_code}");
+    }
+
+    // en -> la
+    let back_la_from_en = convert(&en_pack, &la_pack, "async-en-to-la.fab", &en_code);
+    for needle in [
+        "functio stream() fiet fiunt → numerus",
+        "redde tacebit fetch()",
+        "incipit fiet {",
+        "sit numerus a ↢ fetch()",
+        "varia numerus b ↢ forward()",
+        "sit numerus ? ↢ fetch()",
+        "tacebit fetch()",
+    ] {
+        assert!(
+            back_la_from_en.contains(needle),
+            "en->la output missing `{needle}`:\n{back_la_from_en}"
+        );
+    }
+
+    // la -> zh-Hans -> la
+    let zh_code = convert(&la_pack, &zh_pack, "async-la-to-zh.fab", la_source);
+    let back_la_from_zh = convert(&zh_pack, &la_pack, "async-zh-to-la.fab", &zh_code);
+    assert_eq!(
+        back_la_from_zh, back_la_from_en,
+        "la->zh-Hans->la must match la->en->la canonical output"
     );
 }
 

@@ -105,10 +105,7 @@ fn latin_write_keyword_registry_direct_has_an_arm() {
 
 #[test]
 fn latin_entrypoint_keyword_registry_direct_has_an_arm() {
-    assert_registry_direct_arm(
-        "expected_incipit_keyword",
-        &[("incipit", "incipit"), ("incipiet", "incipiet")],
-    );
+    assert_registry_direct_arm("expected_incipit_keyword", &[("incipit", "incipit")]);
 }
 
 #[test]

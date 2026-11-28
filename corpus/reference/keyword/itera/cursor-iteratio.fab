@@ -18,11 +18,11 @@ locale = "en"
 #
 # What this teaches:
 #   • for-each iteration using stream functions — consumes values yielded via
-#     `cede` from `fiunt` and `fient` functions
-#   • sync and async stream modes — `fiunt` and `fient` function signatures
+#     `cede` from `fiunt` and `fiet fiunt` functions
+#   • sync and async stream modes — `fiunt` and `fiet fiunt` function signatures
 #
 # Common mistakes:
-#   • Forgetting that stream functions must use `fiunt` or `fient` and yield
+#   • Forgetting that stream functions must use `fiunt` or `fiet fiunt` and yield
 #     values with `cede`.
 #
 # See also: ex, de, ab
@@ -34,14 +34,14 @@ locale = "en"
 #
 # GRAMMAR:
 #   forInStmt  :← 'itera' 'ex' callExpr 'sit' ident block
-#   cursorDecl :← funcDecl 'fiunt' | funcDecl 'fient'
+#   cursorDecl :← funcDecl 'fiunt' | funcDecl 'fiet' 'fiunt'
 #
 # EXPECTED OUTPUT:
 #   Sync cursor values and collected lista of doubled results.
 #
 # BACKEND:
-#   Rust lowers `fient` through the async-cursor carrier. Go lowers both
-#   `fiunt` and `fient` as lazy range-over-func iterators; awaits in a `fient`
+#   Rust lowers `fiet fiunt` through the async-cursor carrier. Go lowers both
+#   `fiunt` and `fiet fiunt` as lazy range-over-func iterators; awaits in a `fiet fiunt`
 #   producer are emitted synchronously.
 
 # Multi-value sync stream function that yields values via cede

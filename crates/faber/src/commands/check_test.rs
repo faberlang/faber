@@ -456,8 +456,8 @@ functio responde() fiet → numerus {
     redde 1
 }
 
-functio stream() fient → numerus {
-    figendum numerus n ← responde()
+functio stream() fiet fiunt → numerus {
+    sit numerus n ↢ responde()
     cede n
 }
 ";

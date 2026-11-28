@@ -1392,7 +1392,9 @@ impl super::FaberCodegen<'_> {
                 self.write_expr(inner, names, surface, writer);
             }
             HirExpressionKind::ReturnAwait(inner) => {
-                writer.write(surface.contextual_keyword("reddet"));
+                writer.write(surface.contextual_keyword("redde"));
+                writer.write(" ");
+                writer.write(surface.contextual_keyword("tacebit"));
                 writer.write(" ");
                 self.write_expr(inner, names, surface, writer);
             }

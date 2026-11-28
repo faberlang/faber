@@ -242,22 +242,20 @@ write `[?, medius, ?]` for discarded array elements.
   `write_while_borrowed` and an `own` move of it is `SEM053`
   `cannot_move_while_borrowed`. The source is released after the view's last
   use.
-- `figendum` / `variandum` await a `promissum<T>` or `promissum<T ⇥ E>`, bind
-  the resolved `T`, and propagate a compatible alternate `E`.
 - `↢` is the await-directed initializer for an ordinary run-time declaration:
-  `varia T name ↢ future` or `sit T name ↢ future`. It has the same await and
-  alternate-propagation semantics as `variandum T name ← future` or
-  `figendum T name ← future`, but it is not a general expression operator and
-  cannot target an existing place. `fixum`/`const` has no await initializer:
-  compile-time constants use `=` only.
+  `varia T name ↢ future` or `sit T name ↢ future`. It awaits a `promissum<T>`
+  or `promissum<T ⇥ E>`, binds the resolved `T`, and propagates a compatible
+  alternate `E`. It is not a general expression operator and cannot target an
+  existing place. `fixum`/`const` has no await initializer: compile-time
+  constants use `=` only.
 - Use `_` as the type annotation when the initializer determines the type: `varia _ name ← value`
 - `sit _ name ← value` is the inferred write-once local; `sit T name ← value` is the typed one
 - `sit _ name` (no initializer) is the inferred deferred
   immutable. Assign exactly once before any read.
 - Typed `sit`/`varia` initializers accept `↤` (`sit numerus x ↤ "42"`):
   the written type is the conversion destination, then the binding is
-  initialized. `figendum`/`variandum` keep `←`; `varia _`, `sit _`, and untyped
-  destructuring reject `↤` (no concrete destination type).
+  initialized. `varia _`, `sit _`, and untyped destructuring reject `↤` (no
+  concrete destination type).
 - `fixum T x = e` (D5.10) declares a typed **constant**; at the top of a file
   the same declaration is the module-level constant (next section). `=` states a
   compile-time fact, so `e` is evaluated while compiling (literals, arithmetic
@@ -570,8 +568,7 @@ wire operation such as `json.pange(value ↦ json)`.
 - Callable posture words are recognized in the signature slot after modifiers and
   before `→`/`⇥`/body: `fiet` (async), `fiunt` (generator), or both in that order
   (`fiet fiunt`, async generator); bare means synchronous finite, and the reverse
-  order (`fiunt fiet`) is refused by name. `fient` is the legacy single-word async
-  stream. (`fiunt T` is a synchronous generator: a call to it has type `cursor<T>`,
+  order (`fiunt fiet`) is refused by name. (`fiunt T` is a synchronous generator: a call to it has type `cursor<T>`,
   not `lista<T>`; collect with `gen() ↦ lista<T>`)
 - `@ publica` marks a declaration for the file's importable (export) surface; `@ interna` marks it package-internal (same-package importable only); `@ privata` is an explicit module-private marker. Unmarked top-level declarations are module-private by default; a declaration mixing distinct visibility tiers is rejected with `SEM019` (`conflicting_visibility`)
 - `@ protecta` is reserved and rejected with a semantic diagnostic; it has no package, subclass, or sibling-file visibility meaning
@@ -1598,11 +1595,11 @@ is not known binds the whole value unchanged.
 A nested search that needs an early exit from an outer loop becomes a
 function that `redde`s.
 
-- `reddet` awaits a compatible promise and returns its success value from a
-  `fiet` function.
+- `redde tacebit <expr>` awaits a compatible promise and returns its success
+  value from a `fiet` function.
 - `tacebit` awaits a compatible promise to completion and discards any success
   value.
-- `cede` is statement-initial yield from `fiunt` / `fient`; it is not an
+- `cede` is statement-initial yield from `fiunt` / `fiet fiunt`; it is not an
   expression-form await.
 
 ---
@@ -2294,8 +2291,8 @@ delimited literals is **not** a comment.
 ## Entry Points
 
 
-- `incipit` = sync entry, `incipiet` = async entry; the header may instead write `fiet`
-  after the argument clause, so `incipit argumenta args fiet { }` is an async entry.
+- `incipit` declares the program entry point; adding `fiet` after any `argumenta`
+  clause marks it asynchronous (`incipit fiet { }`, `incipit argumenta args fiet { }`).
 - `argumenta` binds parsed command-line arguments; `fiet` marks the entry asynchronous;
   `exitus` supplies the process exit expression. Their order is fixed by `entryHeader`:
   arguments, then async, then exit. An entry refuses `fiunt` by name: it completes once

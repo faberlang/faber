@@ -898,7 +898,7 @@ fn interface_params_keep_signature_name_when_runtime_alias_is_present() {
 #[test]
 fn lowers_interface_method_posture() {
     let source = r"implendum Streamer {
-  functio next() fient → numerus ⇥ textus
+  functio next() fiet fiunt → numerus ⇥ textus
 }";
 
     let (lowered, _, _) = lower_source(source);
@@ -1038,8 +1038,8 @@ fn assert_morphology_hir_identities(lowered: &crate::hir::LoweredProgram) {
 fn llm_morphology_source_lowers_to_latin_hir_identities() {
     let latin = r"
 functio fetch() fiet → numerus { redde 1 }
-functio stream() fient → numerus {
-  figendum numerus value ← fetch()
+functio stream() fiet fiunt → numerus {
+  sit numerus value ↢ fetch()
   tacebit fetch()
   cede value
 }

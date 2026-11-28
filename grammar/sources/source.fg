@@ -215,7 +215,7 @@ glyph = "←"
 codepoint = "U+2190"
 unicode_name = "LEFTWARDS ARROW"
 role = "assignment"
-claiming_slots = ["array_destruct", "assignment", "figendum_decl", "object_destruct", "ref_decl", "sit_decl", "fixum_decl"]
+claiming_slots = ["array_destruct", "assignment", "object_destruct", "ref_decl", "sit_decl", "fixum_decl"]
 
 [[glyphs]]
 glyph = "↑"
@@ -659,7 +659,6 @@ tree_sitter_missing = []
 # | Declarations | `genus` | class |
 # | Declarations | `implendum` | interface contract |
 # | Declarations | `importa` | import |
-# | Declarations | `incipiet` | async entrypoint |
 # | Declarations | `incipit` | entrypoint |
 # | Declarations | `magnitudo` | size/index generic parameter |
 # | Types | `fractus` | float-constrained generic type parameter marker |
@@ -711,13 +710,9 @@ tree_sitter_missing = []
 # | Error | `requirit` | require |
 # | Error | `reice` | reject |
 # | Async | `cede` | yield |
-# | Async | `fient` | async stream posture |
 # | Async | `fiet` | async finite posture |
-# | Async | `figendum` | await-bind immutable |
 # | Async | `fiunt` | sync stream posture |
-# | Async | `reddet` | await-return |
-# | Async | `tacebit` | await-discard |
-# | Async | `variandum` | await-bind mutable |
+# | Async | `tacebit` | await-discard / await-return particle |
 # | Endpoints | `ad` | capability call |
 # | Endpoints | `responsum` | handler-annotation end of the same call (own identity, en `answer`) |
 # | Boolean | `aut` | or |
@@ -1019,12 +1014,12 @@ statement_core := importa_decl | binding_decl | functio_decl | genus_decl | impl
                | typus_decl | ordo_decl | discretio_decl | schema_decl
                | si_stmt | dum_stmt | itera_stmt
                | elige_stmt | discerne_stmt | custodi_stmt | fac_stmt
-               | redde_stmt | reddet_stmt | tacebit_stmt | cede_stmt
+               | redde_stmt | tacebit_stmt | cede_stmt
                | rumpe_stmt | perge_stmt | tacet_stmt | siste_stmt | iace_stmt
-               | adfirma_stmt | requirit_stmt | reice_stmt | nota_stmt | incipit_stmt | incipiet_stmt
+               | adfirma_stmt | requirit_stmt | reice_stmt | nota_stmt | incipit_stmt
                | ex_stmt | probandum_decl | proba_stmt | block_stmt
                | inc_dec_stmt | expr_stmt
-binding_decl   := fixum_decl | varia_decl | sit_decl | ref_decl | array_destruct | object_destruct | figendum_decl
+binding_decl   := fixum_decl | varia_decl | sit_decl | ref_decl | array_destruct | object_destruct
 expr_stmt      := expression
 block_stmt     := '{' statement* '}'
 # `const_init` (D8.10, st1 R4): the initializer of an `=` binding is either the
@@ -1095,7 +1090,6 @@ insere_expr    := 'insere' STRING
 name_slot      := IDENTIFIER | '?'
 fixum_decl      := ('fixum' 'magnitudo' IDENTIFIER '=' NATURAL) | ('fixum' type_annotation IDENTIFIER '=' const_init)
 varia_decl      := 'varia' type_annotation IDENTIFIER (('←' value_marker? expression) | ('↤' assignment inline_default?) | ('↢' expression))?
-figendum_decl := ('figendum' | 'variandum') type_annotation IDENTIFIER '←' expression
 sit_decl      := ('sit' 'magnitudo' name_slot '←' expression) | ('sit' type_annotation name_slot (('←' value_marker? expression) | ('↤' assignment inline_default?) | ('↢' expression))?)
 ref_decl      := 'de' concrete_type IDENTIFIER '←' expression
 array_destruct := ('sit' | 'varia') array_pattern '←' expression
@@ -1171,7 +1165,7 @@ dimension_tail  := ('/' NATURAL)+ (('+' | '-') NATURAL)* | (('+' | '-') NATURAL)
 parameter    := 'ceteri'? 'axis'? type_annotation name_slot 'sponte'? ('ut' IDENTIFIER)? ('vel' expression)?
 func_modifier := 'argumenta' IDENTIFIER | 'errata' IDENTIFIER | 'exitus' (IDENTIFIER | NATURAL) | 'immutata' | 'iacit' | 'liber' | 'optiones' IDENTIFIER | 'purus'
 callable_purity := ('liber' | 'purus')+
-callable_posture := ('fiet' 'fiunt'?) | 'fiunt' | 'fient'
+callable_posture := ('fiet' 'fiunt'?) | 'fiunt'
 return_clause := '→' type_annotation
 alternate_exit_clause := '⇥' type_annotation
 ergo_joint  := 'ergo'
@@ -1513,8 +1507,7 @@ extract_fields := extract_field (',' extract_field)* (',' ceteri_field)? | ceter
 extract_field  := IDENTIFIER ('ut' IDENTIFIER)?
 ceteri_field     := 'ceteri' IDENTIFIER
 
-redde_stmt   := 'redde' ('filum' expression? | expression?)
-reddet_stmt := 'reddet' expression
+redde_stmt   := 'redde' ('filum' expression? | 'tacebit' expression | expression?)
 tacebit_stmt := 'tacebit' expression
 cede_stmt    := 'cede' expression
 rumpe_stmt    := 'rumpe'
@@ -1842,7 +1835,6 @@ nota_stmt := ('nota' | 'vide' | 'mone' | 'scribe') expression (',' expression)*
 
 entry_header  := ('argumenta' IDENTIFIER)? 'fiet'? ('exitus' expression)?
 incipit_stmt  := 'incipit' entry_header block_stmt
-incipiet_stmt := 'incipiet' entry_header block_stmt
 
 probandum_decl := 'probandum' STRING proba_modifier* '{' probandum_body '}'
 probandum_body := (praepara_block | probandum_decl | proba_stmt)*

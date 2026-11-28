@@ -1142,13 +1142,12 @@ impl Parser {
         Ok((is_free, is_pure))
     }
 
-    /// Whether the current word is a generator posture, in either spelling.
+    /// Whether the current word is the generator posture (`fiunt`).
     ///
-    /// Entry points and suite hooks complete once, so they refuse both the
-    /// composed generator word (`fiunt`) and the legacy single-word async
-    /// generator (`fient`). The caller supplies the named refusal issue.
+    /// Entry points and suite hooks complete once, so they refuse generator
+    /// postures. The caller supplies the named refusal issue.
     fn at_generator_posture(&self) -> bool {
-        self.check_keyword_ident(TokenKind::Fiunt) || self.check_keyword_ident(TokenKind::Fient)
+        self.check_keyword_ident(TokenKind::Fiunt)
     }
 
     /// Build a named refusal for a generator posture in a non-streaming slot.
@@ -1965,7 +1964,6 @@ impl Parser {
                         | TokenKind::Requirit
                         | TokenKind::Reice
                         | TokenKind::Scribe
-                        | TokenKind::Incipiet
                         | TokenKind::Incipit
                 )
             );

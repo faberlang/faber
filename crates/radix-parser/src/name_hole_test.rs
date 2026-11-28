@@ -31,6 +31,10 @@ fn writable_local_name_hole_is_refused_by_name() {
         "varia numerus ? ← 3",
         ParseExpectation::Args(&[("issue", "name_hole_writable_refused")]),
     );
+    assert_parse_error_matches_la(
+        "functio f() fiet → vacuum { varia numerus ? ↢ fut }",
+        ParseExpectation::Args(&[("issue", "name_hole_writable_refused")]),
+    );
 }
 
 #[test]

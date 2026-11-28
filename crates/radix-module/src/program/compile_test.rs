@@ -1144,7 +1144,7 @@ functio sleep() fiet → vacuum {
 locale = "la"
 +++
 importa ex "probe:probe" probe
-incipiet {
+incipit fiet {
   tacebit probe.sleep()
 }
 "#,

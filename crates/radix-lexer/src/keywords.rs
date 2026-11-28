@@ -953,31 +953,7 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
         scope: KeywordScope::Contextual(CALLABLE_POSTURE),
         category: KeywordKind::Async,
     },
-    KeywordSpec {
-        text: "fient",
-        token_kind: Some(TokenKind::Fient),
-        scope: KeywordScope::Contextual(CALLABLE_POSTURE),
-        category: KeywordKind::Async,
-    },
     // === Contextual control-operation spellings ===
-    KeywordSpec {
-        text: "figendum",
-        token_kind: Some(TokenKind::Figendum),
-        scope: KeywordScope::Contextual(CONTROL_OPERATION),
-        category: KeywordKind::Async,
-    },
-    KeywordSpec {
-        text: "variandum",
-        token_kind: Some(TokenKind::Variandum),
-        scope: KeywordScope::Contextual(CONTROL_OPERATION),
-        category: KeywordKind::Async,
-    },
-    KeywordSpec {
-        text: "reddet",
-        token_kind: Some(TokenKind::Reddet),
-        scope: KeywordScope::Contextual(CONTROL_OPERATION),
-        category: KeywordKind::Async,
-    },
     KeywordSpec {
         text: "tacebit",
         token_kind: Some(TokenKind::Tacebit),
@@ -1324,12 +1300,6 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
         text: "argumenta",
         token_kind: Some(TokenKind::Argumenta),
         scope: KeywordScope::Contextual(ENTRY_FUNCTION_OR_PARAM_OR_MEMBER),
-        category: KeywordKind::EntryPoint,
-    },
-    KeywordSpec {
-        text: "incipiet",
-        token_kind: Some(TokenKind::Incipiet),
-        scope: KeywordScope::Contextual(DECLARATION_INTRODUCER),
         category: KeywordKind::EntryPoint,
     },
     KeywordSpec {

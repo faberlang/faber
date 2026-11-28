@@ -83,17 +83,12 @@ nota = "ghi_chú"
 scribe = "viết"
 vide = "xem"
 argumenta = "đối_số"
-incipiet = "bắt_đầu_bất_đồng_bộ"
 incipit = "bắt_đầu"
 ad = "gọi"
 # The handler annotation spells apart from the route opener (ruling 2026-11-01).
 responsum = "trả_lời"
 fiet = "async"
 fiunt = "sinh"
-fient = "async_sinh"
-figendum = "đợi_hằng"
-variandum = "đợi_biến"
-reddet = "đợi_trả"
 tacebit = "đợi_bỏ"
 # Empty-collection expression marker (contextual, tokenless).
 vacua = "tập_rỗng"
@@ -4530,7 +4525,7 @@ help = "Đóng biểu thức kích thước trong ngoặc đơn bằng `)`, như
 
 [diagnostics.PARSE001.issues.awaited_binding_assignment]
 message = "cần '←' sau binding đã đợi"
-help = "Sau binding `{figendum}` hoặc `{variandum}`, dùng `←` trước biểu thức future."
+help = "Viết `{sit}` hoặc `{varia}` với `↢` cho awaited binding."
 
 [diagnostics.PARSE001.issues.array_binding_pattern_start]
 message = "cần '[' để bắt đầu pattern binding của mảng"
@@ -4889,8 +4884,8 @@ message = "cần một từ khóa '{scribe}'"
 help = "viết '{scribe}', '{vide}', '{mone}' hoặc '{nota}'"
 
 [diagnostics.PARSE001.issues.expected_incipit_keyword]
-message = "cần '{incipit}' hoặc '{incipiet}'"
-help = "bắt đầu điểm vào bằng '{incipit}' hoặc '{incipiet}'"
+message = "cần '{incipit}'"
+help = "bắt đầu điểm vào bằng '{incipit}'"
 
 [diagnostics.PARSE001.issues.enum_member_value_number]
 message = "cần một số sau '='"

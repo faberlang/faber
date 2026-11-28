@@ -135,7 +135,7 @@ finding. The live tree always wins over this library.
 (la `discerne`) vs `switch` (la `elige`), `enum` (la `ordo`) vs `union` (la
 `discretio`), `ref` / `mut` / `from` (la `de` / `in` / `ex`), `let` / `mut` /
 `ref` / `const` (la `sit` / `varia` / `de` / `fixum`), and `async` /
-`generator` / `async generator` (la `fiet` / `fiunt` / `fient`). When a review finds the wrong member of a pair in
+`generator` / `async generator` (la `fiet` / `fiunt` / `fiet fiunt`). When a review finds the wrong member of a pair in
 use, add the concrete code pair to the library rather than restating
 the tone list here. Two pairs the compiler now enforces or hints at:
 

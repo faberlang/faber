@@ -2600,6 +2600,9 @@ impl KeywordPack for EnGuardPack {
             "const" => Some("fixum"),
             "let" => Some("sit"),
             "fn" => Some("functio"),
+            "async" => Some("fiet"),
+            "return" => Some("redde"),
+            "await" => Some("tacebit"),
             "size" => Some("magnitudo"),
             "coalesce" => Some("vel"),
             "void" => Some("vacuum"),
@@ -2665,7 +2668,6 @@ impl KeywordPack for SurfaceArgsPack {
             "warn" => Some("mone"),
             "print" => Some("nota"),
             "main" => Some("incipit"),
-            "async_main" => Some("incipiet"),
             _ => None,
         }
     }
@@ -2685,7 +2687,6 @@ impl KeywordPack for SurfaceArgsPack {
             "mone" => Some("warn"),
             "nota" => Some("print"),
             "incipit" => Some("main"),
-            "incipiet" => Some("async_main"),
             _ => None,
         }
     }
@@ -2875,7 +2876,6 @@ fn parser_scribe_incipit_expectation_issues_carry_surface_args() {
         Some("expected_incipit_keyword")
     );
     assert_eq!(issue_arg(&incipit_error, "incipit"), Some("main"));
-    assert_eq!(issue_arg(&incipit_error, "incipiet"), Some("async_main"));
 }
 
 #[test]
@@ -3918,7 +3918,7 @@ fn parses_entry_endpoint_and_extract_keywords() {
     let result = parse_ok_la(
         r"
 incipit argumenta args exitus 1 {}
-incipiet argumenta argv {}
+incipit argumenta argv fiet {}
 ex source varia nomen ut name, ceteri reliqua
 ",
     );
@@ -4722,12 +4722,6 @@ fn parses_fiunt_posture() {
 }
 
 #[test]
-fn parses_fient_posture() {
-    let result = parse_ok_la("functio f() fient → numerus { cede 1 }");
-    assert_eq!(func_posture(&result), CallablePosture::AsyncStream);
-}
-
-#[test]
 fn parses_composed_async_generator_posture() {
     let result = parse_ok_la("functio f() fiet fiunt → numerus { cede 1 }");
     assert_eq!(func_posture(&result), CallablePosture::AsyncStream);
@@ -4776,8 +4770,8 @@ fn parses_bare_posture_is_sync_finite() {
 }
 
 #[test]
-fn parses_figendum_await_binding() {
-    let result = parse_ok_la("functio f() fiet → vacuum { figendum numerus x ← fut redde x }");
+fn parses_immutable_await_binding() {
+    let result = parse_ok_la("functio f() fiet → vacuum { sit numerus x ↢ fut redde x }");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Func(func) = &program.statements[0].kind else {
         panic!("expected function");
@@ -4787,13 +4781,13 @@ fn parses_figendum_await_binding() {
         panic!("expected var decl");
     };
     assert!(decl.is_await());
-    assert_eq!(decl.await_form, Some(AwaitBindingForm::Morphology));
+    assert_eq!(decl.await_form, Some(AwaitBindingForm::Assignment));
     assert_eq!(decl.mutability, AstMutability::Immutable);
 }
 
 #[test]
-fn parses_variandum_await_binding() {
-    let result = parse_ok_la("functio f() fiet → vacuum { variandum numerus x ← fut redde x }");
+fn parses_mutable_await_binding() {
+    let result = parse_ok_la("functio f() fiet → vacuum { varia numerus x ↢ fut redde x }");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Func(func) = &program.statements[0].kind else {
         panic!("expected function");
@@ -4803,7 +4797,7 @@ fn parses_variandum_await_binding() {
         panic!("expected var decl");
     };
     assert!(decl.is_await());
-    assert_eq!(decl.await_form, Some(AwaitBindingForm::Morphology));
+    assert_eq!(decl.await_form, Some(AwaitBindingForm::Assignment));
     assert_eq!(decl.mutability, AstMutability::Mutable);
 }
 
@@ -4890,14 +4884,50 @@ fn rejects_await_directed_destructuring_and_missing_initializers() {
 }
 
 #[test]
-fn parses_reddet_await_return() {
-    let result = parse_ok_la("functio f() fiet → vacuum { reddet fut }");
+fn parses_composed_await_return() {
+    let result = parse_ok_la("functio f() fiet → vacuum { redde tacebit fut }");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Func(func) = &program.statements[0].kind else {
         panic!("expected function");
     };
     let body = func.body.as_ref().expect("body");
     assert!(matches!(body.statements[0].kind, StmtKind::Reddet(_)));
+}
+
+#[test]
+fn parses_return_await_en() {
+    let result = parse_ok_en("fn f() async → void { return await fut }");
+    let program = result.program.as_ref().expect("program");
+    let StmtKind::Func(func) = &program.statements[0].kind else {
+        panic!("expected function");
+    };
+    let body = func.body.as_ref().expect("body");
+    assert!(matches!(body.statements[0].kind, StmtKind::Reddet(_)));
+}
+
+#[test]
+fn newline_separates_bare_return_from_await_stmt() {
+    let result = parse_ok_la("functio f() fiet → vacuum {\n    redde\n    tacebit fut\n}");
+    let program = result.program.as_ref().expect("program");
+    let StmtKind::Func(func) = &program.statements[0].kind else {
+        panic!("expected function");
+    };
+    let body = func.body.as_ref().expect("body");
+    assert_eq!(body.statements.len(), 2);
+    assert!(matches!(
+        &body.statements[0].kind,
+        StmtKind::Redde(ret) if ret.value.is_none()
+    ));
+    assert!(matches!(body.statements[1].kind, StmtKind::Tacebit(_)));
+}
+
+#[test]
+fn rejects_return_await_without_expression() {
+    let result = parse_program_la("functio f() fiet → vacuum { redde tacebit }");
+    assert!(
+        !result.errors.is_empty(),
+        "expected parse error for bare `redde tacebit`"
+    );
 }
 
 #[test]
@@ -4916,8 +4946,7 @@ fn await_binding_initializer_keeps_expression_precedence() {
     // The binding arrow introduces the whole initializer expression: the
     // additive operand on its left does not swallow the awaited binding, and
     // the multiplicative operand on its right groups first.
-    let result =
-        parse_ok_la("functio f() fiet → numerus { figendum numerus n ← 1 + 2 * 3 redde n }");
+    let result = parse_ok_la("functio f() fiet → numerus { sit numerus n ↢ 1 + 2 * 3 redde n }");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Func(func) = &program.statements[0].kind else {
         panic!("expected function");
@@ -4947,7 +4976,7 @@ fn parses_nested_await_binding_inside_conditional_block() {
     // a tree-sitter consumer must reach it below the conditional, not only at
     // the function body's top level.
     let result = parse_ok_la(
-        "functio f() fiet → numerus { si verum { figendum numerus n ← g() redde n } redde 0 }",
+        "functio f() fiet → numerus { si verum { sit numerus n ↢ g() redde n } redde 0 }",
     );
     let program = result.program.as_ref().expect("program");
     let StmtKind::Func(func) = &program.statements[0].kind else {
@@ -4964,14 +4993,18 @@ fn parses_nested_await_binding_inside_conditional_block() {
         panic!("expected nested var decl");
     };
     assert!(decl.is_await());
-    assert_eq!(decl.await_form, Some(AwaitBindingForm::Morphology));
+    assert_eq!(decl.await_form, Some(AwaitBindingForm::Assignment));
 }
 
 #[test]
-fn posture_words_remain_legal_identifiers() {
-    // fiet/fiunt/fient/figendum/variandum/reddet/tacebit must remain usable as
-    // ordinary identifiers outside their grammar slots.
-    let result = parse_ok_la("functio f() → vacuum { sit numerus fiet ← 1 redde fiet }");
+fn posture_and_retired_async_words_remain_legal_identifiers() {
+    // Composed posture words (fiet/fiunt/tacebit) remain usable as ordinary
+    // identifiers outside their grammar slots, and the five retired glued async
+    // spellings (fient/figendum/variandum/reddet/incipiet) are ordinary
+    // identifiers everywhere.
+    let result = parse_ok_la(
+        "functio f() → numerus {\n    sit numerus fiet ← 1\n    sit numerus fient ← 2\n    sit numerus figendum ← 3\n    sit numerus variandum ← 4\n    sit numerus reddet ← 5\n    sit numerus incipiet ← 6\n    redde fiet + fient + figendum + variandum + reddet + incipiet\n}",
+    );
     assert!(result.success());
 }
 
@@ -5001,7 +5034,7 @@ fn parses_posture_in_genus_method() {
 
 #[test]
 fn parses_posture_in_implendum_method_signature() {
-    let result = parse_ok_la("implendum C { functio m() fient → numerus ⇥ textus }");
+    let result = parse_ok_la("implendum C { functio m() fiet fiunt → numerus ⇥ textus }");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Interface(interface) = &program.statements[0].kind else {
         panic!("expected interface");
@@ -5035,27 +5068,6 @@ fn conversion_assign_typed_fixum_and_varia_initializers_parse() {
             "↤ initializer must parse as an assignment expression, got {:?}",
             expr.kind
         );
-    }
-}
-
-// =============================================================================
-// CDA-U3 — ↤ (U+21A4): typed-initializer acceptance and structured
-// decl-level rejections
-// =============================================================================
-// The typed `fixum`/`varia` initializer grammar landed in U3; the untargeted
-// forms reject at the parser with stable issue identity (renderer-owned prose).
-// These tags match U2's forward-looking semantic expectations so the same
-// issue flows through the compile pipeline.
-
-#[test]
-fn conversion_assign_awaited_binding_initializer_rejects_with_await_issue() {
-    // `figendum`/`variandum` retain `←` (goal decision 6): implicit
-    // conversion plus await ordering needs a separate language decision.
-    for source in [
-        "incipit {\n  figendum numerus n ↤ \"42\"\n}",
-        "incipit {\n  variandum numerus n ↤ \"42\"\n}",
-    ] {
-        assert_parse_error_issue_la(source, "conversio_assign_await_unsupported");
     }
 }
 

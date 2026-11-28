@@ -214,7 +214,7 @@ impl Parser {
                 {
                     self.parse_scribe_stmt()?
                 }
-                Some(TokenKind::Incipit | TokenKind::Incipiet) => self.parse_incipit_stmt()?,
+                Some(TokenKind::Incipit) => self.parse_incipit_stmt()?,
                 Some(TokenKind::Ex) => self.parse_extract_stmt()?,
                 Some(TokenKind::Discerne) => self.parse_discerne_stmt()?,
                 Some(TokenKind::Dum) => self.parse_dum_stmt()?,
@@ -226,15 +226,6 @@ impl Parser {
                 Some(TokenKind::Rumpe) => self.parse_rumpe_stmt()?,
                 Some(TokenKind::Tacet) => self.parse_tacet_stmt()?,
                 Some(TokenKind::Ad) => self.parse_ad_stmt()?,
-                Some(TokenKind::Figendum | TokenKind::Variandum) => {
-                    let is_immutable = self.current_keyword_ident() == Some(TokenKind::Figendum);
-                    self.parse_await_var_decl(if is_immutable {
-                        AstMutability::Immutable
-                    } else {
-                        AstMutability::Mutable
-                    })?
-                }
-                Some(TokenKind::Reddet) => self.parse_reddet_stmt(start)?,
                 Some(TokenKind::Tacebit) => self.parse_tacebit_stmt(start)?,
                 None if self.at_retired_abstractus_decl() => {
                     return Err(self.inheritance_removed_error(RETIRED_ABSTRACTUS));
@@ -920,63 +911,6 @@ impl Parser {
             .with_arg("issue", "conversio_assign_requires_concrete_type")
     }
 
-    /// Parse `figendum` / `variandum` awaited binding declarations.
-    ///
-    /// Grammar sketch:
-    ///
-    /// ```text
-    /// await-var-decl := (`figendum` | `variandum`) type pattern '←' expr
-    /// ```
-    ///
-    /// Reuses `VarDecl` with `await_form = Some(AwaitBindingForm::Morphology)`, the supplied
-    /// mutability, and a required initializer. Promise typing and alternate-exit compatibility
-    /// are semantic checks, not parser guarantees. Unlike the explicit await-arrow binding tail,
-    /// this path accepts the binding patterns provided by `parse_typed_binding`.
-    fn parse_await_var_decl(&mut self, mutability: AstMutability) -> Result<StmtKind, ParseError> {
-        let keyword = self.current_word();
-        self.advance();
-
-        let (ty, binding) = self.parse_typed_binding(keyword)?;
-
-        // Keep await morphology distinct from conversion-directed assignment: this AST path
-        // records awaiting but has no combined conversion-and-await form, so reject `↤` by name.
-        if self.check(&TokenKind::ConversioAssign) {
-            return Err(
-                ParseError::structured(ParseErrorKind::Unexpected, self.current_span())
-                    .with_arg("issue", "conversio_assign_await_unsupported"),
-            );
-        }
-        self.expect_issue(&TokenKind::Assign, "awaited_binding_assignment")?;
-        let init = Some(Box::new(self.parse_expression()?));
-
-        Ok(StmtKind::Var(VarDecl {
-            mutability,
-            await_form: Some(AwaitBindingForm::Morphology),
-            ty,
-            binding,
-            init,
-            compile_time: false,
-        }))
-    }
-
-    /// Parse `reddet future` — await-return.
-    ///
-    /// Grammar sketch:
-    ///
-    /// ```text
-    /// reddet-stmt := `reddet` expr
-    /// ```
-    ///
-    /// The dispatcher supplies the introducer span while the cursor still points to `reddet`.
-    /// Records the future expression and full statement span; async-body legality, promise typing,
-    /// and compatible success/alternate return channels are left to semantic analysis.
-    fn parse_reddet_stmt(&mut self, start: radix_lexer::Span) -> Result<StmtKind, ParseError> {
-        self.advance();
-        let future = Box::new(self.parse_expression()?);
-        let span = start.merge(self.previous_span());
-        Ok(StmtKind::Reddet(ReddetStmt { future, span }))
-    }
-
     /// Parse `tacebit future` — await-discard.
     ///
     /// Grammar sketch:
@@ -985,7 +919,7 @@ impl Parser {
     /// tacebit-stmt := `tacebit` expr
     /// ```
     ///
-    /// Uses the same entry convention as `parse_reddet_stmt`, but records the discard form.
+    /// The dispatcher supplies the introducer span while the cursor still points to `tacebit`.
     /// The parser requires an expression, not proof that it is a promise or has a compatible
     /// alternate-exit type; those checks belong to semantic analysis.
     fn parse_tacebit_stmt(&mut self, start: radix_lexer::Span) -> Result<StmtKind, ParseError> {
@@ -1520,9 +1454,7 @@ impl Parser {
                 Some(TokenKind::Fragment) if written => {
                     return Err(self.invalid_annotation_error("nucleum_tier_on_fragment"));
                 }
-                Some(
-                    TokenKind::Fragment | TokenKind::Fiet | TokenKind::Fiunt | TokenKind::Fient,
-                ) => {
+                Some(TokenKind::Fragment | TokenKind::Fiet | TokenKind::Fiunt) => {
                     break;
                 }
                 _ => {
@@ -1626,8 +1558,6 @@ impl Parser {
                 .with_arg("issue", "callable_posture_order_reversed"));
             }
             Ok(CallablePosture::SyncStream)
-        } else if self.eat_identifier_text("fient") {
-            Ok(CallablePosture::AsyncStream)
         } else {
             Ok(CallablePosture::SyncFinite)
         }
@@ -2805,10 +2735,7 @@ impl Parser {
                 && !self.at_following_import_decl()
                 // An entry keyword opens the following statement; `main async` and `main args x`
                 // must not read `main` as the binding because a posture or clause word follows.
-                && !matches!(
-                    self.keyword_ident_at(0),
-                    Some(TokenKind::Incipit | TokenKind::Incipiet)
-                )
+                && !matches!(self.keyword_ident_at(0), Some(TokenKind::Incipit))
                 && (explicit_visibility || !self.import_binding_continues_expression())
                 && (explicit_visibility || !matches!(self.peek().kind, TokenKind::Tag))
             {

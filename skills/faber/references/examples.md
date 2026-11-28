@@ -112,7 +112,7 @@ Paths are under `corpus/` unless noted.
 | `optional` slots (la `sponte`) | `keyword/sponte/sponte.fab` |
 | output | `keyword/nota/`, `keyword/mone/`, `keyword/vide/` (the `scribe` term maps to `keyword/scribe/nota.fab`) |
 | failure / exit | `keyword/iace/`, `keyword/mori/`, `keyword/fac/`, `annotation/cape/`, `keyword/exitus/` |
-| async / streams | `keyword/fiet/`, `keyword/fiunt/`, `keyword/fient/` |
+| async / streams | `keyword/fiet/`, `keyword/fiunt/`, `operator/await-assign/` |
 | tests | `keyword/proba/`, `keyword/probandum/` |
 | package frontmatter | `annotation/annotation/directiva.fab`; package fixtures under `corpus/product/` |
 | collection intrinsics | the intrinsic family terms (`keyword/copia/`, `concept/vacua/`, …) |

@@ -1,0 +1,58 @@
++++ toml
+term = "fiunt"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "callable_posture", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "cede_stmt", "sit_decl", "incipit_stmt", "itera_stmt", "itera_binding", "nota_stmt", "call_expr", "call_suffix", "argument_list", "expression", "literal"]
+category = "async"
+canonical = false
+summary = "Composed callable posture `fiet fiunt` for asynchronous stream functions."
+syntax = "functio name(…) fiet fiunt → T"
+related = ["fiunt", "fiet", "cede"]
+locale = "la"
+
++++ faber
+# =============================================================================
+# fiet fiunt — Asynchronous stream callable posture
+# =============================================================================
+#
+# What this teaches:
+#   • Async stream posture: `fiet fiunt → T` yields promised pulls of `T`.
+#   • Yield with `cede`; consume the stream with `itera ex` inside an async body.
+#
+# Common mistakes:
+#   • Reversing the posture order (`fiunt fiet`) — async precedes stream.
+#
+# See also: fiunt, fiet, cede
+# =============================================================================
+
+# GRAMMAR:
+#   callablePosture :← 'fiet' 'fiunt'
+#
+# BACKEND:
+#   Rust uses the async-cursor carrier; Go lowers `fiet fiunt` as its existing
+#   lazy range-over-func iterator and emits awaits synchronously.
+
+functio responde() fiet → numerus {
+    nota "await"
+    redde 1
+}
+
+functio stream() fiet fiunt → numerus {
+    sit numerus first ↢ responde()
+    nota "produce §"(first)
+    cede first
+    nota "produce 2"
+    cede 2
+}
+
+incipit fiet {
+    itera ex stream() sit n {
+        nota "consume §"(n)
+    }
+}
+
++++ text stdout
+await
+produce 1
+consume 1
+produce 2
+consume 2

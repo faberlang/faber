@@ -8,7 +8,7 @@ canonical = true
 summary = "Callable posture for synchronous stream (generator) functions."
 syntax = "functio name(…) fiunt → T"
 aliases = ["generator"]
-related = ["cursor", "cede", "fient"]
+related = ["cursor", "cede", "fiet"]
 # The example code teaches the Latin keyword surface (functio/fiet/…); the
 # frontmatter locale is the SOURCE reader locale, so a Latin example body
 # declares `la` — not `en`, whose pack owns English surfaces.
@@ -26,7 +26,7 @@ locale = "la"
 # Common mistakes:
 #   • Use the `generator` posture word instead of the retired `@ cursor` annotation.
 #
-# See also: cursor, cede, fient
+# See also: cursor, cede, fiet
 # =============================================================================
 
 # GRAMMAR:

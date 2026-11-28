@@ -37,15 +37,6 @@ pub trait KeywordSurface {
         latin_key
     }
 
-    /// Whether async and stream postures are rendered compositionally as separate words.
-    ///
-    /// English uses `async generator` and `main … async`, unlike morphology-oriented packs that
-    /// retain a single async-stream/entry spelling. Defaults to the morphology surface for
-    /// low-level emitters without a reader-locale policy.
-    fn uses_composed_async_surface(&self) -> bool {
-        false
-    }
-
     /// Whether template application (`"template"(args)`) is emitted as the
     /// postfix sugar rather than the expanded named `scriptum("template", …)`
     /// call. Canonical emission expands (default); reader-locale emission

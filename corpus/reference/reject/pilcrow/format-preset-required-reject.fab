@@ -1,7 +1,7 @@
 +++ toml
 term = "¶"
 kind = "reject"
-grammar = ["fab_file", "program", "statement", "statement_core", "functio_decl", "param_list", "parameter", "type_annotation", "return_clause", "block_stmt", "redde_stmt", "incipit_stmt", "fixum_decl", "figendum_decl", "fac_block", "cape_clause", "scriptum_expr", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "program", "statement", "statement_core", "functio_decl", "param_list", "parameter", "type_annotation", "return_clause", "block_stmt", "redde_stmt", "incipit_stmt", "fixum_decl", "sit_decl", "fac_block", "cape_clause", "scriptum_expr", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
 category = "format"
 summary = "An instant takes only the named presets iso, date, or time; a layout spec is refused."
 syntax = "<instant> ¶ \"10\""

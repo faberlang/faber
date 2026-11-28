@@ -83,17 +83,12 @@ nota = "บันทึก"
 scribe = "เขียน"
 vide = "ดู"
 argumenta = "อาร์กิวเมนต์"
-incipiet = "เริ่มอะซิงก์"
 incipit = "เริ่ม"
 ad = "ถึง"
 # The handler annotation spells apart from the route opener (ruling 2026-11-01).
 responsum = "ตอบ"
 fiet = "อะซิงก์"
 fiunt = "สตรีม"
-fient = "สตรีมอะซิงก์"
-figendum = "รอคง"
-variandum = "รอแปร"
-reddet = "รอคืน"
 tacebit = "รอทิ้ง"
 # Empty-collection expression marker (contextual, tokenless).
 vacua = "เซตว่าง"
@@ -4510,7 +4505,7 @@ help = "ปิดนิพจน์ขนาดในวงเล็บด้ว
 
 [diagnostics.PARSE001.issues.awaited_binding_assignment]
 message = "ต้องมี '←' หลัง binding ที่ค้าง"
-help = "หลัง binding `{figendum}` หรือ `{variandum}` ให้ใช้ `←` ก่อนนิพจน์ future"
+help = "เขียน `{sit}` หรือ `{varia}` ร่วมกับ `↢` สำหรับ awaited binding"
 
 [diagnostics.PARSE001.issues.array_binding_pattern_start]
 message = "ต้องมี '[' เปิดแพตเทิร์น binding ของอาร์เรย์"
@@ -4700,8 +4695,8 @@ message = "ต้องมีคำสำคัญ '{scribe}'"
 help = "เขียน '{scribe}', '{vide}', '{mone}' หรือ '{nota}'"
 
 [diagnostics.PARSE001.issues.expected_incipit_keyword]
-message = "ต้องมี '{incipit}' หรือ '{incipiet}'"
-help = "เริ่มจุดเข้าด้วย '{incipit}' หรือ '{incipiet}'"
+message = "ต้องมี '{incipit}'"
+help = "เริ่มจุดเข้าด้วย '{incipit}'"
 
 [diagnostics.PARSE001.issues.enum_member_value_number]
 message = "ต้องมีตัวเลขหลัง '='"

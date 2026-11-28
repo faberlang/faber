@@ -8,7 +8,7 @@ canonical = true
 summary = "Promise-like result type associated with async finite functions."
 syntax = "promissum<T> | promissum<T ⇥ E>"
 aliases = ["promise"]
-related = ["fiet", "futura", "figendum", "tacebit"]
+related = ["fiet", "futura", "↢", "tacebit"]
 locale = "en"
 
 +++ faber
@@ -23,10 +23,10 @@ locale = "en"
 #     resolved value and delayed alternate channel.
 #
 # Common mistakes:
-#   • Creating a `promissum<T>` but never awaiting it with `figendum`,
-#     `variandum`, `reddet`, or `tacebit` — the promise goes unobserved.
+#   • Creating a `promissum<T>` but never awaiting it with `sit`/`varia … ↢`,
+#     `redde tacebit`, or `tacebit` — the promise goes unobserved.
 #
-# See also: fiet, futura, figendum, tacebit
+# See also: fiet, futura, ↢, tacebit
 # =============================================================================
 
 # promissum<T> — async result type (paired with fiet)

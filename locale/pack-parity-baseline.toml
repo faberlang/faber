@@ -4,7 +4,7 @@
 
 [missing]
 "ar" = { keywords = ["before", "until"] }
-"en" = { keywords = ["conversion", "fient", "figendum", "incipiet", "reddet", "variandum"] }
+"en" = { keywords = ["conversion"] }
 "hi" = { keywords = ["before", "until"] }
 "la" = { keywords = ["before", "conversion", "responsum", "until"] }
 "th-TH" = { keywords = ["before", "until"] }

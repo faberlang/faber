@@ -7,7 +7,7 @@ canonical = false
 summary = "The former generator posture annotation is retired."
 syntax = "@ cursor"
 diagnostics = ["PARSE010:cursor_annotation_retired"]
-related = ["fiunt", "fient"]
+related = ["fiunt", "fiet"]
 locale = "en"
 
 [case.expect]

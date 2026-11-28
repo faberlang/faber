@@ -248,8 +248,6 @@ impl VarDecl {
 /// Source spelling used to request await-binding behavior.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AwaitBindingForm {
-    /// Morphological `figendum` or `variandum` declaration with `←`.
-    Morphology,
     /// Ordinary declaration keyword with the `↢` initializer operator.
     Assignment,
 }

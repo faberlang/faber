@@ -911,13 +911,12 @@ impl Parser {
 
     // TRANSFER STATEMENTS
 
-    /// Parse `redde` or `redde thread`.
+    /// Parse `redde`, `redde filum`, or `redde tacebit`.
     ///
     /// Grammar (canonical spellings):
     ///
     /// ```text
-    /// redde-stmt := `redde` [`expr`]
-    /// redde-thread-stmt := `redde` `thread` [`expr`]
+    /// redde-stmt := `redde` (`filum` [`expr`] | `tacebit` `expr` | [`expr`])
     /// ```
     ///
     /// The value must start on the statement's line. A newline ends a bare
@@ -926,6 +925,7 @@ impl Parser {
     /// including before EOF, `}`, or `;`; no terminator is consumed by this helper.
     /// A present but malformed expression fails. Return-context legality is checked later.
     pub(super) fn parse_redde_stmt(&mut self) -> Result<StmtKind, ParseError> {
+        let start = self.current_span();
         self.expect_keyword_ident(TokenKind::Redde)?;
 
         if !self.raw_newline_before_next_word()
@@ -945,6 +945,13 @@ impl Parser {
                 None
             };
             return Ok(StmtKind::ReddeFilum(ReddeFilumStmt { value }));
+        }
+
+        if !self.raw_newline_before_next_word() && self.check_keyword_ident(TokenKind::Tacebit) {
+            self.advance();
+            let future = Box::new(self.parse_expression()?);
+            let span = start.merge(self.previous_span());
+            return Ok(StmtKind::Reddet(ReddetStmt { future, span }));
         }
 
         let value = if !self.is_at_end()
@@ -1292,16 +1299,15 @@ impl Parser {
 
     // SPECIAL STATEMENTS
 
-    /// Parse `incipit` / `incipiet`.
+    /// Parse `incipit` entry declarations.
     ///
     /// Grammar (canonical spellings):
     ///
     /// ```text
-    /// incipit-stmt := (`incipit`|`incipiet`) [`argumenta` ident] [`fiet`] [`exitus` expr] block
+    /// incipit-stmt := `incipit` [`argumenta` ident] [`fiet`] [`exitus` expr] block
     /// ```
     ///
-    /// `incipit` records a synchronous entry; `incipiet` records an asynchronous one. The
-    /// header order is arguments, then async, then exit: `fiet` after `argumenta` and before
+    /// `incipit` records a synchronous entry; `fiet` after `argumenta` and before
     /// `exitus` marks the entry asynchronous. A `fiunt` generator posture is refused by name,
     /// because an entry completes once rather than streaming. `args` and `exitus` are `None`
     /// when their clauses are absent, and the body must be braced, not `ergo`. Missing clause
@@ -1310,13 +1316,11 @@ impl Parser {
     pub(super) fn parse_incipit_stmt(&mut self) -> Result<StmtKind, ParseError> {
         let keyword_async = if self.eat_keyword_ident(TokenKind::Incipit) {
             false
-        } else if self.eat_keyword_ident(TokenKind::Incipiet) {
-            true
         } else {
             return Err(self.expected_issue_with_keywords(
                 "expected_incipit_keyword",
                 self.current_span(),
-                &["incipit", "incipiet"],
+                &["incipit"],
             ));
         };
 

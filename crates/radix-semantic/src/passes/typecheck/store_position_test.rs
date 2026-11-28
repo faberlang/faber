@@ -239,7 +239,7 @@ fn row_02_assignable_await_bind_is_not_marked() {
 #[test]
 fn row_02_figendum_form_is_marked() {
     let source = "functio fetch() fiet → numerus {\n    redde 300\n}\n\
-                  functio caller() fiet → vacuum {\n    figendum u8 v ← fetch()\n    nota v\n}\n";
+                  functio caller() fiet → vacuum {\n    sit u8 v ↢ fetch()\n    nota v\n}\n";
     let stores = await_stores(source);
     assert_eq!(stores.len(), 1);
     assert_eq!(
@@ -315,7 +315,7 @@ fn row_07_return_is_a_store() {
 #[test]
 fn row_08_return_is_a_store_on_resolution() {
     let source = "functio fetch() fiet → numerus {\n    redde 1\n}\n\
-                  functio caller() fiet → u8 {\n    reddet fetch()\n}\n";
+                  functio caller() fiet → u8 {\n    redde tacebit fetch()\n}\n";
     assert_eq!(kinds(source), vec![HirStoreKind::Return]);
 }
 

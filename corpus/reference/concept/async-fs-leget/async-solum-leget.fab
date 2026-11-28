@@ -1,7 +1,7 @@
 +++ toml
 term = "async fs leget"
 kind = "concept"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipiet_stmt", "importa_decl", "importa_sugar", "named_import", "fixum_decl", "figendum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "expr_stmt", "call_expr", "call_suffix", "call_type_args", "member_suffix", "argument_list", "argument", "expression", "literal", "adfirma_stmt", "equality_tail"]
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "importa_decl", "importa_sugar", "named_import", "fixum_decl", "sit_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "expr_stmt", "call_expr", "call_suffix", "call_type_args", "member_suffix", "argument_list", "argument", "expression", "literal", "adfirma_stmt", "equality_tail"]
 category = "endpoint"
 canonical = true
 summary = "Async fs.read_file_async<T> uses the same fs:lege route as sync fs.read_file<T>."
@@ -31,7 +31,7 @@ locale = "en"
 #
 # `solum.read_file_async<T>` is the async-posture twin of `solum.read_file<T>`. Norma currently
 # declares the wrapper with an `async` posture; callers consume it through
-# the explicit morphology forms such as `figendum`.
+# the composed `sit`/`varia … ↢` await-binding forms.
 
 import from "norma:fs" let charta
 

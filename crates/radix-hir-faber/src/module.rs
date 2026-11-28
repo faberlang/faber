@@ -630,21 +630,14 @@ impl FaberCodegen<'_> {
             || entry.expr.is_some()
             || !hir.entry_annotations.is_empty();
         if explicit_entry {
-            // Composed surfaces (English) spell the async entry as the base word with the
-            // async posture after the arguments; morphology surfaces keep `incipiet`.
-            let composed_async = hir.entry_is_async && surface.uses_composed_async_surface();
-            writer.write(if hir.entry_is_async && !composed_async {
-                surface.keyword(TokenKind::Incipiet)
-            } else {
-                surface.keyword(TokenKind::Incipit)
-            });
+            writer.write(surface.keyword(TokenKind::Incipit));
             if let Some(args) = hir.entry_args_name {
                 writer.write(" ");
                 writer.write(surface.keyword(TokenKind::Argumenta));
                 writer.write(" ");
                 writer.write(&self.symbol_to_string(args));
             }
-            if composed_async {
+            if hir.entry_is_async {
                 writer.write(" ");
                 writer.write(surface.contextual_keyword("fiet"));
             }

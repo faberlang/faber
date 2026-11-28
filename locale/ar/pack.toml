@@ -83,17 +83,12 @@ nota = "اعرض"
 scribe = "اكتب"
 vide = "شاهد"
 argumenta = "وسائط"
-incipiet = "استهلال"
 incipit = "بداية"
 ad = "اتصل"
 # The handler annotation spells apart from the route opener (ruling 2026-11-01).
 responsum = "أجب"
 fiet = "غيرمتزامن"
 fiunt = "مولد"
-fient = "مولد_غيرمتزامن"
-figendum = "انتظر_ثابت"
-variandum = "انتظر_متغير"
-reddet = "أعد_منتظرا"
 tacebit = "انتظر"
 # Empty-collection expression marker (contextual, tokenless).
 vacua = "فارغ"
@@ -4534,7 +4529,7 @@ help = "أغلق تعبير الحجم المحاط بقوسين بـ `)`، كم
 
 [diagnostics.PARSE001.issues.awaited_binding_assignment]
 message = "مطلوب '←' بعد الربط المنتظر"
-help = "بعد ربط `{figendum}` أو `{variandum}`، استخدم `←` قبل تعبير المستقبل."
+help = "اكتب `{sit}` أو `{varia}` مع `↢` لربط الانتظار."
 
 [diagnostics.PARSE001.issues.array_binding_pattern_start]
 message = "مطلوب '[' لبدء نمط ربط المصفوفة"
@@ -4725,8 +4720,8 @@ message = "مطلوب كلمة مفتاحية '{scribe}'"
 help = "اكتب '{scribe}' أو '{vide}' أو '{mone}' أو '{nota}'"
 
 [diagnostics.PARSE001.issues.expected_incipit_keyword]
-message = "مطلوب '{incipit}' أو '{incipiet}'"
-help = "ابدأ نقطة الدخول بـ '{incipit}' أو '{incipiet}'"
+message = "مطلوب '{incipit}'"
+help = "ابدأ نقطة الدخول بـ '{incipit}'"
 
 [diagnostics.PARSE001.issues.enum_member_value_number]
 message = "مطلوب رقم بعد '='"

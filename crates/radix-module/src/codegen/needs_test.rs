@@ -196,7 +196,7 @@ fn rust_needs_faber_runtime_for_an_async_generator_program() {
     // The async-generator cursor lives in `faber::AsyncCursor`.
     let (hir, types) = analyze_hir(
         r"
-functio tres() fient → numerus {
+functio tres() fiet fiunt → numerus {
   cede 1
 }
 
@@ -221,8 +221,8 @@ functio fetchData() fiet → textus {
   redde "data"
 }
 
-incipiet {
-  figendum _ data ← fetchData()
+incipit fiet {
+  sit _ data ↢ fetchData()
   nota data
 }
 "#,

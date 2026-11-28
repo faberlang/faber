@@ -767,8 +767,7 @@ fn expected_message(args: &[DiagnosticArg]) -> Option<String> {
             }
             "expected_incipit_keyword" => {
                 let incipit = quote_arg(args, "incipit")?;
-                let incipiet_keyword = quote_arg(args, "incipiet")?;
-                return Some(format!("expected {incipit} or {incipiet_keyword}"));
+                return Some(format!("expected {incipit}"));
             }
             "reducta_source" => {
                 return Some("expected a reduction source after the reduction operator".to_owned());
@@ -1019,7 +1018,7 @@ fn unexpected_help(args: &[DiagnosticArg]) -> Option<String> {
             Some("write a concrete type for the binding, e.g. 'let int x ↤ value'".to_owned())
         }
         "conversio_assign_await_unsupported" => {
-            Some("keep '←' for 'figendum'/'variandum' awaited bindings".to_owned())
+            Some("keep '←' for ordinary bindings; awaited bindings use 'let' / 'mut' with '↢'".to_owned())
         }
         "allocator_surface_removed" => quote_arg(args, "keyword").map(|keyword| {
             format!(

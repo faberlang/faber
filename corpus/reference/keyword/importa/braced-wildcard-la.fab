@@ -10,7 +10,7 @@ locale = "la"
 +++ faber
 importa ex "./lib" sit auxilia
 
-incipiet {
+incipit fiet {
     nota auxilia.K
 }
 

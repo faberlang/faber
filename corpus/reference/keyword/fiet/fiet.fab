@@ -2,13 +2,13 @@
 term = "fiet"
 explains = ["fiet"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "callable_posture", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "incipiet_stmt", "figendum_decl", "hole_type", "call_expr", "call_suffix", "argument_list", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "callable_posture", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "incipit_stmt", "sit_decl", "hole_type", "call_expr", "call_suffix", "argument_list", "expression", "literal", "nota_stmt"]
 category = "async"
 canonical = true
 summary = "Callable posture for asynchronous finite functions."
 syntax = "functio name(…) fiet → T"
 aliases = ["async"]
-related = ["futura", "promissum", "figendum", "tacebit"]
+related = ["futura", "promissum", "↢", "tacebit"]
 # The example code teaches the Latin keyword surface (functio/fiet/…); the
 # frontmatter locale is the SOURCE reader locale, so a Latin example body
 # declares `la` — not `en`, whose pack owns English surfaces.
@@ -22,12 +22,12 @@ locale = "la"
 # What this teaches:
 #   • Preferred async posture word after the parameter list: `fiet → T`.
 #   • Return type is observed as `promissum<T>` at call sites.
-#   • Consume with `figendum`, `variandum`, `reddet`, or `tacebit`.
+#   • Consume with `sit`/`varia … ↢`, `redde tacebit`, or `tacebit`.
 #
 # Common mistakes:
 #   • Using bare `cede` to await — await is not yield; use await morphology.
 #
-# See also: futura, promissum, figendum, tacebit
+# See also: futura, promissum, ↢, tacebit
 # =============================================================================
 
 # GRAMMAR:
@@ -40,8 +40,8 @@ functio responde() fiet → numerus {
     redde 42
 }
 
-incipiet {
-    figendum _ responsum ← responde()
+incipit fiet {
+    sit _ responsum ↢ responde()
     nota responsum
 }
 

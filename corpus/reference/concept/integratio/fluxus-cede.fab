@@ -1,12 +1,12 @@
 +++ toml
 term = "integratio"
 kind = "concept"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "callable_posture", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "cede_stmt", "si_stmt", "arm", "multiplicative_expr", "equality", "equality_tail", "itera_stmt", "range_expr", "range_tail", "incipiet_stmt", "figendum_decl", "hole_type", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "callable_posture", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "cede_stmt", "si_stmt", "arm", "multiplicative_expr", "equality", "equality_tail", "itera_stmt", "range_expr", "range_tail", "incipit_stmt", "sit_decl", "hole_type", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
 category = "integration"
 canonical = false
 summary = "Async await-bind and stream yield in one program."
 syntax = "integratio — multi-feature happy path"
-related = ["fiet", "fiunt", "cede", "incipiet"]
+related = ["fiet", "fiunt", "cede", "incipit"]
 locale = "en"
 
 +++ faber
@@ -16,25 +16,25 @@ locale = "en"
 #
 # What this teaches:
 #   • Async `fiet` await-bind and `fiunt` stream yield in one program.
-#   • Related keywords: fiet, fiunt, cede, incipiet
+#   • Related keywords: fiet, fiunt, cede, incipit
 #
 # Common mistakes:
-#   • Using `cede` outside a generator body; use `figendum`/`variandum` for
+#   • Using `cede` outside a generator body; use `sit`/`varia … ↢` for
 #     await-bind in async contexts.
 #
-# See also: fiet, fiunt, cede, incipiet
+# See also: fiet, fiunt, cede, incipit
 # =============================================================================
 
 # integratio — async finite and stream yield in one program
 #
 # functio f() fiet → T { … }
 # functio g(n) fiunt → T { itera … { cede expr } }
-# incipiet { figendum _ x ← f(); … }
+# incipit fiet { sit _ x ↢ f(); … }
 #
 # GRAMMAR:
-#   postureFunc   :← funcDecl ('fiet' | 'fiunt' | 'fient')?
-#   awaitBind     :← 'figendum' type binding '←' callExpr
-#   asyncEntry    :← 'incipiet' block
+#   postureFunc   :← funcDecl ('fiet' 'fiunt'? | 'fiunt')?
+#   awaitBind     :← ('sit' | 'varia') type binding '↢' callExpr
+#   asyncEntry    :← 'incipit' 'fiet' block
 #
 # EXPECTED OUTPUT:
 #   none — smoke asserts exit 0 when runtime is linked.

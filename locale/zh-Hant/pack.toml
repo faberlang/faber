@@ -83,17 +83,12 @@ nota = "註記"
 scribe = "寫出"
 vide = "檢視"
 argumenta = "引數"
-incipiet = "非同步入口"
 incipit = "入口"
 ad = "端點"
 # The handler annotation spells apart from the route opener (ruling 2026-11-01).
 responsum = "應答"
 fiet = "異步"
 fiunt = "流"
-fient = "異流"
-figendum = "等定"
-variandum = "等變"
-reddet = "等返"
 tacebit = "等棄"
 # Empty-collection expression marker (contextual, tokenless).
 vacua = "空集"
@@ -614,8 +609,8 @@ message = "需要 '{scribe}' 關鍵字"
 help = "寫 '{scribe}'、'{vide}'、'{mone}' 或 '{nota}'"
 
 [diagnostics.PARSE001.issues.expected_incipit_keyword]
-message = "需要 '{incipit}' 或 '{incipiet}'"
-help = "用 '{incipit}' 或 '{incipiet}' 開始進入點"
+message = "需要 '{incipit}'"
+help = "用 '{incipit}' 開始進入點"
 
 [diagnostics.PARSE001.issues.enum_member_value_number]
 message = "'=' 之後需要數字"
@@ -4535,7 +4530,7 @@ help = "以 `)` 關閉括號內的大小運算式，例如 `{magnitudo} (n + 1)`
 
 [diagnostics.PARSE001.issues.awaited_binding_assignment]
 message = "等定／等變綁定後需要 '←'"
-help = "在 `{figendum}` 或 `{variandum}` 綁定後，使用 `←` 接上 future 運算式。"
+help = "使用 `{sit}` 或 `{varia}` 搭配 `↢` 撰寫等待綁定。"
 
 [diagnostics.PARSE001.issues.array_binding_pattern_start]
 message = "陣列綁定模式需要以 '[' 開始"

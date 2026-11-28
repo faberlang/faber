@@ -337,14 +337,6 @@ pub enum TokenKind {
     Fiet,
     /// Keyword identity `fiunt` in a callable-posture signature slot.
     Fiunt,
-    /// Keyword identity `fient` in a callable-posture signature slot.
-    Fient,
-    /// Keyword identity `figendum` for an immutable await-binding operation.
-    Figendum,
-    /// Keyword identity `variandum` for a mutable await-binding operation.
-    Variandum,
-    /// Keyword identity `reddet` for an await-and-return operation.
-    Reddet,
     /// Keyword identity `tacebit` for an await-and-discard operation.
     Tacebit,
     // === Keywords: Annotation families ===
@@ -424,8 +416,6 @@ pub enum TokenKind {
     Ad,
     /// Keyword identity `argumenta` in entry, function, parameter, or member syntax.
     Argumenta,
-    /// Keyword identity `incipiet` for an asynchronous entry declaration.
-    Incipiet,
     /// Keyword identity `incipit` for an entry declaration.
     Incipit,
     /// Retained outgoing-arm identity; no current keyword-registry row emits this identity.

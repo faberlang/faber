@@ -5,7 +5,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "async"
 summary = "Yielding needs a generator body; an ordinary function cannot emit items."
 syntax = "cede <expression>"
-related = ["cede", "cursor", "fiunt", "fient"]
+related = ["cede", "cursor", "fiunt", "fiet"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM010:cede_requires_generator"
@@ -17,7 +17,7 @@ check_only = true
 # =============================================================================
 # cede — yielding outside a generator body is a check error
 # =============================================================================
-# `cede` (yield) emits one item from a generator callable (`fiunt` or `fient`).
+# `cede` (yield) emits one item from a generator callable (`fiunt` or `fiet fiunt`).
 # An ordinary function has no caller consuming a sequence, so the statement is
 # refused before any code is emitted.
 

@@ -35,9 +35,9 @@ ad_handler_decl ::= annotation* ad_annotation annotation* functio_decl
 # [012] nondum_functio_decl
 nondum_functio_decl ::= annotation* nondum_annotation annotation* 'hàm' IDENTIFIER generic_params? '(' param_list ')' func_modifier* callable_posture? return_clause? alternate_exit_clause?
 # [013] statement_core
-statement_core ::= importa_decl | binding_decl | functio_decl | genus_decl | implendum_decl | typus_decl | ordo_decl | discretio_decl | schema_decl | si_stmt | dum_stmt | itera_stmt | elige_stmt | discerne_stmt | custodi_stmt | fac_stmt | redde_stmt | reddet_stmt | tacebit_stmt | cede_stmt | rumpe_stmt | perge_stmt | tacet_stmt | siste_stmt | iace_stmt | adfirma_stmt | requirit_stmt | reice_stmt | nota_stmt | incipit_stmt | incipiet_stmt | ex_stmt | probandum_decl | proba_stmt | block_stmt | inc_dec_stmt | expr_stmt
+statement_core ::= importa_decl | binding_decl | functio_decl | genus_decl | implendum_decl | typus_decl | ordo_decl | discretio_decl | schema_decl | si_stmt | dum_stmt | itera_stmt | elige_stmt | discerne_stmt | custodi_stmt | fac_stmt | redde_stmt | tacebit_stmt | cede_stmt | rumpe_stmt | perge_stmt | tacet_stmt | siste_stmt | iace_stmt | adfirma_stmt | requirit_stmt | reice_stmt | nota_stmt | incipit_stmt | ex_stmt | probandum_decl | proba_stmt | block_stmt | inc_dec_stmt | expr_stmt
 # [014] binding_decl
-binding_decl ::= fixum_decl | varia_decl | sit_decl | ref_decl | array_destruct | object_destruct | figendum_decl
+binding_decl ::= fixum_decl | varia_decl | sit_decl | ref_decl | array_destruct | object_destruct
 # [015] expr_stmt
 expr_stmt ::= expression
 # [016] block_stmt
@@ -52,611 +52,605 @@ name_slot ::= IDENTIFIER | '?'
 fixum_decl ::= ('hằng' 'kích_thước' IDENTIFIER '=' NATURAL) | ('hằng' type_annotation IDENTIFIER '=' const_init)
 # [021] varia_decl
 varia_decl ::= 'biến' type_annotation IDENTIFIER (('←' value_marker? expression) | ('↤' assignment inline_default?) | ('↢' expression))?
-# [022] figendum_decl
-figendum_decl ::= ('đợi_hằng' | 'đợi_biến') type_annotation IDENTIFIER '←' expression
-# [023] sit_decl
+# [022] sit_decl
 sit_decl ::= ('đặt' 'kích_thước' name_slot '←' expression) | ('đặt' type_annotation name_slot (('←' value_marker? expression) | ('↤' assignment inline_default?) | ('↢' expression))?)
-# [024] ref_decl
+# [023] ref_decl
 ref_decl ::= 'ra' concrete_type IDENTIFIER '←' expression
-# [025] array_destruct
+# [024] array_destruct
 array_destruct ::= ('đặt' | 'biến') array_pattern '←' expression
-# [026] object_destruct
+# [025] object_destruct
 object_destruct ::= ('đặt' | 'biến') object_pattern '←' expression
-# [027] functio_decl
+# [026] functio_decl
 functio_decl ::= 'hàm' IDENTIFIER generic_params? '(' param_list ')' func_modifier* callable_posture? return_clause? alternate_exit_clause? block_stmt
-# [028] kernel_decl
+# [027] kernel_decl
 kernel_decl ::= annotation* 'hạt_nhân' IDENTIFIER generic_params? '(' param_list ')' func_modifier* kernel_mode? return_clause? alternate_exit_clause? block_stmt
-# [029] kernel_mode
+# [028] kernel_mode
 kernel_mode ::= 'nới_lỏng' | 'không_an_toàn' | 'mảnh'
-# [030] param_list
+# [029] param_list
 param_list ::= (parameter (',' parameter)*)?
-# [031] generic_params
+# [030] generic_params
 generic_params ::= '<' (type_param_list (',' size_param_list)? | size_param_list) '>'
-# [032] type_param_list
+# [031] type_param_list
 type_param_list ::= generic_param (',' generic_param)*
-# [033] size_param_list
+# [032] size_param_list
 size_param_list ::= size_param (',' size_param)*
-# [034] generic_param
+# [033] generic_param
 generic_param ::= float_param | signed_param | unsigned_param | bits_param | word_param | page_param | IDENTIFIER generic_bound? generic_type_default?
-# [035] float_param
+# [034] float_param
 float_param ::= 'thập_phân' IDENTIFIER generic_type_default?
-# [036] signed_param
+# [035] signed_param
 signed_param ::= 'có_dấu' IDENTIFIER generic_type_default?
-# [037] unsigned_param
+# [036] unsigned_param
 unsigned_param ::= 'không_dấu' IDENTIFIER generic_type_default?
-# [038] bits_param
+# [037] bits_param
 bits_param ::= 'bit' IDENTIFIER generic_type_default?
-# [039] word_param
+# [038] word_param
 word_param ::= 'từ_máy' IDENTIFIER generic_type_default?
-# [040] page_param
+# [039] page_param
 page_param ::= 'trang' IDENTIFIER generic_type_default?
-# [041] size_param
+# [040] size_param
 size_param ::= 'kích_thước' IDENTIFIER generic_size_default?
-# [042] generic_bound
+# [041] generic_bound
 generic_bound ::= 'thực_thi' contract_ref ('∩' contract_ref)*
-# [043] contract_ref
+# [042] contract_ref
 contract_ref ::= IDENTIFIER ('<' type_annotation (',' type_annotation)* '>')?
-# [044] generic_type_default
+# [043] generic_type_default
 generic_type_default ::= '=' type_annotation
-# [045] generic_size_default
+# [044] generic_size_default
 generic_size_default ::= '=' NATURAL
-# [046] call_type_args
+# [045] call_type_args
 call_type_args ::= '<' call_type_arg (',' call_type_arg)* '>'
-# [047] call_type_arg
+# [046] call_type_arg
 call_type_arg ::= type_annotation | call_size_arg
-# [048] call_size_arg
+# [047] call_size_arg
 call_size_arg ::= NATURAL dimension_tail? | IDENTIFIER dimension_tail | spelled_lift | '[' figura_list? ']'
-# [049] dimension_tail
+# [048] dimension_tail
 dimension_tail ::= ('/' NATURAL)+ (('+' | '-') NATURAL)* | (('+' | '-') NATURAL)+
-# [050] parameter
+# [049] parameter
 parameter ::= 'còn_lại'? 'trục'? type_annotation name_slot 'tự_nguyện'? ('như' IDENTIFIER)? ('hoặc_nếu_rỗng' expression)?
-# [051] func_modifier
+# [050] func_modifier
 func_modifier ::= 'đối_số' IDENTIFIER | 'lỗi' IDENTIFIER | 'thoát' (IDENTIFIER | NATURAL) | 'bất_biến' | 'ném_lỗi' | 'tự_do' | 'lựa_chọn' IDENTIFIER | 'thuần'
-# [052] callable_purity
+# [051] callable_purity
 callable_purity ::= ('tự_do' | 'thuần')+
-# [053] callable_posture
-callable_posture ::= ('async' 'sinh'?) | 'sinh' | 'async_sinh'
-# [054] return_clause
+# [052] callable_posture
+callable_posture ::= ('async' 'sinh'?) | 'sinh'
+# [053] return_clause
 return_clause ::= '→' type_annotation
-# [055] alternate_exit_clause
+# [054] alternate_exit_clause
 alternate_exit_clause ::= '⇥' type_annotation
-# [056] ergo_joint
+# [055] ergo_joint
 ergo_joint ::= 'do_đó'
-# [057] clausura_joint
+# [056] clausura_joint
 clausura_joint ::= '∴'
-# [058] clausura_expr
+# [057] clausura_expr
 clausura_expr ::= compact_clausura_expr | clausura_legacy_expr
-# [059] compact_clausura_expr
+# [058] compact_clausura_expr
 compact_clausura_expr ::= clausura_signature clausura_joint (expression | fac_block)
-# [060] clausura_signature
+# [059] clausura_signature
 clausura_signature ::= (clausura_param | '(' clausura_params? ')') callable_purity? return_clause? alternate_exit_clause?
-# [061] fac_block
+# [060] fac_block
 fac_block ::= 'làm' fac_modifier? block_stmt cape_clause?
-# [062] clausura_legacy_expr
+# [061] clausura_legacy_expr
 clausura_legacy_expr ::= 'đóng' clausura_params? callable_purity? ('→' type_annotation)? (':' expression | block_stmt)
-# [063] clausura_params
+# [062] clausura_params
 clausura_params ::= clausura_param (',' clausura_param)*
-# [064] clausura_param
+# [063] clausura_param
 clausura_param ::= type_annotation name_slot
-# [065] genus_decl
+# [064] genus_decl
 genus_decl ::= 'kiểu' IDENTIFIER generic_params? ('thực_thi' contract_ref ((',' | '∩') contract_ref)*)? '{' genus_member* '}'
-# [066] genus_member
+# [065] genus_member
 genus_member ::= annotation* (genus_field_decl | functio_method_decl) | kernel_decl | nondum_method_decl
-# [067] nondum_method_decl
+# [066] nondum_method_decl
 nondum_method_decl ::= annotation* nondum_annotation annotation* 'hàm' IDENTIFIER generic_params? '(' param_list ')' func_modifier* callable_posture? return_clause? alternate_exit_clause?
-# [068] genus_field_decl
+# [067] genus_field_decl
 genus_field_decl ::= (('đặt' | 'biến') type_annotation IDENTIFIER 'tự_nguyện'? ('=' const_init)?) | genus_const_decl
-# [069] genus_const_decl
+# [068] genus_const_decl
 genus_const_decl ::= 'hằng' type_annotation IDENTIFIER '=' const_init
-# [070] field_decl
+# [069] field_decl
 field_decl ::= (('đặt' | 'biến')? type_annotation IDENTIFIER 'tự_nguyện'? ('=' const_init)?) | genus_const_decl
-# [071] functio_method_decl
+# [070] functio_method_decl
 functio_method_decl ::= 'hàm' IDENTIFIER generic_params? '(' param_list ')' func_modifier* callable_posture? return_clause? alternate_exit_clause? block_stmt
-# [072] annotation
+# [071] annotation
 annotation ::= nucleum_annotation | radix_annotation | braced_annotation | annotation_sugar
-# [073] annotation_name
+# [072] annotation_name
 annotation_name ::= ANNOTATION_NAME
-# [074] braced_annotation
+# [073] braced_annotation
 braced_annotation ::= '@' annotation_name '{' annotation_field_list? '}'
-# [075] annotation_field_list
+# [074] annotation_field_list
 annotation_field_list ::= annotation_field (',' annotation_field)*
-# [076] annotation_field
+# [075] annotation_field
 annotation_field ::= ANNOTATION_FIELD_NAME '=' (expression | concrete_type)
-# [077] annotation_sugar
+# [076] annotation_sugar
 annotation_sugar ::= '@' annotation_name NON_NEWLINE_TOKEN* NEWLINE
-# [078] nucleum_annotation
+# [077] nucleum_annotation
 nucleum_annotation ::= nucleum_sugar | nucleum_braced
-# [079] nucleum_sugar
+# [078] nucleum_sugar
 nucleum_sugar ::= '@' 'hạt_nhân' nucleum_modifier? NEWLINE
-# [080] nucleum_braced
+# [079] nucleum_braced
 nucleum_braced ::= '@' 'hạt_nhân' '{' nucleum_field_list? '}'
-# [081] nucleum_modifier
+# [080] nucleum_modifier
 nucleum_modifier ::= 'mảnh' | nucleum_tier
-# [082] nucleum_tier
+# [081] nucleum_tier
 nucleum_tier ::= 'nới_lỏng' | 'không_an_toàn'
-# [083] nucleum_field_list
+# [082] nucleum_field_list
 nucleum_field_list ::= nucleum_field (',' nucleum_field)*
-# [084] nucleum_field
+# [083] nucleum_field
 nucleum_field ::= 'mảnh' '=' ('đúng' | 'sai')
-# [085] radix_annotation
+# [084] radix_annotation
 radix_annotation ::= '@' 'radix' radix_directive NEWLINE
-# [086] radix_directive
+# [085] radix_directive
 radix_directive ::= 'lane' STRING | 'backward' STRING | 'contract' STRING | 'kiểu_tên' IDENTIFIER 'vào' concrete_type+
-# [087] ad_annotation
+# [086] ad_annotation
 ad_annotation ::= '@' ('gọi' | 'trả_lời') ASCII_STRING NEWLINE
-# [088] nondum_annotation
+# [087] nondum_annotation
 nondum_annotation ::= '@' 'không_ổn_định' NON_NEWLINE_TOKEN* NEWLINE | '@' 'không_ổn_định' '{' annotation_field_list? '}'
-# [089] implendum_decl
+# [088] implendum_decl
 implendum_decl ::= 'giao_ước' IDENTIFIER generic_params? '{' implendum_method_decl* '}'
-# [090] implendum_method_decl
+# [089] implendum_method_decl
 implendum_method_decl ::= annotation* 'hàm' IDENTIFIER '(' param_list ')' func_modifier* callable_posture? return_clause? alternate_exit_clause?
-# [091] typus_decl
+# [090] typus_decl
 typus_decl ::= 'kiểu_tên' IDENTIFIER generic_params? '=' type_annotation
-# [092] ordo_decl
+# [091] ordo_decl
 ordo_decl ::= 'liệt_kê' IDENTIFIER '{' enum_member (',' enum_member)* '}'
-# [093] enum_member
+# [092] enum_member
 enum_member ::= IDENTIFIER ('=' ('-'? NUMBER | STRING))?
-# [094] discretio_decl
+# [093] discretio_decl
 discretio_decl ::= 'hợp_nhất' IDENTIFIER generic_params? '{' union_fields? variant (',' variant)* '}'
-# [095] union_fields
+# [094] union_fields
 union_fields ::= annotation+ field_decl union_member*
-# [096] union_member
+# [095] union_member
 union_member ::= annotation* field_decl
-# [097] variant
+# [096] variant
 variant ::= IDENTIFIER ('{' variant_fields '}')?
-# [098] variant_fields
+# [097] variant_fields
 variant_fields ::= (type_annotation IDENTIFIER)*
-# [099] schema_decl
+# [098] schema_decl
 schema_decl ::= 'lược_đồ' IDENTIFIER '{' (schema_column (NEWLINE schema_column)*)? '}'
-# [100] schema_column
+# [099] schema_column
 schema_column ::= 'cột' type_annotation IDENTIFIER (':' IDENTIFIER)?
-# [101] importa_decl
+# [100] importa_decl
 importa_decl ::= importa_record | importa_sugar
-# [102] importa_record
+# [101] importa_record
 importa_record ::= 'nhập' '{' import_field_list '}'
-# [103] import_field_list
+# [102] import_field_list
 import_field_list ::= import_field (',' import_field)*
-# [104] import_field
+# [103] import_field
 import_field ::= ex_field | visibilitas_field | nomen_field | ut_field | omnia_field
-# [105] ex_field
+# [104] ex_field
 ex_field ::= 'từ' '=' STRING
-# [106] visibilitas_field
+# [105] visibilitas_field
 visibilitas_field ::= 'hiển_thị' '=' publica
-# [107] nomen_field
+# [106] nomen_field
 nomen_field ::= 'tên' '=' IDENTIFIER
-# [108] ut_field
+# [107] ut_field
 ut_field ::= 'như' '=' IDENTIFIER
-# [109] omnia_field
+# [108] omnia_field
 omnia_field ::= 'tất_cả' '=' IDENTIFIER
-# [110] importa_sugar
+# [109] importa_sugar
 importa_sugar ::= 'nhập' 'từ' STRING publica? (named_import | wildcard_import | selective_import)? | 'nhập' import_target STRING publica? (named_import | wildcard_import | selective_import)?
-# [111] import_target
+# [110] import_target
 import_target ::= IDENTIFIER
-# [112] publica
+# [111] publica
 publica ::= 'công_khai'
-# [113] named_import
+# [112] named_import
 named_import ::= 'đặt' IDENTIFIER | IDENTIFIER ('như' IDENTIFIER)?
-# [114] wildcard_import
+# [113] wildcard_import
 wildcard_import ::= '*' 'như' IDENTIFIER
-# [115] selective_import
+# [114] selective_import
 selective_import ::= 'đặt' object_pattern | 'hằng' import_value_binding (',' import_value_binding)*
-# [116] import_value_binding
+# [115] import_value_binding
 import_value_binding ::= IDENTIFIER ('như' IDENTIFIER)?
-# [117] type_annotation
+# [116] type_annotation
 type_annotation ::= union_hole_type | concrete_type
-# [118] concrete_type
+# [117] concrete_type
 concrete_type ::= intersection_type ('∪' intersection_type)*
-# [119] union_hole_type
+# [118] union_hole_type
 union_hole_type ::= ('ra' | 'biến' | 'sở_hữu' | 'sao_chép')? '∪'
-# [120] intersection_type
+# [119] intersection_type
 intersection_type ::= owned_type ('∩' owned_type)*
-# [121] owned_type
+# [120] owned_type
 owned_type ::= ('ra' | 'biến' | 'sở_hữu' | 'sao_chép')? base_type
-# [122] base_type
+# [121] base_type
 base_type ::= hole_type | function_type | width_type_sugar | ratio_type | failable_promissum_type | qualified_type type_arguments?
-# [123] failable_promissum_type
+# [122] failable_promissum_type
 failable_promissum_type ::= IDENTIFIER '<' type_annotation alternate_exit_clause '>'
-# [124] ratio_type
+# [123] ratio_type
 ratio_type ::= 'ratio' '<' ('*' | labeled_type_argument (',' labeled_type_argument)*) '>'
-# [125] hole_type
+# [124] hole_type
 hole_type ::= '_'
-# [126] qualified_type
+# [125] qualified_type
 qualified_type ::= type_head ('.' IDENTIFIER)*
-# [127] type_head
+# [126] type_head
 type_head ::= IDENTIFIER | 'môđun'
-# [128] type_arguments
+# [127] type_arguments
 type_arguments ::= '<' type_argument (',' type_argument)* '>'
-# [129] type_argument
+# [128] type_argument
 type_argument ::= labeled_type_argument | range_argument | sized_range_argument | spelled_lift | type_annotation | NATURAL | shape_suffix
-# [130] labeled_type_argument
+# [129] labeled_type_argument
 labeled_type_argument ::= IDENTIFIER ':' type_annotation
-# [131] range_argument
+# [130] range_argument
 range_argument ::= range_bound range_glyph range_bound
-# [132] sized_range_argument
+# [131] sized_range_argument
 sized_range_argument ::= 'kích_thước' range_argument
-# [133] range_glyph
+# [132] range_glyph
 range_glyph ::= '‥' | '…'
-# [134] range_bound
+# [133] range_bound
 range_bound ::= '-'? NATURAL | '-'? NUMBER | '-'? '∞' | 'kích_thước'? IDENTIFIER (('+' | '-') NATURAL)?
-# [135] width_type_sugar
+# [134] width_type_sugar
 width_type_sugar ::= WIDTH_MARKER | WORDS_SUGAR | PAGES_SUGAR | LISTA_WIDTH_SUGAR | (TENSOR_WIDTH_SUGAR | SPARSA_WIDTH_SUGAR | VECTOR_WIDTH_SUGAR) shape_suffix? | MATRIX_WIDTH_SUGAR shape_suffix
-# [136] shape_suffix
+# [135] shape_suffix
 shape_suffix ::= '[' figura_list? ']'
-# [137] figura
+# [136] figura
 figura ::= spelled_lift | figura_product (('+' | '-') NATURAL)*
-# [138] spelled_lift
+# [137] spelled_lift
 spelled_lift ::= 'kích_thước' lift_extent
-# [139] lift_extent
+# [138] lift_extent
 lift_extent ::= '_' | NATURAL | '-' NATURAL | '(' figura ')' | IDENTIFIER | '[' figura_list? ']'
-# [140] figura_product
+# [139] figura_product
 figura_product ::= figura_primary ('/' NATURAL)*
-# [141] figura_primary
+# [140] figura_primary
 figura_primary ::= '_' | NATURAL | IDENTIFIER | '[' figura_list? ']' | '(' figura ')'
-# [142] figura_list
+# [141] figura_list
 figura_list ::= figura (',' (figura | range_argument))*
-# [143] function_type
+# [142] function_type
 function_type ::= '(' type_list? ')' callable_purity? '→' type_annotation alternate_exit_clause?
-# [144] type_list
+# [143] type_list
 type_list ::= type_annotation (',' type_annotation)*
-# [145] si_stmt
+# [144] si_stmt
 si_stmt ::= 'nếu' si_tail
-# [146] si_tail
+# [145] si_tail
 si_tail ::= expression arm ('nếukhôngthì' si_tail | secus_clause)?
-# [147] secus_clause
+# [146] secus_clause
 secus_clause ::= 'khác' else_arm
-# [148] arm
+# [147] arm
 arm ::= (block_stmt | ergo_joint statement) cape_clause?
-# [149] else_arm
+# [148] else_arm
 else_arm ::= (block_stmt | ergo_joint statement) cape_clause?
-# [150] dum_stmt
+# [149] dum_stmt
 dum_stmt ::= 'trong_khi' expression (block_stmt | ergo_joint statement) cape_clause?
-# [151] itera_stmt
+# [150] itera_stmt
 itera_stmt ::= 'lặp' (itera_clause (',' itera_clause)* | 'ra' expression) apud_clause? filum_clause? ('biến' itera_binding | 'đặt'? itera_binding)? ('nếu' expression)* (block_stmt | ergo_joint statement) cape_clause?
-# [152] itera_clause
+# [151] itera_clause
 itera_clause ::= ('từ' | 'khoảng') expression ('và' expression)* | implied_range ('và' (implied_range | expression))*
-# [153] implied_range
+# [152] implied_range
 implied_range ::= ('trước' | 'tới') additive_expr ('qua' additive_expr)?
-# [154] itera_binding
+# [153] itera_binding
 itera_binding ::= array_pattern | object_pattern | name_slot conversio_expr? (('và' name_slot conversio_expr?) | (',' name_slot conversio_expr?))*
-# [155] apud_clause
+# [154] apud_clause
 apud_clause ::= 'tại' '[' IDENTIFIER (',' IDENTIFIER)* ']'
-# [156] elige_stmt
+# [155] elige_stmt
 elige_stmt ::= 'chọn' expression '{' casu_elige_clause* ceterum_clause? '}' cape_clause?
-# [157] casu_elige_clause
+# [156] casu_elige_clause
 casu_elige_clause ::= 'trường_hợp' expression (block_stmt | ergo_joint statement)
-# [158] ceterum_clause
+# [157] ceterum_clause
 ceterum_clause ::= 'mặc_định' (block_stmt | ergo_joint statement)
-# [159] discerne_stmt
+# [158] discerne_stmt
 discerne_stmt ::= 'phân_tích' 'tất_cả'? discriminants '{' casu_variant_clause* ceterum_clause? '}'
-# [160] discriminants
+# [159] discriminants
 discriminants ::= subject_path ('và' subject_path)*
-# [161] subject_path
+# [160] subject_path
 subject_path ::= IDENTIFIER ('.' IDENTIFIER)*
-# [162] casu_variant_clause
+# [161] casu_variant_clause
 casu_variant_clause ::= 'trường_hợp' patterns (block_stmt | ergo_joint statement)
-# [163] patterns
+# [162] patterns
 patterns ::= pattern ('và' pattern)*
-# [164] pattern
+# [163] pattern
 pattern ::= pattern_atom ('hoặc' pattern_atom)*
-# [165] pattern_atom
+# [164] pattern_atom
 pattern_atom ::= '_' | negated_number | literal | type_pattern | (IDENTIFIER ut_pattern?)
-# [166] negated_number
+# [165] negated_number
 negated_number ::= '-' NUMBER
-# [167] type_pattern
+# [166] type_pattern
 type_pattern ::= IDENTIFIER type_arguments? ut_pattern?
-# [168] ut_pattern
+# [167] ut_pattern
 ut_pattern ::= ('như' IDENTIFIER) | (('đặt' | 'biến') pattern_binding (',' pattern_binding)*)
-# [169] pattern_binding
+# [168] pattern_binding
 pattern_binding ::= (IDENTIFIER ('như' IDENTIFIER)?) | '?'
-# [170] custodi_stmt
+# [169] custodi_stmt
 custodi_stmt ::= 'canh_gác' '{' si_guard_clause+ '}'
-# [171] si_guard_clause
+# [170] si_guard_clause
 si_guard_clause ::= 'nếu' expression (block_stmt | ergo_joint statement)
-# [172] ex_stmt
+# [171] ex_stmt
 ex_stmt ::= 'từ' expression ('đặt' | 'biến') extract_fields
-# [173] extract_fields
+# [172] extract_fields
 extract_fields ::= extract_field (',' extract_field)* (',' ceteri_field)? | ceteri_field
-# [174] extract_field
+# [173] extract_field
 extract_field ::= IDENTIFIER ('như' IDENTIFIER)?
-# [175] ceteri_field
+# [174] ceteri_field
 ceteri_field ::= 'còn_lại' IDENTIFIER
-# [176] redde_stmt
-redde_stmt ::= 'trả' ('sợi' expression? | expression?)
-# [177] reddet_stmt
-reddet_stmt ::= 'đợi_trả' expression
-# [178] tacebit_stmt
+# [175] redde_stmt
+redde_stmt ::= 'trả' ('sợi' expression? | 'đợi_bỏ' expression | expression?)
+# [176] tacebit_stmt
 tacebit_stmt ::= 'đợi_bỏ' expression
-# [179] cede_stmt
+# [177] cede_stmt
 cede_stmt ::= 'nhường' expression
-# [180] rumpe_stmt
+# [178] rumpe_stmt
 rumpe_stmt ::= 'dừng'
-# [181] perge_stmt
+# [179] perge_stmt
 perge_stmt ::= 'tiếp'
-# [182] tacet_stmt
+# [180] tacet_stmt
 tacet_stmt ::= 'im_lặng'
-# [183] siste_stmt
+# [181] siste_stmt
 siste_stmt ::= 'ngừng'
-# [184] iace_stmt
+# [182] iace_stmt
 iace_stmt ::= iace_expr | iace_guarded_expr
-# [185] iace_expr
+# [183] iace_expr
 iace_expr ::= ('ném' | 'chết') expression
-# [186] iace_guarded_expr
+# [184] iace_guarded_expr
 iace_guarded_expr ::= ('ném' | 'chết') expression NO_NEWLINE 'nếu' expression
-# [187] cape_clause
+# [185] cape_clause
 cape_clause ::= 'bắt' IDENTIFIER block_stmt
-# [188] adfirma_stmt
+# [186] adfirma_stmt
 adfirma_stmt ::= 'khẳng_định' expression ('chết' expression)?
-# [189] requirit_stmt
+# [187] requirit_stmt
 requirit_stmt ::= 'yêu_cầu' expression 'ném' expression
-# [190] reice_stmt
+# [188] reice_stmt
 reice_stmt ::= 'từ_chối' expression 'ném' expression
-# [191] expression
+# [189] expression
 expression ::= assignment
-# [192] transfer
+# [190] transfer
 transfer ::= ternary ('⇇' ternary)?
-# [193] value_marker
+# [191] value_marker
 value_marker ::= 'sở_hữu' | 'sao_chép'
-# [194] assignment
+# [192] assignment
 assignment ::= transfer ('←' 'sao_chép'? assignment | '↤' assignment via_clause? inline_default?)?
-# [195] inc_dec_stmt
+# [193] inc_dec_stmt
 inc_dec_stmt ::= place ('↑' | '↓')
-# [196] place
+# [194] place
 place ::= call_expr
-# [197] ternary
+# [195] ternary
 ternary ::= aut_expr ('✓' expression '✗' aut_expr)?
-# [198] aut_expr
+# [196] aut_expr
 aut_expr ::= et_expr (('hoặc') et_expr)*
-# [199] et_expr
+# [197] et_expr
 et_expr ::= equality (('và') equality)*
-# [200] equality
+# [198] equality
 equality ::= comparison equality_tail*
-# [201] equality_tail
+# [199] equality_tail
 equality_tail ::= ('≡' | '≢' | '≅' | '≇' | '≈' | '≉') comparison | ('là' | 'không' 'là') type_annotation
-# [202] comparison
+# [200] comparison
 comparison ::= format_expr (('≺' | '≻' | '≤' | '≥' | '∈' | '∉') format_expr)*
-# [203] format_expr
+# [201] format_expr
 format_expr ::= bitwise_or_expr ('¶' STRING)?
-# [204] bitwise_or_expr
+# [202] bitwise_or_expr
 bitwise_or_expr ::= bitwise_xor_expr ('∨' bitwise_xor_expr)*
-# [205] bitwise_xor_expr
+# [203] bitwise_xor_expr
 bitwise_xor_expr ::= bitwise_and_expr ('⊻' bitwise_and_expr)*
-# [206] bitwise_and_expr
+# [204] bitwise_and_expr
 bitwise_and_expr ::= shift_expr ('∧' shift_expr)*
-# [207] shift_expr
+# [205] shift_expr
 shift_expr ::= range_expr (('⇐' | '⇒') range_expr)*
-# [208] range_expr
+# [206] range_expr
 range_expr ::= additive_expr range_tail?
-# [209] range_tail
+# [207] range_tail
 range_tail ::= ('‥' | '…' | 'trước' | 'tới') additive_expr ('qua' additive_expr)?
-# [210] additive_expr
+# [208] additive_expr
 additive_expr ::= multiplicative_expr (('+' | '-' | '⤒' | '⤓') multiplicative_expr)*
-# [211] multiplicative_expr
+# [209] multiplicative_expr
 multiplicative_expr ::= vel_expr (('*' | '/' | '÷' | '%' | '·' | '×' | '⊗' | '⊙' | '⊘') vel_expr)*
-# [212] vel_expr
+# [210] vel_expr
 vel_expr ::= unary_expr ('hoặc_nếu_rỗng' 'từng'? vel_rhs)*
-# [213] vel_rhs
+# [211] vel_rhs
 vel_rhs ::= unary_expr vel_range_tail?
-# [214] vel_range_tail
+# [212] vel_range_tail
 vel_range_tail ::= ('‥' | '…' | 'trước' | 'tới') unary_expr ('qua' unary_expr)?
-# [215] unary_expr
+# [213] unary_expr
 unary_expr ::= ('-' | '¬' | 'không' | '√' | '∛' | '∜' | MATH_WORD) unary_expr | rounding_expr | finge_expr | cast_expr
-# [216] rounding_expr
+# [214] rounding_expr
 rounding_expr ::= '⌊' expression ('⌋' | '⌉') | '⌈' expression '⌉'
-# [217] gradient_expr
+# [215] gradient_expr
 gradient_expr ::= call_expr ('∇' gradient_selection?)?
-# [218] gradient_selection
+# [216] gradient_selection
 gradient_selection ::= '[' gradient_place (',' gradient_place)* ']'
-# [219] gradient_place
+# [217] gradient_place
 gradient_place ::= expression
-# [220] cast_expr
+# [218] cast_expr
 cast_expr ::= gradient_expr ('∷' type_annotation | conversio_expr)* inline_default?
-# [221] conversio_expr
+# [219] conversio_expr
 conversio_expr ::= conversio_tail
-# [222] conversio_tail
+# [220] conversio_tail
 conversio_tail ::= '↦' (type_annotation | interval_target) via_clause? inline_default?
-# [223] interval_target
+# [221] interval_target
 interval_target ::= range_expr
-# [224] via_clause
+# [222] via_clause
 via_clause ::= 'thông_qua' IDENTIFIER
-# [225] inline_default
+# [223] inline_default
 inline_default ::= '⊥' unary_expr
-# [226] call_expr
+# [224] call_expr
 call_expr ::= primary (call_suffix | member_suffix | transpose_suffix | optional_suffix | non_null_suffix)*
-# [227] call_suffix
+# [225] call_suffix
 call_suffix ::= call_type_args? '(' argument_list ')'
-# [228] member_suffix
+# [226] member_suffix
 member_suffix ::= '.' IDENTIFIER | '[' expression ']'
-# [229] transpose_suffix
+# [227] transpose_suffix
 transpose_suffix ::= 'ᵀ'
-# [230] optional_suffix
+# [228] optional_suffix
 optional_suffix ::= '?.' IDENTIFIER | '?[' expression ']' | '?(' argument_list ')'
-# [231] non_null_suffix
+# [229] non_null_suffix
 non_null_suffix ::= '!.' IDENTIFIER | '![' expression ']' | '!(' argument_list ')'
-# [232] argument_list
+# [230] argument_list
 argument_list ::= (argument (',' argument)*)?
-# [233] argument
+# [231] argument
 argument ::= template_argument | (call_marker | 'trục')? 'rải'? expression
-# [234] call_marker
+# [232] call_marker
 call_marker ::= 'ra' | 'biến' | 'sở_hữu' | 'sao_chép'
-# [235] template_argument
+# [233] template_argument
 template_argument ::= 'rải'? IDENTIFIER ':' expression
-# [236] literal
+# [234] literal
 literal ::= NUMBER | STRING | ASCII_STRING | BACKTICK_STRING | OCTETI_STRING | 'đúng' | 'sai' | 'vắng' | '∞' | 'nan' | 'π' | 'ℯ'
-# [237] regex_literal
+# [235] regex_literal
 regex_literal ::= REGEX_TYPE_WORD REGEX_BODY | '_' REGEX_BODY
-# [238] primary
+# [236] primary
 primary ::= IDENTIFIER | literal | regex_literal | 'tôi' | array_literal | json_literal | typed_constructor | iuncta_expr | ad_expr | clausura_expr | praefixum_expr | scriptum_expr | lege_expr | reducta_expr | carried_reducta_expr | scan_expr | sort_expr | capta_expr | '(' expression ')'
-# [239] ad_expr
+# [237] ad_expr
 ad_expr ::= 'gọi' ASCII_STRING ad_opener?
-# [240] ad_opener
+# [238] ad_opener
 ad_opener ::= '(' expression ')'
-# [241] array_literal
+# [239] array_literal
 array_literal ::= '[' array_element_list? ']'
-# [242] array_element_list
+# [240] array_element_list
 array_element_list ::= array_element (',' array_element)*
-# [243] array_element
+# [241] array_element
 array_element ::= argument | '_'
-# [244] iuncta_expr
+# [242] iuncta_expr
 iuncta_expr ::= 'bộ' type_arguments '[' argument_list? ']'
-# [245] json_literal
+# [243] json_literal
 json_literal ::= '{' (json_member (',' json_member)*)? '}'
-# [246] json_member
+# [244] json_member
 json_member ::= STRING ':' json_value
-# [247] typed_constructor
+# [245] typed_constructor
 typed_constructor ::= type_annotation '{' field_list? '}' construction_source? | hole_type '{' field_list? '}' construction_source? | type_annotation json_literal | hole_type json_literal | '{' field_list '}' construction_source? | type_annotation '[' array_element_list? ']'
-# [248] field_list
+# [246] field_list
 field_list ::= field_init (',' field_init)*
-# [249] field_init
+# [247] field_init
 field_init ::= (field_key '=' expression) | IDENTIFIER
-# [250] field_key
+# [248] field_key
 field_key ::= IDENTIFIER | STRING | '[' expression ']'
-# [251] construction_source
+# [249] construction_source
 construction_source ::= 'từ' call_expr
-# [252] json_value
+# [250] json_value
 json_value ::= json_object | json_array | json_string | json_number | 'true' | 'false' | 'null'
-# [253] json_object
+# [251] json_object
 json_object ::= '{' (json_member (',' json_member)*)? '}'
-# [254] json_array
+# [252] json_array
 json_array ::= '[' (json_value (',' json_value)*)? ']'
-# [255] json_string
+# [253] json_string
 json_string ::= STRING
-# [256] json_number
+# [254] json_number
 json_number ::= NUMBER
-# [257] finge_expr
+# [255] finge_expr
 finge_expr ::= 'tạo' qualified_ident ('{' field_list? '}')? ('∷' type_annotation)?
-# [258] qualified_ident
+# [256] qualified_ident
 qualified_ident ::= IDENTIFIER ('.' IDENTIFIER)*
-# [259] praefixum_expr
+# [257] praefixum_expr
 praefixum_expr ::= 'tiền_tố' block_stmt
-# [260] scriptum_expr
+# [258] scriptum_expr
 scriptum_expr ::= 'văn_bản_hóa' '(' STRING (',' expression)* ')'
-# [261] lege_expr
+# [259] lege_expr
 lege_expr ::= 'đọc' 'dòng'?
-# [262] reducta_head
+# [260] reducta_head
 reducta_head ::= 'rút_gọn' 'thông_qua' reducta_op | '∑' | '∏' | '∀' | '∃'
-# [263] reducta_expr
+# [261] reducta_expr
 reducta_expr ::= reducta_head ('từ' reducta_source | implied_range_tight) ('và' reducta_source)* apud_clause? reducta_group? (filum_clause? reducta_body)?
-# [264] reducta_op
+# [262] reducta_op
 reducta_op ::= 'tổng' | 'tích' | 'lớn_nhất' | 'nhỏ_nhất' | 'argmax' | 'argmin' | 'tất_cả' | 'bất_kỳ' | 'đếm' | 'đầu_tiên'
-# [265] reducta_source
+# [263] reducta_source
 reducta_source ::= vel_rhs | implied_range_tight
-# [266] implied_range_tight
+# [264] implied_range_tight
 implied_range_tight ::= ('trước' | 'tới') unary_expr ('qua' unary_expr)?
-# [267] reducta_group
+# [265] reducta_group
 reducta_group ::= 'theo' (group_key | '[' expression (',' expression)* ']')
-# [268] group_key
+# [266] group_key
 group_key ::= unary_expr
-# [269] reducta_body
+# [267] reducta_body
 reducta_body ::= ('đặt' | 'biến') IDENTIFIER ('và' IDENTIFIER)* ('nếu' expression)* (block_stmt | '∴' expression)
-# [270] carried_reducta_expr
+# [268] carried_reducta_expr
 carried_reducta_expr ::= 'rút_gọn' (itera_clause (',' itera_clause)* | 'ra' expression) apud_clause? 'cùng' expression 'như' IDENTIFIER ('biến' itera_binding | 'đặt'? itera_binding)? ('nếu' expression)* (block_stmt | '∴' expression)
-# [271] scan_expr
+# [269] scan_expr
 scan_expr ::= 'scan' 'thông_qua' scan_op ('total' ('inclusive' | 'exclusive'))? 'từ' expression apud_clause scan_group? scan_order_clause? filum_clause 'đặt' IDENTIFIER conversio_tail? block_stmt
-# [272] scan_op
+# [270] scan_op
 scan_op ::= 'tổng' | 'tích' | 'lớn_nhất' | 'nhỏ_nhất' | 'tất_cả' | 'bất_kỳ' | 'đếm'
-# [273] scan_group
+# [271] scan_group
 scan_group ::= 'theo' expression
-# [274] scan_order_clause
+# [272] scan_order_clause
 scan_order_clause ::= 'order' ('tăng_dần' | 'giảm_dần')
-# [275] sort_expr
+# [273] sort_expr
 sort_expr ::= 'sắp_xếp' 'thông_qua' sort_direction ('từ' | 'ra') expression sort_body?
-# [276] sort_direction
+# [274] sort_direction
 sort_direction ::= 'tăng_dần' | 'giảm_dần'
-# [277] sort_body
+# [275] sort_body
 sort_body ::= ('đặt' | 'biến') IDENTIFIER block_stmt
-# [278] filum_clause
+# [276] filum_clause
 filum_clause ::= 'sợi' 'lane'
-# [279] capta_expr
+# [277] capta_expr
 capta_expr ::= 'bẫy' block_stmt
-# [280] object_pattern
+# [278] object_pattern
 object_pattern ::= '{' pattern_property (',' pattern_property)* '}'
-# [281] pattern_property
+# [279] pattern_property
 pattern_property ::= 'còn_lại'? IDENTIFIER ('như' IDENTIFIER)?
-# [282] array_pattern
+# [280] array_pattern
 array_pattern ::= '[' array_pattern_element (',' array_pattern_element)* ']'
-# [283] array_pattern_element
+# [281] array_pattern_element
 array_pattern_element ::= '?' | 'còn_lại'? name_slot
-# [284] nota_stmt
+# [282] nota_stmt
 nota_stmt ::= ('ghi_chú' | 'xem' | 'cảnh_báo' | 'viết') expression (',' expression)*
-# [285] entry_header
+# [283] entry_header
 entry_header ::= ('đối_số' IDENTIFIER)? 'async'? ('thoát' expression)?
-# [286] incipit_stmt
+# [284] incipit_stmt
 incipit_stmt ::= 'bắt_đầu' entry_header block_stmt
-# [287] incipiet_stmt
-incipiet_stmt ::= 'bắt_đầu_bất_đồng_bộ' entry_header block_stmt
-# [288] probandum_decl
+# [285] probandum_decl
 probandum_decl ::= 'đối_tượng_kiểm_thử' STRING proba_modifier* '{' probandum_body '}'
-# [289] probandum_body
+# [286] probandum_body
 probandum_body ::= (praepara_block | probandum_decl | proba_stmt)*
-# [290] proba_stmt
+# [287] proba_stmt
 proba_stmt ::= 'kiểm_thử' STRING proba_modifier* block_stmt
-# [291] proba_modifier
+# [288] proba_modifier
 proba_modifier ::= 'mong_đợi_thất_bại' | 'bỏ_qua' STRING | 'việc_cần_làm' STRING | 'chỉ' | 'nhãn' STRING | 'thời_gian' NATURAL | 'đo_lường' | 'lặp_lại' NATURAL | 'mong_manh' NATURAL | 'chỉ_trong' STRING
-# [292] praepara_block
+# [289] praepara_block
 praepara_block ::= ('chuẩn_bị' | 'sẽ_chuẩn_bị' | 'sau_chuẩn_bị' | 'sẽ_sau_chuẩn_bị') 'tất_cả'? 'async'? block_stmt
-# [293] fac_stmt
+# [290] fac_stmt
 fac_stmt ::= 'làm' fac_modifier? block_stmt cape_clause? ('trong_khi' expression)?
-# [294] fac_modifier
+# [291] fac_modifier
 fac_modifier ::= 'tất_cả' | 'gregatim' | 'thiết_bị' | 'đủ_điều_kiện'
-# [295] IDENTIFIER
+# [292] IDENTIFIER
 IDENTIFIER ::=
-# [296] MATH_WORD
+# [293] MATH_WORD
 MATH_WORD ::=
-# [297] NUMBER
+# [294] NUMBER
 NUMBER ::=
-# [298] NATURAL
+# [295] NATURAL
 NATURAL ::=
-# [299] STRING
+# [296] STRING
 STRING ::=
-# [300] ASCII_STRING
+# [297] ASCII_STRING
 ASCII_STRING ::=
-# [301] BACKTICK_STRING
+# [298] BACKTICK_STRING
 BACKTICK_STRING ::=
-# [302] OCTETI_STRING
+# [299] OCTETI_STRING
 OCTETI_STRING ::=
-# [303] REGEX_TYPE_WORD
+# [300] REGEX_TYPE_WORD
 REGEX_TYPE_WORD ::=
-# [304] REGEX_BODY
+# [301] REGEX_BODY
 REGEX_BODY ::=
-# [305] NEWLINE
+# [302] NEWLINE
 NEWLINE ::=
-# [306] WIDTH_MARKER
+# [303] WIDTH_MARKER
 WIDTH_MARKER ::=
-# [307] WORDS_SUGAR
+# [304] WORDS_SUGAR
 WORDS_SUGAR ::=
-# [308] PAGES_SUGAR
+# [305] PAGES_SUGAR
 PAGES_SUGAR ::=
-# [309] LISTA_WIDTH_SUGAR
+# [306] LISTA_WIDTH_SUGAR
 LISTA_WIDTH_SUGAR ::=
-# [310] TENSOR_WIDTH_SUGAR
+# [307] TENSOR_WIDTH_SUGAR
 TENSOR_WIDTH_SUGAR ::=
-# [311] SPARSA_WIDTH_SUGAR
+# [308] SPARSA_WIDTH_SUGAR
 SPARSA_WIDTH_SUGAR ::=
-# [312] VECTOR_WIDTH_SUGAR
+# [309] VECTOR_WIDTH_SUGAR
 VECTOR_WIDTH_SUGAR ::=
-# [313] MATRIX_WIDTH_SUGAR
+# [310] MATRIX_WIDTH_SUGAR
 MATRIX_WIDTH_SUGAR ::=
-# [314] FRONTMATTER_DELIMITER
+# [311] FRONTMATTER_DELIMITER
 FRONTMATTER_DELIMITER ::=
-# [315] TOML_LINES
+# [312] TOML_LINES
 TOML_LINES ::=
-# [316] TOML_MARKER
+# [313] TOML_MARKER
 TOML_MARKER ::=
-# [317] FABER_MARKER
+# [314] FABER_MARKER
 FABER_MARKER ::=
-# [318] FABER_TEST_MARKER
+# [315] FABER_TEST_MARKER
 FABER_TEST_MARKER ::=
-# [319] STREAM_MARKER
+# [316] STREAM_MARKER
 STREAM_MARKER ::=
-# [320] STREAM_LINES
+# [317] STREAM_LINES
 STREAM_LINES ::=
-# [321] ANNOTATION_NAME
+# [318] ANNOTATION_NAME
 ANNOTATION_NAME ::=
-# [322] ANNOTATION_FIELD_NAME
+# [319] ANNOTATION_FIELD_NAME
 ANNOTATION_FIELD_NAME ::=
-# [323] NON_NEWLINE_TOKEN
+# [320] NON_NEWLINE_TOKEN
 NON_NEWLINE_TOKEN ::=
-# [324] NO_NEWLINE
+# [321] NO_NEWLINE
 NO_NEWLINE ::=
 ```
 
@@ -715,7 +709,6 @@ NO_NEWLINE ::=
 | [`name_slot`](#name-slot) | `#name-slot` | live |
 | [`fixum_decl`](#fixum-decl) | `#fixum-decl` | live |
 | [`varia_decl`](#varia-decl) | `#varia-decl` | live |
-| [`figendum_decl`](#figendum-decl) | `#figendum-decl` | live |
 | [`sit_decl`](#sit-decl) | `#sit-decl` | live |
 | [`ref_decl`](#ref-decl) | `#ref-decl` | live |
 | [`array_destruct`](#array-destruct) | `#array-destruct` | live |
@@ -870,7 +863,6 @@ NO_NEWLINE ::=
 | [`extract_field`](#extract-field) | `#extract-field` | live |
 | [`ceteri_field`](#ceteri-field) | `#ceteri-field` | live |
 | [`redde_stmt`](#redde-stmt) | `#redde-stmt` | live |
-| [`reddet_stmt`](#reddet-stmt) | `#reddet-stmt` | live |
 | [`tacebit_stmt`](#tacebit-stmt) | `#tacebit-stmt` | live |
 | [`cede_stmt`](#cede-stmt) | `#cede-stmt` | live |
 | [`rumpe_stmt`](#rumpe-stmt) | `#rumpe-stmt` | live |
@@ -980,7 +972,6 @@ NO_NEWLINE ::=
 | [`nota_stmt`](#nota-stmt) | `#nota-stmt` | live |
 | [`entry_header`](#entry-header) | `#entry-header` | live |
 | [`incipit_stmt`](#incipit-stmt) | `#incipit-stmt` | live |
-| [`incipiet_stmt`](#incipiet-stmt) | `#incipiet-stmt` | live |
 | [`probandum_decl`](#probandum-decl) | `#probandum-decl` | live |
 | [`probandum_body`](#probandum-body) | `#probandum-body` | live |
 | [`proba_stmt`](#proba-stmt) | `#proba-stmt` | live |
@@ -1077,9 +1068,7 @@ productions. It is not a second keyword authority.
 | Expression | `tích` | product reduction operator (en `product`) |
 | JSON | `false` | JSON false |
 | Boolean | `sai` | false |
-| Async | `async_sinh` | async stream posture |
 | Async | `async` | async finite posture |
-| Async | `đợi_hằng` | await-bind immutable |
 | Grammar | `sợi` | keyword literal derived from the production |
 | Objects | `tạo` | construct variant |
 | Async | `sinh` | sync stream posture |
@@ -1099,7 +1088,6 @@ productions. It is not a second keyword authority.
 | Genus | `thực_thi` | implements |
 | Declarations | `nhập` | import |
 | Type | `vào` | ownership in |
-| Declarations | `bắt_đầu_bất_đồng_bộ` | async entrypoint |
 | Declarations | `bắt_đầu` | entrypoint |
 | Comptime | `nhúng` | build-time file embed |
 | Declarations | `không_dấu` | unsigned-integer generic type parameter marker (contextual) |
@@ -1151,7 +1139,6 @@ productions. It is not a second keyword authority.
 | Annotation | `radix` | compiler-reserved annotation family |
 | Objects | `ratio` | named-field aggregate type/constructor |
 | Control | `trả` | return |
-| Async | `đợi_trả` | await-return |
 | Expression | `rút_gọn` | reduction expression head (en `reduce`; contextual) |
 | Declarations | `vùng` | file module name (contextual) |
 | Error | `từ_chối` | reject |
@@ -1179,7 +1166,7 @@ productions. It is not a second keyword authority.
 | Params | `rải` | spread |
 | Declarations | `tự_nguyện` | optional declaration slot |
 | Expression | `tổng` | sum reduction operator (en `sum`) |
-| Async | `đợi_bỏ` | await-discard |
+| Async | `đợi_bỏ` | await-discard / await-return particle |
 | Control | `im_lặng` | no-op |
 | Testing | `nhãn` | tag |
 | Testing | `thời_gian` | timeout |
@@ -1188,7 +1175,6 @@ productions. It is not a second keyword authority.
 | Iteration | `tới` | range bound, inclusive (en `inclusive`) |
 | Params | `như` | as / alias |
 | Declarations | `biến` | mutable binding |
-| Async | `đợi_biến` | await-bind mutable |
 | Boolean | `hoặc_nếu_rỗng` | nullable default |
 | Declarations | `từ_máy` | word-aligned generic type parameter marker (contextual) |
 | Boolean | `đúng` | true |
@@ -1451,22 +1437,20 @@ write `[?, medius, ?]` for discarded array elements.
   `write_while_borrowed` and an `sở_hữu` move of it is `SEM053`
   `cannot_move_while_borrowed`. The source is released after the view's last
   use.
-- `đợi_hằng` / `đợi_biến` await a `promissum<T>` or `promissum<T ⇥ E>`, bind
-  the resolved `T`, and propagate a compatible alternate `E`.
 - `↢` is the await-directed initializer for an ordinary run-time declaration:
-  `biến T name ↢ future` or `đặt T name ↢ future`. It has the same await and
-  alternate-propagation semantics as `đợi_biến T name ← future` or
-  `đợi_hằng T name ← future`, but it is not a general expression operator and
-  cannot target an existing place. `hằng`/`const` has no await initializer:
-  compile-time constants use `=` only.
+  `biến T name ↢ future` or `đặt T name ↢ future`. It awaits a `promissum<T>`
+  or `promissum<T ⇥ E>`, binds the resolved `T`, and propagates a compatible
+  alternate `E`. It is not a general expression operator and cannot target an
+  existing place. `hằng`/`const` has no await initializer: compile-time
+  constants use `=` only.
 - Use `_` as the type annotation when the initializer determines the type: `biến _ name ← value`
 - `đặt _ name ← value` is the inferred write-once local; `đặt T name ← value` is the typed one
 - `đặt _ name` (no initializer) is the inferred deferred
   immutable. Assign exactly once before any read.
 - Typed `đặt`/`biến` initializers accept `↤` (`đặt numerus x ↤ "42"`):
   the written type is the conversion destination, then the binding is
-  initialized. `đợi_hằng`/`đợi_biến` keep `←`; `biến _`, `đặt _`, and untyped
-  destructuring reject `↤` (no concrete destination type).
+  initialized. `biến _`, `đặt _`, and untyped destructuring reject `↤` (no
+  concrete destination type).
 - `hằng T x = e` (D5.10) declares a typed **constant**; at the top of a file
   the same declaration is the module-level constant (next section). `=` states a
   compile-time fact, so `e` is evaluated while compiling (literals, arithmetic
@@ -1779,8 +1763,7 @@ wire operation such as `json.pange(value ↦ json)`.
 - Callable posture words are recognized in the signature slot after modifiers and
   before `→`/`⇥`/body: `async` (async), `sinh` (generator), or both in that order
   (`async sinh`, async generator); bare means synchronous finite, and the reverse
-  order (`sinh async`) is refused by name. `async_sinh` is the legacy single-word async
-  stream. (`sinh T` is a synchronous generator: a call to it has type `cursor<T>`,
+  order (`sinh async`) is refused by name. (`sinh T` is a synchronous generator: a call to it has type `cursor<T>`,
   not `lista<T>`; collect with `gen() ↦ lista<T>`)
 - `@ công_khai` marks a declaration for the file's importable (export) surface; `@ interna` marks it package-internal (same-package importable only); `@ privata` is an explicit module-private marker. Unmarked top-level declarations are module-private by default; a declaration mixing distinct visibility tiers is rejected with `SEM019` (`conflicting_visibility`)
 - `@ protecta` is reserved and rejected with a semantic diagnostic; it has no package, subclass, or sibling-file visibility meaning
@@ -2807,11 +2790,11 @@ is not known binds the whole value unchanged.
 A nested search that needs an early exit from an outer loop becomes a
 function that `trả`s.
 
-- `đợi_trả` awaits a compatible promise and returns its success value from a
-  `async` function.
+- `trả đợi_bỏ <expr>` awaits a compatible promise and returns its success
+  value from a `async` function.
 - `đợi_bỏ` awaits a compatible promise to completion and discards any success
   value.
-- `nhường` is statement-initial yield from `sinh` / `async_sinh`; it is not an
+- `nhường` is statement-initial yield from `sinh` / `async sinh`; it is not an
   expression-form await.
 
 ---
@@ -3503,8 +3486,8 @@ delimited literals is **not** a comment.
 ## Entry Points
 
 
-- `bắt_đầu` = sync entry, `bắt_đầu_bất_đồng_bộ` = async entry; the header may instead write `async`
-  after the argument clause, so `bắt_đầu đối_số args async { }` is an async entry.
+- `bắt_đầu` declares the program entry point; adding `async` after any `đối_số`
+  clause marks it asynchronous (`bắt_đầu async { }`, `bắt_đầu đối_số args async { }`).
 - `đối_số` binds parsed command-line arguments; `async` marks the entry asynchronous;
   `thoát` supplies the process exit expression. Their order is fixed by `entryHeader`:
   arguments, then async, then exit. An entry refuses `sinh` by name: it completes once

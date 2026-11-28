@@ -141,14 +141,14 @@ fn rust_mixed_catch_forms_have_no_unsupported_error() {
 #[test]
 fn rust_async_generator_declarations_pass_target_policy() {
     let (program, _) = parse_program(
-        r"functio stream() fient → numerus { cede 1 }
+        r"functio stream() fiet fiunt → numerus { cede 1 }
 
 genus Source {
-  functio stream() fient → numerus { cede 1 }
+  functio stream() fiet fiunt → numerus { cede 1 }
 }
 
 implendum SourceContract {
-  functio stream() fient → numerus
+  functio stream() fiet fiunt → numerus
 }
 ",
     );
@@ -158,7 +158,7 @@ implendum SourceContract {
 
 #[test]
 fn go_async_streams_are_not_refused_by_syntax_target_policy() {
-    let (program, _) = parse_program("functio stream() fient → numerus { cede 1 }\n");
+    let (program, _) = parse_program("functio stream() fiet fiunt → numerus { cede 1 }\n");
     let mut diagnostics = Vec::new();
     super::super::collect_target_policy_diagnostics(
         super::super::Target::HirGo,

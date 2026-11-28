@@ -1,12 +1,12 @@
 +++ toml
 term = "↢"
 kind = "operator"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "callable_posture", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "fixum_decl", "sit_decl", "expression", "call_expr", "call_suffix", "argument_list", "literal", "incipiet_stmt"]
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "callable_posture", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "fixum_decl", "sit_decl", "expression", "call_expr", "call_suffix", "argument_list", "literal", "incipit_stmt"]
 category = "async"
 canonical = true
 summary = "Awaits a promissum while initializing an ordinary binding."
 syntax = "sit T name ↢ future"
-related = ["figendum", "variandum", "fiet", "promissum"]
+related = ["sit", "varia", "tacebit", "fiet", "promissum"]
 locale = "la"
 
 +++ faber
@@ -19,14 +19,14 @@ locale = "la"
 #   • The glyph is a binding boundary, not an inline expression operator.
 #   • A stored promissum can be resolved in a later declaration.
 #
-# See also: figendum, variandum, fiet, promissum
+# See also: sit, varia, tacebit, fiet, promissum
 # =============================================================================
 
 functio responde(numerus valor) fiet → numerus {
     redde valor
 }
 
-incipiet {
+incipit fiet {
     sit promissum<numerus> futurum ← responde(7)
     sit numerus immotum ↢ futurum
     varia numerus mutabile ↢ responde(8)

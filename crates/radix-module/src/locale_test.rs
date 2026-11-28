@@ -72,20 +72,13 @@ fn pack_key_set<'a>(keys: impl Iterator<Item = &'a String>) -> BTreeSet<String> 
 /// Registry spellings that a sealed reader surface intentionally omits.
 ///
 /// The lexer registry keeps `conversion` as a keyword identity alias for tooling, and the
-/// D23.2 null split moves `nihil` out of the keyword block into the type block. The English pack
-/// omits `incipiet`, `fient`, `figendum`, `variandum`, and `reddet`: async posture/entry and
-/// await-binding syntax now use the current English forms rather than those glued one-word
-/// aliases. Completeness compares each installed pack with the scaffold after applying these
-/// settled per-locale exceptions; no pack row is synthesized here.
+/// D23.2 null split moves `nihil` out of the keyword block into the type block. Completeness
+/// compares each installed pack with the scaffold after applying these settled per-locale
+/// exceptions; no pack row is synthesized here.
 pub(super) const SEALED_KEYWORD_ROW_OMISSIONS: &[(&str, &str)] = &[
     ("en", "conversion"),
     ("la", "conversion"),
     ("la", "nihil"),
-    ("en", "incipiet"),
-    ("en", "fient"),
-    ("en", "figendum"),
-    ("en", "variandum"),
-    ("en", "reddet"),
     ("la", "before"),
     ("la", "until"),
     // Latin spells the route opener and the handler annotation with one word
@@ -1914,9 +1907,16 @@ fn en_empty_spelling_does_not_claim_marker() {
 fn latin_pack_resolves_morphology_keyword_surfaces() {
     let pack = latin_locale_pack();
 
-    // Latin pack carries all 7 new contextual keywords as identity rows.
-    for key in &["fiet", "fiunt", "fient", "figendum", "variandum", "reddet", "tacebit"] {
+    // Latin pack carries the composed async/stream contextual keywords as identity rows.
+    for key in &["fiet", "fiunt", "tacebit"] {
         assert_eq!(pack.keyword_latin_key(key), Some(*key), "Latin pack should resolve {key}");
+    }
+    for retired in &["fient", "figendum", "variandum", "reddet", "incipiet"] {
+        assert_eq!(
+            pack.keyword_latin_key(retired),
+            None,
+            "retired glued keyword {retired} must not be in Latin pack"
+        );
     }
 
     // The pack should validate cleanly.
@@ -2124,10 +2124,6 @@ fn installed_human_packs_resolve_morphology_keyword_surfaces() {
                 ("سلم", "cede"),
                 ("غيرمتزامن", "fiet"),
                 ("مولد", "fiunt"),
-                ("مولد_غيرمتزامن", "fient"),
-                ("انتظر_ثابت", "figendum"),
-                ("انتظر_متغير", "variandum"),
-                ("أعد_منتظرا", "reddet"),
                 ("انتظر", "tacebit"),
             ],
         ),
@@ -2137,10 +2133,6 @@ fn installed_human_packs_resolve_morphology_keyword_surfaces() {
                 ("आगेबढ़ो", "cede"),
                 ("async", "fiet"),
                 ("जनक", "fiunt"),
-                ("async_जनक", "fient"),
-                ("रुको_स्थिर", "figendum"),
-                ("रुको_चर", "variandum"),
-                ("रुको_लौटाओ", "reddet"),
                 ("रुको", "tacebit"),
             ],
         ),
@@ -2150,10 +2142,6 @@ fn installed_human_packs_resolve_morphology_keyword_surfaces() {
                 ("ให้", "cede"),
                 ("อะซิงก์", "fiet"),
                 ("สตรีม", "fiunt"),
-                ("สตรีมอะซิงก์", "fient"),
-                ("รอคง", "figendum"),
-                ("รอแปร", "variandum"),
-                ("รอคืน", "reddet"),
                 ("รอทิ้ง", "tacebit"),
             ],
         ),
@@ -2163,38 +2151,16 @@ fn installed_human_packs_resolve_morphology_keyword_surfaces() {
                 ("nhường", "cede"),
                 ("async", "fiet"),
                 ("sinh", "fiunt"),
-                ("async_sinh", "fient"),
-                ("đợi_hằng", "figendum"),
-                ("đợi_biến", "variandum"),
-                ("đợi_trả", "reddet"),
                 ("đợi_bỏ", "tacebit"),
             ],
         ),
         (
             "zh-Hans",
-            &[
-                ("让出", "cede"),
-                ("异步", "fiet"),
-                ("流", "fiunt"),
-                ("异流", "fient"),
-                ("等定", "figendum"),
-                ("等变", "variandum"),
-                ("等返", "reddet"),
-                ("等弃", "tacebit"),
-            ],
+            &[("让出", "cede"), ("异步", "fiet"), ("流", "fiunt"), ("等弃", "tacebit")],
         ),
         (
             "zh-Hant",
-            &[
-                ("讓出", "cede"),
-                ("異步", "fiet"),
-                ("流", "fiunt"),
-                ("異流", "fient"),
-                ("等定", "figendum"),
-                ("等變", "variandum"),
-                ("等返", "reddet"),
-                ("等棄", "tacebit"),
-            ],
+            &[("讓出", "cede"), ("異步", "fiet"), ("流", "fiunt"), ("等棄", "tacebit")],
         ),
     ];
 

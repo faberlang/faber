@@ -83,17 +83,12 @@ nota = "显示"
 scribe = "写入"
 vide = "查看"
 argumenta = "参数"
-incipiet = "异步入口"
 incipit = "入口"
 ad = "调用"
 # The handler annotation spells apart from the route opener (ruling 2026-11-01).
 responsum = "应答"
 fiet = "异步"
 fiunt = "流"
-fient = "异流"
-figendum = "等定"
-variandum = "等变"
-reddet = "等返"
 tacebit = "等弃"
 # Empty-collection expression marker (contextual, tokenless).
 vacua = "空集"
@@ -614,8 +609,8 @@ message = "需要 '{scribe}' 关键字"
 help = "写 '{scribe}'、'{vide}'、'{mone}' 或 '{nota}'"
 
 [diagnostics.PARSE001.issues.expected_incipit_keyword]
-message = "需要 '{incipit}' 或 '{incipiet}'"
-help = "用 '{incipit}' 或 '{incipiet}' 开始入口点"
+message = "需要 '{incipit}'"
+help = "用 '{incipit}' 开始入口点"
 
 [diagnostics.PARSE001.issues.enum_member_value_number]
 message = "'=' 之后需要数字"
@@ -4543,7 +4538,7 @@ help = "用 `)` 闭合括号中的大小表达式，例如 `{magnitudo} (n + 1)`
 
 [diagnostics.PARSE001.issues.awaited_binding_assignment]
 message = "等定/等变绑定后需要 '←'"
-help = "在 `{figendum}` 或 `{variandum}` 绑定后，在 future 表达式前使用 `←`。"
+help = "使用 `{sit}` 或 `{varia}` 搭配 `↢` 编写等待绑定。"
 
 [diagnostics.PARSE001.issues.array_binding_pattern_start]
 message = "数组绑定模式需要以 '[' 开始"

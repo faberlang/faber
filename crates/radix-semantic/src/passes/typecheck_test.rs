@@ -339,8 +339,8 @@ fn rejects_return_in_async_stream_function() {
   redde "data"
 }
 
-functio stream() fient → textus {
-  reddet fetch()
+functio stream() fiet fiunt → textus {
+  redde tacebit fetch()
 }"#,
         Target::HirFaber,
         "reddet_requires_async_function",
@@ -350,7 +350,7 @@ functio stream() fient → textus {
 #[test]
 fn future_call_has_async_cursor_type_boundary() {
     let unit = crate::test_support::analyze_source_la(
-        r"functio stream() fient → numerus ⇥ textus {
+        r"functio stream() fiet fiunt → numerus ⇥ textus {
   cede 1
 }
 

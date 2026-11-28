@@ -5141,7 +5141,7 @@ fn async_only_await_const_binds_payload_carrier() {
     );
 }
 
-/// `reddet future` (await-and-return) materializes the awaited payload into the
+/// `redde tacebit future` (await-and-return) materializes the awaited payload into the
 /// enclosing function's declared return carrier so the return terminator
 /// validates against the declared (payload) return type.
 #[test]
@@ -5151,15 +5151,15 @@ functio fetch() fiet → numerus {
     redde 42
 }
 functio forward() fiet → numerus {
-    reddet fetch()
+    redde tacebit fetch()
 }
-incipiet {
+incipit fiet {
     nota 1
 }
 ";
     let analysis = analyze(source);
-    let lowered =
-        lower_analyzed_unit(analysis.application_view(), MirLoweringOptions::default()).expect("lower reddet unit");
+    let lowered = lower_analyzed_unit(analysis.application_view(), MirLoweringOptions::default())
+        .expect("lower redde tacebit unit");
     assert!(
         lowered
             .validated
@@ -5174,7 +5174,7 @@ incipiet {
     let dump = crate::mir::dump_program(lowered.validated.program());
     assert!(
         !dump.contains("unsupported"),
-        "no unsupported surface in the reddet unit:\n{dump}"
+        "no unsupported surface in the redde tacebit unit:\n{dump}"
     );
 }
 
@@ -5189,7 +5189,7 @@ functio pause() fiet → vacuum {
     nota 0
 }
 
-incipiet {
+incipit fiet {
     tacebit pause()
 }
 ";
@@ -5242,8 +5242,8 @@ functio lege<T>(T x) fiet → T {
     redde x
 }
 
-incipiet {
-    figendum textus corpus ← lege<textus>("verbum")
+incipit fiet {
+    sit textus corpus ↢ lege<textus>("verbum")
     nota 1
 }
 "#;

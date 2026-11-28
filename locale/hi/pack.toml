@@ -83,17 +83,12 @@ nota = "दिखाओ"
 scribe = "लिखो"
 vide = "देखो"
 argumenta = "तर्क"
-incipiet = "आरंभasync"
 incipit = "आरंभ"
 ad = "सेवा"
 # The handler annotation spells apart from the route opener (ruling 2026-11-01).
 responsum = "उत्तर"
 fiet = "async"
 fiunt = "जनक"
-fient = "async_जनक"
-figendum = "रुको_स्थिर"
-variandum = "रुको_चर"
-reddet = "रुको_लौटाओ"
 tacebit = "रुको"
 # Empty-collection expression marker (contextual, tokenless).
 vacua = "खाली"
@@ -4510,7 +4505,7 @@ help = "parenthesized size expression को `)` से बंद करें, 
 
 [diagnostics.PARSE001.issues.awaited_binding_assignment]
 message = "awaited binding के बाद '←' अपेक्षित है"
-help = "`{figendum}` या `{variandum}` binding के बाद, future expression से पहले `←` का उपयोग करें।"
+help = "awaited binding के लिए `{sit}` या `{varia}` के साथ `↢` लिखें।"
 
 [diagnostics.PARSE001.issues.array_binding_pattern_start]
 message = "array binding pattern शुरू करने के लिए '[' अपेक्षित है"
@@ -4700,8 +4695,8 @@ message = "'{scribe}' keyword अपेक्षित है"
 help = "'{scribe}', '{vide}', '{mone}' या '{nota}' लिखें"
 
 [diagnostics.PARSE001.issues.expected_incipit_keyword]
-message = "'{incipit}' या '{incipiet}' अपेक्षित है"
-help = "entry point को '{incipit}' या '{incipiet}' से शुरू करें"
+message = "'{incipit}' अपेक्षित है"
+help = "entry point को '{incipit}' से शुरू करें"
 
 [diagnostics.PARSE001.issues.enum_member_value_number]
 message = "'=' के बाद एक number अपेक्षित है"

@@ -14,7 +14,6 @@ impl KeywordSurface for LatinSurface {
     fn keyword(&self, kind: TokenKind) -> &str {
         match kind {
             TokenKind::Incipit => "incipit",
-            TokenKind::Incipiet => "incipiet",
             TokenKind::Argumenta => "argumenta",
             TokenKind::De => "de",
             TokenKind::In => "in",

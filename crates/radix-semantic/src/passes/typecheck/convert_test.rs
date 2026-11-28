@@ -467,18 +467,6 @@ fn collection_conversion_matrix_typecheck() {
 // Conversion-directed assignment (`↤`)
 
 #[test]
-fn conversion_assign_awaited_binding_initializer_rejects() {
-    // `figendum`/`variandum` retain `←`; combining implicit conversion and
-    // await ordering requires a separate language decision.
-    for source in [
-        "incipit {\n  figendum numerus n ↤ \"42\"\n}",
-        "incipit {\n  variandum numerus n ↤ \"42\"\n}",
-    ] {
-        test_support::assert_rejects_with_issue_la(source, "conversio_assign_await_unsupported");
-    }
-}
-
-#[test]
 fn conversion_registry_duplicate_conflict_reports_dual_spans() {
     use crate::scope::{ConversionPair, ConversionRowConflict};
     use radix_lexer::Span;
