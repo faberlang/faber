@@ -1039,6 +1039,33 @@ fn select_is_lazy_so_the_untaken_load_never_faults() {
 }
 
 #[test]
+fn wide_bf16_loads_widen_to_f32_lanes() {
+    let mut k = KernelBuilder::new("bf16_wide");
+    let input = k.buffer("input", ScalarType::Bf16, Access::Read);
+    let output = k.buffer("output", ScalarType::F32, Access::Write);
+    let wide = expr::load_wide(
+        input.at(lit_u32(0)),
+        AccessWidth::W4,
+        radix_kir::AlignFact::Element,
+    );
+    k.store_with(
+        output.at(lit_u32(0)),
+        wide,
+        AccessWidth::W4,
+        StorePolicy::Plain,
+    );
+    let program = one_stage(k.finish(), grid(1));
+    let bytes: Vec<u8> = [0x3f80u16, 0xc020, 0x0001, 0x7f80]
+        .into_iter()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    let memory = Memory::new()
+        .with_buffer("input", Buffer::from_bytes(ScalarType::Bf16, bytes))
+        .with_buffer("output", Buffer::zeroed(ScalarType::F32, 4));
+    assert_matches_oracle(&program, &memory, &whole(&program));
+}
+
+#[test]
 fn wide_loads_and_stores_extract_and_dot_match_the_oracle() {
     use radix_kir::param::AlignFact;
     let mut k = KernelBuilder::new("wide_access");
