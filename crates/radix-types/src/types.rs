@@ -1142,14 +1142,14 @@ impl TypeTable {
         let (_, carrier) = self.peel_access_marker(ty);
         match self.get(carrier) {
             Type::Alias(_, inner) => self.is_bounded_buffer(*inner),
-            Type::BoundedArray { .. }
-            | Type::RangedArray { .. }
-            | Type::BoundedOcteti { .. }
-            | Type::BoundedTextus { .. }
-            | Type::BoundedAscii { .. }
-            | Type::BoundedQueue { .. }
-            | Type::BoundedStack { .. }
-            | Type::Pages { .. } => true,
+            Type::BoundedArray { .. } => true,
+            Type::RangedArray { .. } => true,
+            Type::BoundedOcteti { .. } => true,
+            Type::BoundedTextus { .. } => true,
+            Type::BoundedAscii { .. } => true,
+            Type::BoundedQueue { .. } => true,
+            Type::BoundedStack { .. } => true,
+            Type::Pages { .. } => true,
             _ => false,
         }
     }
