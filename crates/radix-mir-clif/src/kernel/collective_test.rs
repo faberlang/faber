@@ -44,6 +44,27 @@ enum Probe {
         exclusive: bool,
         reverse: bool,
     },
+    /// A select with rank-zero tensor operands: which argument slot holds the
+    /// rank-zero tensor decides the probe (or a rank-two branch declines).
+    BroadcastSelect(BroadcastRole),
+    /// A select whose rank-zero mask precedes a gather result: the domain is
+    /// the gather's result shape, whose cell count differs from the table's.
+    GatherBroadcast,
+}
+
+#[derive(Clone, Copy)]
+enum BroadcastRole {
+    /// The mask is a rank-zero comparison; it broadcasts across the tensor
+    /// branch, which carries the domain as the first select argument.
+    ZeroMask,
+    /// The yes branch is a rank-zero tensor, the select's middle argument.
+    ZeroYes,
+    /// The no branch is a rank-zero tensor, the select's last argument.
+    ZeroNo,
+    /// The mask ORs a tensor comparison with a rank-zero flag comparison.
+    MixedMask,
+    /// The yes branch is rank two: a compile-time rank mismatch, never a run.
+    RankClash,
 }
 
 fn compile(probe: Probe) -> LaneKernelJit {
@@ -70,6 +91,8 @@ fn compile_with_width(probe: Probe, wide: bool) -> LaneKernelJit {
             }
     ) {
         &[2, 3]
+    } else if matches!(probe, Probe::GatherBroadcast) {
+        &[2, 2]
     } else {
         &[4]
     };
@@ -92,6 +115,33 @@ fn compile_with_width(probe: Probe, wide: bool) -> LaneKernelJit {
     };
     let bool_element = types.primitive(Primitive::Bivalens);
     let bool_tensor = MirType::semantic(types.tensor_with_shape(bool_element, shape));
+    // A rank-zero tensor carries one cell with no axes: the select broadcast
+    // operand. The rank-two type has no broadcast against a rank-one mask.
+    let point_shape = types.intern_index(IndexExpr::Tuple(Vec::new()));
+    let point = MirType::semantic(types.tensor_with_shape(element, point_shape));
+    let bool_point = MirType::semantic(types.tensor_with_shape(bool_element, point_shape));
+    let clash_axes = [2_u64, 3]
+        .iter()
+        .map(|n| types.intern_index(IndexExpr::Literal(*n)))
+        .collect();
+    let clash_shape = types.intern_index(IndexExpr::Tuple(clash_axes));
+    let clash = MirType::semantic(types.tensor_with_shape(element, clash_shape));
+    // The gather broadcast's operands: a rank-two table of three rows and a
+    // rank-one u32 id vector of two ids, so the gather result holds fewer
+    // cells than the table it reads.
+    let table_axes = [3_u64, 2]
+        .iter()
+        .map(|n| types.intern_index(IndexExpr::Literal(*n)))
+        .collect();
+    let table_shape = types.intern_index(IndexExpr::Tuple(table_axes));
+    let gather_table = MirType::semantic(types.tensor_with_shape(element, table_shape));
+    let ids_element = types.sized_numeric(Primitive::Numerus, NumericWidth::U32);
+    let ids_axes = [2_u64]
+        .iter()
+        .map(|n| types.intern_index(IndexExpr::Literal(*n)))
+        .collect();
+    let ids_shape = types.intern_index(IndexExpr::Tuple(ids_axes));
+    let gather_ids = MirType::semantic(types.tensor_with_shape(ids_element, ids_shape));
     // The row fill operand: rank-one rows of the receiver's last axis, or one
     // rank-zero cell expanding across a rank-one receiver.
     let fill_tensor = if let Probe::FillTensor { scalar_rows, .. } = probe {
@@ -120,17 +170,38 @@ fn compile_with_width(probe: Probe, wide: bool) -> LaneKernelJit {
             | Probe::MaskSelect { .. }
             | Probe::MaskInput
             | Probe::FillTensor { .. }
+            | Probe::BroadcastSelect(_)
     );
     let input_ty = if matches!(probe, Probe::MaskInput) {
         bool_tensor
+    } else if matches!(probe, Probe::BroadcastSelect(BroadcastRole::ZeroMask)) {
+        point
+    } else if matches!(probe, Probe::GatherBroadcast) {
+        gather_table
     } else {
         tensor
     };
     let result_ty = if scalar_result { float } else { result_tensor };
+    // The second tensor parameter's type: rank zero for the broadcast branch
+    // probes, rank two for the clash decline, the receiver's shape otherwise.
+    let second_ty = match probe {
+        Probe::FillTensor { .. } => fill_tensor,
+        Probe::GatherBroadcast => gather_ids,
+        Probe::BroadcastSelect(
+            BroadcastRole::ZeroYes | BroadcastRole::ZeroNo | BroadcastRole::MixedMask,
+        ) => point,
+        Probe::BroadcastSelect(BroadcastRole::RankClash) => clash,
+        _ => tensor,
+    };
     let mut statements = Vec::new();
     let mut functions = Vec::new();
     let intrinsic = match probe {
-        Probe::Copy | Probe::UnaryExp | Probe::MaskSelect { .. } | Probe::MaskInput => None,
+        Probe::Copy
+        | Probe::UnaryExp
+        | Probe::MaskSelect { .. }
+        | Probe::MaskInput
+        | Probe::BroadcastSelect(_)
+        | Probe::GatherBroadcast => None,
         Probe::Fill | Probe::FillTensor { .. } => {
             Some(MirIntrinsic::Collection(MirCollectionOp::TensorFill))
         }
@@ -282,6 +353,99 @@ fn compile_with_width(probe: Probe, wide: bool) -> LaneKernelJit {
             });
         }
     }
+    if let Probe::BroadcastSelect(role) = probe {
+        let temp = |id| MirOperand::Temp(MirTempId(id));
+        let constant = |value| MirOperand::Constant(MirConstant::Float(value));
+        let mut call =
+            |id: u32, intrinsic: MirIntrinsic, args: Vec<MirOperand>, return_ty: MirType| {
+                statements.push(MirStatement {
+                    kind: MirStatementKind::RuntimeCall {
+                        destination: Some(MirPlace::temp(MirTempId(id))),
+                        call: MirRuntimeCall {
+                            intrinsic,
+                            args,
+                            return_ty,
+                        },
+                    },
+                    span,
+                });
+            };
+        // The tensor half of the mask; the rank-zero flag ORs into it when mixed.
+        call(
+            0,
+            MirIntrinsic::TensorLift(MirLiftOp::Gt),
+            vec![local(0), constant(0.0)],
+            if matches!(role, BroadcastRole::ZeroMask) {
+                bool_point
+            } else {
+                bool_tensor
+            },
+        );
+        if matches!(role, BroadcastRole::MixedMask) {
+            call(
+                1,
+                MirIntrinsic::TensorLift(MirLiftOp::Gt),
+                vec![local(1), constant(0.0)],
+                bool_point,
+            );
+            call(
+                2,
+                MirIntrinsic::TensorLift(MirLiftOp::Or),
+                vec![temp(0), temp(1)],
+                bool_tensor,
+            );
+        }
+        // The select: the mask (the OR when mixed), then its branches. The
+        // rank-zero operand sits in each argument slot across the roles.
+        let (mask, yes, no) = match role {
+            BroadcastRole::ZeroMask | BroadcastRole::ZeroYes | BroadcastRole::RankClash => {
+                (temp(0), local(1), constant(0.0))
+            }
+            BroadcastRole::ZeroNo => (temp(0), constant(0.0), local(1)),
+            BroadcastRole::MixedMask => (temp(2), constant(3.0), constant(0.0)),
+        };
+        call(
+            4,
+            MirIntrinsic::TensorLift(MirLiftOp::Select),
+            vec![mask, yes, no],
+            tensor,
+        );
+    }
+    if matches!(probe, Probe::GatherBroadcast) {
+        let mut call =
+            |id: u32, intrinsic: MirIntrinsic, args: Vec<MirOperand>, return_ty: MirType| {
+                statements.push(MirStatement {
+                    kind: MirStatementKind::RuntimeCall {
+                        destination: Some(MirPlace::temp(MirTempId(id))),
+                        call: MirRuntimeCall {
+                            intrinsic,
+                            args,
+                            return_ty,
+                        },
+                    },
+                    span,
+                });
+            };
+        // The table holds three rows of two cells; the two ids pick two
+        // rows, so the gather result holds fewer cells than the table.
+        call(
+            0,
+            MirIntrinsic::Collection(MirCollectionOp::TensorGather),
+            vec![local(0), local(1)],
+            result_ty,
+        );
+        // The rank-zero mask precedes the gather result in the select's args.
+        call(
+            1,
+            MirIntrinsic::TensorLift(MirLiftOp::Select),
+            vec![
+                local(2),
+                MirOperand::Temp(MirTempId(0)),
+                MirOperand::Constant(MirConstant::Float(0.0)),
+            ],
+            result_ty,
+        );
+    }
     if matches!(probe, Probe::UnaryExp) {
         statements.push(MirStatement {
             kind: MirStatementKind::Assign {
@@ -315,9 +479,15 @@ fn compile_with_width(probe: Probe, wide: bool) -> LaneKernelJit {
             span,
         });
     }
-    let result = if matches!(probe, Probe::MaskSelect { .. } | Probe::MaskInput) {
+    let result = if matches!(
+        probe,
+        Probe::MaskSelect { .. } | Probe::MaskInput | Probe::BroadcastSelect(_)
+    ) {
         MirOperand::Temp(MirTempId(4))
-    } else if matches!(probe, Probe::UnaryExp | Probe::TypedExp) {
+    } else if matches!(
+        probe,
+        Probe::UnaryExp | Probe::TypedExp | Probe::GatherBroadcast
+    ) {
         MirOperand::Temp(MirTempId(1))
     } else if matches!(probe, Probe::Copy) {
         local(0)
@@ -330,7 +500,13 @@ fn compile_with_width(probe: Probe, wide: bool) -> LaneKernelJit {
             id: MirFunctionId(0),
             source: None,
             name: None,
-            params: if two_tensor {
+            params: if matches!(probe, Probe::GatherBroadcast) {
+                vec![
+                    param(0, gather_table),
+                    param(1, gather_ids),
+                    param(2, bool_point),
+                ]
+            } else if two_tensor {
                 vec![
                     param(0, input_ty),
                     param(
@@ -338,43 +514,72 @@ fn compile_with_width(probe: Probe, wide: bool) -> LaneKernelJit {
                         if matches!(probe, Probe::FillTensor { .. }) {
                             fill_tensor
                         } else {
-                            tensor
+                            second_ty
                         },
                     ),
                 ]
             } else {
                 vec![param(0, tensor)]
             },
-            locals: vec![
-                MirLocal {
-                    id: MirLocalId(0),
-                    name: None,
-                    ty: input_ty,
-                    mutable: false,
-                    span,
-                },
-                MirLocal {
-                    id: MirLocalId(1),
-                    name: None,
-                    ty: if matches!(probe, Probe::FillTensor { .. }) {
-                        fill_tensor
-                    } else if two_tensor {
-                        tensor
-                    } else {
-                        float
+            locals: if matches!(probe, Probe::GatherBroadcast) {
+                vec![
+                    MirLocal {
+                        id: MirLocalId(0),
+                        name: None,
+                        ty: gather_table,
+                        mutable: false,
+                        span,
                     },
-                    mutable: !two_tensor,
-                    span,
-                },
-                MirLocal {
-                    id: MirLocalId(2),
-                    name: None,
-                    ty: integer,
-                    mutable: true,
-                    span,
-                },
-            ],
-            temps: (0..if matches!(probe, Probe::MaskSelect { .. } | Probe::MaskInput) {
+                    MirLocal {
+                        id: MirLocalId(1),
+                        name: None,
+                        ty: gather_ids,
+                        mutable: false,
+                        span,
+                    },
+                    MirLocal {
+                        id: MirLocalId(2),
+                        name: None,
+                        ty: bool_point,
+                        mutable: false,
+                        span,
+                    },
+                ]
+            } else {
+                vec![
+                    MirLocal {
+                        id: MirLocalId(0),
+                        name: None,
+                        ty: input_ty,
+                        mutable: false,
+                        span,
+                    },
+                    MirLocal {
+                        id: MirLocalId(1),
+                        name: None,
+                        ty: if matches!(probe, Probe::FillTensor { .. }) {
+                            fill_tensor
+                        } else if two_tensor {
+                            second_ty
+                        } else {
+                            float
+                        },
+                        mutable: !two_tensor,
+                        span,
+                    },
+                    MirLocal {
+                        id: MirLocalId(2),
+                        name: None,
+                        ty: integer,
+                        mutable: true,
+                        span,
+                    },
+                ]
+            },
+            temps: (0..if matches!(
+                probe,
+                Probe::MaskSelect { .. } | Probe::MaskInput | Probe::BroadcastSelect(_)
+            ) {
                 5
             } else {
                 2
@@ -383,6 +588,15 @@ fn compile_with_width(probe: Probe, wide: bool) -> LaneKernelJit {
                     id: MirTempId(id),
                     ty: if matches!(probe, Probe::MaskSelect { .. } | Probe::MaskInput) && id < 4 {
                         bool_tensor
+                    } else if let Probe::BroadcastSelect(role) = probe
+                        && id < 4
+                    {
+                        match (id, role) {
+                            (0, BroadcastRole::ZeroMask) | (1, BroadcastRole::MixedMask) => {
+                                bool_point
+                            }
+                            _ => bool_tensor,
+                        }
                     } else {
                         result_ty
                     },
@@ -419,7 +633,16 @@ fn compile_with_width(probe: Probe, wide: bool) -> LaneKernelJit {
                 local: MirLocalId(0),
                 binding: 0,
             }];
-            if two_tensor {
+            if matches!(probe, Probe::GatherBroadcast) {
+                params.push(ParamSeed::Tensor {
+                    local: MirLocalId(1),
+                    binding: 1,
+                });
+                params.push(ParamSeed::Tensor {
+                    local: MirLocalId(2),
+                    binding: 2,
+                });
+            } else if two_tensor {
                 params.push(ParamSeed::Tensor {
                     local: MirLocalId(1),
                     binding: 1,
@@ -436,11 +659,14 @@ fn compile_with_width(probe: Probe, wide: bool) -> LaneKernelJit {
                 },
                 extent_args: match probe {
                     Probe::Transpose => vec![2, 3],
+                    Probe::GatherBroadcast => vec![4, 5],
                     Probe::FillTensor {
                         scalar_rows: false, ..
                     } => vec![3, 4],
                     Probe::FillTensor { .. } => vec![3],
                     Probe::LiftPair { .. } | Probe::MaskSelect { .. } | Probe::MaskInput => vec![3],
+                    Probe::BroadcastSelect(BroadcastRole::ZeroMask) => Vec::new(),
+                    Probe::BroadcastSelect(_) => vec![3],
                     _ => vec![2],
                 },
             }];
@@ -457,9 +683,26 @@ fn compile_with_width(probe: Probe, wide: bool) -> LaneKernelJit {
                         scalar_rows: true, ..
                     } => Vec::new(),
                     Probe::FillTensor { .. } => vec![3],
+                    Probe::BroadcastSelect(
+                        BroadcastRole::ZeroYes | BroadcastRole::ZeroNo | BroadcastRole::MixedMask,
+                    ) => Vec::new(),
+                    Probe::BroadcastSelect(BroadcastRole::RankClash) => vec![3, 4],
                     _ => vec![4],
                 };
                 bindings.push(BindingFact::Tensor { codec, extent_args });
+            }
+            if matches!(probe, Probe::GatherBroadcast) {
+                // Binding 1 holds the u32 id vector, binding 2 the rank-zero
+                // bool mask cell. The extent scalars sit at bindings 4 and 5
+                // (the table's rows and columns) and 6 (the id count).
+                bindings.push(BindingFact::Tensor {
+                    codec: CellCodec::U32,
+                    extent_args: vec![6],
+                });
+                bindings.push(BindingFact::Tensor {
+                    codec: CellCodec::Bool,
+                    extent_args: Vec::new(),
+                });
             }
             bindings.push(BindingFact::Output { codec });
             bindings.push(BindingFact::Scalar {
@@ -471,8 +714,15 @@ fn compile_with_width(probe: Probe, wide: bool) -> LaneKernelJit {
                     | Probe::LiftPair { .. }
                     | Probe::MaskSelect { .. }
                     | Probe::MaskInput
+                    | Probe::BroadcastSelect(_)
                     | Probe::FillTensor { .. }
+                    | Probe::GatherBroadcast
             ) {
+                bindings.push(BindingFact::Scalar {
+                    codec: CellCodec::U32,
+                });
+            }
+            if matches!(probe, Probe::GatherBroadcast) {
                 bindings.push(BindingFact::Scalar {
                     codec: CellCodec::U32,
                 });
@@ -854,7 +1104,10 @@ fn unary_tensor_exp_input_guard_matches_libm_at_the_binary64_overflow_boundary()
         assert_eq!(status[0], abi::STATUS_FATAL);
         assert_eq!(output, [-99.0; 4]);
     }
-    let status = run_cells::<f64>(&kernel, &[], &mut [], &[0]);
+    // The empty tensor still carries its descriptor row: a launch has one
+    // binding per kernel argument, so the input list holds one empty slice.
+    let empty: [f64; 0] = [];
+    let status = run_cells::<f64>(&kernel, &[&empty], &mut [], &[0]);
     assert_eq!(status[0], abi::STATUS_OK);
 }
 
@@ -1071,4 +1324,159 @@ fn tensor_mask_select_accepts_boolean_tensor_input() {
     assert_eq!(status[0], abi::STATUS_OK);
     assert!(output[0].is_nan());
     assert_eq!(&output[1..], &[0.0, f32::INFINITY, 0.0]);
+}
+
+#[test]
+fn tensor_mask_select_broadcasts_a_rank_zero_mask() {
+    // The rank-zero mask is the select's first argument; the tensor branch
+    // carries the domain. A true flag selects every lane, bits intact.
+    let kernel = compile(Probe::BroadcastSelect(BroadcastRole::ZeroMask));
+    let point = [1.0_f32];
+    let payload = f32::from_bits(0x7fc0_a5a5);
+    let values = [payload, 0.0, f32::NEG_INFINITY, 2.5];
+    let mut output = [-99.0_f32; 4];
+    let status = run_cells(&kernel, &[&point, &values], &mut output, &[1, 4]);
+    assert_eq!(status[0], abi::STATUS_OK);
+    for (cell, value) in output.iter().zip(&values) {
+        assert_eq!(cell.to_bits(), value.to_bits());
+    }
+    // A false flag selects the zero constant into every lane.
+    let point = [-1.0_f32];
+    let status = run_cells(&kernel, &[&point, &values], &mut output, &[1, 4]);
+    assert_eq!(status[0], abi::STATUS_OK);
+    assert_eq!(output, [0.0; 4]);
+}
+
+#[test]
+fn tensor_mask_select_broadcasts_a_rank_zero_branch_on_both_sides() {
+    let flags = [1.0_f32, -1.0, 2.0, -2.0];
+    let point = [f32::from_bits(0x7fc0_a5a5)];
+    let mut output = [-99.0_f32; 4];
+    // The rank-zero yes branch is the select's middle argument.
+    let kernel = compile(Probe::BroadcastSelect(BroadcastRole::ZeroYes));
+    let status = run_cells(&kernel, &[&flags, &point], &mut output, &[4, 1]);
+    assert_eq!(status[0], abi::STATUS_OK);
+    for lane in 0..4 {
+        if flags[lane] > 0.0 {
+            assert_eq!(output[lane].to_bits(), point[0].to_bits());
+        } else {
+            assert_eq!(output[lane], 0.0);
+        }
+    }
+    // The rank-zero no branch is the select's last argument.
+    let kernel = compile(Probe::BroadcastSelect(BroadcastRole::ZeroNo));
+    let status = run_cells(&kernel, &[&flags, &point], &mut output, &[4, 1]);
+    assert_eq!(status[0], abi::STATUS_OK);
+    for lane in 0..4 {
+        if flags[lane] > 0.0 {
+            assert_eq!(output[lane], 0.0);
+        } else {
+            assert_eq!(output[lane].to_bits(), point[0].to_bits());
+        }
+    }
+}
+
+#[test]
+fn tensor_mask_select_broadcasts_a_rank_zero_mask_through_mixed_logic() {
+    // The mask ORs a tensor comparison with a rank-zero flag comparison, so
+    // the rank-zero operand broadcasts inside the logic, not only the select.
+    let kernel = compile(Probe::BroadcastSelect(BroadcastRole::MixedMask));
+    let flags = [-1.0_f32, -2.0, 3.0, -4.0];
+    let mut output = [-99.0_f32; 4];
+    let true_flag = [1.0_f32];
+    let status = run_cells(&kernel, &[&flags, &true_flag], &mut output, &[4, 1]);
+    assert_eq!(status[0], abi::STATUS_OK);
+    assert_eq!(output, [3.0; 4]);
+    let false_flag = [-1.0_f32];
+    let status = run_cells(&kernel, &[&flags, &false_flag], &mut output, &[4, 1]);
+    assert_eq!(status[0], abi::STATUS_OK);
+    assert_eq!(output, [0.0, 0.0, 3.0, 0.0]);
+}
+
+/// Runs the gather broadcast probe: an f32 table, a u32 id vector, a bool
+/// mask cell, then the extents [rows, cols, id count] as trailing scalars.
+fn run_gather_broadcast(
+    kernel: &LaneKernelJit,
+    table: &[f32],
+    ids: &[u32],
+    mask: &[u32],
+    output: &mut [f32],
+    extents: &[u32],
+) -> [u32; 3] {
+    let read = |ptr, len| abi::PackedArgRepr {
+        read: ptr,
+        scratch: std::ptr::null_mut(),
+        len,
+        element: 0,
+    };
+    let mut args: Vec<abi::PackedArgRepr> = vec![
+        read(table.as_ptr().cast(), std::mem::size_of_val(table)),
+        read(ids.as_ptr().cast(), std::mem::size_of_val(ids)),
+        read(mask.as_ptr().cast(), std::mem::size_of_val(mask)),
+        read(output.as_ptr().cast(), std::mem::size_of_val(output)),
+    ];
+    args[3].scratch = output.as_mut_ptr().cast();
+    args[3].element = u32::try_from(std::mem::size_of::<f32>()).expect("small cell");
+    args.extend(
+        extents
+            .iter()
+            .map(|extent| read(std::ptr::from_ref(extent).cast(), 4)),
+    );
+    let mut status = [99_u32; 3];
+    // SAFETY: the descriptors and their read/scratch allocations outlive the
+    // native call; only the disjoint output is writable, and status exposes
+    // exactly three words.
+    unsafe {
+        (kernel.entry())(0, 1, args.as_ptr(), args.len(), status.as_mut_ptr());
+    }
+    status
+}
+
+#[test]
+fn tensor_mask_select_broadcasts_a_rank_zero_mask_over_a_gather() {
+    // A rank-zero mask precedes the gather result in the select's arguments,
+    // so the loop bound must come from the gather's result (ids*cols cells),
+    // not the table it reads (rows*cols): three table rows against two
+    // gathered rows would fault a table-count bound.
+    let kernel = compile(Probe::GatherBroadcast);
+    let table = [10.0_f32, 11.0, 20.0, 21.0, 30.0, 31.0];
+    let ids = [2_u32, 0];
+    let true_mask = [1_u32];
+    let mut output = [-99.0_f32; 4];
+    let status = run_gather_broadcast(&kernel, &table, &ids, &true_mask, &mut output, &[3, 2, 2]);
+    assert_eq!(status[0], abi::STATUS_OK);
+    assert_eq!(output, [30.0, 31.0, 10.0, 11.0]);
+    // A false mask selects the zero branch into every gathered cell.
+    let false_mask = [0_u32];
+    let mut output = [-99.0_f32; 4];
+    let status = run_gather_broadcast(&kernel, &table, &ids, &false_mask, &mut output, &[3, 2, 2]);
+    assert_eq!(status[0], abi::STATUS_OK);
+    assert_eq!(output, [0.0; 4]);
+    // The output-length guard still refuses a mismatched result buffer.
+    let mut short = [-99.0_f32; 3];
+    let status = run_gather_broadcast(&kernel, &table, &ids, &true_mask, &mut short, &[3, 2, 2]);
+    assert_eq!(status[0], abi::STATUS_FATAL);
+    assert_eq!(short, [-99.0; 3]);
+    // An id past the table's rows keeps the gather-bounds fault inside the
+    // broadcast loop, before any cell is stored.
+    let out_of_range = [3_u32, 0];
+    let mut output = [-99.0_f32; 4];
+    let status = run_gather_broadcast(
+        &kernel,
+        &table,
+        &out_of_range,
+        &true_mask,
+        &mut output,
+        &[3, 2, 2],
+    );
+    assert_eq!(status[0], abi::STATUS_FATAL);
+    assert_eq!(status[2], abi::FATAL_GATHER_BOUNDS);
+    assert_eq!(output, [-99.0; 4]);
+}
+
+#[test]
+#[should_panic(expected = "kernel tensor operand rank mismatch")]
+fn tensor_mask_select_declines_an_incompatible_nonzero_rank_branch() {
+    // A rank-two branch has no broadcast against the rank-one mask domain.
+    compile(Probe::BroadcastSelect(BroadcastRole::RankClash));
 }

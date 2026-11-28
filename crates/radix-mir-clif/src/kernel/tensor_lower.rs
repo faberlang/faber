@@ -54,22 +54,6 @@ pub(super) enum FillValue {
 }
 
 impl TensorExpression {
-    fn source(&self) -> Option<&TensorBinding> {
-        match self {
-            Self::Source(binding)
-            | Self::Transpose {
-                source: binding, ..
-            }
-            | Self::Gather { table: binding, .. } => Some(binding),
-            Self::Fill { shape, .. } => Some(shape),
-            Self::Exp(input) => input.source(),
-            Self::Scalar(_) => None,
-            Self::Operation { args, .. } => args.iter().find_map(|arg| arg.source()),
-        }
-    }
-}
-
-impl TensorExpression {
     /// Logical output axes, which may differ from the underlying snapshot's axes.
     fn extent_args(&self) -> Option<Vec<usize>> {
         match self {
@@ -81,7 +65,13 @@ impl TensorExpression {
             Self::Fill { shape, .. } => Some(shape.extent_args.clone()),
             Self::Scalar(_) => None,
             Self::Exp(input) => input.extent_args(),
-            Self::Operation { args, .. } => args.iter().find_map(|arg| arg.extent_args()),
+            // The expression's domain is its first nonzero-rank argument's
+            // shape; every rank-zero argument broadcasts across it. Arguments
+            // that are all rank-zero keep the rank-zero domain.
+            Self::Operation { args, .. } => args
+                .iter()
+                .find_map(|arg| arg.extent_args().filter(|extents| !extents.is_empty()))
+                .or_else(|| args.iter().find_map(|arg| arg.extent_args())),
         }
     }
 }
@@ -385,6 +375,11 @@ impl KernelLowerer<'_, '_> {
         match expression {
             TensorExpression::Scalar(_) => Ok(()),
             TensorExpression::Fill { shape, value, .. } => {
+                if shape.extent_args.is_empty() {
+                    // A rank-zero fill broadcasts across the domain: one cell
+                    // read at index zero, no axis to compare.
+                    return Ok(());
+                }
                 if shape.extent_args.len() != domain.len() {
                     return Err("kernel tensor operand rank mismatch".to_owned());
                 }
@@ -414,6 +409,11 @@ impl KernelLowerer<'_, '_> {
             TensorExpression::Source(source) | TensorExpression::Transpose { source, .. } => {
                 self.require_unchanged_snapshot(source)?;
                 let axes = expression.extent_args().ok_or("kernel tensor axes")?;
+                if axes.is_empty() {
+                    // A rank-zero operand broadcasts across the domain: one
+                    // cell read at index zero, no axis to compare.
+                    return Ok(());
+                }
                 if axes.len() != domain.len() {
                     return Err("kernel tensor operand rank mismatch".to_owned());
                 }
@@ -452,18 +452,18 @@ impl KernelLowerer<'_, '_> {
         target: &TensorBinding,
         expression: &TensorExpression,
     ) -> Result<(), String> {
-        let source = expression.source().ok_or("kernel tensor copy source")?;
         let axes = expression.extent_args().ok_or("kernel tensor copy axes")?;
         self.check_expression_shapes(expression, &axes)?;
-        let count = if let TensorExpression::Gather { table, ids } = expression {
-            // One output row per id, each as wide as the table.
-            let tokens = self.total_elements(ids);
-            let cols = self.load_u32_binding(table.extent_args[1]);
-            let cols = self.builder.ins().uextend(types::I64, cols);
-            self.builder.ins().imul(tokens, cols)
-        } else {
-            self.total_elements(source)
-        };
+        // The loop bound is the expression's logical domain, not any one
+        // operand's cell count: a nested gather's table holds rows*cols cells
+        // while its result holds ids*cols, and a rank-zero operand's binding
+        // holds one cell however wide the domain it broadcasts across.
+        let mut count = self.builder.ins().iconst(types::I64, 1);
+        for extent in &axes {
+            let cells = self.load_u32_binding(*extent);
+            let cells = self.builder.ins().uextend(types::I64, cells);
+            count = self.builder.ins().imul(count, cells);
+        }
         let output_count = self.total_elements(target);
         let mismatch = self
             .builder
@@ -532,7 +532,15 @@ impl KernelLowerer<'_, '_> {
         index: Value,
     ) -> Result<Scalar, String> {
         match expression {
-            TensorExpression::Source(source) => Ok(self.load_tensor_cell(source, index)),
+            TensorExpression::Source(source) => {
+                if source.extent_args.is_empty() {
+                    // A rank-zero operand broadcasts: every domain index reads
+                    // its one cell at index zero.
+                    let zero = self.builder.ins().iconst(types::I64, 0);
+                    return Ok(self.load_tensor_cell(source, zero));
+                }
+                Ok(self.load_tensor_cell(source, index))
+            }
             TensorExpression::Transpose { source, rows, cols } => {
                 // The enclosing loop excludes empty tensors, so rows is nonzero here.
                 let row = self.builder.ins().urem(index, *rows);
