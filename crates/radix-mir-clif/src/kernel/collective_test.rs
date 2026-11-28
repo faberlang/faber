@@ -591,8 +591,13 @@ fn tensor_lift_arithmetic_computes_natively_in_binary32() {
         ("inexact", 1.0, 3.0),
         ("opposite zeros", 0.0, -0.0),
         ("negative zeros", -0.0, -0.0),
+        ("positive zero with finite", 0.0, 3.0),
+        ("negative zero with finite", -0.0, -3.0),
         ("infinities", f32::INFINITY, f32::NEG_INFINITY),
-        ("not a number", f32::NAN, 1.0),
+        ("finite with positive infinity", 1.0, f32::INFINITY),
+        ("finite with negative infinity", -1.0, f32::NEG_INFINITY),
+        ("not a number on left", f32::NAN, 1.0),
+        ("not a number on right", 1.0, f32::NAN),
     ];
     for op in [
         MirLiftOp::Add,
