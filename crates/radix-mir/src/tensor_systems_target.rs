@@ -249,7 +249,7 @@ pub const TENSOR_SYSTEMS_TARGET_ROWS: &[TensorSystemsTargetRow] = &[
         rank: TensorSystemsTargetRank::Rank2,
         layout: TensorSystemsTargetLayout::F32DeviceView,
         status: TensorSystemsTargetStatus::NativeSupport,
-        evidence: "crates/radix-mir-metal/src/kir_test.rs::matrix_fragments_print_as_simdgroup_operations (Metal f32 8x8x8 KIR fragment body)",
+        evidence: "crates/radix-kir-msl/src/kir_test.rs::matrix_fragments_print_as_simdgroup_operations (Metal f32 8x8x8 KIR fragment body)",
     },
     TensorSystemsTargetRow {
         family: TensorOperationFloorFamily::Rank2MatMul,

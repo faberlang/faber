@@ -2143,7 +2143,7 @@ fn quantized_matmul_contract_resolves_m1_decode_dispatch() {
     // Lane-neutral shared statement (SAB-2): an M=1 quantized dispatch
     // exists with a single flat grid row — `ceil(N/8)` workgroups along x,
     // one row. The GEMV body and its thread geometry are per-lane recipe
-    // facts (Metal states them in radix-mir-metal quantized_matmul emit);
+    // facts (Metal states them in radix-kir-msl quantized_matmul emit);
     // ELP-02's lane admission map is the handoff.
     let mut types = TypeTable::new();
     let function = packed_binary_function(

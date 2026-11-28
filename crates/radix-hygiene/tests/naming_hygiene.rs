@@ -558,9 +558,9 @@ fn assert_ratchet(name: &str, observed: usize, root: &Path) {
         "{name} ratchet exceeded: found {observed}, budget {ceiling}; use the internal English spelling and remove rowless Latin words"
     );
 
-    // radix-mir-metal is private-only and omitted by the public export, so its
+    // radix-kir-msl is private-only and omitted by the public export, so its
     // presence distinguishes the private workspace from the exported tree.
-    if root.join("crates/radix-mir-metal").is_dir() {
+    if root.join("crates/radix-kir-msl").is_dir() {
         assert!(
             observed >= ceiling,
             "{name} count fell to {observed} from budget {ceiling}; lower {name} in crates/radix-hygiene/tests/naming_budgets.toml"
