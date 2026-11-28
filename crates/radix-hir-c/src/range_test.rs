@@ -131,6 +131,52 @@ fn presentation_free_range_callers() {
 }
 
 #[test]
+fn implied_stepped_reduction_hir_traps_on_empty_walk() {
+    use radix_codegen_shared::Codegen;
+    use radix_hir::{HirExpressionKind as E, HirStatementKind as S};
+    use radix_module::driver::{AnalyzeRequest, Config, Session, analyze_source};
+
+    let source = crate::test_support::inline(
+        "fn bound() → int { return -1 }\nfn stride() → int { return -2 }\nmain {\n for exclusive bound() step stride() let i { print i }\n print reduce via sum inclusive bound() let k { return k }\n}",
+    );
+    let session = Session::new(Config::default().with_dev_locale_root());
+    let mut analyzed = analyze_source(&session, "step.fab", &source, AnalyzeRequest::default())
+        .expect("analyze ranges");
+    let statements = &mut analyzed.hir.entry.as_mut().unwrap().statements;
+    let S::Expr(loop_expr) = &statements[0].kind else {
+        panic!("loop")
+    };
+    let E::Itera { iter, .. } = &loop_expr.kind else {
+        panic!("walk")
+    };
+    let E::Intervallum { step, .. } = &iter.kind else {
+        panic!("range")
+    };
+    let step = step.clone();
+    let S::Expr(print) = &mut statements[1].kind else {
+        panic!("print")
+    };
+    let E::Scribe(_, args) = &mut print.kind else {
+        panic!("scribe")
+    };
+    let E::Reduction { source, .. } = &mut args[0].kind else {
+        panic!("reduction")
+    };
+    let E::Intervallum { step: target, .. } = &mut source.kind else {
+        panic!("source")
+    };
+    *target = step;
+    statements.remove(0);
+    let code = crate::CCodegen::new(&analyzed.hir, &analyzed.interner)
+        .generate(&analyzed.hir, &analyzed.types, &analyzed.interner)
+        .expect("emit stepped reduction")
+        .code;
+    let run = crate::test_support::run_c_output(&code);
+    assert!(!run.status.success(), "invalid reduction step must trap");
+    assert!(String::from_utf8_lossy(&run.stderr).contains("range step must be positive"));
+}
+
+#[test]
 fn empty_implied_ranges_trap_on_nonpositive_steps() {
     for (bound, step) in [(0, 0), (-1, -2)] {
         let source = format!(
