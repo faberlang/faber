@@ -2656,6 +2656,7 @@ help = "Reduce one source for now; a head that joins sources with `{et}` has no 
 message = "carried-state reduction lowering is not implemented"
 help = "The carried reduction checks to HIR but cannot yet lower to MIR; wait for MIR lowering support."
 
+
 [diagnostics.SEM008.issues.unknown_type_name]
 message = "unknown type name"
 help = "Use a declared or imported type name, and check its spelling"
@@ -6197,6 +6198,11 @@ help = "move the work before the reduction, or make the helper a private `@ {nuc
 [diagnostics.SEM010.issues.reducta_body_effect]
 message = "a reduction body must not write or call effects outside its own values: {reason}"
 help = "keep the term pure: write only locals the body declares, and call only helpers that write nothing"
+
+
+[diagnostics.SEM010.issues.reducta_carry_check_pending]
+message = "carried-state reduction checking is not implemented"
+help = "this carried reduction is refused until semantic checking is available"
 
 [diagnostics.SEM010.issues.reducta_carry_bare_return]
 message = "a bare `{redde}` is not allowed inside a carried-state reduction body"

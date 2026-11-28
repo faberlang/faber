@@ -87,6 +87,40 @@ fn carried_reduce_artifact(state_ty: Option<TypeId>) -> crate::artifact::HirArti
 }
 
 #[test]
+fn carried_reduction_round_trips_through_fhir() {
+    let mut artifact = carried_reduce_artifact(None);
+    let HirItemKind::Function(function) = &mut artifact.hir.items[0].kind else {
+        panic!("stub artifact item must be a function");
+    };
+    let tail = function
+        .body
+        .as_mut()
+        .and_then(|body| body.expr.as_mut())
+        .expect("tail expression");
+    let (init, carry, walk) = match &tail.kind {
+        HirExpressionKind::CarriedReduce {
+            init, carry, nest, ..
+        } => (init.clone(), *carry, nest.clone()),
+        other => panic!("expected CarriedReduce, got {other:?}"),
+    };
+    tail.kind = HirExpressionKind::CarriedReduction { init, carry, walk };
+
+    let decoded = decode(&encode(&artifact).expect("encode")).expect("decode");
+    let HirItemKind::Function(function) = &decoded.hir.items[0].kind else {
+        panic!("stub artifact item must be a function");
+    };
+    let tail = function
+        .body
+        .as_ref()
+        .and_then(|body| body.expr.as_ref())
+        .expect("tail expression");
+    assert!(matches!(
+        tail.kind,
+        HirExpressionKind::CarriedReduction { .. }
+    ));
+}
+
+#[test]
 fn carried_reduce_schema_version_is_bumped() {
     const { assert!(SCHEMA_VERSION >= 91) };
 }

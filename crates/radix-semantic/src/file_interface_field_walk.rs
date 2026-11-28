@@ -367,6 +367,7 @@ fn rewrite_template(
                 | HirStatementKind::ReddeFilum(_)
                 | HirStatementKind::ReduceNext(_)
                 | HirStatementKind::ReduceStop
+                | HirStatementKind::Siste
                 | HirStatementKind::Rumpe
                 | HirStatementKind::Perge
                 | HirStatementKind::Tacet
@@ -643,6 +644,9 @@ fn rewrite_template(
                     for extra in lockstep {
                         self.try_text(&mut extra.binding.1);
                     }
+                }
+                HirExpressionKind::CarriedReduction { carry, .. } => {
+                    self.try_text(&mut carry.1);
                 }
                 HirExpressionKind::CarriedReduce {
                     carry, state_ty, ..

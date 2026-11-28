@@ -2219,7 +2219,7 @@ impl BodyFacts<'_> {
             HirStatementKind::ReduceNext(value) => {
                 self.evaluate(value);
             }
-            HirStatementKind::ReduceStop => {}
+            HirStatementKind::ReduceStop | HirStatementKind::Siste => {}
             HirStatementKind::IncDec(inc_dec) => {
                 // `x ↑` / `x ↓` is `x ± 1`: the exact intermediate and the
                 // store are both checked, and the binding keeps the stored
@@ -5760,7 +5760,8 @@ fn block_always_diverges(block: &HirBlock) -> bool {
         HirStatementKind::Redde(_)
         | HirStatementKind::ReddeFilum(_)
         | HirStatementKind::ReduceNext(_)
-        | HirStatementKind::ReduceStop => true,
+        | HirStatementKind::ReduceStop
+        | HirStatementKind::Siste => true,
         HirStatementKind::Expr(expr) => expr_always_diverges(expr),
         _ => false,
     })

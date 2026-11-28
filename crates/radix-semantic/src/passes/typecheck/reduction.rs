@@ -1634,7 +1634,7 @@ impl ReductionBodyState {
                 }
             }
             HirStatementKind::ReduceNext(value) => self.walk_expr(checker, value),
-            HirStatementKind::ReduceStop => {}
+            HirStatementKind::ReduceStop | HirStatementKind::Siste => {}
             HirStatementKind::Expr(expr) => self.walk_expr(checker, expr),
             HirStatementKind::Rumpe => checker.error_issue(
                 SemanticErrorKind::TypeMismatch,
@@ -1799,6 +1799,7 @@ impl ReductionBodyState {
             // treats the nested node as an unapproved effect, so the outer
             // body walk does not descend into it.
             HirExpressionKind::Reduction { .. }
+            | HirExpressionKind::CarriedReduction { .. }
             | HirExpressionKind::CarriedReduce { .. }
             | HirExpressionKind::Scan { .. }
             | HirExpressionKind::Sort { .. } => {

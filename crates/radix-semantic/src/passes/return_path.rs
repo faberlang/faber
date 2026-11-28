@@ -282,7 +282,9 @@ fn stmt_terminates(
     match &stmt.kind {
         // `redde` satisfies ordinary functions/closures; `ReduceNext`/`ReduceStop` satisfy carried bodies.
         HirStatementKind::Redde(_) => mode == ExitMode::Return,
-        HirStatementKind::ReduceNext(_) | HirStatementKind::ReduceStop => mode == ExitMode::Carried,
+        HirStatementKind::ReduceNext(_)
+        | HirStatementKind::ReduceStop
+        | HirStatementKind::Siste => mode == ExitMode::Carried,
         // Control-flow expressions embedded as statements may terminate; other
         // expression statements (calls, assignments, projections) fall through.
         HirStatementKind::Expr(expr) => expr_terminates(expr, types, enum_variants, mode),
@@ -413,7 +415,8 @@ fn contains_rumpe_stmt(stmt: &HirStatement) -> bool {
         | HirStatementKind::Redde(_)
         | HirStatementKind::ReddeFilum(_)
         | HirStatementKind::ReduceNext(_)
-        | HirStatementKind::ReduceStop => false,
+        | HirStatementKind::ReduceStop
+        | HirStatementKind::Siste => false,
         HirStatementKind::Expr(expr) => contains_rumpe_expr(expr),
         HirStatementKind::Local(local) => local.init.as_ref().is_some_and(contains_rumpe_expr),
         HirStatementKind::IncDec(inc) => contains_rumpe_expr(&inc.target),

@@ -1874,6 +1874,7 @@ pub(super) fn rewrite_stmt(
         HirStatementKind::Redde(None)
         | HirStatementKind::ReddeFilum(None)
         | HirStatementKind::ReduceStop
+        | HirStatementKind::Siste
         | HirStatementKind::Rumpe
         | HirStatementKind::Perge
         | HirStatementKind::Tacet => {}
@@ -2450,6 +2451,26 @@ pub(super) fn rewrite_expr(
                     diagnostics,
                 );
             }
+        }
+        HirExpressionKind::CarriedReduction { init, walk, .. } => {
+            rewrite_expr(
+                unit_path,
+                init,
+                interner,
+                targets,
+                data_member_targets,
+                namespaces,
+                diagnostics,
+            );
+            rewrite_expr(
+                unit_path,
+                walk,
+                interner,
+                targets,
+                data_member_targets,
+                namespaces,
+                diagnostics,
+            );
         }
         HirExpressionKind::CarriedReduce { init, nest, .. } => {
             rewrite_expr(

@@ -464,7 +464,8 @@ fn collect_stmt_expr_defs(
         | HirStatementKind::Tacet
         | HirStatementKind::Redde(None)
         | HirStatementKind::ReddeFilum(None)
-        | HirStatementKind::ReduceStop => {}
+        | HirStatementKind::ReduceStop
+        | HirStatementKind::Siste => {}
     }
 }
 
@@ -533,6 +534,11 @@ fn collect_expr_defs(
             if let Some(identity) = identity {
                 collect_expr_defs(identity, registry);
             }
+        }
+        HirExpressionKind::CarriedReduction { init, carry, walk } => {
+            collect_expr_defs(init, registry);
+            registry.insert(carry.0);
+            collect_expr_defs(walk, registry);
         }
         HirExpressionKind::CarriedReduce {
             init, carry, nest, ..
@@ -959,7 +965,8 @@ fn collect_hir_registry_for_hir<'a>(
                 | HirStatementKind::Tacet
                 | HirStatementKind::Redde(None)
                 | HirStatementKind::ReddeFilum(None)
-                | HirStatementKind::ReduceStop => {}
+                | HirStatementKind::ReduceStop
+                | HirStatementKind::Siste => {}
             }
         }
         if let Some(ref expr) = block.expr {
@@ -992,6 +999,10 @@ fn collect_hir_registry_for_hir<'a>(
                 if let Some(identity) = identity {
                     collect_expr(identity, registry);
                 }
+            }
+            HirExpressionKind::CarriedReduction { init, walk, .. } => {
+                collect_expr(init, registry);
+                collect_expr(walk, registry);
             }
             HirExpressionKind::CarriedReduce { init, nest, .. } => {
                 collect_expr(init, registry);
@@ -2220,7 +2231,8 @@ pub(crate) fn validate_referential_integrity(
                 | HirStatementKind::Tacet
                 | HirStatementKind::Redde(None)
                 | HirStatementKind::ReddeFilum(None)
-                | HirStatementKind::ReduceStop => {}
+                | HirStatementKind::ReduceStop
+                | HirStatementKind::Siste => {}
             }
         }
         if let Some(ref expr) = block.expr {
@@ -2279,6 +2291,12 @@ pub(crate) fn validate_referential_integrity(
                 if let Some(identity) = identity {
                     validate_expr(identity, checks)?;
                 }
+            }
+            HirExpressionKind::CarriedReduction { init, carry, walk } => {
+                validate_expr(init, checks)?;
+                checks.check_def(carry.0)?;
+                checks.check_symbol(carry.1)?;
+                validate_expr(walk, checks)?;
             }
             HirExpressionKind::CarriedReduce {
                 init,

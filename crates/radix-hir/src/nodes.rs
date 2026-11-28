@@ -1404,6 +1404,9 @@ pub enum HirStatementKind {
     /// End the innermost carried reduction and yield its incoming state (`stop`).
     ReduceStop,
 
+    /// Stop the innermost carried reduction, preserving its incoming carry value.
+    Siste,
+
     /// Loop break.
     Rumpe,
 
@@ -2499,6 +2502,22 @@ pub enum HirExpressionKind {
 
         /// Whether the source declared the element binder `varia`.
         mutable: bool,
+    },
+    /// Carried-state reduction head and fold body.
+    ///
+    /// `init` is evaluated before the walk. `carry` is bound only in the
+    /// innermost clause body and its filters; `walk` is the nested itera-family
+    /// loop nest whose leaf contains that body. Typecheck owns the carried-state
+    /// contract and currently rejects this node until that check is implemented.
+    CarriedReduction {
+        /// Initial carried state, evaluated once before the walk.
+        init: Box<HirExpression>,
+
+        /// Read-only carry binding visible to innermost filters and body.
+        carry: (DefId, Symbol),
+
+        /// Nested itera-family walk with the carried body at its leaf.
+        walk: Box<HirExpression>,
     },
     /// Carried-state reduction `reduce <head> with <init> as <carry> [let …] { … }`.
     ///

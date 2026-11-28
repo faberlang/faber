@@ -1469,6 +1469,14 @@ impl TypeChecker<'_> {
                     expr.span,
                 )
             }
+            HirExpressionKind::CarriedReduction { .. } => {
+                self.error_issue(
+                    SemanticErrorKind::TypeMismatch,
+                    "reducta_carry_check_pending",
+                    expr.span,
+                );
+                self.error_type
+            }
             HirExpressionKind::CarriedReduce {
                 init,
                 carry,

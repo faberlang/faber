@@ -644,6 +644,7 @@ fn rewrite_nested_stmt(
         HirStatementKind::Redde(None)
         | HirStatementKind::ReddeFilum(None)
         | HirStatementKind::ReduceStop
+        | HirStatementKind::Siste
         | HirStatementKind::Rumpe
         | HirStatementKind::Perge
         | HirStatementKind::Tacet
@@ -1924,6 +1925,7 @@ impl BodyDecline<'_> {
             | HirStatementKind::ReddeFilum(_)
             | HirStatementKind::ReduceNext(_)
             | HirStatementKind::ReduceStop
+            | HirStatementKind::Siste
             | HirStatementKind::Rumpe
             | HirStatementKind::Perge
             | HirStatementKind::Custodi(_) => self.reject(REASON_UNSUPPORTED_CONTROL),

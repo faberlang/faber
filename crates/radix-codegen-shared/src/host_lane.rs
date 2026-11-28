@@ -187,10 +187,13 @@ impl ScanState<'_> {
             }
             HirStatementKind::Expr(expr) => self.expression(expr),
             HirStatementKind::Tacet => true,
+            // A carried reduction's Siste marker is never host-lane body material: the
+            // walk has no per-statement admission yet (reducta_carry_check_pending).
             HirStatementKind::ReddeFilum(_)
             | HirStatementKind::Redde(_)
             | HirStatementKind::ReduceNext(_)
             | HirStatementKind::ReduceStop
+            | HirStatementKind::Siste
             | HirStatementKind::Rumpe
             | HirStatementKind::Perge
             | HirStatementKind::IncDec(_)
@@ -376,6 +379,11 @@ impl ScanState<'_> {
             | HirExpressionKind::Insere(_)
             | HirExpressionKind::SinkInto { .. }
             | HirExpressionKind::CopyInto { .. } => self.refuse(HostLaneReason::EffectfulOperation),
+            // A carried reduction is a pending form with no host-lane walk yet; refuse it by
+            // name so a future wildcard cannot quietly admit it.
+            HirExpressionKind::CarriedReduction { .. } => {
+                self.refuse(HostLaneReason::UnsupportedBody)
+            }
             _ => self.refuse(HostLaneReason::UnsupportedBody),
         }
     }

@@ -2267,6 +2267,7 @@ help = "Unum fontem nunc reduc; caput quod fontes `{et}` iungit demissionem nond
 message = "demissio reductionis cum statu translato nondum effecta est"
 help = "Reductio translata in HIR probari potest, sed in MIR demitti nondum potest."
 
+
 [diagnostics.SEM008.issues.unknown_type_name]
 message = "unknown type name"
 help = "fix the AST construct for lowering"
@@ -5660,6 +5661,11 @@ help = "voca extra reductionem, aut voca adiutorem nuclei privatum"
 [diagnostics.SEM010.issues.reducta_body_effect]
 message = "corpus reductionis nihil scribere nec effectus extra valores proprios vocare debet: {reason}"
 help = "serva terminum purum: scribe tantum locales a corpore declaratos, et voca tantum adiutores qui nihil scribunt"
+
+
+[diagnostics.SEM010.issues.reducta_carry_check_pending]
+message = "probatio reductionis cum statu translato nondum effecta est"
+help = "haec reductio translata recusatur donec probatio semantica adsit"
 
 [diagnostics.SEM010.issues.reducta_carry_bare_return]
 message = "`{redde}` nudum in corpore reductionis translatae non licet"

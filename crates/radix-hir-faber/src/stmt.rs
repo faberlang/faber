@@ -891,6 +891,11 @@ impl super::FaberCodegen<'_> {
                 self.write_expr(value, names, surface, writer);
                 writer.newline();
             }
+            HirStatementKind::Siste => {
+                self.record_type_emission_error(
+                    radix_codegen_shared::carried_reduce_target_unsupported_named("HirFaber"),
+                );
+            }
             HirStatementKind::ReduceStop => {
                 writer.writeln(surface.contextual_keyword("siste"));
             }

@@ -174,6 +174,9 @@ impl HirVisitor for FunctionBuilder<'_> {
             }),
             HirStatementKind::ReduceNext(value) => self.lower_reduce_next(value, stmt.span),
             HirStatementKind::ReduceStop => self.lower_reduce_stop(stmt.span),
+            HirStatementKind::Siste => self
+                .errors
+                .push(MirError::unsupported(stmt.span, "reducta_carry_check_pending")),
             HirStatementKind::Rumpe => self.lower_rumpe(stmt.span),
             HirStatementKind::Perge => self.lower_perge(stmt.span),
             HirStatementKind::Tacet => {}
@@ -191,7 +194,7 @@ impl HirVisitor for FunctionBuilder<'_> {
         }
         // Captured/folded returns exit early above; ordinary sealed exits make this check a no-op.
         // `tacet` creates no work and must not introduce a delivery point on its own.
-        if !matches!(stmt.kind, HirStatementKind::Tacet) {
+        if !matches!(stmt.kind, HirStatementKind::Tacet | HirStatementKind::Siste) {
             self.deliver_after_statement(stmt.span);
         }
     }

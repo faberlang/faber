@@ -234,6 +234,7 @@ impl<'a> DefiniteAssignmentChecker<'a> {
             }
             HirStatementKind::ReduceNext(expr) => self.visit_expr(expr),
             HirStatementKind::ReduceStop
+            | HirStatementKind::Siste
             | HirStatementKind::Rumpe
             | HirStatementKind::Perge
             | HirStatementKind::Tacet => {}

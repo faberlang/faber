@@ -1206,6 +1206,7 @@ fn walk_block_callees(block: &HirBlock, index: &NucleumIndex, names: &mut Vec<St
             HirStatementKind::Redde(None)
             | HirStatementKind::ReddeFilum(None)
             | HirStatementKind::ReduceStop
+            | HirStatementKind::Siste
             | HirStatementKind::Rumpe
             | HirStatementKind::Perge
             | HirStatementKind::Tacet => {}

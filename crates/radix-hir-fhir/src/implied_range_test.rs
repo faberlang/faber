@@ -163,7 +163,7 @@ fn msgpack_rejects_invalid_implied_start_but_accepts_explicit_start() {
 
 #[test]
 fn schema_carries_the_intervallum_node_flag() {
-    assert_eq!(crate::artifact::SCHEMA_VERSION, 93);
+    assert_eq!(crate::artifact::SCHEMA_VERSION, 94);
 }
 
 /// A folded module constant keeps its authored body for re-emission; its

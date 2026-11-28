@@ -125,7 +125,9 @@ impl Emitter<'_> {
             HirStatementKind::Expr(expr) => self.expr_statement(out, expr),
             HirStatementKind::Redde(value) => self.redde(out, value.as_ref()),
             HirStatementKind::ReddeFilum(_) => Err(not_yet("return_thread_lowering_pending")),
-            HirStatementKind::ReduceNext(_) | HirStatementKind::ReduceStop => {
+            HirStatementKind::ReduceNext(_)
+            | HirStatementKind::ReduceStop
+            | HirStatementKind::Siste => {
                 Err(radix_codegen_shared::carried_reduce_target_unsupported_named("HirC"))
             }
             HirStatementKind::Rumpe => self.loop_jump(out, "break;"),

@@ -541,6 +541,7 @@ impl<'a> LintContext<'a> {
             }
             HirStatementKind::ReduceNext(expr) => self.check_expr(expr, in_loop),
             HirStatementKind::ReduceStop
+            | HirStatementKind::Siste
             | HirStatementKind::Rumpe
             | HirStatementKind::Perge
             | HirStatementKind::Tacet => {}

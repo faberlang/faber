@@ -189,6 +189,51 @@ fn refuses_allocation_in_lane_body() {
 }
 
 #[test]
+fn refuses_pending_carried_reducta_forms_in_lane_body() {
+    let fixture = Fixture::new();
+    let siste = HirStatement {
+        id: HirId(80),
+        kind: HirStatementKind::Siste,
+        span: Span::new(80, 81),
+    };
+    let body = empty_block(
+        vec![
+            fixture.store(OUTPUT, fixture.coordinate(), fixture.input_at_lane()),
+            siste,
+        ],
+        None,
+    );
+    assert_eq!(
+        plan(&fixture, &fixture.lane_loop(body)),
+        HostLanePlan::Sequential(HostLaneReason::UnsupportedBody)
+    );
+
+    // The expression form is refused by name as well: no host-lane walk exists for a
+    // carried reduction, so it never falls through to the catch-all arm silently.
+    let carried = fixture.expr(
+        82,
+        HirExpressionKind::CarriedReduction {
+            init: Box::new(fixture.path(83, SCALAR, fixture.scalar)),
+            carry: (SCALAR, Symbol(14)),
+            walk: Box::new(fixture.input_at_lane()),
+        },
+        Some(fixture.scalar),
+    );
+    let body = empty_block(
+        vec![HirStatement {
+            id: HirId(84),
+            kind: HirStatementKind::Expr(carried),
+            span: Span::new(84, 85),
+        }],
+        None,
+    );
+    assert_eq!(
+        plan(&fixture, &fixture.lane_loop(body)),
+        HostLanePlan::Sequential(HostLaneReason::UnsupportedBody)
+    );
+}
+
+#[test]
 fn refuses_throw_and_catch_in_lane_body() {
     let fixture = Fixture::new();
     let thrown = fixture.expr(

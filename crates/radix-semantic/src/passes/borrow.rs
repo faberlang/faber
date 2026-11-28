@@ -1108,6 +1108,7 @@ impl<'a> BorrowChecker<'a> {
             }
             HirStatementKind::ReduceNext(expr) => self.check_expr(expr),
             HirStatementKind::ReduceStop
+            | HirStatementKind::Siste
             | HirStatementKind::Rumpe
             | HirStatementKind::Perge
             | HirStatementKind::Tacet => {}

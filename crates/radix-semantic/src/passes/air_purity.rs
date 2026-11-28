@@ -243,7 +243,8 @@ impl AirPurityChecker<'_> {
             | HirStatementKind::Perge
             | HirStatementKind::ReddeFilum(_)
             | HirStatementKind::ReduceNext(_)
-            | HirStatementKind::ReduceStop => {
+            | HirStatementKind::ReduceStop
+            | HirStatementKind::Siste => {
                 self.reject(stmt.span, "loop_control");
             }
             HirStatementKind::Tacet => self.reject(stmt.span, "tacet"),
@@ -470,6 +471,11 @@ impl AirPurityChecker<'_> {
                 if let Some(identity) = identity {
                     self.check_expr(identity);
                 }
+            }
+            HirExpressionKind::CarriedReduction { init, walk, .. } => {
+                self.reject(expr.span, "unapproved_effect");
+                self.check_expr(init);
+                self.check_expr(walk);
             }
             HirExpressionKind::CarriedReduce { init, nest, .. } => {
                 self.reject(expr.span, "unapproved_effect");

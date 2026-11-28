@@ -39,6 +39,55 @@ impl HirVisitor for ExprCollector {
 }
 
 #[test]
+fn carried_reduction_walk_visits_init_carry_and_walk() {
+    use crate::nodes::DefId;
+
+    struct Collector {
+        literals: Vec<u64>,
+        defs: Vec<DefId>,
+    }
+    impl HirVisitor for Collector {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            if let HirExpressionKind::Literal(HirLiteral::Int(value)) = &expr.kind {
+                self.literals.push(*value);
+            }
+            walk_expr(self, expr);
+        }
+        fn visit_def(&mut self, def_id: crate::nodes::DefId, _name: Symbol) {
+            self.defs.push(def_id);
+        }
+    }
+
+    let expr = HirExpression {
+        id: HirId(1),
+        kind: HirExpressionKind::CarriedReduction {
+            init: Box::new(HirExpression {
+                id: HirId(2),
+                kind: HirExpressionKind::Literal(HirLiteral::Int(10)),
+                ty: None,
+                span: Span::default(),
+            }),
+            carry: (DefId(3), Symbol(3)),
+            walk: Box::new(HirExpression {
+                id: HirId(4),
+                kind: HirExpressionKind::Literal(HirLiteral::Int(20)),
+                ty: None,
+                span: Span::default(),
+            }),
+        },
+        ty: None,
+        span: Span::default(),
+    };
+    let mut collector = Collector {
+        literals: Vec::new(),
+        defs: Vec::new(),
+    };
+    collector.visit_expr(&expr);
+    assert_eq!(collector.literals, vec![10, 20]);
+    assert_eq!(collector.defs, vec![DefId(3)]);
+}
+
+#[test]
 fn visitor_sees_annotation_expressions() {
     let ann = annotation_expr();
     let mut collector = ExprCollector { seen: Vec::new() };

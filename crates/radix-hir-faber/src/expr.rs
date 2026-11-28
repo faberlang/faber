@@ -1828,6 +1828,11 @@ impl super::FaberCodegen<'_> {
                 writer.write(" ⇇ ");
                 self.write_expr_prec(item, 3, names, surface, writer);
             }
+            HirExpressionKind::CarriedReduction { .. } => {
+                self.record_type_emission_error(
+                    radix_codegen_shared::carried_reduce_target_unsupported_named("HirFaber"),
+                );
+            }
             HirExpressionKind::Error => writer.write(surface.contextual_keyword("nulla")),
         }
 

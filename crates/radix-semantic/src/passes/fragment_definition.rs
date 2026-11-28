@@ -298,6 +298,7 @@ impl FragmentDefinitionChecker<'_> {
             HirStatementKind::Redde(None)
             | HirStatementKind::ReddeFilum(None)
             | HirStatementKind::ReduceStop
+            | HirStatementKind::Siste
             | HirStatementKind::Rumpe
             | HirStatementKind::Perge
             | HirStatementKind::Tacet => {}
@@ -469,6 +470,11 @@ impl FragmentDefinitionChecker<'_> {
                 if let Some(identity) = identity {
                     self.check_expr(identity);
                 }
+            }
+            HirExpressionKind::CarriedReduction { init, walk, .. } => {
+                self.effect(expr.span, "unapproved_effect");
+                self.check_expr(init);
+                self.check_expr(walk);
             }
             HirExpressionKind::CarriedReduce { init, nest, .. } => {
                 self.effect(expr.span, "unapproved_effect");

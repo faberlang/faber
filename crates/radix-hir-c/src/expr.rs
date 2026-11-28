@@ -5335,6 +5335,7 @@ pub(crate) fn construct_name(kind: &HirExpressionKind) -> &'static str {
         HirExpressionKind::IteraCampi { .. } => "concrete field walk iteration loop",
         HirExpressionKind::IteraRange { .. } => "range-product iteration loop",
         HirExpressionKind::Reduction { .. } => "reduction",
+        HirExpressionKind::CarriedReduction { .. } => "carried_reduce",
         HirExpressionKind::CarriedReduce { .. } => "carried_reduce",
         HirExpressionKind::Scan { .. } => "scan",
         HirExpressionKind::Sort { .. } => "sort expression",

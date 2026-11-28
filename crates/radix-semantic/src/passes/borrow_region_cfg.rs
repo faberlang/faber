@@ -548,7 +548,7 @@ impl Builder {
                 fragment.normal = Vec::new();
                 Ok(fragment)
             }
-            HirStatementKind::ReduceStop => {
+            HirStatementKind::ReduceStop | HirStatementKind::Siste => {
                 let node = self.cfg.add_node(
                     CfgNodeKind::Statement,
                     location(Some(statement.id), None, statement.span),
