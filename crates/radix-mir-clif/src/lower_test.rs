@@ -6253,3 +6253,47 @@ fn tensor_fill_row_broadcast_jit_dispatches_row_and_scalar_calls() {
     assert_eq!(calls[3].1, 7.5_f64.to_bits() as i64);
     assert_eq!((calls[2].2, calls[3].2), (1, 0));
 }
+
+#[test]
+fn tensor_fill_row_broadcast_rejects_mismatched_element_types() {
+    let mut types = TypeTable::new();
+    let float = types.primitive(Primitive::Fractus);
+    let integer = types.primitive(Primitive::Numerus);
+    let extent = types.intern_index(IndexExpr::Literal(2));
+    let receiver = MirType::semantic(types.intern(Type::Tensor(float, extent)));
+    let fill = MirType::semantic(types.intern(Type::Tensor(integer, extent)));
+    let vacuum = ty(&types, Primitive::Vacuum);
+    let program = single_function(FunctionShape {
+        params: vec![],
+        locals: vec![local(0, receiver), local(1, fill), local(2, receiver)],
+        temps: vec![],
+        statements: vec![runtime_call(
+            MirIntrinsic::Collection(MirCollectionOp::TensorFill),
+            vec![
+                MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                MirOperand::Place(MirPlace::local(MirLocalId(1))),
+            ],
+            Some(MirPlace::local(MirLocalId(2))),
+            receiver,
+        )],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let interner = Interner::new();
+    let route = crate::capability::DeviceRoute::default();
+    let input = ProgramInput {
+        structs: &StructMeta::default(),
+        program: &program,
+        types: &types,
+        interner: &interner,
+        entry: Some(MirFunctionId(0)),
+        tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        cli_help: None,
+        device: Some(&route),
+    };
+    let error = lower_program(&input).expect_err("different tensor cell types must decline");
+    assert_eq!(error.shape, "tensor fill broadcast element");
+}

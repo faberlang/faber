@@ -5115,6 +5115,33 @@ fn host_tensor_fill_row_broadcast_expands_distinct_rows() {
     );
 }
 
+/// A rank-zero fill tensor expands across a rank-one receiver; a zero-sized
+/// last axis must also produce an empty result without indexing the source.
+#[test]
+fn host_tensor_fill_row_broadcast_rank_one_and_empty_axis() {
+    for (name, receiver_shape, fill_shape, fill_data, expected) in [
+        ("rank-one", vec![4], vec![], vec![3.5], vec![3.5; 4]),
+        ("empty-axis", vec![2, 0], vec![2], vec![1.5, 2.5], vec![]),
+    ] {
+        let mut types = TypeTable::new();
+        let program = FillProgram {
+            receiver_shape,
+            fill_data: fill_data.into_iter().map(MirConstant::Float).collect(),
+            fill_shape,
+            fill_scalar: MirConstant::Float(0.0),
+        };
+        let (program, types) = fill_row_program(&program, &mut types);
+        let output = build_and_run_emitter(name, &program, &types, &mut Interner::new(), true);
+        assert!(output.status.success(), "{name}: {output:?}");
+        assert!(output.stderr.is_empty(), "{name}: {output:?}");
+        let expected = dense_line(&expected);
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            format!("{expected}{expected}")
+        );
+    }
+}
+
 /// An incompatible fill shape traps the broadcast: a wrong prefix extent and a
 /// same-rank fill both refuse with the shared broadcast mismatch text.
 #[test]
