@@ -2170,6 +2170,40 @@ fn keyed_integer_sort_caches_keys_and_preserves_ties() {
 }
 
 #[test]
+fn keyed_nested_tuple_sort_is_lexicographic_and_stable() {
+    let arena = crate::test_arena_ptr();
+    let key = |first: i64, second: f64| {
+        let nested = list_new_from(arena, &[(TAG_FLOAT, second.to_bits().cast_signed())]);
+        let tuple = list_new_from(arena, &[(TAG_INT, first), (TAG_TUPLE, nested as i64)]);
+        (TAG_TUPLE, tuple as i64)
+    };
+    let items = list_new_from(
+        arena,
+        &[(TAG_INT, 0), (TAG_INT, 1), (TAG_INT, 2), (TAG_INT, 3)],
+    );
+    let keys = list_new_from(
+        arena,
+        &[key(2, 0.0), key(1, 0.0), key(1, -0.0), key(1, 0.0)],
+    );
+    let sorted = unsafe { __faber_clif_v1_list_sorted_by_keys(arena, items, keys) };
+    assert_eq!(
+        unsafe { list_ref(sorted) }.items.as_slice(),
+        &[(TAG_INT, 2), (TAG_INT, 1), (TAG_INT, 3), (TAG_INT, 0)]
+    );
+
+    // MIR descending sort reverses both the input and the stable ascending result.
+    let reversed_items = unsafe { __faber_clif_v1_list_reversed(arena, items) };
+    let reversed_keys = unsafe { __faber_clif_v1_list_reversed(arena, keys) };
+    let sorted =
+        unsafe { __faber_clif_v1_list_sorted_by_keys(arena, reversed_items, reversed_keys) };
+    let descending = unsafe { __faber_clif_v1_list_reversed(arena, sorted) };
+    assert_eq!(
+        unsafe { list_ref(descending) }.items.as_slice(),
+        &[(TAG_INT, 0), (TAG_INT, 1), (TAG_INT, 3), (TAG_INT, 2)]
+    );
+}
+
+#[test]
 fn keyed_text_sort_keeps_the_generic_ordering_path_stable() {
     let arena = crate::test_arena_ptr();
     let items = list_new_from(arena, &[(TAG_INT, 11), (TAG_INT, 22), (TAG_INT, 33)]);
