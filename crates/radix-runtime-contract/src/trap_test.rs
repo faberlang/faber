@@ -482,6 +482,32 @@ fn window_traps_render_their_bounds_inside_the_error_line() {
 }
 
 #[test]
+fn conversion_fault_display_uses_registry_codes_and_site_types() {
+    let cases = [
+        (
+            ConversionTrap::failed("textus", "numerus"),
+            "[ERR016] text to integer conversion failed",
+        ),
+        (
+            ConversionTrap::out_of_range("textus", "numerus"),
+            "[ERR017] text to integer conversion out of range",
+        ),
+        (
+            ConversionTrap::out_of_range("numerus", "numerus"),
+            "[ERR017] integer conversion out of range",
+        ),
+    ];
+    for (fault, expected) in cases {
+        assert_eq!(fault.fault_display().as_deref(), Some(expected));
+    }
+    let other = ConversionTrap::failed("valor", "instans");
+    assert_eq!(
+        other.fault_display(),
+        Some(format!("[ERR016] {}", other.text()))
+    );
+}
+
+#[test]
 fn conversion_traps_render_the_shared_conversion_texts() {
     let cases = [
         (

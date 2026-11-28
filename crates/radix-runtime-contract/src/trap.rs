@@ -709,6 +709,15 @@ impl ConversionTrap {
         }
     }
 
+    /// Format the caught fault using its registered code and conversion text.
+    /// Returns `None` if the identity is absent from the fault-code registry.
+    #[must_use]
+    pub fn fault_display(&self) -> Option<String> {
+        let (family, variant) = self.fault_identity();
+        let code = crate::fault_codes::fault_code(family, variant)?;
+        Some(format!("[{code}] {}", self.text()))
+    }
+
     /// The declared fault identity: the `ConversioFault` variant the
     /// failure delivers, with `from`/`to` as its declared payload fields.
     #[must_use]
