@@ -1,10 +1,14 @@
 //! Behavior proofs for the host-tensor registry, collector and arithmetic.
 
 use super::{
-    __faber_clif_v1_tensor_create, __faber_clif_v1_tensor_duplicate, __faber_clif_v1_tensor_get,
-    __faber_clif_v1_tensor_lift, __faber_clif_v1_tensor_matmul, __faber_clif_v1_tensor_mean,
-    __faber_clif_v1_tensor_set, __faber_clif_v1_tensor_sum, DenseKind, TAG_FLOAT, TAG_INT,
-    TAG_LIST, Tensor, TensorHost, host,
+    __faber_clif_v1_packed_tensor_create, __faber_clif_v1_packed_tensor_get,
+    __faber_clif_v1_packed_tensor_index, __faber_clif_v1_packed_tensor_set,
+    __faber_clif_v1_packed_tensor_set_index, __faber_clif_v1_tensor_copy_into,
+    __faber_clif_v1_tensor_create, __faber_clif_v1_tensor_duplicate, __faber_clif_v1_tensor_extent,
+    __faber_clif_v1_tensor_get, __faber_clif_v1_tensor_length, __faber_clif_v1_tensor_lift,
+    __faber_clif_v1_tensor_matmul, __faber_clif_v1_tensor_mean, __faber_clif_v1_tensor_pin,
+    __faber_clif_v1_tensor_set, __faber_clif_v1_tensor_shape, __faber_clif_v1_tensor_sum,
+    DenseKind, TAG_FLOAT, TAG_INT, TAG_LIST, Tensor, TensorHost, TensorSlot, host,
 };
 use crate::arena_region::{RegionAllocator, collect};
 use crate::{Arena, List, list_new_from, test_arena_ptr};
@@ -102,7 +106,7 @@ fn force_collection(host: &mut TensorHost) {
 #[test]
 fn freed_handles_stop_resolving_by_generation() {
     let mut host = TensorHost::new(allocator());
-    let first = host.register(
+    let first = host.register(TensorSlot::Dense(
         Tensor::filled(
             allocator(),
             DenseKind::F64,
@@ -110,11 +114,11 @@ fn freed_handles_stop_resolving_by_generation() {
             collect(allocator(), [1]),
         )
         .unwrap(),
-    );
+    ));
     force_collection(&mut host);
     host.collect_if_due(&[]);
     assert!(host.live(first).is_none());
-    let second = host.register(
+    let second = host.register(TensorSlot::Dense(
         Tensor::filled(
             allocator(),
             DenseKind::F64,
@@ -122,7 +126,7 @@ fn freed_handles_stop_resolving_by_generation() {
             collect(allocator(), [1]),
         )
         .unwrap(),
-    );
+    ));
     assert_ne!(first, second);
     assert!(host.live(second).is_some());
 }
@@ -133,7 +137,7 @@ fn freed_handles_stop_resolving_by_generation() {
 fn root_frames_keep_tensors_across_collections() {
     let arena = arena();
     // SAFETY: the test arena is live for the whole test.
-    let handle = unsafe { host(arena) }.register(
+    let handle = unsafe { host(arena) }.register(TensorSlot::Dense(
         Tensor::filled(
             allocator(),
             DenseKind::F64,
@@ -141,7 +145,7 @@ fn root_frames_keep_tensors_across_collections() {
             collect(allocator(), [1]),
         )
         .unwrap(),
-    );
+    ));
     // SAFETY: the test arena is live; one word is within the root stack.
     let frame = unsafe { host(arena) }.roots.enter(1).expect("root frame");
     // SAFETY: the frame is one word inside the allocation.
@@ -166,7 +170,7 @@ fn root_frames_keep_tensors_across_collections() {
 fn pinned_tensors_survive_collections() {
     let arena = arena();
     // SAFETY: the test arena is live for the whole test.
-    let handle = unsafe { host(arena) }.register(
+    let handle = unsafe { host(arena) }.register(TensorSlot::Dense(
         Tensor::filled(
             allocator(),
             DenseKind::F64,
@@ -174,7 +178,7 @@ fn pinned_tensors_survive_collections() {
             collect(allocator(), [1]),
         )
         .unwrap(),
-    );
+    ));
     assert!(unsafe { host(arena) }.pin(handle));
     for _ in 0..3 {
         force_collection(unsafe { host(arena) });
@@ -372,13 +376,13 @@ fn collectible_tensor_storage_plateaus_and_live_payloads_stay_independent() {
     let host = unsafe { host(&raw const arena) };
     let make =
         || Tensor::filled(alloc, DenseKind::I64, (TAG_INT, 7), collect(alloc, [256])).unwrap();
-    let pinned = host.register(make());
+    let pinned = host.register(TensorSlot::Dense(make()));
     assert!(host.pin(pinned));
     let mut plateau = 0;
     for round in 0..100 {
         let mut last = 0;
         for _ in 0..64 {
-            last = host.register(make());
+            last = host.register(TensorSlot::Dense(make()));
         }
         force_collection(host);
         host.collect_if_due(&[]);
@@ -429,7 +433,7 @@ fn nested_lane_copies_keep_independent_collectible_buffers() {
         cells: crate::arena_region::RegionVec::new_in(alloc),
         lanes: Some(lanes),
     };
-    let source = unsafe { host(&raw const arena) }.register(tensor);
+    let source = unsafe { host(&raw const arena) }.register(TensorSlot::Dense(tensor));
     let copy = unsafe { __faber_clif_v1_tensor_duplicate(&raw const arena, source) };
     let host = unsafe { host(&raw const arena) };
     host.get_mut(copy).lanes.as_mut().unwrap()[0][0].1 = 99;
@@ -776,6 +780,7 @@ fn packed_layout_checks_row_padding_and_allocation_limits() {
     assert!(PackedLayout::new(&[1], 1, true).is_none());
     assert!(PackedLayout::new(&[-1], 1, false).is_none());
     assert!(PackedLayout::new(&[i64::MAX, 1], 1, false).is_none());
+    assert!(PackedLayout::new(&[2, i64::MAX], 1, false).is_none());
     assert!(PackedLayout::new(&[i64::MAX, 3], 64, false).is_none());
 }
 
@@ -862,5 +867,477 @@ fn packed_storage_all_widths_round_trip_and_isolate_neighbors() {
                 assert_eq!(cells.words[2 * cells.layout.row_words - 1] & mask, 0);
             }
         }
+    }
+}
+
+/// The packed ABI round-trips every element of a cross-word signed width, and a
+/// linear store stays visible to the coordinate read without disturbing
+/// neighbors.
+#[test]
+fn packed_tensor_abi_round_trips_cross_word_values() {
+    let arena = arena();
+    // Width 3 over [2, 11]: eleven elements of three bits make 33 bits, so the
+    // last element of a row spans the word boundary and one padding bit ends
+    // the row before the next row's fresh word.
+    // SAFETY: live arena; the shape list is a live handle.
+    let handle =
+        unsafe { __faber_clif_v1_packed_tensor_create(arena, shape_list(arena, &[2, 11]), 3, 1) };
+    for index in 0..22 {
+        let value = (index % 8) as i64 - 4;
+        // SAFETY: live arena, tensor and coordinate list; the value fits the width.
+        unsafe {
+            __faber_clif_v1_packed_tensor_set(
+                arena,
+                handle,
+                shape_list(arena, &[index / 11, index % 11]),
+                TAG_INT,
+                value,
+            );
+        }
+    }
+    for index in 0..22 {
+        let expected = (index % 8) as i64 - 4;
+        // SAFETY: live arena, tensor and coordinate list.
+        unsafe {
+            assert_eq!(
+                __faber_clif_v1_packed_tensor_get(
+                    arena,
+                    handle,
+                    shape_list(arena, &[index / 11, index % 11])
+                ),
+                expected,
+                "coordinate {index}"
+            );
+            assert_eq!(
+                __faber_clif_v1_packed_tensor_index(arena, handle, index),
+                expected,
+                "linear {index}"
+            );
+        }
+    }
+    // A linear store over the word boundary reaches the coordinate read, and the
+    // first element of the next row (a fresh word) survives it.
+    // SAFETY: live arena, tensor; the index and value are in range.
+    unsafe {
+        __faber_clif_v1_packed_tensor_set_index(arena, handle, 10, TAG_INT, -4);
+        assert_eq!(
+            __faber_clif_v1_packed_tensor_get(arena, handle, shape_list(arena, &[0, 10])),
+            -4
+        );
+        assert_eq!(
+            __faber_clif_v1_packed_tensor_index(arena, handle, 11),
+            (11 % 8) as i64 - 4
+        );
+    }
+    // Rank three: a coordinate resolves through every axis, linearly and back.
+    // SAFETY: live arena; the shape list is a live handle.
+    let ranked =
+        unsafe { __faber_clif_v1_packed_tensor_create(arena, shape_list(arena, &[2, 2, 5]), 4, 0) };
+    // SAFETY: live arena, tensor and coordinate list; the value fits the width.
+    unsafe {
+        __faber_clif_v1_packed_tensor_set(
+            arena,
+            ranked,
+            shape_list(arena, &[1, 1, 3]),
+            super::TAG_U64,
+            15,
+        );
+        assert_eq!(
+            __faber_clif_v1_packed_tensor_get(arena, ranked, shape_list(arena, &[1, 1, 3])),
+            15
+        );
+        assert_eq!(
+            __faber_clif_v1_packed_tensor_index(arena, ranked, 18),
+            15,
+            "1*(2*5) + 1*5 + 3"
+        );
+    }
+}
+
+/// Unsigned carriers cross word boundaries and keep their neighbors: a width-63
+/// element always shares words with both neighbors.
+#[test]
+fn packed_tensor_unsigned_carriers_span_words() {
+    let arena = arena();
+    // SAFETY: live arena; the shape list is a live handle.
+    let handle =
+        unsafe { __faber_clif_v1_packed_tensor_create(arena, shape_list(arena, &[3]), 63, 0) };
+    // SAFETY: live arena, tensor and coordinate lists; the values fit the width.
+    unsafe {
+        __faber_clif_v1_packed_tensor_set(
+            arena,
+            handle,
+            shape_list(arena, &[1]),
+            super::TAG_U64,
+            i64::MAX,
+        );
+        assert_eq!(
+            __faber_clif_v1_packed_tensor_get(arena, handle, shape_list(arena, &[1])),
+            i64::MAX
+        );
+        assert_eq!(__faber_clif_v1_packed_tensor_index(arena, handle, 0), 0);
+        assert_eq!(__faber_clif_v1_packed_tensor_index(arena, handle, 2), 0);
+        // A nonnegative TAG_INT stores the same zero-extended value.
+        __faber_clif_v1_packed_tensor_set_index(arena, handle, 0, TAG_INT, 5);
+        assert_eq!(
+            __faber_clif_v1_packed_tensor_get(arena, handle, shape_list(arena, &[0])),
+            5
+        );
+        assert_eq!(
+            __faber_clif_v1_packed_tensor_index(arena, handle, 1),
+            i64::MAX,
+            "the neighbor survives the shared words"
+        );
+        // Width 64 keeps whole words; the full bit pattern survives.
+        let full = __faber_clif_v1_packed_tensor_create(arena, shape_list(arena, &[1]), 64, 0);
+        __faber_clif_v1_packed_tensor_set(arena, full, shape_list(arena, &[0]), super::TAG_U64, -1);
+        assert_eq!(
+            __faber_clif_v1_packed_tensor_get(arena, full, shape_list(arena, &[0])),
+            -1
+        );
+    }
+}
+
+/// A zero extent makes an empty packed tensor whose metadata still serves both
+/// storage variants.
+#[test]
+fn packed_tensor_zero_extents_and_shared_metadata() {
+    let arena = arena();
+    // SAFETY: live arena; the shape list is a live handle.
+    let packed =
+        unsafe { __faber_clif_v1_packed_tensor_create(arena, shape_list(arena, &[3, 0]), 1, 0) };
+    // SAFETY: live arena; the handles name registry tensors.
+    unsafe {
+        assert_eq!(__faber_clif_v1_tensor_length(arena, packed), 0);
+        assert_eq!(__faber_clif_v1_tensor_extent(arena, packed, 0), 3);
+        assert_eq!(__faber_clif_v1_tensor_extent(arena, packed, 1), 0);
+        let cells = crate::list_ref(__faber_clif_v1_tensor_shape(arena, packed))
+            .items
+            .as_slice()
+            .to_vec();
+        assert_eq!(cells, vec![(TAG_INT, 3), (TAG_INT, 0)]);
+        // A rank-one zero extent is empty too.
+        let rank_one_empty =
+            __faber_clif_v1_packed_tensor_create(arena, shape_list(arena, &[0]), 7, 1);
+        assert_eq!(__faber_clif_v1_tensor_length(arena, rank_one_empty), 0);
+        // The same metadata serves dense handles.
+        let dense = f64_tensor(arena, 1.0, &[2, 3]);
+        assert_eq!(__faber_clif_v1_tensor_length(arena, dense), 6);
+        assert_eq!(__faber_clif_v1_tensor_extent(arena, dense, 1), 3);
+        let cells = crate::list_ref(__faber_clif_v1_tensor_shape(arena, dense))
+            .items
+            .as_slice()
+            .to_vec();
+        assert_eq!(cells, vec![(TAG_INT, 2), (TAG_INT, 3)]);
+    }
+}
+
+/// Packed tensors live and die by the same generational registry as dense ones.
+#[test]
+fn packed_tensors_live_and_die_by_the_registry() {
+    let mut host = TensorHost::new(allocator());
+    let handle = host.register(TensorSlot::Packed(
+        super::PackedTensor::new(allocator(), collect(allocator(), [2, 3]), 5, false).unwrap(),
+    ));
+    force_collection(&mut host);
+    host.collect_if_due(&[handle]);
+    assert!(
+        host.live(handle).is_some(),
+        "an extra root keeps a packed tensor"
+    );
+    force_collection(&mut host);
+    host.collect_if_due(&[]);
+    assert!(
+        host.live(handle).is_none(),
+        "an unrooted packed tensor frees"
+    );
+}
+
+/// A pinned packed tensor survives collections and stays writable, as an
+/// aggregate-stored handle must.
+#[test]
+fn packed_tensor_pin_keeps_it_across_collections() {
+    let arena = arena();
+    // SAFETY: live arena; the shape list is a live handle.
+    let handle =
+        unsafe { __faber_clif_v1_packed_tensor_create(arena, shape_list(arena, &[2, 3]), 5, 0) };
+    // SAFETY: live arena; the handle names a registry tensor.
+    unsafe { __faber_clif_v1_tensor_pin(arena, handle) };
+    force_collection(unsafe { host(arena) });
+    unsafe { host(arena) }.collect_if_due(&[]);
+    // SAFETY: live arena; the pinned handle still names the same packed tensor.
+    unsafe {
+        __faber_clif_v1_packed_tensor_set(arena, handle, shape_list(arena, &[1, 2]), TAG_INT, 7);
+        assert_eq!(
+            __faber_clif_v1_packed_tensor_get(arena, handle, shape_list(arena, &[1, 2])),
+            7
+        );
+    }
+}
+
+/// Packed creation, access and store failures end the run with the shared
+/// contract's text, in a child process (the traps exit).
+#[test]
+fn packed_tensor_failures_end_the_run_by_name() {
+    const CHILD: &str = "FABER_TEST_PACKED_TENSOR_FAILURE";
+    if let Ok(case) = std::env::var(CHILD) {
+        let arena = arena();
+        // SAFETY: live arena; the shape lists are live handles.
+        let signed = unsafe {
+            __faber_clif_v1_packed_tensor_create(arena, shape_list(arena, &[2, 11]), 3, 1)
+        };
+        let unsigned =
+            unsafe { __faber_clif_v1_packed_tensor_create(arena, shape_list(arena, &[3]), 5, 0) };
+        // SAFETY: live arena, tensors and lists; every case below is rejected.
+        unsafe {
+            match case.as_str() {
+                "create-rank0" => {
+                    __faber_clif_v1_packed_tensor_create(arena, shape_list(arena, &[]), 3, 0);
+                }
+                "create-negative" => {
+                    __faber_clif_v1_packed_tensor_create(arena, shape_list(arena, &[-1]), 3, 0);
+                }
+                "create-width-low" => {
+                    __faber_clif_v1_packed_tensor_create(arena, shape_list(arena, &[1]), 0, 0);
+                }
+                "create-width-high" => {
+                    __faber_clif_v1_packed_tensor_create(arena, shape_list(arena, &[1]), 65, 0);
+                }
+                "create-signed-one" => {
+                    __faber_clif_v1_packed_tensor_create(arena, shape_list(arena, &[1]), 1, 1);
+                }
+                "create-flag" => {
+                    __faber_clif_v1_packed_tensor_create(arena, shape_list(arena, &[1]), 3, 2);
+                }
+                "create-overflow" => {
+                    __faber_clif_v1_packed_tensor_create(
+                        arena,
+                        shape_list(arena, &[i64::MAX, 1]),
+                        1,
+                        0,
+                    );
+                }
+                "create-count-overflow" => {
+                    __faber_clif_v1_packed_tensor_create(
+                        arena,
+                        shape_list(arena, &[2, i64::MAX]),
+                        1,
+                        0,
+                    );
+                }
+                "get-index" => {
+                    __faber_clif_v1_packed_tensor_get(arena, signed, shape_list(arena, &[1, 11]));
+                }
+                "set-index" => {
+                    __faber_clif_v1_packed_tensor_set(
+                        arena,
+                        signed,
+                        shape_list(arena, &[2, 0]),
+                        TAG_INT,
+                        0,
+                    );
+                }
+                "linear-index" => {
+                    __faber_clif_v1_packed_tensor_index(arena, signed, 22);
+                }
+                "linear-store-index" => {
+                    __faber_clif_v1_packed_tensor_set_index(arena, signed, -1, TAG_INT, 0);
+                }
+                "set-range" => {
+                    __faber_clif_v1_packed_tensor_set(
+                        arena,
+                        signed,
+                        shape_list(arena, &[0, 0]),
+                        TAG_INT,
+                        4,
+                    );
+                }
+                "set-unsigned-negative" => {
+                    __faber_clif_v1_packed_tensor_set(
+                        arena,
+                        unsigned,
+                        shape_list(arena, &[0]),
+                        TAG_INT,
+                        -1,
+                    );
+                }
+                "set-tag" => {
+                    __faber_clif_v1_packed_tensor_set(
+                        arena,
+                        signed,
+                        shape_list(arena, &[0, 0]),
+                        super::TAG_U64,
+                        1,
+                    );
+                }
+                _ => panic!("unknown case {case}"),
+            }
+        }
+        panic!("packed failure {case} returned");
+    }
+    for (case, expected) in [
+        ("create-rank0", "error: tensor crea invalid shape\n"),
+        ("create-negative", "error: tensor accipe invalid index\n"),
+        ("create-width-low", "error: clif tensor element kind\n"),
+        ("create-width-high", "error: clif tensor element kind\n"),
+        ("create-signed-one", "error: clif tensor element kind\n"),
+        ("create-flag", "error: clif tensor element kind\n"),
+        ("create-overflow", "error: tensor element count overflow\n"),
+        (
+            "create-count-overflow",
+            "error: tensor element count overflow\n",
+        ),
+        ("get-index", "error: tensor accipe invalid index\n"),
+        ("set-index", "error: tensor ponde invalid index\n"),
+        ("linear-index", "error: tensor index out of bounds\n"),
+        ("linear-store-index", "error: tensor index out of bounds\n"),
+        ("set-range", "error: integer overflow\n"),
+        ("set-unsigned-negative", "error: integer overflow\n"),
+        ("set-tag", "error: tensor store element kind\n"),
+    ] {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "tensor::tests::packed_tensor_failures_end_the_run_by_name",
+            ])
+            .env(CHILD, case)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(70), "packed failure {case}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr),
+            expected,
+            "packed failure {case}"
+        );
+    }
+}
+
+/// Dense operations reject a packed handle instead of computing on its words as
+/// cells: data reads, stores, sums, both copy operands and an indirect lift
+/// operand all end the run with the element-kind failure.
+#[test]
+fn dense_operations_reject_packed_handles() {
+    const CHILD: &str = "FABER_TEST_DENSE_ON_PACKED";
+    if let Ok(case) = std::env::var(CHILD) {
+        let arena = arena();
+        // SAFETY: live arena; the shape list is a live handle.
+        let packed = unsafe {
+            __faber_clif_v1_packed_tensor_create(arena, shape_list(arena, &[2, 2]), 3, 0)
+        };
+        let dense = f64_tensor(arena, 1.0, &[2, 2]);
+        // SAFETY: live arena, tensors and lists; every case below is rejected.
+        unsafe {
+            match case.as_str() {
+                "get" => {
+                    __faber_clif_v1_tensor_get(arena, packed, shape_list(arena, &[0, 0]));
+                }
+                "index" => {
+                    super::__faber_clif_v1_tensor_index(arena, packed, 0);
+                }
+                "set" => {
+                    __faber_clif_v1_tensor_set(
+                        arena,
+                        packed,
+                        shape_list(arena, &[0, 0]),
+                        TAG_FLOAT,
+                        0,
+                    );
+                }
+                "sum" => {
+                    __faber_clif_v1_tensor_sum(arena, packed, 1);
+                }
+                "copy-source" => {
+                    __faber_clif_v1_tensor_copy_into(arena, dense, packed);
+                }
+                "copy-destination" => {
+                    __faber_clif_v1_tensor_copy_into(arena, packed, dense);
+                }
+                "lift-operand" => {
+                    __faber_clif_v1_tensor_lift(arena, 0, 19, packed, TAG_FLOAT, 0, 1);
+                }
+                _ => panic!("unknown case {case}"),
+            }
+        }
+        panic!("dense on packed {case} returned");
+    }
+    for case in [
+        "get",
+        "index",
+        "set",
+        "sum",
+        "copy-source",
+        "copy-destination",
+        "lift-operand",
+    ] {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "tensor::tests::dense_operations_reject_packed_handles",
+            ])
+            .env(CHILD, case)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(70), "dense on packed {case}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr),
+            "error: tensor store element kind\n",
+            "dense on packed {case}"
+        );
+    }
+}
+
+/// The packed entries reject a dense or lane handle with the same element-kind
+/// failure.
+#[test]
+fn packed_operations_reject_dense_handles() {
+    const CHILD: &str = "FABER_TEST_PACKED_ON_DENSE";
+    if let Ok(case) = std::env::var(CHILD) {
+        let arena = arena();
+        let dense = f64_tensor(arena, 1.0, &[2, 2]);
+        // SAFETY: live arena, tensor and lists; every case below is rejected.
+        unsafe {
+            match case.as_str() {
+                "get" => {
+                    __faber_clif_v1_packed_tensor_get(arena, dense, shape_list(arena, &[0, 0]));
+                }
+                "index" => {
+                    __faber_clif_v1_packed_tensor_index(arena, dense, 0);
+                }
+                "set" => {
+                    __faber_clif_v1_packed_tensor_set(
+                        arena,
+                        dense,
+                        shape_list(arena, &[0, 0]),
+                        TAG_INT,
+                        0,
+                    );
+                }
+                "set-index" => {
+                    __faber_clif_v1_packed_tensor_set_index(arena, dense, 0, TAG_INT, 0);
+                }
+                "lane" => {
+                    let lanes = lane_tensor(arena, 2);
+                    __faber_clif_v1_packed_tensor_index(arena, lanes, 0);
+                }
+                _ => panic!("unknown case {case}"),
+            }
+        }
+        panic!("packed on dense {case} returned");
+    }
+    for case in ["get", "index", "set", "set-index", "lane"] {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "tensor::tests::packed_operations_reject_dense_handles",
+            ])
+            .env(CHILD, case)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(70), "packed on dense {case}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr),
+            "error: tensor store element kind\n",
+            "packed on dense {case}"
+        );
     }
 }

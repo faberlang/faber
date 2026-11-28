@@ -11,9 +11,13 @@
 //! [`__faber_clif_v1_frame_leave`]), while it is pinned into an aggregate the
 //! collector does not scan, or until a collection frees it.
 //!
-//! Storage is dense and row-major: one raw 64-bit cell per logical element,
-//! interpreted by the tensor's kind (floats keep IEEE bits, booleans exactly
-//! 0/1). Failure text is the shared tensor contract
+//! Storage comes in two variants. Dense storage is row-major: one raw 64-bit
+//! cell per logical element, interpreted by the tensor's kind (floats keep IEEE
+//! bits, booleans exactly 0/1). Packed storage (`tensor<uK|iK>`) keeps LSB-first
+//! 32-bit words with each inner row padded to a whole word, served only by the
+//! dedicated `packed_tensor` ABI entries: dense operations reject a packed
+//! handle and the packed entries reject a dense one, while shape, extent and
+//! length metadata serve both. Failure text is the shared tensor contract
 //! (`radix-runtime-contract::tensor`), so a run prints what the interpreter
 //! prints. Float sums use the exact dyadic accumulator (`float_sum`,
 //! path-included from `radix-mir` so the two routes cannot drift), and the
@@ -108,9 +112,7 @@ impl DenseKind {
     }
 }
 
-/// Checked row-padded layout for a future packed tensor allocation.
-/// Kept separate from dense tensors until packed handles are wired into the ABI.
-#[allow(dead_code)]
+/// Checked row-padded layout for a packed tensor allocation.
 struct PackedLayout {
     len: usize,
     inner: usize,
@@ -118,7 +120,6 @@ struct PackedLayout {
     words: usize,
 }
 
-#[allow(dead_code)]
 impl PackedLayout {
     fn new(shape: &[i64], width: u8, signed: bool) -> Option<Self> {
         if !(1..=64).contains(&width) || (signed && width == 1) {
@@ -126,6 +127,8 @@ impl PackedLayout {
         }
         let (&inner, outer) = shape.split_last()?;
         let len = tensor_shape_element_count(shape)?;
+        // The public length and linear-index ABI uses i64, even on wider hosts.
+        i64::try_from(len).ok()?;
         let inner = usize::try_from(inner).ok()?;
         // Use wide intermediates, as in the reference word-count calculation.
         let row_words = (inner as u128)
@@ -153,8 +156,8 @@ impl PackedLayout {
     }
 }
 
-/// Row-padded packed cells. This storage is not yet exposed through the ABI.
-#[allow(dead_code)]
+/// Row-padded packed cells: the shared backing of the packed ABI's coordinate
+/// and linear access.
 struct PackedStorage {
     layout: PackedLayout,
     width: u8,
@@ -162,7 +165,6 @@ struct PackedStorage {
     words: RegionVec<u32>,
 }
 
-#[allow(dead_code)]
 impl PackedStorage {
     fn new(alloc: RegionAllocator, shape: &[i64], width: u8, signed: bool) -> Option<Self> {
         let layout = PackedLayout::new(shape, width, signed)?;
@@ -247,6 +249,42 @@ impl PackedStorage {
             bit = 0;
         }
         Ok(())
+    }
+}
+
+/// One packed host tensor: a shape over row-padded packed cells, reached only
+/// through the packed ABI entries.
+struct PackedTensor {
+    shape: RegionVec<i64>,
+    storage: PackedStorage,
+}
+
+impl PackedTensor {
+    /// A zero-initialized packed tensor under a checked shape, or `None` when
+    /// no packed buffer can represent the shape.
+    fn new(alloc: RegionAllocator, shape: RegionVec<i64>, width: u8, signed: bool) -> Option<Self> {
+        let storage = PackedStorage::new(alloc, &shape, width, signed)?;
+        Some(Self { shape, storage })
+    }
+}
+
+/// One registered tensor: dense (or vector-lane) cells, or packed words under a
+/// width and signedness. The registry, roots, pinning and collection treat a
+/// slot uniformly; only the data paths pick a variant.
+enum TensorSlot {
+    /// Dense row-major cells, or vector lanes.
+    Dense(Tensor),
+    /// Row-padded packed words.
+    Packed(PackedTensor),
+}
+
+impl TensorSlot {
+    /// The shape, whatever the storage variant: the metadata exports read it.
+    fn shape(&self) -> &[i64] {
+        match self {
+            Self::Dense(tensor) => &tensor.shape,
+            Self::Packed(packed) => &packed.shape,
+        }
     }
 }
 
@@ -441,8 +479,8 @@ const ROOT_WORDS: usize = 1 << 20;
 
 /// One registry slot.
 struct Entry {
-    /// The registered tensor; `None` once freed.
-    tensor: Option<RegionBox<Tensor, RegionAllocator>>,
+    /// The registered tensor, dense or packed; `None` once freed.
+    tensor: Option<RegionBox<TensorSlot, RegionAllocator>>,
     /// Bumped each time the slot is freed, so an old handle to it stops resolving.
     generation: u32,
     /// Live for the rest of the run.
@@ -483,15 +521,15 @@ impl TensorHost {
         }
     }
 
-    /// Register a tensor and return its handle.
-    fn register(&mut self, tensor: Tensor) -> i64 {
+    /// Register a tensor slot and return its handle.
+    fn register(&mut self, slot: TensorSlot) -> i64 {
         let index = if let Some(index) = self.free.pop() {
-            self.entries[index].tensor = Some(RegionBox::new_in(tensor, self.alloc));
+            self.entries[index].tensor = Some(RegionBox::new_in(slot, self.alloc));
             self.entries[index].pinned = false;
             index
         } else {
             self.entries.push(Entry {
-                tensor: Some(RegionBox::new_in(tensor, self.alloc)),
+                tensor: Some(RegionBox::new_in(slot, self.alloc)),
                 generation: 1,
                 pinned: false,
                 marked: false,
@@ -511,27 +549,72 @@ impl TensorHost {
             .map(|_| index)
     }
 
-    /// The tensor a handle names, or the run ends by name: a freed or forged
+    /// The tensor slot a handle names, or the run ends by name: a freed or forged
     /// handle must not compute on the wrong data.
-    fn get(&self, handle: i64) -> &Tensor {
+    fn slot(&self, handle: i64) -> &TensorSlot {
         let index = self
             .live(handle)
             .unwrap_or_else(|| exit_trap(trap_text::clif::TENSOR_HANDLE, TrapKind::ProgramLogic));
-        let Some(tensor) = self.entries[index].tensor.as_ref() else {
+        let Some(slot) = self.entries[index].tensor.as_ref() else {
             exit_trap(trap_text::clif::TENSOR_HANDLE, TrapKind::ProgramLogic)
         };
-        tensor
+        slot
     }
 
-    /// The tensor a handle names, mutably; same failure contract as [`Self::get`].
-    fn get_mut(&mut self, handle: i64) -> &mut Tensor {
+    /// The tensor slot a handle names, mutably; same failure contract as
+    /// [`Self::slot`].
+    fn slot_mut(&mut self, handle: i64) -> &mut TensorSlot {
         let index = self
             .live(handle)
             .unwrap_or_else(|| exit_trap(trap_text::clif::TENSOR_HANDLE, TrapKind::ProgramLogic));
-        let Some(tensor) = self.entries[index].tensor.as_mut() else {
+        let Some(slot) = self.entries[index].tensor.as_mut() else {
             exit_trap(trap_text::clif::TENSOR_HANDLE, TrapKind::ProgramLogic)
         };
-        tensor
+        slot
+    }
+
+    /// The dense tensor a handle names; a packed handle names no dense cells, so
+    /// it ends the run with the element-kind failure instead of computing on
+    /// words as cells.
+    fn get(&self, handle: i64) -> &Tensor {
+        match self.slot(handle) {
+            TensorSlot::Dense(tensor) => tensor,
+            TensorSlot::Packed(_) => {
+                exit_trap(trap_text::TENSOR_STORE_ELEMENT_KIND, TrapKind::ProgramLogic)
+            }
+        }
+    }
+
+    /// The dense tensor a handle names, mutably; same failure contract as [`Self::get`].
+    fn get_mut(&mut self, handle: i64) -> &mut Tensor {
+        match self.slot_mut(handle) {
+            TensorSlot::Dense(tensor) => tensor,
+            TensorSlot::Packed(_) => {
+                exit_trap(trap_text::TENSOR_STORE_ELEMENT_KIND, TrapKind::ProgramLogic)
+            }
+        }
+    }
+
+    /// The packed tensor a handle names; a dense or lane handle is rejected with
+    /// the same element-kind failure.
+    fn get_packed(&self, handle: i64) -> &PackedTensor {
+        match self.slot(handle) {
+            TensorSlot::Packed(packed) => packed,
+            TensorSlot::Dense(_) => {
+                exit_trap(trap_text::TENSOR_STORE_ELEMENT_KIND, TrapKind::ProgramLogic)
+            }
+        }
+    }
+
+    /// The packed tensor a handle names, mutably; same failure contract as
+    /// [`Self::get_packed`].
+    fn get_packed_mut(&mut self, handle: i64) -> &mut PackedTensor {
+        match self.slot_mut(handle) {
+            TensorSlot::Packed(packed) => packed,
+            TensorSlot::Dense(_) => {
+                exit_trap(trap_text::TENSOR_STORE_ELEMENT_KIND, TrapKind::ProgramLogic)
+            }
+        }
     }
 
     /// Keep a tensor for the rest of the run; the zero handle is accepted and ignored.
@@ -806,12 +889,20 @@ unsafe fn cells_of(list: *mut List) -> Vec<(i32, i64)> {
     unsafe { list_ref(list).items.as_slice() }.to_vec()
 }
 
-/// Register a tensor, collecting first when enough registrations have piled up.
-/// The call's own handles are extra roots, as the bridge's registration does.
+/// Register a dense tensor, collecting first when enough registrations have
+/// piled up. The call's own handles are extra roots, as the bridge's
+/// registration does.
 unsafe fn register(arena: *const Arena, tensor: Tensor, extra_roots: &[i64]) -> i64 {
-    // SAFETY: live arena; the borrow ends before `register` mutates.
+    // SAFETY: live arena; the borrow ends before the registration mutates.
     unsafe { host(arena) }.collect_if_due(extra_roots);
-    unsafe { host(arena) }.register(tensor)
+    unsafe { host(arena) }.register(TensorSlot::Dense(tensor))
+}
+
+/// Register a packed tensor, with the same collection contract as [`register`].
+unsafe fn register_packed(arena: *const Arena, packed: PackedTensor, extra_roots: &[i64]) -> i64 {
+    // SAFETY: live arena; the borrow ends before the registration mutates.
+    unsafe { host(arena) }.collect_if_due(extra_roots);
+    unsafe { host(arena) }.register(TensorSlot::Packed(packed))
 }
 
 /// Create one tensor of the given element kind, filled from one tagged cell.
@@ -992,6 +1083,152 @@ unsafe fn store_lane_vector(
     slot.copy_from_slice(&incoming);
 }
 
+/// Create one zero-initialized packed tensor: (shape list, element width, signed
+/// flag) -> handle. Rank must be at least one (the last axis is the packed inner
+/// row), extents nonnegative, unsigned widths 1..=64 and signed widths 2..=64. A
+/// shape no packed buffer can represent ends the run with the element-count
+/// overflow trap, before any allocation is requested.
+///
+/// # Safety
+///
+/// `shape` is a live runtime list handle for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_packed_tensor_create(
+    arena: *const Arena,
+    shape: *mut List,
+    width: i64,
+    signed: i32,
+) -> i64 {
+    // SAFETY: live shape list handle for the call.
+    let shape = unsafe { index_list(shape, ERR_ACCIPE_INVALID_INDEX) };
+    if shape.is_empty() || shape.iter().any(|&extent| extent < 0) {
+        exit_trap(ERR_CREA_INVALID_SHAPE, TrapKind::ProgramLogic);
+    }
+    let signed = match signed {
+        0 => false,
+        1 => true,
+        _ => exit_trap(trap_text::clif::TENSOR_ELEMENT_KIND, TrapKind::ProgramLogic),
+    };
+    let width = u8::try_from(width)
+        .ok()
+        .filter(|width| (1..=64).contains(width))
+        .filter(|width| !signed || *width > 1)
+        .unwrap_or_else(|| exit_trap(trap_text::clif::TENSOR_ELEMENT_KIND, TrapKind::ProgramLogic));
+    match PackedTensor::new(
+        unsafe { allocator(arena) },
+        collect(unsafe { allocator(arena) }, shape),
+        width,
+        signed,
+    ) {
+        Some(packed) => unsafe { register_packed(arena, packed, &[]) },
+        None => exit_trap(ERR_ELEMENT_COUNT_OVERFLOW, TrapKind::ProgramLogic),
+    }
+}
+
+/// Checked packed read by coordinate list: the element's bits in the carrier
+/// form of its width, signed values sign-extended and unsigned values
+/// zero-extended. The failure contract matches the dense coordinate read.
+///
+/// # Safety
+///
+/// `index` is a live runtime list handle for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_packed_tensor_get(
+    arena: *const Arena,
+    handle: i64,
+    index: *mut List,
+) -> i64 {
+    // SAFETY: live index list handle and arena for the call.
+    let index = unsafe { index_list(index, ERR_ACCIPE_INVALID_INDEX) };
+    // SAFETY: live arena; the handle names a registry tensor.
+    let packed = unsafe { host(arena) }.get_packed(handle);
+    let offset = tensor_flat_offset(&packed.shape, &index)
+        .filter(|&offset| offset < packed.storage.layout.len);
+    match offset.and_then(|offset| packed.storage.get(offset)) {
+        Some(bits) => bits,
+        None => exit_trap(ERR_ACCIPE_INVALID_INDEX, TrapKind::ProgramLogic),
+    }
+}
+
+/// Checked packed linear read: one row-major logical index at any rank, sharing
+/// the coordinate read's storage and carrier contract. The failure contract
+/// matches the dense linear read.
+///
+/// # Safety
+///
+/// `arena` is live and `handle` names a registered packed tensor.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_packed_tensor_index(
+    arena: *const Arena,
+    handle: i64,
+    index: i64,
+) -> i64 {
+    // SAFETY: live arena; the handle names a registry tensor.
+    let packed = unsafe { host(arena) }.get_packed(handle);
+    let offset = usize::try_from(index)
+        .ok()
+        .filter(|&offset| offset < packed.storage.layout.len)
+        .unwrap_or_else(|| exit_trap(ERR_INDEX_OUT_OF_BOUNDS, TrapKind::ProgramLogic));
+    packed
+        .storage
+        .get(offset)
+        .unwrap_or_else(|| exit_trap(ERR_INDEX_OUT_OF_BOUNDS, TrapKind::ProgramLogic))
+}
+
+/// Checked packed store by coordinate list: (handle, index list, value tag, value
+/// bits). The whole element is validated before any word is touched, so a
+/// rejected value leaves every neighbor untouched. The failure contract matches
+/// the dense coordinate store.
+///
+/// # Safety
+///
+/// `index` is a live runtime list handle for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_packed_tensor_set(
+    arena: *const Arena,
+    handle: i64,
+    index: *mut List,
+    value_tag: i32,
+    value_bits: i64,
+) {
+    // SAFETY: live index list handle and arena for the call. A negative coordinate is a
+    // store failure, so it traps with the store's text rather than the read's.
+    let index = unsafe { index_list(index, ERR_PONDE_INVALID_INDEX) };
+    // SAFETY: live arena; the handle names a registry tensor.
+    let packed = unsafe { host(arena) }.get_packed_mut(handle);
+    let offset = tensor_flat_offset(&packed.shape, &index)
+        .filter(|&offset| offset < packed.storage.layout.len)
+        .unwrap_or_else(|| exit_trap(ERR_PONDE_INVALID_INDEX, TrapKind::ProgramLogic));
+    if let Err(message) = packed.storage.set(offset, value_tag, value_bits) {
+        exit_trap(message, TrapKind::ProgramLogic);
+    }
+}
+
+/// Checked packed linear store: one row-major logical index at any rank, sharing
+/// the coordinate store's storage and validation contract.
+///
+/// # Safety
+///
+/// `arena` is live and `handle` names a registered packed tensor.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_packed_tensor_set_index(
+    arena: *const Arena,
+    handle: i64,
+    index: i64,
+    value_tag: i32,
+    value_bits: i64,
+) {
+    // SAFETY: live arena; the handle names a registry tensor.
+    let packed = unsafe { host(arena) }.get_packed_mut(handle);
+    let offset = usize::try_from(index)
+        .ok()
+        .filter(|&offset| offset < packed.storage.layout.len)
+        .unwrap_or_else(|| exit_trap(ERR_INDEX_OUT_OF_BOUNDS, TrapKind::ProgramLogic));
+    if let Err(message) = packed.storage.set(offset, value_tag, value_bits) {
+        exit_trap(message, TrapKind::ProgramLogic);
+    }
+}
+
 /// Copy a tensor's cells into another's existing storage.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn __faber_clif_v1_tensor_copy_into(
@@ -1039,44 +1276,42 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_copy_into(
     }
 }
 
-/// Read one axis extent.
+/// Read one axis extent: dense and packed handles both serve their shape.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn __faber_clif_v1_tensor_extent(
     arena: *const Arena,
     handle: i64,
     axis: i32,
 ) -> i64 {
-    // SAFETY: live arena; the handle names a registry tensor.
-    let tensor = unsafe { host(arena) }.get(handle);
+    // SAFETY: live arena; the handle names a registry tensor, dense or packed.
+    let shape = unsafe { host(arena) }.slot(handle).shape();
     usize::try_from(axis)
         .ok()
-        .and_then(|axis| tensor.shape.get(axis).copied())
+        .and_then(|axis| shape.get(axis).copied())
         .unwrap_or_else(|| exit_trap(trap_text::TENSOR_AXIS_OUT_OF_RANGE, TrapKind::ProgramLogic))
 }
 
 /// The element count of a tensor: the product of its extents, rank zero counting one.
+/// Dense and packed handles both serve their shape.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn __faber_clif_v1_tensor_length(arena: *const Arena, handle: i64) -> i64 {
-    // SAFETY: live arena; the handle names a registry tensor.
-    let tensor = unsafe { host(arena) }.get(handle);
-    tensor_shape_element_count(&tensor.shape)
+    // SAFETY: live arena; the handle names a registry tensor, dense or packed.
+    let shape = unsafe { host(arena) }.slot(handle).shape();
+    tensor_shape_element_count(shape)
         .and_then(|count| i64::try_from(count).ok())
         .unwrap_or_else(|| exit_trap(ERR_ELEMENT_COUNT_OVERFLOW, TrapKind::ProgramLogic))
 }
 
 /// Read a tensor's extents as a fresh list of integer cells in axis order.
+/// Dense and packed handles both serve their shape.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn __faber_clif_v1_tensor_shape(
     arena: *const Arena,
     handle: i64,
 ) -> *mut List {
-    // SAFETY: live arena; the handle names a registry tensor.
-    let tensor = unsafe { host(arena) }.get(handle);
-    let cells: Vec<(i32, i64)> = tensor
-        .shape
-        .iter()
-        .map(|&extent| (TAG_INT, extent))
-        .collect();
+    // SAFETY: live arena; the handle names a registry tensor, dense or packed.
+    let shape = unsafe { host(arena) }.slot(handle).shape();
+    let cells: Vec<(i32, i64)> = shape.iter().map(|&extent| (TAG_INT, extent)).collect();
     list_new_from(arena, &cells)
 }
 

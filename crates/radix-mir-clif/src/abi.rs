@@ -2349,6 +2349,52 @@ pub mod device {
         }
     }
 
+    /// Packed-tensor storage and element access: one distinct ABI beside the dense
+    /// tensor entries, for `tensor<uK|iK>` values the object runtime keeps as
+    /// row-padded 32-bit words. Dense operations reject a packed handle and these
+    /// entries reject a dense one; shape, extent and length metadata serve both.
+    /// Parameters omit the implicit arena pointer every entry receives first.
+
+    /// (shape list of `TAG_INT` cells, element width, signed flag) -> handle. Rank
+    /// must be at least one (the last axis is the packed inner row); unsigned widths
+    /// are 1..=64 and signed widths 2..=64. Storage is zero-initialized, and a shape
+    /// no packed buffer can represent ends the run before any allocation.
+    pub const PACKED_TENSOR_CREATE: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_packed_tensor_create",
+        params: &[Ptr, I64, I32],
+        ret: Some(I64),
+    };
+    /// Checked packed read (handle, index list) -> element bits: signed values
+    /// sign-extended, unsigned values zero-extended.
+    pub const PACKED_TENSOR_GET: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_packed_tensor_get",
+        params: &[I64, Ptr],
+        ret: Some(I64),
+    };
+    /// Checked packed linear read (handle, row-major logical index) -> element
+    /// bits, sharing the coordinate read's storage and carrier contract.
+    pub const PACKED_TENSOR_INDEX: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_packed_tensor_index",
+        params: &[I64, I64],
+        ret: Some(I64),
+    };
+    /// Checked packed store (handle, index list, value tag, value bits). The whole
+    /// element is validated before any word is touched, so a rejected value leaves
+    /// every neighbor untouched. Signed carriers use `TAG_INT`; unsigned stores
+    /// accept nonnegative `TAG_INT` or `TAG_U64` bit patterns.
+    pub const PACKED_TENSOR_SET: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_packed_tensor_set",
+        params: &[I64, Ptr, I32, I64],
+        ret: None,
+    };
+    /// Checked packed linear store (handle, row-major logical index, value tag,
+    /// value bits), sharing the coordinate store's storage and validation contract.
+    pub const PACKED_TENSOR_SET_INDEX: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_packed_tensor_set_index",
+        params: &[I64, I64, I32, I64],
+        ret: None,
+    };
+
     /// Decode fixed-layout little-endian record rows: (byte list, shape list, semantic element type id).
     pub const TENSOR_FROM_RECORD_BYTES: RuntimeSymbol = RuntimeSymbol {
         name: "__faber_clif_v1_tensor_from_record_bytes",
@@ -3510,6 +3556,11 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     device::TENSOR_MAP2,
     device::TENSOR_MATMUL,
     device::TENSOR_ROWS,
+    device::PACKED_TENSOR_CREATE,
+    device::PACKED_TENSOR_GET,
+    device::PACKED_TENSOR_INDEX,
+    device::PACKED_TENSOR_SET,
+    device::PACKED_TENSOR_SET_INDEX,
     device::FRAME_ENTER,
     device::FRAME_LEAVE,
     device::TENSOR_PIN,
