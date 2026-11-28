@@ -563,6 +563,19 @@ pub fn decompose_kernel_function_split(
                 continue;
             }
             if !is_elementwise_collection_op(op) {
+                // Reverse-AD companions retain the primal scalar result as a dead call while
+                // materializing the VJP. Drop that generated-only dead loss; live cross-entropy
+                // calls on ordinary kernels remain unplannable.
+                if split_recipes
+                    && op == crate::MirCollectionOp::TensorCruxEntropia
+                    && function
+                        .source
+                        .is_some_and(|source| source.0 & 0x8000_0000 != 0)
+                    && statement_destination_is_dead(function, statement)
+                {
+                    index += 1;
+                    continue;
+                }
                 return Err(PlanMappingError::mapping(format!(
                     "collection op {op:?} has no kernel plan \
                      (no recipe and not an elementwise transform)"

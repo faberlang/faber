@@ -1431,25 +1431,25 @@ impl<'a> KernelBuilder<'a> {
             return false;
         }
         let limit = crate::abi::DEFAULT_STORAGE_BUFFER_LIMIT;
-        let (Ok(plain), Ok(split)) = (
-            decompose_kernel_function_split(
-                function,
-                self.validation,
-                limit,
-                self.resident_transposes,
-                false,
-            ),
-            decompose_kernel_function_split(
-                function,
-                self.validation,
-                limit,
-                self.resident_transposes,
-                true,
-            ),
+        let Ok(split) = decompose_kernel_function_split(
+            function,
+            self.validation,
+            limit,
+            self.resident_transposes,
+            true,
         ) else {
             return false;
         };
-        if split.subchains.len() == plain.subchains.len() {
+        let plain_count = decompose_kernel_function_split(
+            function,
+            self.validation,
+            limit,
+            self.resident_transposes,
+            false,
+        )
+        .ok()
+        .map(|plain| plain.subchains.len());
+        if plain_count == Some(split.subchains.len()) {
             return false;
         }
         let Ok(mut types) = TypeTable::from_snapshot(self.validation.types.snapshot()) else {

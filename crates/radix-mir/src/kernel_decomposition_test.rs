@@ -2294,6 +2294,15 @@ fn unplannable_op_mixed_with_recipe_fails_closed() {
         "the diagnostic must say no kernel plan, got: {}",
         error.message
     );
+    let split_error = decompose_kernel_function_split(
+        &function,
+        &validation,
+        DEFAULT_STORAGE_BUFFER_LIMIT,
+        false,
+        true,
+    )
+    .expect_err("an ordinary live cross-entropy call stays unplannable in split mode");
+    assert!(split_error.message.contains("TensorCruxEntropia"));
 }
 
 #[test]
