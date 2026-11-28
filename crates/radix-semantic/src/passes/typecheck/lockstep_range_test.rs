@@ -177,3 +177,65 @@ fn range_lockstep_length_large_step_and_descending_neighbor() {
     assert_eq!(range_length(&make(integer(0), max())), Some(1));
     assert_eq!(range_length(&make(max(), integer(0))), Some(1));
 }
+
+#[test]
+fn invalid_range_lockstep_sources_are_checked_without_spurious_length_errors() {
+    let resolver = crate::Resolver::new();
+    let mut types = crate::TypeTable::new();
+    let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
+    let mut first = range(integer(3), true, HirRangeKind::Exclusive, None);
+    let HirExpressionKind::Intervallum { step, .. } = &mut first.kind else {
+        unreachable!()
+    };
+    *step = Some(Box::new(expr(HirExpressionKind::Literal(
+        HirLiteral::Bool(true),
+    ))));
+    let mut sources = [
+        first,
+        range(
+            expr(HirExpressionKind::Literal(HirLiteral::Bool(false))),
+            true,
+            HirRangeKind::Exclusive,
+            None,
+        ),
+    ];
+    let mut body = HirBlock::simple(
+        Vec::new(),
+        Some(Box::new(expr(HirExpressionKind::Path(DefId(2))))),
+        Span::default(),
+    );
+    check_lockstep_expr(
+        &mut checker,
+        &mut sources,
+        &[],
+        &[(DefId(2), Symbol(0)), (DefId(3), Symbol(1))],
+        false,
+        &mut body,
+        Span::default(),
+    );
+    assert!(
+        checker
+            .errors
+            .iter()
+            .any(|e| e.issue() == Some("range_step_must_be_numeric")),
+        "{:?}",
+        checker.errors
+    );
+    assert!(
+        checker
+            .errors
+            .iter()
+            .any(|e| e.issue() == Some("intervallum_bound_required")),
+        "{:?}",
+        checker.errors
+    );
+    assert!(
+        !checker.errors.iter().any(|e| matches!(
+            e.issue(),
+            Some(ISSUE_ITERA_LOCKSTEP_LENGTH_UNPROVEN | ISSUE_ITERA_LOCKSTEP_LENGTH_MISMATCH)
+        )),
+        "{:?}",
+        checker.errors
+    );
+    assert_eq!(body.expr.as_ref().unwrap().ty, Some(checker.number_type()));
+}

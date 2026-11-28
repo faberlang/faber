@@ -96,11 +96,19 @@ pub(super) fn check_lockstep_expr(
     // introduced by this head. Keep all element types, including error sentinels,
     // so a refused carrier does not prevent checking its corresponding binder.
     for source in sources.iter_mut() {
+        let errors_before = checker.errors.len();
         let source_ty = if matches!(source.kind, HirExpressionKind::Intervallum { .. }) {
             checker.check_expr_allowing_direct_intervallum_step(source)
         } else {
             checker.check_expr(source)
         };
+        // An invalid source cannot establish a meaningful length comparison,
+        // even if interval recovery produced a usable bound type.
+        if matches!(source.kind, HirExpressionKind::Intervallum { .. })
+            && checker.errors.len() != errors_before
+        {
+            all_length_sources = false;
+        }
         // Only direct interval heads are prepared here. An interval-valued
         // collection expression retains the existing carrier refusal.
         if matches!(source.kind, HirExpressionKind::Intervallum { .. })
