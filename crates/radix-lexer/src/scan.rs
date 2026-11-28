@@ -400,6 +400,8 @@ impl<'a> Lexer<'a> {
             '⇜' => TokenKind::SinkInto,
             '↦' => TokenKind::Conversio,
             '↤' => TokenKind::ConversioAssign,
+            '↠' => TokenKind::ConversioShaped,
+            '↞' => TokenKind::ConversioShapedAssign,
             '↢' => TokenKind::AwaitAssign,
             '↑' => TokenKind::PostInc,
             // Rounding delimiters: `⌊x⌋` floor, `⌈x⌉` ceiling, `⌊x⌉` nearest.

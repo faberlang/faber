@@ -1429,6 +1429,34 @@ fn conversion_assign_lexes_as_dedicated_token_kind() {
 }
 
 #[test]
+fn shaped_conversion_arrows_are_distinct_tokens() {
+    let result = lex("x ↠ f32; y ↞ x; z ↦ f32; w ↤ z");
+    assert!(result.errors.is_empty(), "errors: {:?}", result.errors);
+    let arrows: Vec<_> = result
+        .tokens
+        .iter()
+        .filter_map(|token| match token.kind {
+            TokenKind::ConversioShaped
+            | TokenKind::ConversioShapedAssign
+            | TokenKind::Conversio
+            | TokenKind::ConversioAssign => Some((token.kind.clone(), token.span)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        arrows.iter().map(|(kind, _)| kind).collect::<Vec<_>>(),
+        vec![
+            &TokenKind::ConversioShaped,
+            &TokenKind::ConversioShapedAssign,
+            &TokenKind::Conversio,
+            &TokenKind::ConversioAssign,
+        ]
+    );
+    assert_eq!(arrows[0].1, crate::Span::new(2, 5));
+    assert_eq!(arrows[1].1, crate::Span::new(13, 16));
+}
+
+#[test]
 fn conversion_assign_does_not_normalize_neighbor_glyphs() {
     // The confusion cluster above pins scalar distinctness; this test proves
     // the dedicated token does not absorb or normalize any neighbor glyph.

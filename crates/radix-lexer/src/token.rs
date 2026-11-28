@@ -400,6 +400,8 @@ pub enum TokenKind {
     // === Keywords: Type operations ===
     /// Conversion glyph `↦`, also the identity used by conversion annotations.
     Conversio, // ↦
+    /// Elementwise shaped conversion arrow `↠`.
+    ConversioShaped, // ↠ U+21A0
     /// Postfix type-ascription glyph `∷`, also the identity used by `verte` annotations.
     Verte, // ∷ postfix ascription
     // === Keywords: Output ===
@@ -638,6 +640,8 @@ pub enum TokenKind {
     AwaitAssign, // ↢ U+21A2
     /// Conversion-assignment arrow `↤`.
     ConversioAssign, // ↤ U+21A4
+    /// Elementwise shaped conversion-assignment arrow `↞`.
+    ConversioShapedAssign, // ↞ U+219E
     /// Exact-equality glyph `≡`, not a pair of ASCII equals signs.
     EqEq, // ≡
     /// Reserved equality variant with no current scanner spelling.

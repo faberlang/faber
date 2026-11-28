@@ -24,6 +24,18 @@ fn generic_arg_type(arg: &radix_syntax::GenericArgExpr) -> &radix_syntax::TypeEx
 }
 
 #[test]
+fn shaped_conversion_arrows_are_not_yet_admitted() {
+    for source in [
+        "sit _ x ← value ↠ f32",
+        "sit vector<f32, magnitudo 4> x ↞ value",
+        "x ↞ value",
+    ] {
+        let result = parse_program_la(source);
+        assert!(!result.success(), "unexpectedly admitted: {source}");
+    }
+}
+
+#[test]
 fn conversion_with_up_tack_default_parses() {
     // D17.7: `↦ T ⊥ value` populates the conversion's `recovery` slot.
     let result = parse_ok_la(r#"sit _ n ← "bad" ↦ numerus ⊥ 0"#);
