@@ -816,7 +816,8 @@ impl FunctionBuilder<'_> {
     /// Requires nonempty `sources`, one binder per source, and at most one coordinate
     /// from analysis; the coordinate, if present, names the shared counter. Sources
     /// are materialized left to right, then every length is compared with the first.
-    /// Mismatch emits a runtime panic edge before any iteration executes.
+    /// Mismatch emits a runtime panic edge before any iteration executes. Range-bearing
+    /// heads are refused before a source lowers until their mismatch law is ruled.
     ///
     /// # Errors
     /// Missing types, non-list sources, non-`vacuum` results, or failed lowering return
@@ -839,18 +840,26 @@ impl FunctionBuilder<'_> {
                 .push(MirError::not_yet(expr.span, "itera expression with non-vacuum result"));
             return None;
         }
-        // Refuse range sources before lowering any earlier collection expression.
-        // A future range lockstep lowering must handle the whole aligned walk;
-        // partially evaluating a mixed head is not a valid fallback.
-        if let Some(source) = sources
-            .iter()
-            .find(|source| matches!(source.kind, HirExpressionKind::Intervallum { .. }))
-        {
-            self.errors.push(MirError::not_yet(
-                source.span,
-                "itera lockstep source before lista MIR lowering",
-            ));
-            return None;
+        // Do not apply the collection mismatch law to ranges without a ruling.
+        // Inspect the entire head before evaluating any source.
+        for source in sources {
+            match &source.kind {
+                HirExpressionKind::Intervallum { step: Some(step), implied_start: true, .. } => {
+                    self.errors.push(MirError::not_yet(
+                        step.span,
+                        "itera lockstep implied range with authored step before MIR lowering",
+                    ));
+                    return None;
+                }
+                HirExpressionKind::Intervallum { .. } => {
+                    self.errors.push(MirError::not_yet(
+                        source.span,
+                        "itera lockstep source before lista MIR lowering",
+                    ));
+                    return None;
+                }
+                _ => {}
+            }
         }
         let numerus = MirType::semantic(self.types.primitive(Primitive::Numerus));
         let bivalens = MirType::semantic(self.types.primitive(Primitive::Bivalens));
