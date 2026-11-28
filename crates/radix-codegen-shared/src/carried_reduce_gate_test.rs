@@ -59,19 +59,19 @@ fn module_with_carried_reduce() -> HirModule {
 }
 
 #[test]
-fn gate_admits_fhir_and_mir_targets() {
+fn gate_admits_fhir_faber_and_mir_targets() {
     let hir = module_with_carried_reduce();
     assert!(reject_carried_reduce(&hir, Target::HirFhir).is_ok());
+    assert!(reject_carried_reduce(&hir, Target::HirFaber).is_ok());
     assert!(reject_carried_reduce(&hir, Target::MirClif).is_ok());
     assert!(reject_carried_reduce(&hir, Target::MirFmir).is_ok());
     assert!(reject_carried_reduce(&hir, Target::MirWasm).is_ok());
 }
 
 #[test]
-fn gate_refuses_source_emitters_including_faber() {
+fn gate_refuses_source_emitters() {
     let hir = module_with_carried_reduce();
     for target in [
-        Target::HirFaber,
         Target::HirRust,
         Target::HirTypeScript,
         Target::HirGo,

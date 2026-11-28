@@ -73,7 +73,7 @@ impl super::FaberCodegen<'_> {
             return None;
         }
         match &block.statements[0].kind {
-            HirStatementKind::Redde(Some(expr)) => Some(expr),
+            HirStatementKind::Redde(Some(expr)) | HirStatementKind::ReduceNext(expr) => Some(expr),
             _ => None,
         }
     }
@@ -892,10 +892,14 @@ impl super::FaberCodegen<'_> {
                 }
                 writer.newline();
             }
-            HirStatementKind::ReduceNext(_) | HirStatementKind::ReduceStop => {
-                self.record_type_emission_error(
-                    radix_codegen_shared::carried_reduce_target_unsupported_named("HirFaber"),
-                );
+            HirStatementKind::ReduceNext(value) => {
+                writer.write(surface.contextual_keyword("redde"));
+                writer.write(" ");
+                self.write_expr(value, names, surface, writer);
+                writer.newline();
+            }
+            HirStatementKind::ReduceStop => {
+                writer.writeln(surface.contextual_keyword("siste"));
             }
             HirStatementKind::Rumpe => {
                 writer.writeln(surface.contextual_keyword("rumpe"));

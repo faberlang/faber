@@ -1,11 +1,11 @@
 //! Carried-state reduction (`reduce <head> with <init> as <carry> { ... }`)
 //! target admission gate.
 //!
-//! Part 2 of #408 admits `Target::HirFhir` (analyzed HIR artifact) and leaves
-//! MIR targets (`Target::Mir*`) to refuse in `radix-mir-lower` with
-//! `reducta_carry_not_lowered`. Every HIR source emitter — including
-//! `Target::HirFaber` until Part 3 (`#2124`) lands — refuses carried reductions
-//! by name (`reducta_carry_target_unsupported`).
+//! `Target::HirFhir` (analyzed HIR artifact) and `Target::HirFaber` (Faber
+//! re-emitter, Part 3 `#2124`) admit carried reductions, and MIR targets
+//! (`Target::Mir*`) proceed to `radix-mir-lower`, which owns
+//! `reducta_carry_not_lowered`. Source-language targets refuse carried
+//! reductions by name (`reducta_carry_target_unsupported`).
 
 use crate::CodegenError;
 use radix_diagnostics::DiagnosticArg;
@@ -17,11 +17,12 @@ const ISSUE: &str = "reducta_carry_target_unsupported";
 
 /// Return whether `target` bypasses the HIR source-emitter refusal.
 ///
-/// `Target::HirFhir` serializes analyzed HIR directly; MIR targets proceed to
+/// `Target::HirFhir` serializes analyzed HIR directly, `Target::HirFaber`
+/// re-emits the authored carried form, and MIR targets proceed to
 /// `radix-mir-lower`, which owns `reducta_carry_not_lowered`. Source-language
-/// targets and `Target::HirFaber` (until Part 3) refuse here.
+/// targets refuse here.
 fn target_bypasses_source_refusal(target: Target) -> bool {
-    !target.is_source_language() && target != Target::HirFaber
+    !target.is_source_language()
 }
 
 /// Build the named refusal for a carried-state reduction on an unsupported source target.

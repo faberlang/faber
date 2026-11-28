@@ -33,8 +33,57 @@ fn assert_compile_refuses_issue(target: Target, expected_issue: &str) {
 
 #[cfg(feature = "hir-faber")]
 #[test]
-fn hir_faber_refuses_carried_reduce_until_part_3() {
-    assert_compile_refuses_issue(Target::HirFaber, "reducta_carry_target_unsupported_not_yet");
+fn hir_faber_emits_carried_reduce_in_la_and_en() {
+    let la_session = Session::new(
+        Config::default()
+            .with_target(Target::HirFaber)
+            .with_latin_locale(),
+    );
+    let first = compile(
+        &la_session,
+        "carried.fab",
+        CARRIED_REDUCE_SOURCE,
+        ModuleCompileRequest::default(),
+    );
+    let Some(crate::Output::Faber(first_output)) = first.output else {
+        panic!("expected HirFaber output, got: {:?}", first.diagnostics);
+    };
+    let first_code = first_output.code;
+    assert!(first_code.contains("reducta ex xs cum 0 ut acc sit x {"), "{first_code}");
+    assert!(first_code.contains("siste"), "{first_code}");
+    assert!(first_code.contains("redde acc + x"), "{first_code}");
+
+    let second = compile(&la_session, "carried.fab", &first_code, ModuleCompileRequest::default());
+    let Some(crate::Output::Faber(second_output)) = second.output else {
+        panic!("expected second HirFaber pass, got: {:?}", second.diagnostics);
+    };
+    assert_eq!(first_code, second_output.code);
+
+    let en_pack = crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+        .expect("load workspace en locale pack");
+    let en_session = Session::new(
+        Config::default()
+            .with_target(Target::HirFaber)
+            .with_resolved_locale_pack(en_pack.clone()),
+    );
+    let en_reemitted = super::reemit_faber(&la_session, &en_pack, "carried.fab", CARRIED_REDUCE_SOURCE);
+    let en_code = en_reemitted
+        .output
+        .as_ref()
+        .unwrap_or_else(|| panic!("expected English reemit, got: {:?}", en_reemitted.diagnostics))
+        .code
+        .clone();
+    assert!(en_code.contains("reduce from xs with 0 as acc let x {"), "{en_code}");
+    assert!(en_code.contains("stop"), "{en_code}");
+    assert!(en_code.contains("return acc + x"), "{en_code}");
+
+    let en_second = super::reemit_faber(&en_session, &en_pack, "carried.fab", &en_code);
+    let en_second_code = &en_second
+        .output
+        .as_ref()
+        .unwrap_or_else(|| panic!("expected second English pass, got: {:?}", en_second.diagnostics))
+        .code;
+    assert_eq!(&en_code, en_second_code);
 }
 
 #[cfg(feature = "hir-rust")]

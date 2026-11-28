@@ -73,7 +73,6 @@ impl super::FaberCodegen<'_> {
             | HirExpressionKind::Conversio { .. }
             | HirExpressionKind::CallDefault { .. }
             | HirExpressionKind::CopyInto { .. }
-            | HirExpressionKind::CarriedReduce { .. }
             | HirExpressionKind::Scan { .. }
             | HirExpressionKind::Sort { .. } => 2,
             // A reduction's source is one operand or a written range, and a braced
@@ -107,10 +106,12 @@ impl super::FaberCodegen<'_> {
             // `∷` ascription is postfix, but the target type greedily consumes
             // a trailing member/type-argument tail (`f32.power(x)` parses as
             // one qualified type), so a Verte receiver of a postfix member or
-            // call form must regroup. 13 keeps every postfix *owner*
-            // (method/field/index/call receiver, parent_prec 13)
-            // parenthesizing it while leaving it tight against binary forms.
-            HirExpressionKind::Verte { .. } => 13,
+            // call form must regroup. A carried-state reduction always ends in
+            // a braced body, so trailing binary operators apply to its result
+            // while postfix chains stay parenthesized. 13 keeps every postfix
+            // *owner* (method/field/index/call receiver, parent_prec 13)
+            // parenthesizing both while leaving them tight against binary forms.
+            HirExpressionKind::CarriedReduce { .. } | HirExpressionKind::Verte { .. } => 13,
             // Postfix (call/method/field/index/optional/nonnull/readline)
             // and residual forms share precedence 14.
             _ => 14,
