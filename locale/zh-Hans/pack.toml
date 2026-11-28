@@ -4098,6 +4098,10 @@ help = "通过类型允许的方法访问成员，或调整其可见性。"
 message = "`{member}` 是 `{owner}` 的私有成员，不能在此调用"
 help = "通过类型允许的方法访问成员，或调整其可见性。"
 
+[diagnostics.SEM063.issues.member_private_construct]
+message = "不能在此构造 `{owner}`，因为字段 `{member}` 仅在其定义模块内可见"
+help = "通过定义模块中的构造函数或方法构造或更新 `{owner}`。"
+
 [diagnostics.SEM063.issues.member_interna_read]
 message = "`{owner}` 的 `{member}` 是包内成员，不能从其他包读取"
 help = "通过类型允许的方法访问成员，或调整其可见性。"
@@ -4109,6 +4113,10 @@ help = "通过类型允许的方法访问成员，或调整其可见性。"
 [diagnostics.SEM063.issues.member_interna_call]
 message = "`{owner}` 的 `{member}` 是包内成员，不能从其他包调用"
 help = "通过类型允许的方法访问成员，或调整其可见性。"
+
+[diagnostics.SEM063.issues.member_interna_construct]
+message = "不能从其他包构造 `{owner}`，因为字段 `{member}` 是包内成员"
+help = "通过公开的构造函数或方法构造或更新 `{owner}`。"
 
 [diagnostics.SEM063.issues.union_member_visibility_differs]
 message = "union 各成员对 `{member}` 声明了不同的可见性：{detail}"

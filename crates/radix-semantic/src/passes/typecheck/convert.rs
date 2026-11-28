@@ -1278,6 +1278,7 @@ impl TypeChecker<'_> {
             // A record and a genus with exactly the same fields convert field
             // by field in either direction; the lowerers dispatch on the pair.
             if self.record_genus_conversion_is_structural(source_ty, target_resolved) {
+                self.check_record_genus_conversion_visibility(source_ty, target_resolved, span);
                 self.settle_conversion_result(recovery, source_ty, target_resolved, span);
                 return target_resolved;
             }

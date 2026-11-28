@@ -5760,19 +5760,23 @@ help = "a module-level value is a compile-time constant: `{fixum} T X = …`; a 
 
 [diagnostics.SEM063]
 message = "member is not accessible here"
-help = "reach the member through the type's own methods, or change its visibility"
+help = "reach the member through a public method or constructor function, or change its visibility"
 
 [diagnostics.SEM063.issues.member_private_read]
-message = "`{member}` is private to `{owner}`; only its own methods can read it"
-help = "read it through a method of `{owner}`"
+message = "`{member}` is private to `{owner}`'s defining module and cannot be read from another module"
+help = "read it through a public method of `{owner}` or a helper in its defining module"
 
 [diagnostics.SEM063.issues.member_private_write]
-message = "`{member}` is private to `{owner}`; only its own methods can write it"
-help = "set it in a construction literal, or through a method of `{owner}`"
+message = "`{member}` is private to `{owner}`'s defining module and cannot be written from another module"
+help = "update it through a public method of `{owner}` or a helper in its defining module"
 
 [diagnostics.SEM063.issues.member_private_call]
-message = "`{member}` is private to `{owner}`; only its own methods can call it"
+message = "`{member}` is private to `{owner}`'s defining module and cannot be called from another module"
 help = "call a public method of `{owner}` instead"
+
+[diagnostics.SEM063.issues.member_private_construct]
+message = "cannot construct `{owner}` here because field `{member}` is private to its defining module"
+help = "construct or update `{owner}` through a constructor function or method in its defining module"
 
 [diagnostics.SEM063.issues.member_interna_read]
 message = "`{member}` of `{owner}` is internal to its package and cannot be read from another package"
@@ -5780,11 +5784,15 @@ help = "use a public member of `{owner}`"
 
 [diagnostics.SEM063.issues.member_interna_write]
 message = "`{member}` of `{owner}` is internal to its package and cannot be written from another package"
-help = "set it in a construction literal, or use a public member of `{owner}`"
+help = "use a public member or method of `{owner}`"
 
 [diagnostics.SEM063.issues.member_interna_call]
 message = "`{member}` of `{owner}` is internal to its package and cannot be called from another package"
 help = "call a public method of `{owner}` instead"
+
+[diagnostics.SEM063.issues.member_interna_construct]
+message = "cannot construct `{owner}` from another package because field `{member}` is internal to its package"
+help = "construct or update `{owner}` through a public constructor function or method"
 
 [diagnostics.SEM063.issues.union_member_visibility_differs]
 message = "`{member}` is written through a union whose members declare different visibility: {detail}"

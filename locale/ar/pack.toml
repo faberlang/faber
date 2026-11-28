@@ -4086,8 +4086,12 @@ message = "`{member}` خاص بـ `{owner}`؛ methods الخاصة به فقط �
 help = "اضبطه في construction literal، أو عبر method من `{owner}`"
 
 [diagnostics.SEM063.issues.member_private_call]
-message = "`{member}` خاص بـ `{owner}`؛ methods الخاصة به فقط يمكنها استدعاءه"
+message = "`{member}` خاص بـ `{owner}`؛ module المعرّف فقط يمكنه استدعاءه"
 help = "استدع method عامة من `{owner}` بدلا منه"
+
+[diagnostics.SEM063.issues.member_private_construct]
+message = "لا يمكن بناء `{owner}` هنا لأن الحقل `{member}` خاص بـ module المعرّف"
+help = "ابنِ أو حدّث `{owner}` عبر constructor function أو method في module المعرّف"
 
 [diagnostics.SEM063.issues.member_interna_read]
 message = "`{member}` من `{owner}` internal إلى package الخاصة به ولا يمكن قراءته من package أخرى"
@@ -4095,11 +4099,15 @@ help = "استخدم member عامة من `{owner}`"
 
 [diagnostics.SEM063.issues.member_interna_write]
 message = "`{member}` من `{owner}` internal إلى package الخاصة به ولا يمكن كتابته من package أخرى"
-help = "اضبطه في construction literal، أو استخدم member عامة من `{owner}`"
+help = "استخدم member عامة أو method من `{owner}`"
 
 [diagnostics.SEM063.issues.member_interna_call]
 message = "`{member}` من `{owner}` internal إلى package الخاصة به ولا يمكن استدعاءه من package أخرى"
 help = "استدع method عامة من `{owner}` بدلا منه"
+
+[diagnostics.SEM063.issues.member_interna_construct]
+message = "لا يمكن بناء `{owner}` من package أخرى لأن الحقل `{member}` internal إلى package الخاصة به"
+help = "ابنِ أو حدّث `{owner}` عبر constructor function عامة أو method عامة"
 
 [diagnostics.SEM063.issues.union_member_visibility_differs]
 message = "`{member}` يُكتب عبر union تعلن members فيه visibility مختلفة: {detail}"

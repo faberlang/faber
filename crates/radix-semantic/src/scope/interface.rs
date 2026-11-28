@@ -2373,6 +2373,39 @@ impl Resolver {
             .collect()
     }
 
+    /// Imported `genus` declarations defined in another module: their
+    /// `@ privata` members are inaccessible across that file boundary.
+    ///
+    /// A co-located `+++ faber test` section imports its own program section
+    /// under `self_test_import`; structs from that interface belong to the same
+    /// defining module and are excluded here so co-located tests keep module
+    /// access to `@ privata` members. Every other imported interface (same-package
+    /// siblings, transitive imports, and libraries) is external to this module.
+    #[must_use]
+    pub fn imported_other_module_structs(&self) -> Vec<DefId> {
+        let self_structs: FxHashSet<DefId> = self
+            .self_test_import
+            .and_then(|namespace| self.file_interfaces.get(&namespace))
+            .into_iter()
+            .flat_map(|interface| interface.exports.values())
+            .filter_map(|export| match export {
+                ImportedFileExport::Struct(strukt) => Some(strukt.def_id),
+                ImportedFileExport::Function(..) | ImportedFileExport::Type(_) => None,
+            })
+            .collect();
+        self.file_interfaces
+            .iter()
+            .filter(|(namespace, _)| self.self_test_import != Some(**namespace))
+            .flat_map(|(_, interface)| interface.exports.values())
+            .filter_map(|export| match export {
+                ImportedFileExport::Struct(strukt) if !self_structs.contains(&strukt.def_id) => {
+                    Some(strukt.def_id)
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
     /// Clone struct metadata for one installed namespace, or return an empty list if absent.
     ///
     /// Like `imported_file_structs`, this enumerates export keys rather than deduplicating

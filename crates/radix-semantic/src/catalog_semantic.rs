@@ -263,7 +263,9 @@ pub fn semantic_spec(kind: SemanticErrorKind) -> DiagnosticSpec {
         },
         SemanticErrorKind::MemberInaccessible => DiagnosticSpec {
             code: "SEM063",
-            help: Some("reach the member through the type's own methods, or change its visibility"),
+            help: Some(
+                "reach the member through a public method or constructor function, or change its visibility",
+            ),
         },
         SemanticErrorKind::PraefixumInvalid => DiagnosticSpec {
             code: "SEM064",

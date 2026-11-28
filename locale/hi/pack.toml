@@ -4065,6 +4065,10 @@ help = "सदस्य को उसके प्रकार की अनु�
 message = "`{member}` `{owner}` के लिए निजी है; इसे यहाँ बुलाया नहीं जा सकता"
 help = "सदस्य को उसके प्रकार की अनुमत विधि से उपयोग करें या उसकी दृश्यता बदलें।"
 
+[diagnostics.SEM063.issues.member_private_construct]
+message = "`{owner}` को यहाँ निर्मित नहीं किया जा सकता क्योंकि फ़ील्ड `{member}` उसके मॉड्यूल के लिए निजी है"
+help = "`{owner}` को उसके परिभाषित मॉड्यूल की कंस्ट्रक्टर फ़ंक्शन या विधि से बनाएँ या अपडेट करें।"
+
 [diagnostics.SEM063.issues.member_interna_read]
 message = "`{owner}` का `{member}` दूसरे पैकेज से पढ़ने के लिए आंतरिक है"
 help = "सदस्य को उसके प्रकार की अनुमत विधि से उपयोग करें या उसकी दृश्यता बदलें।"
@@ -4076,6 +4080,10 @@ help = "सदस्य को उसके प्रकार की अनु�
 [diagnostics.SEM063.issues.member_interna_call]
 message = "`{owner}` का `{member}` दूसरे पैकेज से बुलाने के लिए आंतरिक है"
 help = "सदस्य को उसके प्रकार की अनुमत विधि से उपयोग करें या उसकी दृश्यता बदलें।"
+
+[diagnostics.SEM063.issues.member_interna_construct]
+message = "दूसरे पैकेज से `{owner}` निर्मित नहीं किया जा सकता क्योंकि फ़ील्ड `{member}` पैकेज के लिए आंतरिक है"
+help = "`{owner}` को सार्वजनिक कंस्ट्रक्टर फ़ंक्शन या विधि से बनाएँ या अपडेट करें।"
 
 [diagnostics.SEM063.issues.union_member_visibility_differs]
 message = "यूनियन के सदस्यों में `{member}` की दृश्यता अलग है: {detail}"

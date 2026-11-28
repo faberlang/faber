@@ -1,10 +1,10 @@
 +++ toml
 term = "genus"
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_sugar", "annotation_name", "genus_decl", "genus_member", "field_decl", "functio_method_decl", "param_list", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "incipit_stmt", "fixum_decl", "hole_type", "typed_constructor", "construction_source", "field_list", "field_init", "field_key", "assignment", "place", "additive_expr", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "faber_test_section", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_sugar", "annotation_name", "genus_decl", "genus_member", "field_decl", "functio_decl", "functio_method_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "incipit_stmt", "proba_stmt", "adfirma_stmt", "fixum_decl", "sit_decl", "varia_decl", "hole_type", "typed_constructor", "construction_source", "field_list", "field_init", "field_key", "assignment", "place", "additive_expr", "equality_tail", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
 category = "class"
 canonical = false
-summary = "Member privacy: private fields and methods are reachable only from the type's own methods."
+summary = "Member privacy: `@ private` is module-scoped, `@ internal` is package-scoped, and construction literals require every instance field to be visible."
 syntax = "genus <Name> { @ privata <modifier> <type> <field> … }"
 related = ["genus", "privata", "interna"]
 locale = "en"
@@ -17,15 +17,18 @@ locale = "en"
 # What this teaches:
 #   • Members are public by default; unmarked fields and methods need no
 #     annotation.
-#   • `@ private` limits a member to the type: only the type's own methods
-#     may read, write, or call it.
-#   • `@ internal` limits a member to code in the same package.
-#   • A construction literal may still set a private field, from any file,
-#     and `Genus { … } from source` copies private fields across.
+#   • `@ private` is module-scoped: the class's own methods, same-file
+#     constructor functions, and co-located `+++ faber test` sections may read,
+#     write, call, construct, and `from`-update it; other modules cannot.
+#   • `@ internal` is package-scoped: code anywhere in the defining package may
+#     access and construct it; other packages cannot.
+#   • A construction literal `Class { … }` and update `Class { … } from source`
+#     are legal only where every instance field of `Class` is visible.
 #
 # Common mistakes:
-#   • Reading a private field from outside the type (`r.summa`) — add a public
-#     method that returns what callers need.
+#   • Constructing or `from`-updating an imported class with `@ private` fields
+#     from another module — call a public constructor function exported by its
+#     defining module instead.
 #   • Writing `@ public` on a member — members are already public (WARN028).
 #
 # See also: genus, privata, interna
@@ -37,6 +40,7 @@ locale = "en"
 # EXPECTED OUTPUT:
 #   12, 2, gradus, 12, 2, copia
 
+@ public
 class Tabula {
     @ private
     mut int summa
@@ -64,22 +68,35 @@ class Tabula {
     }
 }
 
+# Same-file constructor function: legal because `@ private` is module-scoped.
+@ public
+fn crea(string nomen) → Tabula {
+    return Tabula { summa = 0, numerus = 0, nomen = nomen }
+}
+
 main {
-    # A construction literal may set private fields; the binding is `mut`
-    # because `adde` changes the object in place, and a method that mutates its
-    # receiver needs a `mut` binding exactly as a field write does
-    mut Tabula t ← Tabula { summa = 0, numerus = 0, nomen = "gradus" }
+    mut Tabula t ← crea("gradus")
     t.adde(4)
     t.adde(8)
     print t.totum()
     print t.mensura()
     print t.nomen
 
-    # Copy with changes carries the private fields across
+    # Same-module `from` update is legal because every field is visible here.
     let Tabula copia ← Tabula { nomen = "copia" } from t
     print copia.totum()
     print copia.mensura()
     print copia.nomen
+}
+
++++ faber test
+test "co-located test accesses private members and constructs Tabula" {
+    mut Tabula t ← Tabula { summa = 10, numerus = 1, nomen = "test" }
+    assert t.summa ≡ 10
+    t.summa ← 15
+    assert t.numera() ≡ 1
+    let Tabula copia ← Tabula { nomen = "copy" } from t
+    assert copia.summa ≡ 15
 }
 
 +++ text stdout

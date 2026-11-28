@@ -319,20 +319,91 @@ functio f(copia<numerus> s) → vacuum {
 
 #[test]
 fn private_genus_field_walk_is_read_checked() {
-    let outside = test_support::analyze_source_la(
-        r#"
-genus Arca {
-    @ privata
-    sit numerus secretum
-    sit numerus apertum
-}
+    use crate::Primitive;
+    use crate::file_interface::{
+        FileExport, FileExportKind, FileInterface, InterfaceCallable, InterfaceNominalKind,
+        InterfaceNominalType, InterfaceStructExport, InterfaceStructField, InterfaceTypeSnapshot,
+    };
+    use crate::passes::visibility_annotation::VisibilityTier;
+    use radix_syntax::{FieldModifier, MemberVisibility};
+    use std::collections::BTreeMap;
 
-functio mostra(Arca a) → vacuum {
+    let mut interface = FileInterface::new();
+    interface.insert(FileExport {
+        name: "Arca".to_owned(),
+        kind: FileExportKind::Struct(InterfaceStructExport {
+            is_json: false,
+            implements: Vec::new(),
+            params: Vec::new(),
+            name: "Arca".to_owned(),
+            fields: vec![
+                InterfaceStructField {
+                    name: "secretum".to_owned(),
+                    ty: InterfaceTypeSnapshot::Primitive(Primitive::Numerus),
+                    optional: false,
+                    required: true,
+                    default: None,
+                    modifier: Some(FieldModifier::Fixum),
+                    visibility: MemberVisibility::Privata,
+                },
+                InterfaceStructField {
+                    name: "apertum".to_owned(),
+                    ty: InterfaceTypeSnapshot::Primitive(Primitive::Numerus),
+                    optional: false,
+                    required: true,
+                    default: None,
+                    modifier: Some(FieldModifier::Fixum),
+                    visibility: MemberVisibility::Publica,
+                },
+            ],
+            methods: Vec::new(),
+            annotation_contract: None,
+        }),
+    });
+    interface.insert(FileExport {
+        name: "fac".to_owned(),
+        kind: FileExportKind::Function(InterfaceCallable {
+            type_params: Vec::new(),
+            params: Vec::new(),
+            ret: Box::new(InterfaceTypeSnapshot::Nominal(InterfaceNominalType {
+                name: "Arca".to_owned(),
+                kind: InterfaceNominalKind::Struct,
+                identity: None,
+                kind_guessed: false,
+            })),
+            err: None,
+            is_async: false,
+            is_generator: false,
+            tensor_edge_policy_requirements: Vec::new(),
+            eligibility: None,
+            device: None,
+            is_free: false,
+            is_pure: false,
+        }),
+    });
+
+    let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+    config.namespace_exports = BTreeMap::from([(
+        "arcae".to_owned(),
+        BTreeMap::from([
+            ("Arca".to_owned(), VisibilityTier::Publica),
+            ("fac".to_owned(), VisibilityTier::Publica),
+        ]),
+    )]);
+    config.file_interfaces = BTreeMap::from([("arcae".to_owned(), interface)]);
+    config.namespace_seams = BTreeMap::from([("arcae".to_owned(), true)]);
+
+    let outside = test_support::analyze_source_with_config_la(
+        r#"
+importa ex "./arcae" arcae
+
+functio mostra(arcae.Arca a) → vacuum {
     itera ex a apud [clavis] sit valor {
         nota clavis
     }
 }
 "#,
+        config,
     );
     assert!(
         find_issue(&outside, "member_private_read"),
@@ -340,7 +411,7 @@ functio mostra(Arca a) → vacuum {
         outside.result.diagnostics
     );
 
-    let inside = test_support::analyze_source_la(
+    let same_module = test_support::analyze_source_la(
         r#"
 genus Arca {
     @ privata
@@ -353,12 +424,18 @@ genus Arca {
         }
     }
 }
+
+functio mostra_free(Arca a) → vacuum {
+    itera ex a apud [clavis] sit valor {
+        nota clavis
+    }
+}
 "#,
     );
     assert!(
-        inside.is_ok(),
-        "the genus's own method may walk its private fields: {:?}",
-        inside.result.diagnostics
+        same_module.is_ok(),
+        "same-module code may walk private fields: {:?}",
+        same_module.result.diagnostics
     );
 }
 

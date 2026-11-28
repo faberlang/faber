@@ -1722,13 +1722,15 @@ field_init := (field_key '=' expression) | IDENTIFIER
 field_key := IDENTIFIER | STRING | '[' expression ']'
 # `construction_source` (D15.1-D15.3): "copy with changes" — a new genus
 # value from braced overrides and one source, `Genus { field = value, … } ex
-# source`. Braced fields override; every other field copies shallowly
-# (collections shared, not deep-cloned) from the source, private fields
-# included. `ex` keeps its one meaning ("from") and must start on the same
-# line as the closing `}` — a line-leading `ex` is the extraction statement
-# (`ex p fixum x`) instead. Exactly one source is legal; a second same-line
-# `ex` is rejected (`construction_source_repeated`). The source must be the
-# same genus type as the constructor.
+# source`. Braced fields override; every other field copies from the source.
+# Both `Genus { … }` and `Genus { … } ex source` are legal only where every
+# instance field of `Genus` is visible (`SEM063` `member_private_construct` /
+# `member_interna_construct` when any field is hidden at the site). `ex` keeps
+# its one meaning ("from") and must start on the same line as the closing `}` —
+# a line-leading `ex` is the extraction statement (`ex p fixum x`) instead.
+# Exactly one source is legal; a second same-line `ex` is rejected
+# (`construction_source_repeated`). The source must be the same genus type as
+# the constructor.
 construction_source := 'ex' call_expr
 # JSON values: constants only (no Faber expressions, no variable references).
 json_value := json_object | json_array | json_string | json_number | 'true' | 'false' | 'null'

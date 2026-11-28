@@ -1,10 +1,10 @@
 +++ toml
 term = "privata"
 kind = "reject"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_sugar", "annotation_name", "genus_decl", "genus_member", "field_decl", "functio_method_decl", "param_list", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "incipit_stmt", "fixum_decl", "hole_type", "typed_constructor", "construction_source", "field_list", "field_init", "field_key", "assignment", "place", "additive_expr", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "importa_decl", "importa_sugar", "named_import", "incipit_stmt", "sit_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
 category = "class"
 canonical = false
-summary = "Reading a `@ private` field from outside the type's own methods is a check error."
+summary = "Reading a `@ private` field from another module is a check error."
 syntax = "v.a"
 related = ["privata", "genus"]
 locale = "en"
@@ -16,27 +16,22 @@ check_only = true
 
 +++ faber
 # =============================================================================
-# privata — private field read from outside the type
+# privata — private field read from another module
 #
-# A `@ private` field is reachable only from the type's own methods.
-# Outside the type it is not part of the surface: expose a method that
-# returns what callers need instead of reaching into the field.
+# A `@ private` field is reachable only inside its defining module.
+# Reading it from an importing module is a check error: expose a public
+# method or helper in the defining module instead.
 #
 # Common mistakes:
-#   • Reading a private field from outside the type (`v.a`).
+#   • Reading a private field from another module (`v.a`).
 #
 # See also: privata, genus
 # =============================================================================
 
-class V {
-    @ private
-    mut int a
-
-    fn get() → int { return self.a }
-}
+import from "./vault" let vault
 
 main {
-    let V v ← V { a = 1 }
+    let vault.V v ← vault.make(1)
     print v.get()
     print v.a
 }

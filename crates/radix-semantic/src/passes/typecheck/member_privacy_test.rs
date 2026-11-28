@@ -1,11 +1,14 @@
-//! Genus member privacy (DECISIONS D5.2, D5.3, D5.4, D15.2, D9.2).
+//! Genus member privacy: module-scoped `@ privata`, package-scoped `@ interna`,
+//! and construction-literal / `from` visibility enforcement.
 //!
-//! Members are public by default (D5.2). `@ privata` on a member is private to
-//! the type: only the type's own methods may read, write, or call it (D5.3).
-//! `@ interna` on a member admits same-package code only. A type-private field
-//! may still be set in any construction literal, and `Genus { … } ex p`
-//! copies it (D5.4, D15.2). A write through a union overlap needs the same
-//! visibility on every member (D9.2).
+//! Members are public by default. `@ privata` is module-scoped: accessible to
+//! the class's own methods, same-file functions, `incipit`, and co-located
+//! `+++ faber test` sections, and hidden outside the defining module. `@ interna`
+//! is package-scoped: accessible within the defining package and hidden outside
+//! it. A construction literal `Genus { ... }` and update `Genus { ... } ex src`
+//! (as well as structural `record ↦ Genus` conversions) are legal only where
+//! every instance field of `Genus` is visible. A write through a union overlap
+//! requires the same declared visibility on every member.
 //!
 //! Fixtures use Latin spellings: test helpers require an explicit locale pack, so these
 //! fixtures ride the workspace Latin pack through the `_la` helpers.
@@ -46,14 +49,6 @@ fn arca(body: &str) -> String {
     format!("{ARCA}incipit {{\n    varia Arca a ← Arca {{ secretum = 1, apertum = 2 }}\n{body}\n}}")
 }
 
-fn private_args(issue: &'static str, member: &'static str) -> [DiagnosticArg; 3] {
-    [
-        DiagnosticArg::new("issue", issue),
-        DiagnosticArg::new("member", member),
-        DiagnosticArg::new("owner", "Arca"),
-    ]
-}
-
 #[test]
 fn own_methods_reach_private_members_and_construction_sets_them() {
     test_support::assert_accepts_la(&arca(
@@ -67,48 +62,16 @@ fn unmarked_members_are_public() {
 }
 
 #[test]
-fn private_field_read_from_outside_is_rejected() {
-    test_support::assert_rejects_with_args_la(
-        &arca("    nota a.secretum"),
-        &private_args("member_private_read", "secretum"),
-    );
-}
-
-#[test]
-fn private_field_write_from_outside_is_rejected() {
-    test_support::assert_rejects_with_args_la(
-        &arca("    a.secretum ← 4"),
-        &private_args("member_private_write", "secretum"),
-    );
-}
-
-#[test]
-fn private_method_call_from_outside_is_rejected() {
-    test_support::assert_rejects_with_args_la(
-        &arca("    a.occulta()"),
-        &private_args("member_private_call", "occulta"),
-    );
-}
-
-#[test]
-fn private_field_read_from_a_free_function_is_rejected() {
-    test_support::assert_rejects_with_args_la(
-        &format!("{ARCA}functio f(Arca a) → numerus {{\n    redde a.secretum\n}}\n"),
-        &private_args("member_private_read", "secretum"),
-    );
-}
-
-#[test]
-fn private_field_is_copied_by_construction_source() {
+fn same_file_code_reaches_private_members_and_updates_via_from() {
     test_support::assert_accepts_la(&arca(
-        "    sit Arca b ← Arca { apertum = 7 } ex a\n    nota b.lege()",
+        "    nota a.secretum\n    a.secretum ← 4\n    a.occulta()\n    sit Arca b ← Arca { apertum = 7 } ex a\n    nota b.secretum",
     ));
 }
 
 #[test]
-fn private_field_set_in_construction_outside_the_type_is_accepted() {
+fn same_file_free_constructor_and_inspector_reach_private_members() {
     test_support::assert_accepts_la(&format!(
-        "{ARCA}functio fac() → Arca {{\n    redde Arca {{ secretum = 9, apertum = 0 }}\n}}\n"
+        "{ARCA}functio fac(numerus n) → Arca {{\n    redde Arca {{ secretum = n, apertum = 0 }}\n}}\n\nfunctio inspice(Arca a) → numerus {{\n    a.occulta()\n    redde a.secretum\n}}\n"
     ));
 }
 
@@ -146,16 +109,27 @@ fn imported_interface() -> crate::file_interface::FileInterface {
     use crate::Primitive;
     use crate::file_interface::{
         FileExport, FileExportKind, FileInterface, InterfaceCallable, InterfaceMethodExport,
-        InterfaceStructExport, InterfaceStructField, InterfaceTypeSnapshot,
+        InterfaceNominalKind, InterfaceNominalType, InterfaceStructExport, InterfaceStructField,
+        InterfaceTypeSnapshot,
     };
-    use radix_syntax::MemberVisibility;
+    use radix_syntax::{FieldModifier, MemberVisibility};
+
     let field = |name: &str, visibility| InterfaceStructField {
         name: name.to_owned(),
         ty: InterfaceTypeSnapshot::Primitive(Primitive::Numerus),
         optional: false,
         required: true,
         default: None,
-        modifier: Some(radix_syntax::FieldModifier::Varia),
+        modifier: Some(FieldModifier::Varia),
+        visibility,
+    };
+    let const_field = |name: &str, visibility| InterfaceStructField {
+        name: name.to_owned(),
+        ty: InterfaceTypeSnapshot::Primitive(Primitive::Numerus),
+        optional: false,
+        required: false,
+        default: None,
+        modifier: Some(FieldModifier::Const),
         visibility,
     };
     let method = |name: &str, visibility| InterfaceMethodExport {
@@ -176,6 +150,25 @@ fn imported_interface() -> crate::file_interface::FileInterface {
         visibility,
         unavailable: Vec::new(),
     };
+    let ctor = |struct_name: &str| InterfaceCallable {
+        type_params: Vec::new(),
+        params: Vec::new(),
+        ret: Box::new(InterfaceTypeSnapshot::Nominal(InterfaceNominalType {
+            name: struct_name.to_owned(),
+            kind: InterfaceNominalKind::Struct,
+            identity: None,
+            kind_guessed: false,
+        })),
+        err: None,
+        is_async: false,
+        is_generator: false,
+        tensor_edge_policy_requirements: Vec::new(),
+        eligibility: None,
+        device: None,
+        is_free: false,
+        is_pure: false,
+    };
+
     let mut interface = FileInterface::new();
     interface.insert(FileExport {
         name: "Arca".to_owned(),
@@ -196,84 +189,271 @@ fn imported_interface() -> crate::file_interface::FileInterface {
             annotation_contract: None,
         }),
     });
+    interface.insert(FileExport {
+        name: "fac_arcam".to_owned(),
+        kind: FileExportKind::Function(ctor("Arca")),
+    });
+    interface.insert(FileExport {
+        name: "Domestica".to_owned(),
+        kind: FileExportKind::Struct(InterfaceStructExport {
+            is_json: false,
+            implements: Vec::new(),
+            params: Vec::new(),
+            name: "Domestica".to_owned(),
+            fields: vec![
+                field("domesticum", MemberVisibility::Interna),
+                field("apertum", MemberVisibility::Publica),
+            ],
+            methods: vec![method("domestica", MemberVisibility::Interna)],
+            annotation_contract: None,
+        }),
+    });
+    interface.insert(FileExport {
+        name: "fac_domesticam".to_owned(),
+        kind: FileExportKind::Function(ctor("Domestica")),
+    });
+    interface.insert(FileExport {
+        name: "Aperta".to_owned(),
+        kind: FileExportKind::Struct(InterfaceStructExport {
+            is_json: false,
+            implements: Vec::new(),
+            params: Vec::new(),
+            name: "Aperta".to_owned(),
+            fields: vec![
+                const_field("CLAVIS", MemberVisibility::Privata),
+                field("apertum", MemberVisibility::Publica),
+            ],
+            methods: Vec::new(),
+            annotation_contract: None,
+        }),
+    });
     interface
 }
 
-fn analyze_importer(body: &str, same_package: bool) -> test_support::AnalyzedFixture {
+fn importer_config(same_package: bool, self_test_import: Option<&str>) -> crate::PassConfig {
     use crate::passes::visibility_annotation::VisibilityTier;
     let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
-    config.namespace_exports = BTreeMap::from([(
-        "arcae".to_owned(),
-        BTreeMap::from([("Arca".to_owned(), VisibilityTier::Publica)]),
-    )]);
-    config.file_interfaces = BTreeMap::from([("arcae".to_owned(), imported_interface())]);
-    config.namespace_seams = BTreeMap::from([("arcae".to_owned(), same_package)]);
+    let exports = BTreeMap::from([
+        ("Arca".to_owned(), VisibilityTier::Publica),
+        ("fac_arcam".to_owned(), VisibilityTier::Publica),
+        ("Domestica".to_owned(), VisibilityTier::Publica),
+        ("fac_domesticam".to_owned(), VisibilityTier::Publica),
+        ("Aperta".to_owned(), VisibilityTier::Publica),
+    ]);
+    let key = self_test_import.unwrap_or("arcae").to_owned();
+    config.namespace_exports = BTreeMap::from([(key.clone(), exports)]);
+    config.file_interfaces = BTreeMap::from([(key.clone(), imported_interface())]);
+    config.namespace_seams = BTreeMap::from([(key, same_package)]);
+    config.self_test_import = self_test_import.map(str::to_owned);
+    config
+}
+
+fn analyze_importer(body: &str, same_package: bool) -> test_support::AnalyzedFixture {
     test_support::analyze_source_with_config_la(
-        &format!(
-            "importa ex \"./arcae\" arcae\n\nincipit {{\n    varia arcae.Arca a ← arcae.Arca {{ secretum = 1, domesticum = 2, apertum = 3 }}\n{body}\n}}"
-        ),
-        config,
+        &format!("importa ex \"./arcae\" arcae\n\nincipit {{\n{body}\n}}"),
+        importer_config(same_package, None),
     )
 }
 
-fn has_error_issue(result: &test_support::AnalyzedFixture, issue: &str) -> bool {
-    result
-        .diagnostics
-        .iter()
-        .any(|err| err.is_error() && test_support::issue(err) == Some(issue))
+fn has_error_issue_with_args(
+    result: &test_support::AnalyzedFixture,
+    issue: &str,
+    member: &str,
+    owner: &str,
+) -> bool {
+    result.diagnostics.iter().any(|err| {
+        err.is_error()
+            && test_support::issue(err) == Some(issue)
+            && err
+                .args
+                .iter()
+                .any(|arg| arg.name == "member" && arg.value == member)
+            && err
+                .args
+                .iter()
+                .any(|arg| arg.name == "owner" && arg.value == owner)
+    })
 }
 
 #[test]
-fn imported_private_field_may_be_set_in_construction() {
-    for same_package in [true, false] {
-        let result = analyze_importer("    nota a.apertum", same_package);
-        assert!(result.is_ok(), "{:?}", result.diagnostics);
-    }
-}
-
-#[test]
-fn imported_private_members_are_rejected_even_in_the_same_package() {
-    let read = analyze_importer("    nota a.secretum", true);
+fn imported_private_members_and_construction_are_rejected_even_in_same_package() {
+    let read = analyze_importer(
+        "    varia arcae.Arca a ← arcae.fac_arcam()\n    nota a.secretum",
+        true,
+    );
     assert!(
-        has_error_issue(&read, "member_private_read"),
+        has_error_issue_with_args(&read, "member_private_read", "secretum", "Arca"),
         "{:?}",
         read.diagnostics
     );
-    let call = analyze_importer("    a.occulta()", true);
+
+    let write = analyze_importer(
+        "    varia arcae.Arca a ← arcae.fac_arcam()\n    a.secretum ← 4",
+        true,
+    );
     assert!(
-        has_error_issue(&call, "member_private_call"),
+        has_error_issue_with_args(&write, "member_private_write", "secretum", "Arca"),
+        "{:?}",
+        write.diagnostics
+    );
+
+    let call = analyze_importer(
+        "    varia arcae.Arca a ← arcae.fac_arcam()\n    a.occulta()",
+        true,
+    );
+    assert!(
+        has_error_issue_with_args(&call, "member_private_call", "occulta", "Arca"),
         "{:?}",
         call.diagnostics
+    );
+
+    let construct = analyze_importer(
+        "    sit arcae.Arca a ← arcae.Arca { secretum = 1, domesticum = 2, apertum = 3 }",
+        true,
+    );
+    assert!(
+        has_error_issue_with_args(&construct, "member_private_construct", "secretum", "Arca"),
+        "{:?}",
+        construct.diagnostics
+    );
+
+    let from_update = analyze_importer(
+        "    sit arcae.Arca a ← arcae.fac_arcam()\n    sit arcae.Arca b ← arcae.Arca { apertum = 9 } ex a",
+        true,
+    );
+    assert!(
+        has_error_issue_with_args(&from_update, "member_private_construct", "secretum", "Arca"),
+        "{:?}",
+        from_update.diagnostics
+    );
+
+    let from_empty = analyze_importer(
+        "    sit arcae.Arca a ← arcae.fac_arcam()\n    sit arcae.Arca b ← arcae.Arca { } ex a",
+        true,
+    );
+    assert!(
+        has_error_issue_with_args(&from_empty, "member_private_construct", "secretum", "Arca"),
+        "{:?}",
+        from_empty.diagnostics
     );
 }
 
 #[test]
-fn imported_internal_members_are_reachable_in_the_same_package() {
+fn imported_private_field_in_record_conversion_is_rejected() {
+    let to_genus = analyze_importer(
+        "    sit ratio<secretum: numerus, domesticum: numerus, apertum: numerus> r ← { secretum = 1, domesticum = 2, apertum = 3 }\n    sit arcae.Arca a ← r ↦ arcae.Arca",
+        true,
+    );
+    assert!(
+        has_error_issue_with_args(&to_genus, "member_private_construct", "secretum", "Arca"),
+        "{:?}",
+        to_genus.diagnostics
+    );
+
+    let to_record = analyze_importer(
+        "    sit arcae.Arca a ← arcae.fac_arcam()\n    sit ratio<secretum: numerus, domesticum: numerus, apertum: numerus> r ← a ↦ ratio<secretum: numerus, domesticum: numerus, apertum: numerus>",
+        true,
+    );
+    assert!(
+        has_error_issue_with_args(&to_record, "member_private_read", "secretum", "Arca"),
+        "{:?}",
+        to_record.diagnostics
+    );
+}
+
+#[test]
+fn imported_internal_members_and_construction_are_reachable_in_the_same_package() {
     let result = analyze_importer(
-        "    a.domesticum ← 4\n    nota a.domesticum\n    a.domestica()",
+        "    varia arcae.Domestica d ← arcae.Domestica { domesticum = 2, apertum = 3 }\n    d.domesticum ← 4\n    nota d.domesticum\n    d.domestica()\n    sit arcae.Domestica e ← arcae.Domestica { apertum = 5 } ex d\n    nota e.domesticum",
         true,
     );
     assert!(result.is_ok(), "{:?}", result.diagnostics);
 }
 
 #[test]
-fn imported_internal_members_are_rejected_across_packages() {
-    let read = analyze_importer("    nota a.domesticum", false);
+fn imported_internal_members_and_construction_are_rejected_across_packages() {
+    let read = analyze_importer(
+        "    varia arcae.Domestica d ← arcae.fac_domesticam()\n    nota d.domesticum",
+        false,
+    );
     assert!(
-        has_error_issue(&read, "member_interna_read"),
+        has_error_issue_with_args(&read, "member_interna_read", "domesticum", "Domestica"),
         "{:?}",
         read.diagnostics
     );
-    let write = analyze_importer("    a.domesticum ← 4", false);
+
+    let write = analyze_importer(
+        "    varia arcae.Domestica d ← arcae.fac_domesticam()\n    d.domesticum ← 4",
+        false,
+    );
     assert!(
-        has_error_issue(&write, "member_interna_write"),
+        has_error_issue_with_args(&write, "member_interna_write", "domesticum", "Domestica"),
         "{:?}",
         write.diagnostics
     );
-    let call = analyze_importer("    a.domestica()", false);
+
+    let call = analyze_importer(
+        "    varia arcae.Domestica d ← arcae.fac_domesticam()\n    d.domestica()",
+        false,
+    );
     assert!(
-        has_error_issue(&call, "member_interna_call"),
+        has_error_issue_with_args(&call, "member_interna_call", "domestica", "Domestica"),
         "{:?}",
         call.diagnostics
     );
+
+    let construct = analyze_importer(
+        "    sit arcae.Domestica d ← arcae.Domestica { domesticum = 2, apertum = 3 }",
+        false,
+    );
+    assert!(
+        has_error_issue_with_args(
+            &construct,
+            "member_interna_construct",
+            "domesticum",
+            "Domestica"
+        ),
+        "{:?}",
+        construct.diagnostics
+    );
+
+    let from_update = analyze_importer(
+        "    sit arcae.Domestica d ← arcae.fac_domesticam()\n    sit arcae.Domestica e ← arcae.Domestica { apertum = 9 } ex d",
+        false,
+    );
+    assert!(
+        has_error_issue_with_args(
+            &from_update,
+            "member_interna_construct",
+            "domesticum",
+            "Domestica"
+        ),
+        "{:?}",
+        from_update.diagnostics
+    );
+}
+
+#[test]
+fn private_const_member_does_not_block_external_construction() {
+    let construct = analyze_importer(
+        "    sit arcae.Aperta a ← arcae.Aperta { apertum = 1 }\n    nota a.apertum",
+        false,
+    );
+    assert!(construct.is_ok(), "{:?}", construct.diagnostics);
+
+    let const_read = analyze_importer("    nota arcae.Aperta.CLAVIS", true);
+    assert!(
+        has_error_issue_with_args(&const_read, "member_private_read", "CLAVIS", "Aperta"),
+        "{:?}",
+        const_read.diagnostics
+    );
+}
+
+#[test]
+fn colocated_test_section_self_import_reaches_private_members_and_constructs() {
+    let result = test_support::analyze_source_with_config_la(
+        "importa ex \"./arcae\" fixum Arca\n\nproba \"same module\" {\n    varia Arca a ← Arca { secretum = 1, domesticum = 2, apertum = 3 }\n    a.secretum ← 4\n    adfirma a.secretum ≡ 4\n    a.occulta()\n    sit Arca b ← Arca { apertum = 9 } ex a\n    adfirma b.secretum ≡ 4\n}\n",
+        importer_config(true, Some("./arcae")),
+    );
+    assert!(result.is_ok(), "{:?}", result.diagnostics);
 }

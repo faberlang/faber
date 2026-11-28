@@ -610,9 +610,10 @@ pub enum FieldModifier {
 
 /// Visibility of a `genus` member.
 ///
-/// Members are public by default. `@ privata` limits a member to the type's
-/// own methods; `@ interna` limits it to code in the declaring package. A
-/// construction literal may still set any field.
+/// Members are public by default. `@ privata` limits a member to the declaring
+/// module (including its co-located `+++ faber test` section); `@ interna`
+/// limits it to the declaring package. Construction literals and `from` updates
+/// require every instance field of the genus to be visible at the site.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum MemberVisibility {
     /// Public member; default when no visibility annotation is written.
@@ -620,7 +621,7 @@ pub enum MemberVisibility {
     Publica,
     /// Accessible within the declaring package.
     Interna,
-    /// Accessible from the declaring type's own methods.
+    /// Accessible within the declaring module and its co-located test section.
     Privata,
 }
 

@@ -103,6 +103,7 @@ impl TypeChecker<'_> {
         // Work on per-construction field types: substitution may introduce fresh witnesses,
         // while declaration metadata must remain reusable by later constructions.
         let field_types = info.fields.clone();
+        self.check_struct_construction_visibility(def_id, span);
         let field_types: FxHashMap<Symbol, StructFieldInfo> = {
             let mut vars = FxHashMap::default();
             let mut shape_vars = FxHashMap::default();
@@ -175,7 +176,10 @@ impl TypeChecker<'_> {
             return;
         }
         for (name, info) in field_types {
-            if info.required && !supplied.contains(&name) {
+            if info.required
+                && !supplied.contains(&name)
+                && self.member_reachable(def_id, info.visibility)
+            {
                 self.undefined_member("missing_required_struct_field", info.span);
             }
         }
@@ -506,6 +510,11 @@ impl TypeChecker<'_> {
         // Fresh witnesses and substituted field types belong to this construction,
         // not to the shared declaration that future literals will instantiate.
         let field_types = info.fields.clone();
+        let construction_span = fields
+            .first()
+            .map(|(_, expr)| expr.span)
+            .unwrap_or_default();
+        self.check_struct_construction_visibility(def_id, construction_span);
         let witnesses = self.constructor_witnesses(def_id, &[], None, radix_lexer::Span::default());
         let applied_args: Vec<radix_types::AppliedArg> = witnesses
             .iter()
@@ -550,7 +559,10 @@ impl TypeChecker<'_> {
         }
 
         for (name, info) in field_types {
-            if info.required && !supplied.contains(&name) {
+            if info.required
+                && !supplied.contains(&name)
+                && self.member_reachable(def_id, info.visibility)
+            {
                 self.undefined_member("missing_required_struct_field", info.span);
             }
         }

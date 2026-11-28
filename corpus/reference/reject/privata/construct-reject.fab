@@ -1,0 +1,37 @@
++++ toml
+term = "privata"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "importa_decl", "importa_sugar", "named_import", "incipit_stmt", "sit_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "typed_constructor", "field_list", "field_init", "field_key", "call_expr", "call_suffix", "member_suffix", "expression", "literal", "nota_stmt"]
+category = "class"
+canonical = false
+summary = "Constructing a class with a `@ private` field from another module is a check error."
+syntax = "vault.V { a = 1, open = 2 }"
+related = ["privata", "genus"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "SEM063:member_private_construct"
+
+[case.expect]
+check_only = true
+
++++ faber
+# =============================================================================
+# privata — constructing a class with a private field from another module
+#
+# A construction literal `Class { ... }` is legal only where every instance
+# field of `Class` is visible. When a field is `@ private`, callers outside
+# the defining module must construct values through an exported constructor
+# function instead.
+#
+# Common mistakes:
+#   • Constructing an imported class with private fields directly (`vault.V { ... }`).
+#
+# See also: privata, genus
+# =============================================================================
+
+import from "./vault" let vault
+
+main {
+    let vault.V v ← vault.V { a = 1, open = 2 }
+    print v.get()
+}

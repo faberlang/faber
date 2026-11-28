@@ -1,17 +1,22 @@
-//! Genus member visibility checks at reads, writes, and calls.
+//! Genus member visibility checks at reads, writes, calls, and construction.
 //!
 //! Collection supplies field/method visibility tables, and imported declaration
-//! metadata supplies `cross_package_structs`. `item.rs` sets `current_member_owner`
-//! around a genus's methods and field defaults: private access requires that
-//! exact owner, even for another instance. Internal access instead requires that
-//! the owner is not marked cross-package. Unmarked members are public.
+//! metadata supplies `other_module_structs` and `cross_package_structs`.
+//! `@ privata` is module-scoped: accessible within the defining file (the
+//! genus's own methods, same-file functions, and co-located `+++ faber test`
+//! sections) and hidden from every other module. `@ interna` is package-scoped:
+//! accessible within the defining package and hidden across packages. Unmarked
+//! members are public.
+//!
+//! Construction literals `Genus { ... }` and updates `Genus { ... } from source`
+//! (and structural `record ↦ Genus` conversions) require every instance field
+//! of `Genus` to be visible at the site; static `const` members are excluded.
 //!
 //! Access and call checking pass resolved receiver types and member symbols from
 //! the same arena/interner. Union accesses check each declared member; overlapping
 //! union writes additionally require equal declared visibility. Missing members
-//! are skipped here, leaving existence and type compatibility to `access.rs` and
-//! `call.rs`. Construction literals use separate rules in `aggregate.rs`: setting
-//! or copying private fields during construction is not an access checked here.
+//! are skipped here, leaving existence and type compatibility to `access.rs`,
+//! `call.rs`, and `aggregate.rs`.
 //!
 //! Denials append `MemberInaccessible` diagnostics without rewriting HIR or
 //! declarations. The checks return no admission token: access/call checking keeps
@@ -36,6 +41,8 @@ pub(crate) enum MemberAccess {
     Write,
     /// Invoke a declared method, not a function-valued field (which uses `Read`).
     Call,
+    /// Construct a genus value via `Genus { ... }` or `Genus { ... } from source`.
+    Construct,
 }
 
 /// Issue for an overlapping union write whose declarations disagree on visibility.
@@ -50,9 +57,11 @@ fn denied_issue(visibility: MemberVisibility, access: MemberAccess) -> &'static 
         (MemberVisibility::Interna, MemberAccess::Read) => "member_interna_read",
         (MemberVisibility::Interna, MemberAccess::Write) => "member_interna_write",
         (MemberVisibility::Interna, MemberAccess::Call) => "member_interna_call",
+        (MemberVisibility::Interna, MemberAccess::Construct) => "member_interna_construct",
         (_, MemberAccess::Read) => "member_private_read",
         (_, MemberAccess::Write) => "member_private_write",
         (_, MemberAccess::Call) => "member_private_call",
+        (_, MemberAccess::Construct) => "member_private_construct",
     }
 }
 
@@ -70,18 +79,119 @@ impl TypeChecker<'_> {
         })
     }
 
-    /// Apply owner identity for private access and import provenance for internal access.
+    /// Apply module provenance for private access and package provenance for internal access.
     ///
-    /// `current_member_owner == None` grants no private access. An owner absent
-    /// from `cross_package_structs` is treated as same-package, so imported
-    /// provenance must be collected before access checks. Same-owner comparison
-    /// uses the nominal declaration ID, not the receiver expression or its generic
-    /// arguments; another instance of the same genus has the same private boundary.
-    fn member_reachable(&self, owner: DefId, visibility: MemberVisibility) -> bool {
+    /// Local structs and structs self-imported by a co-located `+++ faber test`
+    /// section are absent from `other_module_structs`, so `@ privata` admits
+    /// the whole defining module. An owner absent from `cross_package_structs`
+    /// is treated as same-package, so imported provenance must be collected
+    /// before access checks.
+    pub(super) fn member_reachable(&self, owner: DefId, visibility: MemberVisibility) -> bool {
         match visibility {
             MemberVisibility::Publica => true,
-            MemberVisibility::Privata => self.current_member_owner == Some(owner),
+            MemberVisibility::Privata => !self.other_module_structs.contains(&owner),
             MemberVisibility::Interna => !self.cross_package_structs.contains(&owner),
+        }
+    }
+
+    /// Require every instance field of `owner` to be visible at a construction or `from` site.
+    ///
+    /// Both `Genus { ... }` and `Genus { ... } from source` are legal only where
+    /// every instance field of `Genus` is visible; static `const` members are
+    /// excluded because they are type-level constants, not per-instance state.
+    /// Checks fields in declaration order (`struct_field_order`) and reports the
+    /// first unreachable field with `MemberAccess::Construct`.
+    pub(super) fn check_struct_construction_visibility(
+        &mut self,
+        owner: DefId,
+        span: radix_lexer::Span,
+    ) -> bool {
+        let field_order: Vec<Symbol> = if let Some(order) = self.struct_field_order.get(&owner) {
+            order.clone()
+        } else if let Some(info) = self.structs.get(&owner) {
+            let mut names: Vec<Symbol> = info
+                .fields
+                .iter()
+                .filter(|(_, field)| field.modifier != Some(radix_syntax::FieldModifier::Const))
+                .map(|(&name, _)| name)
+                .collect();
+            names.sort_by(|left, right| {
+                self.member_display_name(*left)
+                    .cmp(&self.member_display_name(*right))
+            });
+            names
+        } else {
+            return true;
+        };
+        for name in field_order {
+            let Some(visibility) = self
+                .structs
+                .get(&owner)
+                .and_then(|info| info.fields.get(&name))
+                .map(|field| field.visibility)
+            else {
+                continue;
+            };
+            if !self.member_reachable(owner, visibility) {
+                self.check_member_visibility(
+                    owner,
+                    name,
+                    visibility,
+                    MemberAccess::Construct,
+                    span,
+                );
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Enforce field visibility on structural `record ↦ Genus` and `Genus ↦ record` conversions.
+    ///
+    /// Constructing a genus from a record requires every instance field to be
+    /// visible (`MemberAccess::Construct`); projecting a genus to a record
+    /// reads every instance field (`MemberAccess::Read`).
+    pub(super) fn check_record_genus_conversion_visibility(
+        &mut self,
+        source_ty: TypeId,
+        target_ty: TypeId,
+        span: radix_lexer::Span,
+    ) {
+        let source = self.resolve_inferred_type(source_ty);
+        let target = self.resolve_inferred_type(target_ty);
+        match (
+            self.types.get(source).clone(),
+            self.types.get(target).clone(),
+        ) {
+            (Type::Record(_), Type::Struct(owner)) => {
+                self.check_struct_construction_visibility(owner, span);
+            }
+            (Type::Struct(owner), Type::Record(_)) => {
+                let order = self
+                    .struct_field_order
+                    .get(&owner)
+                    .cloned()
+                    .unwrap_or_default();
+                for name in order {
+                    if let Some(visibility) = self
+                        .structs
+                        .get(&owner)
+                        .and_then(|info| info.fields.get(&name))
+                        .map(|field| field.visibility)
+                        && !self.member_reachable(owner, visibility)
+                    {
+                        self.check_member_visibility(
+                            owner,
+                            name,
+                            visibility,
+                            MemberAccess::Read,
+                            span,
+                        );
+                        break;
+                    }
+                }
+            }
+            _ => {}
         }
     }
 

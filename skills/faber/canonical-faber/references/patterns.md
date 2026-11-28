@@ -1362,7 +1362,7 @@ Decision tree for a conversion unit:
 
 **A stored class field is the public read; do not wrap it as a same-name zero-arg method that only returns the field.**
 
-non-preferred · Evidence: a same-name getter that only returns a field gives one fact two spellings; field reads in `corpus/reference/keyword/genus/genus.fab` (`print p.x`); the repaired shape is `class Metric { mut f32 loss; mut f32 accuracy }` read as `m.loss` (no `fn loss()` twins). File interfaces export struct fields, so `m.loss` typechecks across modules. Member `@ private` **is enforced**: reading a private member from outside the class is `SEM063 member_private_read` — so a getter whose field is private is a legitimate API, not a twin.
+non-preferred · Evidence: a same-name getter that only returns a field gives one fact two spellings; field reads in `corpus/reference/keyword/genus/genus.fab` (`print p.x`); the repaired shape is `class Metric { mut f32 loss; mut f32 accuracy }` read as `m.loss` (no `fn loss()` twins). File interfaces export struct fields, so `m.loss` typechecks across modules. Member `@ private` **is enforced** across modules: reading a private member from another module is `SEM063 member_private_read` (and constructing or `from`-updating a class with a private field from another module is `SEM063 member_private_construct`) — so a getter whose field is private is a legitimate API, not a twin.
 
 ```text
 # ✗ stored facts duplicated as call-form twins

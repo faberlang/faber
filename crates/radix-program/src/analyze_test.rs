@@ -840,3 +840,109 @@ main {
     );
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn colocated_faber_test_section_accesses_and_constructs_private_members_while_sibling_is_refused() {
+    let dir = temp_root("colocated-private-test-section");
+    let src = dir.join("src");
+    fs::create_dir_all(&src).expect("create src");
+    fs::write(
+        dir.join("faber.toml"),
+        "[package]\nname = \"colocated_priv\"\nversion = \"0.1.0\"\nedition = \"2026\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n",
+    )
+    .expect("write manifest");
+    fs::write(
+        src.join("vault.fab"),
+        r#"+++ toml
+locale = "en"
+
++++ faber
+@ public
+class Vault {
+    @ private
+    mut int secret
+    mut int open
+
+    @ private
+    fn bump() → void {
+        self.secret ← self.secret + 1
+    }
+
+    fn value() → int {
+        return self.secret
+    }
+}
+
+@ public
+fn make(int n) → Vault {
+    return Vault { secret = n, open = 0 }
+}
+
++++ faber test
+test "co-located test reaches private members and constructs" {
+    mut Vault v ← Vault { secret = 10, open = 1 }
+    assert v.secret ≡ 10
+    v.secret ← 20
+    v.bump()
+    assert v.value() ≡ 21
+    let Vault copy_v ← Vault { open = 2 } from v
+    assert copy_v.secret ≡ 21
+}
+"#,
+    )
+    .expect("write vault.fab");
+    fs::write(
+        src.join("main.fab"),
+        r#"+++ toml
+locale = "en"
+
++++ faber
+import from "./vault" vault
+
+main {
+    let vault.Vault v ← vault.make(5)
+    print v.value()
+}
+"#,
+    )
+    .expect("write main.fab");
+
+    let analyzed =
+        crate::analyze::analyze_package_for_tests(&Config::default(), &dir, None, &test_seams())
+            .expect("co-located test section should access private members and construct Vault");
+    assert!(
+        !analyzed
+            .diagnostics
+            .iter()
+            .any(radix_module::Diagnostic::is_error),
+        "expected no errors for co-located test section, got {:?}",
+        analyzed.diagnostics
+    );
+
+    fs::write(
+        src.join("main.fab"),
+        r#"+++ toml
+locale = "en"
+
++++ faber
+import from "./vault" vault
+
+main {
+    let vault.Vault v ← vault.Vault { secret = 1, open = 2 }
+    print v.value()
+}
+"#,
+    )
+    .expect("write bad main.fab");
+
+    let err =
+        crate::analyze::analyze_package_for_tests(&Config::default(), &dir, None, &test_seams())
+            .err()
+            .expect("sibling module constructing Vault with private field must fail");
+    assert!(
+        err.iter()
+            .any(|d| d.issue() == Some("member_private_construct")),
+        "expected member_private_construct, got {err:?}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}

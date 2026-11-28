@@ -4065,6 +4065,10 @@ help = "เข้าถึงสมาชิกผ่านเมธอดที
 message = "`{member}` เป็นส่วนตัวของ `{owner}` จึงเรียกที่นี่ไม่ได้"
 help = "เข้าถึงสมาชิกผ่านเมธอดที่อนุญาตของชนิด หรือเปลี่ยน visibility"
 
+[diagnostics.SEM063.issues.member_private_construct]
+message = "สร้าง `{owner}` ที่นี่ไม่ได้เพราะฟิลด์ `{member}` เป็นส่วนตัวของโมดูลที่นิยาม"
+help = "สร้างหรืออัปเดต `{owner}` ผ่านฟังก์ชันคอนสตรักเตอร์หรือเมธอดในโมดูลที่นิยาม"
+
 [diagnostics.SEM063.issues.member_interna_read]
 message = "`{member}` ของ `{owner}` เป็นภายในแพ็กเกจและอ่านจากแพ็กเกจอื่นไม่ได้"
 help = "เข้าถึงสมาชิกผ่านเมธอดที่อนุญาตของชนิด หรือเปลี่ยน visibility"
@@ -4076,6 +4080,10 @@ help = "เข้าถึงสมาชิกผ่านเมธอดที
 [diagnostics.SEM063.issues.member_interna_call]
 message = "`{member}` ของ `{owner}` เป็นภายในแพ็กเกจและเรียกจากแพ็กเกจอื่นไม่ได้"
 help = "เข้าถึงสมาชิกผ่านเมธอดที่อนุญาตของชนิด หรือเปลี่ยน visibility"
+
+[diagnostics.SEM063.issues.member_interna_construct]
+message = "สร้าง `{owner}` จากแพ็กเกจอื่นไม่ได้เพราะฟิลด์ `{member}` เป็นภายในแพ็กเกจ"
+help = "สร้างหรืออัปเดต `{owner}` ผ่านฟังก์ชันคอนสตรักเตอร์หรือเมธอดสาธารณะ"
 
 [diagnostics.SEM063.issues.union_member_visibility_differs]
 message = "สมาชิก union กำหนด visibility ของ `{member}` ต่างกัน: {detail}"

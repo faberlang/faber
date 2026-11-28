@@ -4090,6 +4090,10 @@ help = "透過型別允許的方法存取成員，或調整其可見性。"
 message = "`{member}` 是 `{owner}` 的私有成員，無法在此呼叫"
 help = "透過型別允許的方法存取成員，或調整其可見性。"
 
+[diagnostics.SEM063.issues.member_private_construct]
+message = "無法在此建構 `{owner}`，因為欄位 `{member}` 僅在其定義模組內可見"
+help = "透過定義模組中的建構函式或方法建構或更新 `{owner}`。"
+
 [diagnostics.SEM063.issues.member_interna_read]
 message = "`{owner}` 的 `{member}` 是套件內部成員，不能從其他套件讀取"
 help = "透過型別允許的方法存取成員，或調整其可見性。"
@@ -4101,6 +4105,10 @@ help = "透過型別允許的方法存取成員，或調整其可見性。"
 [diagnostics.SEM063.issues.member_interna_call]
 message = "`{owner}` 的 `{member}` 是套件內部成員，不能從其他套件呼叫"
 help = "透過型別允許的方法存取成員，或調整其可見性。"
+
+[diagnostics.SEM063.issues.member_interna_construct]
+message = "無法從其他套件建構 `{owner}`，因為欄位 `{member}` 是套件內部成員"
+help = "透過公開的建構函式或方法建構或更新 `{owner}`。"
 
 [diagnostics.SEM063.issues.union_member_visibility_differs]
 message = "union 成員對 `{member}` 宣告了不同的可見性：{detail}"

@@ -3921,8 +3921,12 @@ message = "`{member}` là thành viên riêng tư của `{owner}`; chỉ các ph
 help = "gán nó trong literal khởi dựng, hoặc qua một phương thức của `{owner}`"
 
 [diagnostics.SEM063.issues.member_private_call]
-message = "`{member}` là thành viên riêng tư của `{owner}`; chỉ các phương thức của chính kiểu đó mới có thể gọi nó"
+message = "`{member}` là thành viên riêng tư của mô-đun định nghĩa `{owner}` và không thể gọi từ mô-đun khác"
 help = "thay vào đó, gọi một phương thức công khai của `{owner}`"
+
+[diagnostics.SEM063.issues.member_private_construct]
+message = "không thể khởi dựng `{owner}` ở đây vì trường `{member}` là riêng tư của mô-đun định nghĩa"
+help = "khởi dựng hoặc cập nhật `{owner}` qua hàm khởi dựng hoặc phương thức trong mô-đun định nghĩa"
 
 [diagnostics.SEM063.issues.member_interna_read]
 message = "`{member}` của `{owner}` là thành viên nội bộ của gói và không thể đọc từ gói khác"
@@ -3930,11 +3934,15 @@ help = "dùng một thành viên công khai của `{owner}`"
 
 [diagnostics.SEM063.issues.member_interna_write]
 message = "`{member}` của `{owner}` là thành viên nội bộ của gói và không thể ghi từ gói khác"
-help = "gán nó trong literal khởi dựng, hoặc dùng một thành viên công khai của `{owner}`"
+help = "dùng một thành viên hoặc phương thức công khai của `{owner}`"
 
 [diagnostics.SEM063.issues.member_interna_call]
 message = "`{member}` của `{owner}` là thành viên nội bộ của gói và không thể gọi từ gói khác"
 help = "thay vào đó, gọi một phương thức công khai của `{owner}`"
+
+[diagnostics.SEM063.issues.member_interna_construct]
+message = "không thể khởi dựng `{owner}` từ gói khác vì trường `{member}` là nội bộ của gói"
+help = "khởi dựng hoặc cập nhật `{owner}` qua hàm khởi dựng hoặc phương thức công khai"
 
 [diagnostics.SEM063.issues.union_member_visibility_differs]
 message = "`{member}` được ghi qua một kiểu hợp nhất mà các kiểu thành phần khai báo phạm vi truy cập khác nhau: {detail}"

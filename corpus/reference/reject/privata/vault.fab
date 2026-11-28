@@ -1,0 +1,53 @@
++++ toml
+term = "privata"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_sugar", "annotation_name", "genus_decl", "genus_member", "field_decl", "functio_decl", "functio_method_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "redde_stmt", "incipit_stmt", "sit_decl", "typed_constructor", "field_list", "field_init", "field_key", "assignment", "place", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
+category = "class"
+canonical = false
+summary = "Sibling module exporting a class with `@ private` members and a same-module constructor function."
+syntax = "@ public class V { @ private mut int a }"
+related = ["privata", "genus"]
+locale = "en"
+
++++ faber
+# =============================================================================
+# privata — sibling module for cross-module member privacy reject exempla
+#
+# `V` keeps `a` and `secret()` module-private. Same-module `make` can construct
+# `V`; importers in other modules must go through `make` and the public methods.
+#
+# See also: privata, genus
+# =============================================================================
+
+@ public
+class V {
+    @ private
+    mut int a
+    mut int open
+
+    @ private
+    fn secret() → int {
+        return self.a
+    }
+
+    fn get() → int {
+        return self.secret()
+    }
+
+    fn set(int x) → void {
+        self.a ← x
+    }
+}
+
+@ public
+fn make(int x) → V {
+    return V { a = x, open = 0 }
+}
+
+main {
+    let V v ← make(1)
+    print v.get()
+}
+
++++ text stdout
+1

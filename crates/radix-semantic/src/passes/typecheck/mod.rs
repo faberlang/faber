@@ -971,8 +971,14 @@ pub(crate) struct TypeChecker<'a> {
     pub ad_routes: FxHashMap<Symbol, sermo_route::AdRouteTypes>,
 
     /// The `genus` whose members are being checked (its methods and field
-    /// defaults); its `@ privata` members are reachable here. `None` means no owner context.
+    /// defaults), used to disambiguate `ego` from a type-name `Genus.CONST`
+    /// read. `None` means no enclosing genus body.
     pub current_member_owner: Option<DefId>,
+
+    /// Imported `genus` declarations defined in another module (excluding a
+    /// co-located `+++ faber test` section's own program section); their
+    /// `@ privata` members are unreachable here.
+    pub other_module_structs: FxHashSet<DefId>,
 
     /// Imported `genus` declarations from another package; their `@ interna`
     /// members are unreachable here.
@@ -1336,6 +1342,7 @@ impl<'a> TypeChecker<'a> {
             range_flow: flow_range::RangeFlow::default(),
             ad_routes: FxHashMap::default(),
             current_member_owner: None,
+            other_module_structs: FxHashSet::default(),
             cross_package_structs: FxHashSet::default(),
             place_write: false,
         }
@@ -1370,6 +1377,8 @@ impl<'a> TypeChecker<'a> {
     pub fn collect_imported_file_structs(&mut self) {
         self.json_structs
             .extend(self.resolver.imported_json_structs());
+        self.other_module_structs
+            .extend(self.resolver.imported_other_module_structs());
         self.cross_package_structs
             .extend(self.resolver.imported_cross_package_structs());
         for (def_id, fields, methods, type_params) in self.resolver.imported_file_structs() {
