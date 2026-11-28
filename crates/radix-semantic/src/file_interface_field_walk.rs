@@ -216,10 +216,11 @@ fn collect_bound_defs(function: &HirFunction) -> FxHashSet<DefId> {
                     }
                     self.defs.insert(binding.0);
                 }
-                HirExpressionKind::Sort { binding, .. } => {
-                    if let Some((def_id, _)) = binding {
-                        self.defs.insert(*def_id);
-                    }
+                HirExpressionKind::Sort {
+                    binding: Some((def_id, _)),
+                    ..
+                } => {
+                    self.defs.insert(*def_id);
                 }
                 _ => {}
             }

@@ -495,12 +495,11 @@ impl Validator<'_, '_> {
         span: Span,
         message: &str,
     ) {
-        if let Some((_, index_ty)) = index {
-            if !self.assignable(index_ty, self.primitive(Primitive::Numerus))
-                && !self.is_u64_index_scalar(index_ty)
-            {
-                self.error(span, message);
-            }
+        if let Some((_, index_ty)) = index
+            && !self.assignable(index_ty, self.primitive(Primitive::Numerus))
+            && !self.is_u64_index_scalar(index_ty)
+        {
+            self.error(span, message);
         }
     }
 

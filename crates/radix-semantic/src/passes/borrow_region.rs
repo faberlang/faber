@@ -1125,10 +1125,7 @@ impl HirVisitor for EventCollector<'_> {
             HirExpressionKind::IteraLockstep { sources, .. }
             | HirExpressionKind::IteraRange {
                 ranges: sources, ..
-            } => sources
-                .iter()
-                .filter_map(|source| root_def_id(source))
-                .collect(),
+            } => sources.iter().filter_map(root_def_id).collect(),
             _ => Vec::new(),
         };
         if let Some(header) = self.cfg.node_for_hir_id(expression.id) {

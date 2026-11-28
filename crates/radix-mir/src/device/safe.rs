@@ -44,7 +44,7 @@ use crate::{
 };
 use crate::{MirLocalId, MirStructField, MirStructLayout, resolve_struct_layout};
 use handroll::FxHashMap;
-use radix_types::{MirBinaryMathFunction, MirMathFunction};
+use radix_types::MirMathFunction;
 use radix_types::{NumericWidth, Primitive, Type, TypeId, TypeTable};
 
 // Stable gap categories let callers render localized diagnostics without matching prose.

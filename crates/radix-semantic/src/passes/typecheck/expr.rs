@@ -184,6 +184,9 @@ pub(super) fn apud_arity(
 /// to still-unclaimed coordinates in its source, resolves its source type, claims
 /// its exact axis count, and the final clause verifies that the whole head's axes
 /// match the supplied list.
+/// One comma-head clause's claimed coordinates plus the unclaimed recovery list.
+type CommaHeadClaim = (Vec<(DefId, Symbol)>, Vec<(DefId, Symbol)>);
+
 pub(super) struct CommaHeadCoordState {
     clause_ids: Vec<HirId>,
     clause_index: usize,
@@ -436,7 +439,7 @@ impl TypeChecker<'_> {
         for (slot, dim) in coordinate_types.iter_mut().zip(dims) {
             let ty = match self.types.get_index(dim).clone() {
                 IndexExpr::Literal(n) => {
-                    if let Some(last) = n.checked_sub(1).and_then(|v| i128::try_from(v).ok())
+                    if let Some(last) = n.checked_sub(1).map(From::from)
                         && last <= i128::from(i32::MAX)
                     {
                         self.types.ranged_int(
@@ -2105,11 +2108,7 @@ impl TypeChecker<'_> {
     /// Claim `wanted` coordinates for the current comma-head clause, emitting
     /// `itera_apud_head_arity_mismatch` on the final clause if the head total
     /// disagrees with the authored list. Returns `(claimed, unclaimed_recovery)`.
-    fn claim_comma_head_coordinates(
-        &mut self,
-        wanted: usize,
-        suppress: bool,
-    ) -> (Vec<(DefId, Symbol)>, Vec<(DefId, Symbol)>) {
+    fn claim_comma_head_coordinates(&mut self, wanted: usize, suppress: bool) -> CommaHeadClaim {
         let Some(state) = self.comma_head_coord_stack.last_mut() else {
             return (Vec::new(), Vec::new());
         };

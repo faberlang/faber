@@ -311,7 +311,6 @@ pub(super) fn check_mutating_receiver_writability(
             span,
             &[("binding", binding), ("method", method_name.to_owned())],
         );
-        return;
     }
 }
 
@@ -1562,10 +1561,10 @@ fn resolve_return_type(
             // value computation, not a store, so a trapping receiver yields the
             // bare width and the destination decides the policy — the same
             // result selection arithmetic over the cell already uses.
-            if let Type::PolicyFloat(policy, width) = *checker.types.get(receiver_ty) {
-                if policy == radix_types::FloatPolicy::Trapping {
-                    return checker.bare_float_type(width);
-                }
+            if let Type::PolicyFloat(policy, width) = *checker.types.get(receiver_ty)
+                && policy == radix_types::FloatPolicy::Trapping
+            {
+                return checker.bare_float_type(width);
             }
             // A saturating integer cell reads as an exact integer: method math
             // computes in the 64-bit exact carrier and the store applies

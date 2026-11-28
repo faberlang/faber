@@ -29,7 +29,9 @@ use radix_lexer::{Interner, Span};
 use radix_types::Primitive;
 use serde::{Deserialize, Serialize};
 
-use crate::{Resolver, TypeId, TypeTable};
+#[cfg(test)]
+use crate::TypeId;
+use crate::{Resolver, TypeTable};
 
 /// Embedded canonical source of the built-in fault families.
 const FAULTS_SOURCE: &str = include_str!("../../../../runtime/faults.fab");
@@ -282,6 +284,7 @@ pub fn register(resolver: &mut Resolver, types: &mut TypeTable, interner: &mut I
 /// name), so the caller keeps its ordinary channel type. Shares the
 /// builtin-range identity lookup with [`def_id`]; `interner` must be the
 /// resolver's analysis interner.
+#[cfg(test)]
 #[must_use]
 pub(crate) fn family_type(
     resolver: &Resolver,

@@ -4708,7 +4708,7 @@ fn proven_fits(value: &KernelValueRange, slot: &KernelValueRange) -> bool {
 
 fn witness_index_range_expr(index: IndexId, types: &TypeTable) -> Option<KernelRangeExpr> {
     match evaluate_index_dimension(index, types) {
-        Ok(Some(value)) => i128::try_from(value).ok().map(KernelRangeExpr::Constant),
+        Ok(Some(value)) => Some(KernelRangeExpr::Constant(From::from(value))),
         Err(_) => None,
         Ok(None) => match types.get_index(index) {
             IndexExpr::Param(_) | IndexExpr::Runtime(_) => Some(KernelRangeExpr::Shape(index)),

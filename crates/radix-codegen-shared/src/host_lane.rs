@@ -265,29 +265,29 @@ impl ScanState<'_> {
                 self.expression(object) && self.expression(index)
             }
             HirExpressionKind::Assign(target, value) => {
-                if let HirExpressionKind::Index(object, index) = &target.kind {
-                    if let HirExpressionKind::Path(root) = object.kind {
-                        if !self.lane_index(root, index) {
-                            return false;
-                        }
-                        if self.written_root.is_some_and(|written| written != root) {
-                            return self.refuse(HostLaneReason::MultipleWrittenRoots);
-                        }
-                        let Some(root_type) = object.ty else {
-                            return self.refuse(HostLaneReason::MissingType);
-                        };
-                        if !is_lane_collection(Some(root_type), self.types) {
-                            return self.refuse(HostLaneReason::NonLaneLinearStore);
-                        }
-                        self.written_root = Some(root);
-                        if !self.expression(value) {
-                            return false;
-                        }
-                        if !is_scalar(value.ty, self.types) {
-                            return self.refuse(HostLaneReason::NonScalarValue);
-                        }
-                        return true;
+                if let HirExpressionKind::Index(object, index) = &target.kind
+                    && let HirExpressionKind::Path(root) = object.kind
+                {
+                    if !self.lane_index(root, index) {
+                        return false;
                     }
+                    if self.written_root.is_some_and(|written| written != root) {
+                        return self.refuse(HostLaneReason::MultipleWrittenRoots);
+                    }
+                    let Some(root_type) = object.ty else {
+                        return self.refuse(HostLaneReason::MissingType);
+                    };
+                    if !is_lane_collection(Some(root_type), self.types) {
+                        return self.refuse(HostLaneReason::NonLaneLinearStore);
+                    }
+                    self.written_root = Some(root);
+                    if !self.expression(value) {
+                        return false;
+                    }
+                    if !is_scalar(value.ty, self.types) {
+                        return self.refuse(HostLaneReason::NonScalarValue);
+                    }
+                    return true;
                 }
                 if matches!(target.kind, HirExpressionKind::Path(def_id) if self.locals.contains(&def_id))
                 {

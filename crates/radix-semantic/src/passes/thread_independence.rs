@@ -636,17 +636,20 @@ impl Aliases {
 /// The shared class intentionally over-approximates aliasing: distinct runtime tensors passed
 /// through shared or unmarked parameters still compare as one root. Independence is therefore
 /// not proved merely because two parameter definitions differ. This routine assumes the later
+/// Roots, shared-pair facts, and per-root element types gathered for one call's parameters.
+type ParameterRootFacts = (
+    FxHashMap<DefId, Facts>,
+    FxHashMap<(Root, Symbol), Facts>,
+    FxHashMap<Root, TypeId>,
+);
+
 /// borrow checks will reject calls violating the distinctness used for `mut` and `copy` roots.
 fn parameter_roots(
     params: &[HirParam],
     types: &TypeTable,
     mode: ParamRoots,
     struct_fields: Option<&FxHashMap<DefId, Vec<StructTensorField>>>,
-) -> (
-    FxHashMap<DefId, Facts>,
-    FxHashMap<(Root, Symbol), Facts>,
-    FxHashMap<Root, TypeId>,
-) {
+) -> ParameterRootFacts {
     let mut roots = FxHashMap::default();
     let mut fields = FxHashMap::default();
     let mut field_types = FxHashMap::default();

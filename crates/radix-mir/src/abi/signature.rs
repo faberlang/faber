@@ -130,7 +130,7 @@ fn require_valid_class_meta(
         .is_some_and(|params| !params.is_empty())
     {
         Some(crate::StructLayoutRefusal::Generic)
-    } else if validation.struct_fields.get(&def_id).is_none() {
+    } else if !validation.struct_fields.contains_key(&def_id) {
         Some(crate::StructLayoutRefusal::UnknownFields)
     } else if validation
         .struct_field_order

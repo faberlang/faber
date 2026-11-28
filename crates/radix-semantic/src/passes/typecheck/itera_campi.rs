@@ -83,6 +83,7 @@ pub(super) fn refuse_joined_field_walk(
 /// checked here. The two binders are installed in a temporary scope around each
 /// step, and every definition inside the clone is remapped first. Returns the
 /// binders and steps for expression dispatch, or `None` after a named refusal.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn check_field_walk(
     checker: &mut TypeChecker<'_>,
     dispatch_ty: TypeId,
@@ -173,7 +174,7 @@ fn field_slots(
             slots.sort_by(|left, right| {
                 checker
                     .spelling_of(left.0)
-                    .cmp(&checker.spelling_of(right.0))
+                    .cmp(checker.spelling_of(right.0))
             });
             Some(slots)
         }
@@ -532,10 +533,11 @@ impl HirVisitorMut for DefRewriter<'_> {
                 self.defs(coordinates);
                 self.def(&mut binding.0);
             }
-            HirExpressionKind::Sort { binding, .. } => {
-                if let Some((def_id, _)) = binding {
-                    self.def(def_id);
-                }
+            HirExpressionKind::Sort {
+                binding: Some((def_id, _)),
+                ..
+            } => {
+                self.def(def_id);
             }
             _ => {}
         }

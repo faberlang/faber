@@ -123,15 +123,6 @@ impl TypeChecker<'_> {
         self.numeric_expected_type(self.resolve_inferred_type(ty))
     }
 
-    /// Returns the bits width requested by an optional expected slot.
-    ///
-    /// `None` means either no context was supplied or the slot does not normalize to bits;
-    /// optional/union carriers are not searched for a bits member. Like `bits_width_of`, this
-    /// consults existing substitutions without solving unknowns or reporting a missing context.
-    pub(super) fn expected_bits_width(&self, expected: Option<TypeId>) -> Option<BitsWidth> {
-        self.bits_width_of(expected?)
-    }
-
     /// Recognizes an integer literal node, including any chain of unary negations.
     ///
     /// This is a syntax test, not constant evaluation: arithmetic expressions and named
