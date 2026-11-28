@@ -371,8 +371,8 @@ impl MirDeviceContext {
 
 /// Collect composition roles from top-level HIR functions and struct methods.
 ///
-/// Private kernels are included. Nested bodies and other item kinds are not traversed. Only the
-/// `is_kernel` flag selects a role; semantic analysis owns annotation validity.
+/// Private kernels and source fragment functions are included. Nested bodies and other item kinds
+/// are not traversed. Semantic analysis owns annotation validity.
 #[must_use]
 pub fn device_roles_from_hir(hir: &HirModule) -> FxHashMap<DefId, MirDeviceRole> {
     let mut roles_by_def = FxHashMap::default();
@@ -396,12 +396,17 @@ pub fn device_roles_from_hir(hir: &HirModule) -> FxHashMap<DefId, MirDeviceRole>
     roles_by_def
 }
 
-/// Read a function's kernel role without considering visibility.
+/// Read a function's composition role without considering visibility.
 ///
-/// `None` means no kernel role. This helper emits no diagnostic.
+/// `nucleum_fragment` takes precedence over `is_kernel`; `None` means no device role. This helper
+/// emits no diagnostic.
 #[must_use]
 pub fn device_role_for_hir_function(func: &HirFunction) -> Option<MirDeviceRole> {
-    func.is_kernel.then_some(MirDeviceRole::Kernel)
+    if func.nucleum_fragment {
+        Some(MirDeviceRole::Fragment)
+    } else {
+        func.is_kernel.then_some(MirDeviceRole::Kernel)
+    }
 }
 
 /// Whether a device function carries the launch-surface marker `@ publica` (or the reader-locale
@@ -422,9 +427,9 @@ pub fn is_public_entry(annotations: &[radix_hir::HirAnnotation], interner: &Inte
         .any(|annotation| interner.resolve(annotation.family) == PUBLICA_FAMILY)
 }
 
-/// Launchability-aware device roles: only `@ nucleum @ public` functions are classified as
-/// launchable `Kernel` entries. Private kernels produce no entry row. Synthetic `Fragment` roles
-/// remain internal to compiler-generated bodies and are not selected from HIR.
+/// Launchability-aware device roles: only public, non-fragment kernels are classified as
+/// launchable `Kernel` entries. Private kernels produce no entry row. Fragments remain internal to
+/// composition and are never selected as HIR launch entries.
 ///
 /// Traverses the same top-level functions and struct methods as [`device_roles_from_hir`]. The
 /// interner must match the HIR annotations. Empty output means no selected kernel role, not proof
@@ -466,7 +471,7 @@ pub fn device_entry_roles_from_hir(
     roles_by_def
 }
 
-/// Filter private kernels; compiler-synthesized fragments stay in the internal role path.
+/// Filter private kernels; HIR fragments stay in the composition role path, not launch entries.
 #[must_use]
 fn device_entry_role_for_visibility(role: MirDeviceRole, public: bool) -> Option<MirDeviceRole> {
     match (role, public) {
@@ -487,6 +492,9 @@ fn device_entry_role_for_hir_function(
     annotations: &[radix_hir::HirAnnotation],
     interner: &Interner,
 ) -> Option<MirDeviceRole> {
+    if func.nucleum_fragment {
+        return None;
+    }
     device_role_for_hir_function(func).and_then(|role| {
         device_entry_role_for_visibility(role, is_public_entry(annotations, interner))
     })
