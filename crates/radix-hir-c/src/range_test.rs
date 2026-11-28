@@ -46,17 +46,99 @@ fn empty_implied_range_still_checks_its_runtime_step() {
     assert!(code.contains("const bool faber_u0 = true;"), "{code}");
 }
 
+#[test]
+fn empty_implied_range_evaluates_bounds_and_step_once_at_entry() {
+    let source = "fn ending() → int {\n    print \"end\"\n    return -1\n}\nfn stride() → int {\n    print \"step\"\n    return 1\n}\nmain {\n    for exclusive ending() step stride() let i { print i }\n    print reduce via sum exclusive ending() let j { return j }\n}";
+    assert_eq!(run_c(source), "end\nstep\nend\n0\n");
+}
+
 /// Zero and negative implied bounds execute as their member sets: empty for
 /// negative ends, once for an inclusive zero end, and the explicit two-bound
 /// reduction still sums its descending member sequence.
 #[test]
 fn implied_zero_bounds_execute_as_ascending_member_sets() {
-    let source = "main {\n    let int bound ← -3\n    let int zero ← 0\n    for exclusive bound let i { print i }\n    for inclusive bound let j { print j }\n    for exclusive zero let k { print k }\n    for inclusive zero let m { print m }\n    for range 0 ‥ -3 let p { print p }\n    print reduce via sum exclusive bound let q { return q * q }\n    print reduce via sum inclusive zero let r { return r + 1 }\n    print reduce via sum from 0 ‥ -3 let s { return s }\n}";
+    let source = "main {\n    let int bound ← -3\n    let int zero ← 0\n    for exclusive bound, inclusive zero let a, b { print a, b }\n    for exclusive bound let i { print i }\n    for inclusive bound let j { print j }\n    for exclusive zero let k { print k }\n    for inclusive zero let m { print m }\n    for range 0 ‥ -3 let p { print p }\n    print reduce via sum exclusive bound let q { return q * q }\n    print reduce via sum inclusive zero let r { return r + 1 }\n    print reduce via sum from 0 ‥ -3 let s { return s }\n}";
     assert_eq!(
         run_c(source),
         "0\n0\n-1\n-2\n0\n1\n-3\n",
         "negative implied bounds are empty, inclusive zero runs once, explicit walks descend"
     );
+}
+
+// Analyze only to obtain typed HIR; invoke the leaf directly without installing
+// any presentation sidecar. Entry effects also show product axes are held once.
+#[test]
+fn presentation_free_range_callers() {
+    use radix_codegen_shared::Codegen;
+    use radix_module::driver::{AnalyzeRequest, Config, Session, analyze_source};
+
+    let source = crate::test_support::inline(
+        "fn ending() → int { print 10\n    return -1 }\nfn stride() → int { print 20\n    return 1 }\nmain {\n    for exclusive ending() step stride() let i { print i }\n    for range 0 ‥ ending(), range 0 … stride() let a, b { print a, b }\n    print reduce via sum exclusive ending() let j { return j }\n    print reduce via sum inclusive ending() let k { return k }\n    for range 0 ‥ -3 let p { print p }\n}",
+    );
+    let session = Session::new(Config::default().with_dev_locale_root());
+    let mut analyzed = analyze_source(&session, "ranges.fab", &source, AnalyzeRequest::default())
+        .expect("analyze ranges");
+    // Lowered comma clauses are nested loops. Construct the semantic product
+    // node explicitly, preserving the analyzed bounds and binder identities.
+    use radix_hir::{HirExpressionKind as E, HirStatementKind as S};
+    let S::Expr(outer) = &mut analyzed.hir.entry.as_mut().unwrap().statements[1].kind else {
+        panic!("outer loop")
+    };
+    let E::Itera {
+        binding,
+        binding_name,
+        iter,
+        body,
+        ..
+    } = &outer.kind
+    else {
+        panic!("outer range")
+    };
+    let S::Expr(inner) = &body.statements[0].kind else {
+        panic!("inner loop")
+    };
+    let E::Itera {
+        binding: b,
+        binding_name: n,
+        iter: inner_iter,
+        body: inner_body,
+        ..
+    } = &inner.kind
+    else {
+        panic!("inner range")
+    };
+    let mut ranges = vec![(**iter).clone(), (**inner_iter).clone()];
+    for range in &mut ranges {
+        let E::Intervallum { implied_start, .. } = &mut range.kind else {
+            panic!("range")
+        };
+        *implied_start = true;
+    }
+    outer.kind = E::IteraRange {
+        ranges,
+        bindings: vec![(*binding, *binding_name), (*b, *n)],
+        body: inner_body.clone(),
+        mutable: false,
+    };
+    let code = crate::CCodegen::new(&analyzed.hir, &analyzed.interner)
+        .generate(&analyzed.hir, &analyzed.types, &analyzed.interner)
+        .expect("emit presentation-free HIR")
+        .code;
+    assert_eq!(
+        crate::test_support::run_c_code(&code),
+        "10\n20\n10\n20\n10\n0\n10\n0\n0\n-1\n-2\n"
+    );
+}
+
+#[test]
+fn empty_implied_ranges_trap_on_nonpositive_steps() {
+    for (bound, step) in [(0, 0), (-1, -2)] {
+        let source = format!(
+            "main {{\n    let int n ← {bound}\n    let int stride ← {step}\n    for exclusive n step stride let i {{ print i }}\n}}"
+        );
+        let stderr = crate::test_support::run_c_failure(&source);
+        assert!(stderr.contains("range step must be positive"), "{stderr}");
+    }
 }
 
 /// Bounds and strides are held once even when an implied range is empty.
