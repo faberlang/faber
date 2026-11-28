@@ -3764,32 +3764,27 @@ fn annotations_include_callable_family(
 /// Device contract for one exported function declaration.
 ///
 /// The import link carries the device fact and the body channel together:
-/// `@ nucleum` (or the reader-locale `@ kernel` spelling) sets the role, the
-/// `@ publica` tier sets launch visibility, and a missing declaration body is
-/// an explicit [`InterfaceBodyChannel::Missing`] — never a silent
-/// signature-only export. No kernel annotation or conflicting kernel/fragment roles returns
-/// `None`; repeated annotations with the same role are accepted by this snapshot probe.
+/// a non-fragment `@ nucleum` (or the reader-locale `@ kernel` spelling) sets
+/// the kernel role, the `@ publica` tier sets launch visibility, and a missing
+/// declaration body is an explicit [`InterfaceBodyChannel::Missing`] — never
+/// a silent signature-only export. No kernel annotation, or only a legacy
+/// fragment payload, returns `None`.
 fn device_contract_from_stmt(
     stmt: &Stmt,
     decl: &crate::syntax::FuncDecl,
     interner: &crate::lexer::Interner,
 ) -> Option<InterfaceDeviceContract> {
-    let mut role: Option<InterfaceDeviceRole> = None;
-    for annotation in &stmt.annotations {
-        let AnnotationKind::Nucleum(nucleum) = &annotation.kind else {
-            continue;
-        };
-        let candidate = if nucleum.is_fragment {
-            InterfaceDeviceRole::Fragment
-        } else {
-            InterfaceDeviceRole::Kernel
-        };
-        if role.is_some_and(|found| found != candidate) {
-            return None;
-        }
-        role = Some(candidate);
+    let bears_entry = stmt
+        .annotations
+        .iter()
+        .any(|annotation| match &annotation.kind {
+            AnnotationKind::Nucleum(nucleum) => !nucleum.is_fragment,
+            _ => false,
+        });
+    if !bears_entry {
+        return None;
     }
-    let role = role?;
+    let role = InterfaceDeviceRole::Kernel;
     let visibility = if matches!(
         crate::semantic::passes::visibility_annotation::statement_export_tier(stmt, interner),
         Some(VisibilityTier::Publica)

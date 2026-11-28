@@ -55,11 +55,9 @@ pub struct PackageFhir {
     pub root: PathBuf,
     /// Written `MessagePack` envelope, normally `root/package.fhirpkg`.
     pub package_path: PathBuf,
-    /// Nucleum metadata sidecar. On successful fragment-bearing builds, the
-    /// fragment presence gate has required attached MIR bytes; this path alone
-    /// is not a body-hash, version, or loaded-MIR validation token.
-    /// The builder always returns `Some`, even without fragments; `None` denotes
-    /// an absent sidecar only in a caller-constructed value.
+    /// Nucleum metadata sidecar. Device-effect rows remain empty; canonical MIR bytes are not
+    /// attached by this writer. The builder always returns `Some`, even without device items;
+    /// `None` denotes an absent sidecar only in a caller-constructed value.
     pub nucleum_path: Option<PathBuf>,
 }
 
@@ -89,10 +87,8 @@ pub struct PackageFhir {
 /// package-wide entry, ordering, and local-link constraints; no read-back occurs.
 ///
 /// Creates `<package>/target/faber-fhir`, overwrites `package.fhirpkg`, then
-/// attempts canonical MIR attachment and writes `nucleum-fragments.bin`. Success
-/// returns both paths. A sidecar is written even with no device items; without
-/// fragments, attachment is a no-op and entry-only metadata can retain empty MIR
-/// skeletons. Sidecar existence alone therefore does not prove importable bodies.
+/// writes `nucleum-fragments.bin`. Success returns both paths. A sidecar is written even with no
+/// device items, and its metadata skeletons contain no attached MIR bytes or effect rows.
 /// Analysis warnings alone do not stop this writer; it does not apply the source
 /// compile wrappers' final warning-policy pass, and warnings are not returned
 /// alongside the paths. It never executes the package entry.
@@ -108,17 +104,15 @@ pub struct PackageFhir {
 ///
 /// Returns analysis/resolver/manifest/lock diagnostics, source-read failures,
 /// package or nucleum assembly errors, encoding failures, directory creation or
-/// file-write errors, and canonical-MIR lowering failures. Source reads, envelope
-/// assembly/encoding, and envelope filesystem failures carry named `fhir_*` issues;
+/// file-write errors. Source reads, envelope assembly/encoding, and envelope filesystem failures carry named `fhir_*` issues;
 /// delegated phases retain their own diagnostic identities. Errors do not roll
-/// back writes: the envelope may already exist when MIR attachment or sidecar
-/// writing fails. Supplied analysis-callback panics are not caught.
+/// back writes: the envelope may already exist when sidecar writing fails. Supplied analysis-callback panics are not caught.
 pub fn build_package_fhir(
     config: &Config,
     input: &Path,
     seams: &AnalysisSeams,
 ) -> Result<PackageFhir, Vec<Diagnostic>> {
-    let mut package = crate::analyze::analyze_package(config, input, seams)?;
+    let package = crate::analyze::analyze_package(config, input, seams)?;
     if package
         .diagnostics
         .iter()
@@ -163,7 +157,7 @@ pub fn build_package_fhir(
         });
     }
 
-    let (fhir_package, mut nucleum) = build_package_with_nucleum(
+    let (fhir_package, nucleum) = build_package_with_nucleum(
         identity,
         &entry_path,
         entry_frontmatter,
@@ -201,9 +195,8 @@ pub fn build_package_fhir(
             error.to_string(),
         )]
     })?;
-    // Body attachment and sidecar persistence happen after the envelope write.
-    // A later failure must not be interpreted as absence of a package file on disk.
-    crate::nucleum::attach_canonical_mir(&mut nucleum, &mut package.nodes, config.device_mode)?;
+    // Sidecar persistence happens after the envelope write. A later failure must not be
+    // interpreted as absence of a package file on disk.
     let nucleum_path = crate::nucleum::write_nucleum_sidecar(&artifact_root, &nucleum)?;
     Ok(PackageFhir {
         root: artifact_root,

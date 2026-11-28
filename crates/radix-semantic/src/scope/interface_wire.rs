@@ -72,10 +72,7 @@ pub(super) fn interface_device_to_wire(
         DeviceBodyChannelWire, DeviceContractWire, DeviceRoleWire, DeviceVisibilityWire,
     };
     DeviceContractWire {
-        role: match contract.role {
-            InterfaceDeviceRole::Kernel => DeviceRoleWire::Kernel,
-            InterfaceDeviceRole::Fragment => DeviceRoleWire::Fragment,
-        },
+        role: DeviceRoleWire::Kernel,
         visibility: match contract.visibility {
             InterfaceDeviceVisibility::Public => DeviceVisibilityWire::Public,
             InterfaceDeviceVisibility::Private => DeviceVisibilityWire::Private,
@@ -99,12 +96,9 @@ pub(super) fn interface_device_to_wire(
 pub(super) fn interface_device_from_wire(
     contract: radix_hir_fhir::DeviceContractWire,
 ) -> InterfaceDeviceContract {
-    use radix_hir_fhir::{DeviceBodyChannelWire, DeviceRoleWire, DeviceVisibilityWire};
+    use radix_hir_fhir::{DeviceBodyChannelWire, DeviceVisibilityWire};
     InterfaceDeviceContract {
-        role: match contract.role {
-            DeviceRoleWire::Kernel => InterfaceDeviceRole::Kernel,
-            DeviceRoleWire::Fragment => InterfaceDeviceRole::Fragment,
-        },
+        role: InterfaceDeviceRole::Kernel,
         visibility: match contract.visibility {
             DeviceVisibilityWire::Public => InterfaceDeviceVisibility::Public,
             DeviceVisibilityWire::Private => InterfaceDeviceVisibility::Private,

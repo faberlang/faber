@@ -455,10 +455,7 @@ impl KernelWalk<'_, '_> {
             .resolver
             .namespace_file_device_contract_canonical(namespace.name, member);
         match contract {
-            Some(contract)
-                if contract.role == InterfaceDeviceRole::Kernel
-                    || (contract.role == InterfaceDeviceRole::Fragment && !self.region) =>
-            {
+            Some(contract) if contract.role == InterfaceDeviceRole::Kernel => {
                 if self.region && contract.visibility == InterfaceDeviceVisibility::Private {
                     self.sink
                         .report(ISSUE_PRIVATE_HOST_CALL, span, &[("callee", &qualified)]);

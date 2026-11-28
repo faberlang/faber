@@ -813,10 +813,7 @@ pub fn imported_entry_facts(
             use radix_mir::device::MirImportedEntryFact;
             use radix_module::file_interface::{InterfaceDeviceRole, InterfaceDeviceVisibility};
             let contract = &registration.route.contract;
-            let role = match contract.role {
-                InterfaceDeviceRole::Kernel => MirDeviceRole::Kernel,
-                InterfaceDeviceRole::Fragment => MirDeviceRole::Fragment,
-            };
+            let role = MirDeviceRole::Kernel;
             MirImportedEntryFact {
                 source: registration.key.source,
                 function: registration.function,

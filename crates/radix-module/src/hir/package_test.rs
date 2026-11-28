@@ -429,11 +429,10 @@ fn package_dependencies_survive_round_trip() {
     assert_eq!(loaded.dependencies[0].lock_identity, "path:/tmp/norma");
 }
 
-/// v2 device source: a private fragment helper, a public `@ nucleum` entry,
-/// and a private `@ nucleum` helper — visibility is the launch surface.
+/// Device source: a plain helper, a public `@ nucleum` entry, and a private
+/// `@ nucleum` helper — visibility is the launch surface.
 fn kernel_source() -> &'static str {
     r"
-@ nucleum fragment
 functio helper(f32 x) → f32 {
     redde x
 }
@@ -475,15 +474,12 @@ fn kernel_item<'a>(metadata: &'a NucleumProgramMetadata, name: &str) -> &'a Nucl
 #[test]
 fn kernel_metadata_filters_launch_surface_by_public_visibility() {
     // DFV2-5: dispatch/reflection metadata admits only `@ nucleum @ publica`.
-    // A private kernel and a fragment helper stay composable but never get a
-    // launch row.
+    // A private kernel never gets a launch row; the ordinary helper is not
+    // recorded as a device entry.
     let unit = analyze("device.fab", kernel_source());
     let metadata = collect_nucleum_metadata(&unit, "device.fab").expect("collect nucleum metadata");
     assert_eq!(metadata.dispatch_and_reflection_names(), vec!["k".to_owned()]);
-    assert_eq!(
-        metadata.omitted_target_symbol_names(),
-        vec!["helper".to_owned(), "secret".to_owned()]
-    );
+    assert_eq!(metadata.omitted_target_symbol_names(), vec!["secret".to_owned()]);
 
     let k = kernel_item(&metadata, "k");
     assert_eq!(k.role, crate::hir::NucleumRole::Entry);
@@ -494,24 +490,16 @@ fn kernel_metadata_filters_launch_surface_by_public_visibility() {
     assert_eq!(secret.role, crate::hir::NucleumRole::Entry);
     assert_eq!(secret.visibility, NucleumVisibility::Private);
     assert!(!secret.is_launch_entry());
-
-    let helper = kernel_item(&metadata, "helper");
-    assert_eq!(helper.role, crate::hir::NucleumRole::Fragment);
-    assert_eq!(helper.visibility, NucleumVisibility::Private);
-    assert!(!helper.is_launch_entry());
-    assert!(helper.has_hir_body);
 }
 
 #[test]
 fn kernel_metadata_records_device_body_identity() {
-    // DFV2-5 (b): both roles carry the artifact skeleton — constraints,
-    // effect summary slot, compiler/ABI identity. The body hash is honest
-    // build state: empty until canonical MIR attaches.
+    // Kernel entries carry the artifact skeleton with an empty effect table.
     let unit = analyze("device.fab", kernel_source());
     let metadata = collect_nucleum_metadata(&unit, "device.fab").expect("collect nucleum metadata");
     #[cfg(feature = "mir-core")]
     assert_eq!(NUCLEUM_DEVICE_ABI_VERSION, crate::mir::HOST_CALL_ABI_VERSION);
-    for name in ["helper", "k", "secret"] {
+    for name in ["k", "secret"] {
         let body = kernel_item(&metadata, name)
             .body
             .as_ref()
@@ -524,6 +512,7 @@ fn kernel_metadata_records_device_body_identity() {
             "the hash covers the serialized bytes, not a fingerprint"
         );
         assert!(!body.type_constraints.is_empty());
+        assert!(body.effect_summary.is_empty());
     }
 }
 
@@ -540,44 +529,39 @@ fn kernel_package_round_trip_preserves_visibility_roles() {
     .expect("build package");
     let loaded = load_package(&encode_package_msgpack(&pkg).expect("encode")).expect("load");
     assert_eq!(loaded.nucleum.dispatch_and_reflection_names(), vec!["k".to_owned()]);
-    assert_eq!(
-        loaded.nucleum.omitted_target_symbol_names(),
-        vec!["helper".to_owned(), "secret".to_owned()]
-    );
+    assert_eq!(loaded.nucleum.omitted_target_symbol_names(), vec!["secret".to_owned()]);
     assert_eq!(kernel_item(&loaded.nucleum, "k").visibility, NucleumVisibility::Public);
     assert_eq!(kernel_item(&loaded.nucleum, "secret").visibility, NucleumVisibility::Private);
 }
 
 #[test]
-fn signature_only_device_import_fails_closed() {
+fn signature_only_public_kernel_import_fails_closed() {
     let session = Session::new(
         Config::default()
             .with_latin_locale()
             .with_bodyless_functions(),
     );
-    let Err(err) = analyze_source(
+    let unit = analyze_source(
         &session,
         "iface.fab",
-        "@ nucleum fragment\nfunctio helper(f32 x) → f32\n",
+        "@ publica\n@ nucleum\nfunctio helper(f32 x) → f32\n",
         AnalyzeRequest::default(),
-    ) else {
-        panic!("signature-only fragment must fail at compile time");
-    };
-    assert!(
-        err.iter().any(|diagnostic| diagnostic
-            .args
-            .iter()
-            .any(|arg| arg.name == "issue" && arg.value == "nucleum_fragment_effect")
-            && diagnostic
-                .args
-                .iter()
-                .any(|arg| arg.name == "reason" && arg.value == "missing_body")),
-        "{err:?}"
-    );
+    )
+    .expect("bodyless kernel declaration analyzes");
+    let error = collect_nucleum_metadata(&unit, "iface.fab").expect_err("public kernel with no body is not importable");
+    assert!(matches!(error, NucleumPackageError::SignatureOnlyImport { .. }));
 
-    // Metadata-level gate: an importable item (fragment at any visibility,
-    // or a public device function) without any body fails closed; a private
-    // kernel helper stays module-internal and is enforced at composition.
+    let private_unit = analyze_source(
+        &session,
+        "private.fab",
+        "@ nucleum\nfunctio helper(f32 x) → f32\n",
+        AnalyzeRequest::default(),
+    )
+    .expect("private bodyless kernel declaration analyzes");
+    collect_nucleum_metadata(&private_unit, "private.fab").expect("private kernel is not an import");
+
+    // Metadata-level gate is visibility-only: even a legacy Fragment role is
+    // not importable when private, while a public device record requires a body.
     let item = |name: &str, role: crate::hir::NucleumRole, visibility: NucleumVisibility| NucleumItemMetadata {
         name: name.to_owned(),
         relative_path: "iface.fab".to_owned(),
@@ -589,18 +573,19 @@ fn signature_only_device_import_fails_closed() {
         device_callees: Vec::new(),
     };
     let mut metadata = NucleumProgramMetadata::new();
-    metadata.items = vec![
-        item("helper", crate::hir::NucleumRole::Fragment, NucleumVisibility::Private),
-        item("open", crate::hir::NucleumRole::Entry, NucleumVisibility::Public),
-    ];
-    let err = metadata
-        .require_importable_fragment_bodies()
-        .expect_err("importable signature-only items must fail");
-    assert!(matches!(&err, NucleumPackageError::SignatureOnlyImport { name, .. } if name == "helper"));
+    metadata.items = vec![item(
+        "helper",
+        crate::hir::NucleumRole::Fragment,
+        NucleumVisibility::Private,
+    )];
+    metadata
+        .require_importable_device_bodies()
+        .expect("a private legacy Fragment role is not an export");
+    assert!(metadata.items[0].device_contract().is_none());
 
     metadata.items = vec![item("open", crate::hir::NucleumRole::Entry, NucleumVisibility::Public)];
     let err = metadata
-        .require_importable_fragment_bodies()
+        .require_importable_device_bodies()
         .expect_err("signature-only public entry must fail");
     assert!(matches!(&err, NucleumPackageError::SignatureOnlyImport { name, .. } if name == "open"));
 
@@ -610,7 +595,7 @@ fn signature_only_device_import_fails_closed() {
         NucleumVisibility::Private,
     )];
     metadata
-        .require_importable_fragment_bodies()
+        .require_importable_device_bodies()
         .expect("private helpers are not on the import surface");
 }
 
@@ -628,10 +613,7 @@ fn device_body_cache_key_tracks_hash_compiler_abi_caps_and_bindings() {
     let mut metadata = collect_nucleum_metadata(&unit, "device.fab").expect("collect");
     #[cfg(feature = "mir-core")]
     attach_bodies(&mut metadata, &mut unit);
-    let body = kernel_item(&metadata, "helper")
-        .body
-        .as_ref()
-        .expect("body");
+    let body = kernel_item(&metadata, "k").body.as_ref().expect("body");
     let key = device_body_cache_key(body, &["metal", "wgsl"], &["f32"], &["4"]);
     assert!(key.starts_with("sha256:"));
     let other_caps = device_body_cache_key(body, &["llvm"], &["f32"], &["4"]);
@@ -666,12 +648,12 @@ fn device_call_graph_rejects_cycle_after_import() {
     let ping = analyze(
         "ping.fab",
         r"
-@ nucleum fragment
+@ nucleum
 functio ping(f32 x) → f32 {
     redde pong(x)
 }
 
-@ nucleum fragment
+@ nucleum
 functio pong(f32 x) → f32 {
     redde ping(x)
 }
@@ -725,12 +707,12 @@ fn device_call_graph_keeps_same_named_functions_of_different_modules_apart() {
     let a = analyze(
         "a.fab",
         r"
-@ nucleum fragment
+@ nucleum
 functio g(f32 x) → f32 {
     redde x
 }
 
-@ nucleum fragment
+@ nucleum
 functio f(f32 x) → f32 {
     redde g(x)
 }
@@ -739,12 +721,12 @@ functio f(f32 x) → f32 {
     let b = analyze(
         "b.fab",
         r"
-@ nucleum fragment
+@ nucleum
 functio f(f32 x) → f32 {
     redde x
 }
 
-@ nucleum fragment
+@ nucleum
 functio g(f32 x) → f32 {
     redde f(x)
 }
@@ -760,7 +742,7 @@ fn non_launch_device_bodies_are_omitted_from_target_symbols() {
     let unit = analyze("device.fab", kernel_source());
     let metadata = collect_nucleum_metadata(&unit, "device.fab").expect("collect");
     let symbols = metadata.omitted_target_symbol_names();
-    assert_eq!(symbols, vec!["helper".to_owned(), "secret".to_owned()]);
+    assert_eq!(symbols, vec!["secret".to_owned()]);
     for omitted in &symbols {
         assert!(!metadata.dispatch_and_reflection_names().contains(omitted));
     }
@@ -772,9 +754,6 @@ fn importable_device_bodies_carry_canonical_mir_artifact() {
     let mut unit = analyze("device.fab", kernel_source());
     let mut metadata = collect_nucleum_metadata(&unit, "device.fab").expect("collect");
     attach_bodies(&mut metadata, &mut unit);
-    metadata
-        .require_canonical_mir()
-        .expect("canonical MIR attached");
     metadata
         .verify_importable_device_bodies()
         .expect("attached bodies verify");
@@ -848,7 +827,11 @@ fn device_body_import_gate_fails_closed_on_missing_tampered_and_stale_bodies() {
 
     // The transport bridge degrades every failure to the fail-closed
     // `Missing` channel — never a signature-only callable.
-    let contract = |metadata: &NucleumProgramMetadata, name: &str| kernel_item(metadata, name).device_contract();
+    let contract = |metadata: &NucleumProgramMetadata, name: &str| {
+        kernel_item(metadata, name)
+            .device_contract()
+            .expect("kernel item contract")
+    };
     assert!(matches!(
         contract(&metadata, "k").body,
         crate::file_interface::InterfaceBodyChannel::Canonical(_)
@@ -879,7 +862,7 @@ fn device_contract_bridge_carries_role_visibility_and_template() {
     attach_bodies(&mut metadata, &mut unit);
 
     let k = kernel_item(&metadata, "k").clone();
-    let contract = k.device_contract();
+    let contract = k.device_contract().expect("kernel contract");
     assert_eq!(contract.role, crate::file_interface::InterfaceDeviceRole::Kernel);
     assert_eq!(contract.visibility, crate::file_interface::InterfaceDeviceVisibility::Public);
     let crate::file_interface::InterfaceBodyChannel::Canonical(canonical) = &contract.body else {
@@ -891,7 +874,7 @@ fn device_contract_bridge_carries_role_visibility_and_template() {
     assert!(contract.is_composable());
 
     let secret = kernel_item(&metadata, "secret").clone();
-    let contract = secret.device_contract();
+    let contract = secret.device_contract().expect("private kernel contract");
     assert_eq!(contract.visibility, crate::file_interface::InterfaceDeviceVisibility::Private);
 }
 
@@ -919,7 +902,7 @@ fn device_callee_in_a_copy_into_value_is_recorded() {
     let unit = analyze(
         "device.fab",
         r"
-@ nucleum fragment
+@ nucleum
 functio emit(tf32[4] x) → tf32[4] { redde x }
 
 @ nucleum

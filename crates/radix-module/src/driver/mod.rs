@@ -1242,10 +1242,7 @@ fn imported_target_entry_fact(
 ) -> radix_mir::device::MirImportedEntryFact {
     use crate::file_interface::{InterfaceDeviceRole, InterfaceDeviceVisibility};
     let contract = &registration.route.contract;
-    let role = match contract.role {
-        InterfaceDeviceRole::Kernel => crate::mir::MirDeviceRole::Kernel,
-        InterfaceDeviceRole::Fragment => crate::mir::MirDeviceRole::Fragment,
-    };
+    let role = radix_mir::MirDeviceRole::Kernel;
     radix_mir::device::MirImportedEntryFact {
         source: registration.key.source,
         function: registration.function,

@@ -1,8 +1,7 @@
 //! Check device-call contexts and specialized signatures before MIR composition.
 //!
 //! Inputs are shape-finalized concrete functions with their monomorphization records, semantic
-//! type arena, rebuilt layout table, source device roles, optional semantic effect summaries,
-//! and explicit device-function metadata for synthetic closures and inferred kernel variants.
+//! type arena, rebuilt layout table, source device roles, and explicit device-function metadata for synthetic closures and inferred kernel variants.
 //! These tables must share the functions' identity namespaces. This pass reads them without
 //! mutation and returns structured diagnostics whose primary spans are call sites and whose
 //! optional secondary spans identify callee definitions. It does not instantiate templates,
@@ -34,10 +33,7 @@ use radix_mir::{
     MirLayoutTable, MirMonomorphization, MirOperand, MirParamMode, MirPlace, MirPlaceBase, MirStatementKind,
     MirTerminatorKind, MirType, MirValueId, type_contains_param,
 };
-use radix_semantic::{
-    Primitive, Type, TypeId, TypeTable, arg_value,
-    passes::fragment_definition::{DeviceEffectKind, FragmentEffectTable},
-};
+use radix_semantic::{Primitive, Type, TypeId, TypeTable, arg_value};
 
 /// Diagnostic issue for a call forbidden by the caller/callee role matrix.
 /// Indirect calls from device code also use this issue when no direct callee can be checked.
@@ -213,7 +209,6 @@ pub fn check_with_metadata(
     layouts: &MirLayoutTable,
     types: &TypeTable,
     roles: &FxHashMap<DefId, MirDeviceRole>,
-    summaries: Option<&FragmentEffectTable>,
     metadata: &MirDeviceFunctionMetadataMap,
 ) -> Vec<FragmentInstantiationError> {
     let mut functions_by_source = FxHashMap::default();
@@ -245,7 +240,6 @@ pub fn check_with_metadata(
         types,
         roles,
         metadata,
-        summaries,
         errors: Vec::new(),
     };
     checker.check_program();
@@ -265,7 +259,6 @@ struct InstantiationChecker<'a> {
     types: &'a TypeTable,
     roles: &'a FxHashMap<DefId, MirDeviceRole>,
     metadata: &'a MirDeviceFunctionMetadataMap,
-    summaries: Option<&'a FragmentEffectTable>,
     errors: Vec<FragmentInstantiationError>,
 }
 
@@ -439,12 +432,12 @@ impl<'a> InstantiationChecker<'a> {
                     definition_span,
                     args: vec![DiagnosticArg::new("caller", caller.caller_arg())],
                 });
-            } else if !self.effect_fits(sig, true) {
+            } else if !self.signature_fits(sig, true) {
                 self.ty(caller, "effect", span, definition_span, None, None);
             }
             return;
         }
-        if failable || !self.effect_fits(sig, false) {
+        if failable || !self.signature_fits(sig, false) {
             self.ty(caller, "effect", span, definition_span, None, None);
         }
     }
@@ -559,36 +552,11 @@ impl<'a> InstantiationChecker<'a> {
         None
     }
 
-    /// Always enforce signature-level effects, then filter any available semantic summary.
-    /// Missing summaries are permissive; this helper does not infer effects from the MIR body
-    /// or compare caller/callee summaries. Only argument reads/writes, fragment calls, and device
-    /// intrinsics are admitted from a present summary. Text throwing is admitted separately
-    /// through the signature when `allow_text_throw` is true.
-    fn effect_fits(&self, sig: &MirFunction, allow_text_throw: bool) -> bool {
-        if (sig.error_ty.is_some() && !(allow_text_throw && throws_text(self.types, sig)))
-            || sig.is_async
-            || sig.is_generator
-        {
-            return false;
-        }
-        let Some(summaries) = self.summaries else {
-            return true;
-        };
-        let Some(source) = sig.source else {
-            return true;
-        };
-        let Some(summary) = summaries.get(source) else {
-            return true;
-        };
-        summary.effects.iter().all(|effect| {
-            matches!(
-                effect.kind,
-                DeviceEffectKind::ArgumentRead
-                    | DeviceEffectKind::ArgumentWrite
-                    | DeviceEffectKind::FragmentCall
-                    | DeviceEffectKind::DeviceIntrinsic
-            )
-        })
+    /// Enforce async/generator and error-channel restrictions retained by the call signature.
+    fn signature_fits(&self, sig: &MirFunction, allow_text_throw: bool) -> bool {
+        (sig.error_ty.is_none() || (allow_text_throw && throws_text(self.types, sig)))
+            && !sig.is_async
+            && !sig.is_generator
     }
 
     /// Classify an explicit definition even when its requested specialization was

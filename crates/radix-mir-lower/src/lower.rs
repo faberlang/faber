@@ -939,15 +939,12 @@ fn apply_device_form_lowering(
         launch_entries.retain(|source| unit.radix_lanes.lane_for(*source) != Some(radix_semantic::RadixLane::Air));
     }
     let layouts = MirLayoutTable::from_types(types);
-    let summaries =
-        radix_semantic::passes::fragment_definition::check(unit.hir, unit.resolver, types, interner).summaries;
     let instantiation_errors = super::fragment_instantiation::check_with_metadata(
         &program.functions,
         monomorphizations,
         &layouts,
         types,
         &roles,
-        Some(&summaries),
         device_function_metadata,
     );
     if !instantiation_errors.is_empty() {
@@ -1967,15 +1964,9 @@ impl<'a> MirLowerer<'a> {
         &mut self,
         function: &HirFunction,
         def_id: DefId,
-        span: Span,
+        _span: Span,
     ) -> Option<MirKernelShaderStage> {
         let stage = shader_stage_for_function(function).or_else(|| self.options.stage_bindings.get(&def_id).copied());
-        if stage.is_none() && !annotations_exclusive(function) {
-            self.errors.push(MirError::validation(
-                span,
-                "conflicting device roles: @nucleum and @nucleum fragment are mutually exclusive",
-            ));
-        }
         stage
     }
 
@@ -2529,7 +2520,7 @@ impl<'a> MirLowerer<'a> {
                 for param in &function.params {
                     builder.add_param(param.def_id, param.name, param.ty, param.mode, param.span);
                 }
-                if !function.is_kernel && !function.nucleum_fragment {
+                if !function.is_kernel {
                     builder.add_missing_size_carrier_params(
                         &function.type_params,
                         function
@@ -2542,11 +2533,6 @@ impl<'a> MirLowerer<'a> {
                     let errors_before = builder.errors.len();
                     builder.prepare_lane_region(body, config.lane_role);
                     lane_form_failed = builder.errors.len() > errors_before;
-                }
-                if function.nucleum_fragment {
-                    for (def_id, name, ty, span) in inherited_lane_binding_locals(function, self.unit.resolver) {
-                        builder.add_inherited_lane_param(def_id, name, ty, span);
-                    }
                 }
                 (function.body.as_ref(), function.cli_args.as_ref())
             }
@@ -2691,59 +2677,9 @@ impl<'a> MirLowerer<'a> {
     }
 }
 
-/// Collect typed runtime-provided lane locals from immediate body statements in source order.
-fn inherited_lane_binding_locals(
-    function: &HirFunction,
-    resolver: &radix_semantic::Resolver,
-) -> Vec<(DefId, Symbol, TypeId, Span)> {
-    let Some(body) = function.body.as_ref() else {
-        return Vec::new();
-    };
-    body.statements
-        .iter()
-        .filter_map(|statement| {
-            let HirStatementKind::Local(local) = &statement.kind else {
-                return None;
-            };
-            if !local.runtime_provided {
-                return None;
-            }
-            let symbol = resolver.get_symbol(local.def_id)?;
-            (symbol.kind == radix_semantic::SymbolKind::Lane).then_some((
-                local.def_id,
-                local.name,
-                local.ty?,
-                statement.span,
-            ))
-        })
-        .collect()
-}
-
-/// Device entry and composition-fragment roles are mutually exclusive.
-fn annotations_exclusive(function: &HirFunction) -> bool {
-    [function.is_kernel, function.nucleum_fragment]
-        .iter()
-        .filter(|&&b| b)
-        .count()
-        <= 1
-}
-
-/// Map HIR function flags to MIR device roles.
-///
-/// `MirDeviceRole` classifies compute entry (`Kernel`) and the kernel composition role
-/// (`Fragment`). Graphics stages are assigned separately through caller stage bindings and never
-/// form a `MirDeviceRole`.
+/// Map the built-in kernel flag to the internal device role.
 fn device_role_for_function(function: &HirFunction) -> Option<MirDeviceRole> {
-    if !annotations_exclusive(function) {
-        return None;
-    }
-    if function.is_kernel {
-        Some(MirDeviceRole::Kernel)
-    } else if function.nucleum_fragment {
-        Some(MirDeviceRole::Fragment)
-    } else {
-        None
-    }
+    function.is_kernel.then_some(MirDeviceRole::Kernel)
 }
 
 /// Translate the built-in kernel flag to the compute stage.

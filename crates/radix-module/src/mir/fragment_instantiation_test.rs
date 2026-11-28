@@ -22,7 +22,6 @@ fn check(
     layouts: &MirLayoutTable,
     types: &TypeTable,
     roles: &FxHashMap<DefId, MirDeviceRole>,
-    summaries: Option<&super::FragmentEffectTable>,
 ) -> Vec<FragmentInstantiationError> {
     check_with_metadata(
         functions,
@@ -30,7 +29,6 @@ fn check(
         layouts,
         types,
         roles,
-        summaries,
         &MirDeviceFunctionMetadataMap::default(),
     )
 }
@@ -120,7 +118,7 @@ fn expect_issue<'a>(
 }
 
 fn check_fns(functions: &[MirFunction], types: &TypeTable) -> Vec<FragmentInstantiationError> {
-    check(functions, &[], &MirLayoutTable::from_types(types), types, &roles(), None)
+    check(functions, &[], &MirLayoutTable::from_types(types), types, &roles())
 }
 
 #[test]
@@ -754,7 +752,6 @@ fn monomorphized_definition_callee_uses_specialized_instance() {
         &MirLayoutTable::from_types(&types),
         &types,
         &roles(),
-        None,
     );
     assert!(errors.is_empty(), "specialized definition call should pass: {errors:?}");
 }
@@ -799,7 +796,6 @@ fn explicit_type_args_matching_no_instance_stay_unresolved() {
         &MirLayoutTable::from_types(&types),
         &types,
         &roles(),
-        None,
     );
     assert!(
         errors.is_empty(),
@@ -842,7 +838,6 @@ fn unmatched_explicit_specialization_still_rejects_host_call_to_fragment() {
         &MirLayoutTable::from_types(&types),
         &types,
         &roles(),
-        None,
     );
     expect_issue(&errors, ISSUE_CONTEXT, "host_callable");
 }
@@ -978,15 +973,7 @@ fn check_fns_with_metadata(
     types: &TypeTable,
     metadata: &MirDeviceFunctionMetadataMap,
 ) -> Vec<FragmentInstantiationError> {
-    check_with_metadata(
-        functions,
-        &[],
-        &MirLayoutTable::from_types(types),
-        types,
-        &roles(),
-        None,
-        metadata,
-    )
+    check_with_metadata(functions, &[], &MirLayoutTable::from_types(types), types, &roles(), metadata)
 }
 
 /// A kernel caller's direct call to a synthetic kernel closure is a legal

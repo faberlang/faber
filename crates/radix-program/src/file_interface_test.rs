@@ -255,11 +255,11 @@ fn extract_callable_contracts_marks_bodyless_functions() {
 }
 
 #[test]
-fn extract_callable_contracts_records_kernel_fragment_role() {
+fn extract_callable_contracts_records_kernel_role() {
     let analysis = analyze(
         r"
 @ publica
-@ nucleum fragment
+@ nucleum
 functio helper(f32 x) → f32 {
     redde x
 }
@@ -270,34 +270,24 @@ functio helper(f32 x) → f32 {
     assert_eq!(contracts.len(), 1);
     assert_eq!(
         contracts[0].nucleum_role,
-        Some(radix_module::hir::NucleumRole::Fragment)
+        Some(radix_module::hir::NucleumRole::Entry)
     );
     assert!(contracts[0].has_body);
 }
 
 #[test]
-fn signature_only_fragment_export_fails_closed() {
-    let session = radix_module::driver::Session::new(
+fn signature_only_export_does_not_need_a_fragment_specific_refusal() {
+    let analysis = analyze_with(
         Config::default()
             .with_latin_locale()
             .with_target(radix_module::codegen::Target::HirRust)
             .with_bodyless_functions(),
+        "@ publica\nfunctio helper(f32 x) → f32\n",
     );
-    let Err(err) = radix_module::driver::analyze_source(
-        &session,
-        "test.fab",
-        "@ publica\n@ nucleum fragment\nfunctio helper(f32 x) → f32\n",
-        AnalyzeRequest::default(),
-    ) else {
-        panic!("signature-only fragment must fail at compile time");
-    };
-    assert!(
-        err.iter().any(|diagnostic| diagnostic
-            .args
-            .iter()
-            .any(|arg| arg.name == "issue" && arg.value == "nucleum_fragment_effect")),
-        "{err:?}"
-    );
+    let contracts = extract_callable_contracts(&analysis, &["helper".to_owned()], "test.fab")
+        .expect("extract bodyless callable");
+    assert_eq!(contracts.len(), 1);
+    assert!(!contracts[0].has_body);
 }
 
 /// N4b: the S0-G6 seam never runs the solver — it materializes what the

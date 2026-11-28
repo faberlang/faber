@@ -81,7 +81,7 @@ pub struct AnalyzedCallableContract {
     pub callable: radix_module::file_interface::InterfaceCallable,
     /// Whether the source HIR contains a body; `false` is a declaration, not an extraction error.
     pub has_body: bool,
-    /// Device entry/fragment role, or `None` for a function with no nucleum role.
+    /// Kernel role, or `None` for an ordinary function.
     pub nucleum_role: Option<NucleumRole>,
 }
 
@@ -98,9 +98,9 @@ pub struct AnalyzedCallableContract {
 ///
 /// # Errors
 ///
-/// Returns the first diagnostic for a selected bodyless nucleum fragment, missing resolved return
-/// type, unrepresentable signature, or unsupported tensor-edge policy requirement. Other bodyless
-/// functions are allowed and have `has_body == false`. Analysis is not mutated.
+/// Returns the first diagnostic for a missing resolved return type, unrepresentable signature,
+/// or unsupported tensor-edge policy requirement. Bodyless functions are allowed and have
+/// `has_body == false`. Analysis is not mutated.
 ///
 /// # Panics
 ///
@@ -131,24 +131,22 @@ pub fn extract_callable_contracts(
                 return None;
             }
             Some(
-                reject_signature_only_fragment(function, &name, file_label).and_then(|()| {
-                    snapshot_function(
-                        item.def_id,
-                        function,
-                        &item.annotations,
-                        analysis,
-                        file_label,
-                        None,
-                        &scalar_helpers,
-                    )
-                    .map(|callable| AnalyzedCallableContract {
-                        def_id: item.def_id,
-                        span: item.span,
-                        name,
-                        callable,
-                        has_body: function.body.is_some(),
-                        nucleum_role: function.nucleum_role(),
-                    })
+                snapshot_function(
+                    item.def_id,
+                    function,
+                    &item.annotations,
+                    analysis,
+                    file_label,
+                    None,
+                    &scalar_helpers,
+                )
+                .map(|callable| AnalyzedCallableContract {
+                    def_id: item.def_id,
+                    span: item.span,
+                    name,
+                    callable,
+                    has_body: function.body.is_some(),
+                    nucleum_role: function.is_kernel.then_some(NucleumRole::Entry),
                 }),
             )
         })
@@ -179,9 +177,9 @@ pub fn extract_callable_contracts(
 ///
 /// # Errors
 ///
-/// Returns the first analysis diagnostic for a selected bodyless nucleum fragment, unresolved
-/// required function/constant type, unrepresentable type/signature/default, unsupported tensor
-/// policy requirement, or route snapshot failure. Unsupported implemented-contract references
+/// Returns the first analysis diagnostic for an unresolved required function/constant type,
+/// unrepresentable type/signature/default, unsupported tensor policy requirement, or route
+/// snapshot failure. Unsupported implemented-contract references
 /// are omitted instead of failing extraction; missing synthetic companion symbols/types are
 /// skipped. No partial interface is returned on error, and the analysis is never mutated.
 ///
@@ -289,18 +287,15 @@ fn insert_file_export_items(
         }
 
         let kind = match &item.kind {
-            HirItemKind::Function(func) => {
-                reject_signature_only_fragment(func, &name, file_label)?;
-                FileExportKind::Function(snapshot_function(
-                    item.def_id,
-                    func,
-                    &item.annotations,
-                    analysis,
-                    file_label,
-                    export_identity,
-                    &scalar_helpers,
-                )?)
-            }
+            HirItemKind::Function(func) => FileExportKind::Function(snapshot_function(
+                item.def_id,
+                func,
+                &item.annotations,
+                analysis,
+                file_label,
+                export_identity,
+                &scalar_helpers,
+            )?),
             HirItemKind::TypeAlias(alias) => FileExportKind::TypeAlias(snapshot_alias(
                 alias,
                 analysis,
@@ -892,7 +887,7 @@ fn snapshot_function(
     }
     // Only analyzed, closed ordinary bodies establish a portable positive
     // proof. Imported or generic dependencies remain absent until discharged.
-    if func.nucleum_role().is_none()
+    if !func.is_kernel
         && func.body.is_some()
         && func.type_params.is_empty()
         && scalar_helpers.contains(&def_id)
@@ -946,18 +941,16 @@ fn snapshot_function(
 
 /// Device contract for a nucleum declaration; `None` means there is no nucleum role.
 ///
-/// The canonical HIR annotation family `publica` grants public launch visibility; otherwise the
-/// device function is private. A present HIR body yields `Source`, not serialized body contents;
-/// an absent body yields `Missing`. Signature-only fragment rejection is handled by the caller.
+/// `@ publica` grants public launch visibility; otherwise the device function is private. A
+/// present HIR body yields `Source`, not serialized body contents; an absent body yields `Missing`.
 fn device_contract_from_hir(
     func: &HirFunction,
     annotations: &[radix_module::hir::HirAnnotation],
     interner: &radix_module::lexer::Interner,
 ) -> Option<InterfaceDeviceContract> {
-    let role = match func.nucleum_role()? {
-        NucleumRole::Entry => InterfaceDeviceRole::Kernel,
-        NucleumRole::Fragment => InterfaceDeviceRole::Fragment,
-    };
+    if !func.is_kernel {
+        return None;
+    }
     let visibility = if annotations
         .iter()
         .any(|annotation| interner.resolve(annotation.family) == "publica")
@@ -972,14 +965,13 @@ fn device_contract_from_hir(
         InterfaceBodyChannel::Missing
     };
     Some(InterfaceDeviceContract {
-        role,
+        role: InterfaceDeviceRole::Kernel,
         visibility,
         body,
     })
 }
 
 /// Snapshot the declared constant type, falling back to the analyzed initializer's type.
-/// A constant with neither type is rejected instead of exporting an unknown-type placeholder.
 fn snapshot_const(
     konst: &HirConst,
     analysis: &AnalyzedModule,
@@ -1028,27 +1020,7 @@ fn hir_item_name(item: &HirItemKind, analysis: &AnalyzedModule) -> Option<String
     Some(name.to_owned())
 }
 
-/// Refuse imported fragments without bodies so their device effects cannot be silently lost.
-/// Other function roles may remain declarations and carry explicit body-availability metadata.
-fn reject_signature_only_fragment(
-    function: &HirFunction,
-    name: &str,
-    file_label: &str,
-) -> Result<(), Diagnostic> {
-    if function.nucleum_role() == Some(NucleumRole::Fragment) && function.body.is_none() {
-        return Err(crate::package_diagnostic_error(format!(
-            "signature-only nucleum fragment `{name}` cannot be imported"
-        ))
-        .with_phase(DiagnosticPhase::Analysis)
-        .with_file(file_label.to_owned())
-        .with_arg("issue", "nucleum_fragment_effect")
-        .with_arg("reason", "missing_body")
-        .with_arg("site", "import"));
-    }
-    Ok(())
-}
-
-/// Describe a portable-schema failure with stable issue/export/reason arguments and file context.
+/// Snapshot the declared constant type/// Describe a portable-schema failure with stable issue/export/reason arguments and file context.
 fn interface_error(file_label: &str, export_name: &str, err: &FileInterfaceError) -> Diagnostic {
     // An issue-bearing package diagnostic without a matching locale row renders as a compact
     // header. This issue has no row, so keep it uncoded to show the explanation even without a

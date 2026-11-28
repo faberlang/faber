@@ -702,12 +702,9 @@ pub fn instantiate_merged_generic_calls_with_existing_monomorphizations(
     Ok((state.monomorphizations, state.device_registrations))
 }
 
-/// Map the interface device role onto the MIR role of the same meaning.
-fn mir_role(role: InterfaceDeviceRole) -> radix_mir::MirDeviceRole {
-    match role {
-        InterfaceDeviceRole::Kernel => radix_mir::MirDeviceRole::Kernel,
-        InterfaceDeviceRole::Fragment => radix_mir::MirDeviceRole::Fragment,
-    }
+/// Map the interface's sole device role onto MIR.
+fn mir_role(_role: InterfaceDeviceRole) -> radix_mir::MirDeviceRole {
+    radix_mir::MirDeviceRole::Kernel
 }
 
 /// Mutable workspace for one package specialization pass, not a validated-program carrier.

@@ -76,37 +76,6 @@ impl FunctionBuilder<'_> {
             .push(MirLocalDecl { id: local, name: None, ty: mir_ty, mutable: false, span });
     }
 
-    /// Bind a fragment's runtime lane with the distinct inherited-lane ABI mode.
-    pub(super) fn add_inherited_lane_param(
-        &mut self,
-        def_id: DefId,
-        name: radix_lexer::Symbol,
-        ty: TypeId,
-        span: Span,
-    ) {
-        self.add_lane_param_with_mode(def_id, name, ty, span, MirParamMode::LaneInherited);
-    }
-
-    /// Allocate immutable lane storage and retain the ABI distinction between declared and
-    /// inherited lanes.
-    pub(super) fn add_lane_param_with_mode(
-        &mut self,
-        def_id: DefId,
-        name: radix_lexer::Symbol,
-        ty: TypeId,
-        span: Span,
-        mode: MirParamMode,
-    ) {
-        let local = self.next_local_id();
-        let mir_ty = MirType::semantic(ty);
-        self.params
-            .push(MirParam { local, name: Some(name), ty: mir_ty, mode, span });
-        self.locals
-            .push(MirLocalDecl { id: local, name: Some(name), ty: mir_ty, mutable: false, span });
-        self.bindings
-            .insert(def_id, LocalBinding { local, ty: mir_ty });
-    }
-
     /// Allocate an unnamed local with a default span and bind a HIR definition for direct tests.
     ///
     /// Returns its function-local ID without emitting an initializer. `ty` must resolve in this

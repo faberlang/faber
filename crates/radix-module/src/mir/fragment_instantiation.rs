@@ -16,9 +16,6 @@
 /// Forward the API owned by `radix_mir_lower::fragment_instantiation` without additional checks.
 pub use radix_mir_lower::fragment_instantiation::*;
 
-/// Effect summaries used by the companion tests; owned by `radix-semantic`.
-pub use radix_semantic::passes::fragment_definition::FragmentEffectTable;
-
 #[cfg(test)]
 #[path = "fragment_instantiation_test.rs"]
 mod tests;

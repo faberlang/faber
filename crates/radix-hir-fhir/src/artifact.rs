@@ -178,8 +178,6 @@ pub enum EligibilityProofWire {
 pub enum DeviceRoleWire {
     /// Device function that can be a launch entry when public and admitted by the consumer.
     Kernel,
-    /// Composition helper, never a dispatch stage; not the graphics fragment annotation.
-    Fragment,
 }
 
 /// Launch-surface visibility of an imported device callable, not general member visibility.

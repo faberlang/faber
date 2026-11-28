@@ -180,7 +180,7 @@ fn imported_compiled_device_mode_is_checked_before_any_target_output() {
                 device_contracts: vec![(
                     member,
                     DeviceContractWire {
-                        role: DeviceRoleWire::Fragment,
+                        role: DeviceRoleWire::Kernel,
                         visibility: DeviceVisibilityWire::Private,
                         // This isolates the policy gate: it must run before any
                         // compiled-body decoding or target-specific emit work.

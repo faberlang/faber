@@ -2,13 +2,12 @@
 //!
 //! Analyzed package nodes supply coherent HIR, resolver/type/symbol arenas, and export names.
 //! `radix_module::hir::package` owns the schema, local call scan, body encoding, and validation
-//! routines. This layer merges records, lowers modules selected by fragment metadata, and writes
-//! `nucleum-fragments.bin`. The FHIR builder in `fhir` owns its envelope and output directory.
+//! routines. This layer merges records and writes `nucleum-fragments.bin`. The FHIR builder in
+//! `fhir` owns its envelope and output directory.
 //!
 //! Collection checks body presence and cycles in the recorded same-module device graph, not
-//! complete import-resolved acyclicity or canonical byte integrity. Attachment is a separate gate
-//! for fragment MIR presence and the compilation mode of nonempty bodies. Module keys selected
-//! here are basenames, with a display-path fallback; supplied metadata must use exactly those keys,
+//! complete import-resolved acyclicity or canonical byte integrity. Module keys selected here are
+//! basenames, with a display-path fallback; supplied metadata must use exactly those keys,
 //! even if its producer normally uses package-relative paths. Basename uniqueness is not checked.
 //!
 //! Collection and lowering fail with diagnostics rather than emitting them. Attachment is not
@@ -18,7 +17,6 @@
 
 use crate::analyze::{AnalyzedProgram, AnalyzedProgramNode};
 use radix_module::diagnostics::{Diagnostic, DiagnosticPhase};
-use radix_module::hir::NucleumRole;
 use radix_module::hir::package::{
     NucleumPackageError, NucleumProgramMetadata, collect_nucleum_metadata, encode_nucleum_metadata,
 };
@@ -48,9 +46,9 @@ fn node_relative_path(node: &AnalyzedProgramNode) -> String {
 /// packages return empty, current-version metadata. No bodies are lowered or files read here;
 /// success does not establish that canonical MIR bytes have been attached.
 ///
-/// Fragments of any visibility and public device entries must report a HIR body or nonempty MIR
-/// bytes. The recorded same-module call graph must be acyclic. Both checks run during node
-/// collection and after merging; complete cross-module acyclicity is not verified by this scan.
+/// Public device entries must report a HIR body or nonempty MIR bytes. The recorded same-module
+/// call graph must be acyclic. Both checks run during node collection and after merging; complete
+/// cross-module acyclicity is not verified by this scan.
 ///
 /// # Errors
 ///
@@ -72,7 +70,7 @@ pub fn metadata_for_program(
         );
     }
     metadata
-        .require_importable_fragment_bodies()
+        .require_importable_device_bodies()
         .and_then(|()| metadata.require_acyclic())
         .map_err(|error| nucleum_diagnostic(&program.spec.package_root, &error))?;
     Ok(metadata)
@@ -80,8 +78,8 @@ pub fn metadata_for_program(
 
 /// Export names that remain in target symbol tables after composition.
 ///
-/// Returns sorted, deduplicated export spellings after removing the metadata's composed-only
-/// device names (fragments and non-launch helpers). Filtering compares bare names, not module
+/// Returns sorted, deduplicated export spellings after removing the metadata's private
+/// non-launch device names. Filtering compares bare names, not module
 /// identities. An empty vector means no names survived.
 ///
 /// Metadata errors are discarded here: on collection failure no names are omitted.
@@ -106,72 +104,6 @@ pub fn target_symbol_exports(program: &AnalyzedProgram) -> Vec<String> {
     names.sort();
     names.dedup();
     names
-}
-
-/// Lower fragment-bearing modules and attach canonical MIR bodies to matching metadata records.
-///
-/// `metadata` and `nodes` must describe the same analyzed modules and use the basename keys chosen
-/// by `metadata_for_program`. All records matching a lowered module may receive bodies, not just
-/// its fragments. The lowerer supplies validated MIR; the metadata layer selects and serializes
-/// individual functions by unit-local source `DefId`, so metadata from a different analysis cannot
-/// be substituted. `device_mode` controls inferred kernel helpers and stamps attached bodies. The
-/// nodes are borrowed mutably but this implementation does not replace their analyses.
-///
-/// A matching module is lowered in full, including non-fragment functions. The metadata layer
-/// leaves unmatched definitions, missing body skeletons, and serialization failures unchanged.
-/// With no fragment records, this is a no-op, not a check of other device bodies or their modes.
-///
-/// # Errors
-///
-/// Stops at the first module that cannot lower, returning its lowering failures as analysis-phase
-/// package diagnostics carrying the lowerer's message and issue, but not its spans. After all
-/// selected modules, missing fragment bytes or an incompatible compilation mode produce one
-/// analysis-phase diagnostic labelled `nucleum-fragments`. The mode check covers every nonempty
-/// body, including entries. Earlier updates are not rolled back; source-key mismatches can leave
-/// fragments unattached. No hash/version integrity gate is run on preexisting bytes.
-pub fn attach_canonical_mir(
-    metadata: &mut NucleumProgramMetadata,
-    nodes: &mut std::collections::BTreeMap<crate::analyze::ModuleId, AnalyzedProgramNode>,
-    device_mode: radix_types::DeviceMode,
-) -> Result<(), Vec<Diagnostic>> {
-    let fragment_paths = metadata
-        .items
-        .iter()
-        .filter(|item| item.role == NucleumRole::Fragment)
-        .map(|item| item.relative_path.clone())
-        .collect::<std::collections::BTreeSet<_>>();
-    if fragment_paths.is_empty() {
-        return Ok(());
-    }
-    for node in nodes.values_mut() {
-        let relative = node_relative_path(node);
-        if !fragment_paths.contains(&relative) {
-            continue;
-        }
-        let lowered = radix_mir_lower::lower::lower_analyzed_unit(
-            node.analysis.application_view(),
-            radix_mir_lower::lower::MirLoweringOptions {
-                infer_kernel_helpers: device_mode == radix_types::DeviceMode::Eligible,
-                ..Default::default()
-            },
-        )
-        .map_err(|errors| {
-            errors
-                .into_iter()
-                .map(|error| {
-                    crate::package_diagnostic_error(error.message)
-                        .with_phase(DiagnosticPhase::Analysis)
-                        .with_file(node.path.display().to_string())
-                        .with_arg("issue", error.issue)
-                })
-                .collect::<Vec<_>>()
-        })?;
-        metadata.attach_canonical_mir(lowered.validated.program(), &relative, device_mode);
-    }
-    metadata
-        .require_canonical_mir()
-        .and_then(|()| metadata.require_compilation_mode(device_mode))
-        .map_err(|error| vec![nucleum_diagnostic(Path::new("nucleum-fragments"), &error)])
 }
 
 /// Encode metadata and overwrite the sidecar in `artifact_root`, returning its joined path.

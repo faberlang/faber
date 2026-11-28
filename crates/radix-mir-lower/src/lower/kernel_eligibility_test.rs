@@ -360,7 +360,6 @@ fn demand_clones_only_device_chain_and_preserves_host_calls() {
         &MirLayoutTable::from_types(&types),
         &types,
         &roles,
-        None,
         &metadata,
     );
     assert!(instantiation_errors.is_empty(), "{instantiation_errors:?}");

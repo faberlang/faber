@@ -371,9 +371,8 @@ impl MirDeviceContext {
 
 /// Collect composition roles from top-level HIR functions and struct methods.
 ///
-/// Private kernels are included. Nested bodies and other item kinds are not traversed. Conflicting
-/// device annotations are omitted through [`device_role_for_hir_function`], without diagnostics;
-/// callers requiring annotation validity must obtain it from semantic analysis.
+/// Private kernels are included. Nested bodies and other item kinds are not traversed. Only the
+/// `is_kernel` flag selects a role; semantic analysis owns annotation validity.
 #[must_use]
 pub fn device_roles_from_hir(hir: &HirModule) -> FxHashMap<DefId, MirDeviceRole> {
     let mut roles_by_def = FxHashMap::default();
@@ -397,28 +396,12 @@ pub fn device_roles_from_hir(hir: &HirModule) -> FxHashMap<DefId, MirDeviceRole>
     roles_by_def
 }
 
-/// Read a function's kernel or composition-fragment role without considering visibility.
+/// Read a function's kernel role without considering visibility.
 ///
-/// `None` means no such role or both kernel and composition fragment were marked.
-/// This helper emits no diagnostic.
+/// `None` means no kernel role. This helper emits no diagnostic.
 #[must_use]
 pub fn device_role_for_hir_function(func: &HirFunction) -> Option<MirDeviceRole> {
-    // Conflicting annotations must not let precedence accidentally create a device role. Semantic
-    // analysis owns the diagnostic; this lookup withholds the role.
-    let conflicting = [func.is_kernel, func.nucleum_fragment]
-        .iter()
-        .filter(|&&b| b)
-        .count();
-    if conflicting > 1 {
-        return None;
-    }
-    if func.is_kernel {
-        Some(MirDeviceRole::Kernel)
-    } else if func.nucleum_fragment {
-        Some(MirDeviceRole::Fragment)
-    } else {
-        None
-    }
+    func.is_kernel.then_some(MirDeviceRole::Kernel)
 }
 
 /// Whether a device function carries the launch-surface marker `@ publica` (or the reader-locale
@@ -440,14 +423,12 @@ pub fn is_public_entry(annotations: &[radix_hir::HirAnnotation], interner: &Inte
 }
 
 /// Launchability-aware device roles: only `@ nucleum @ public` functions are classified as
-/// launchable `Kernel` entries. Private `@ nucleum` functions stay helpers: they remain device
-/// functions for composition but produce no entry row. Composition fragments retain `Fragment`
-/// regardless of visibility so survivor checks can find them; this is not the graphics fragment
-/// shader stage.
+/// launchable `Kernel` entries. Private kernels produce no entry row. Synthetic `Fragment` roles
+/// remain internal to compiler-generated bodies and are not selected from HIR.
 ///
 /// Traverses the same top-level functions and struct methods as [`device_roles_from_hir`]. The
-/// interner must match the HIR annotations. Empty output means no selected roles, not proof that
-/// annotation checking succeeded; conflicts are omitted without diagnostics.
+/// interner must match the HIR annotations. Empty output means no selected kernel role, not proof
+/// that annotation checking succeeded.
 ///
 /// # Panics
 ///
@@ -485,7 +466,7 @@ pub fn device_entry_roles_from_hir(
     roles_by_def
 }
 
-/// Filter private kernels while retaining composition fragments for survivor checks.
+/// Filter private kernels; compiler-synthesized fragments stay in the internal role path.
 #[must_use]
 fn device_entry_role_for_visibility(role: MirDeviceRole, public: bool) -> Option<MirDeviceRole> {
     match (role, public) {
@@ -499,7 +480,7 @@ fn device_entry_role_for_visibility(role: MirDeviceRole, public: bool) -> Option
     }
 }
 
-/// Apply annotation exclusivity before the visibility filter so a marker cannot admit a conflict.
+/// Apply the kernel visibility filter before selecting public launch entries.
 #[must_use]
 fn device_entry_role_for_hir_function(
     func: &HirFunction,

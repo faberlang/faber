@@ -819,15 +819,15 @@ fn device_contract_keeps_role_and_visibility_independent() {
         visibility: InterfaceDeviceVisibility::Private,
         body: InterfaceBodyChannel::Source,
     };
-    let fragment = InterfaceDeviceContract {
-        role: InterfaceDeviceRole::Fragment,
+    let entry = InterfaceDeviceContract {
+        role: InterfaceDeviceRole::Kernel,
         visibility: InterfaceDeviceVisibility::Public,
         body: InterfaceBodyChannel::Source,
     };
 
-    assert_ne!(helper, fragment);
+    assert_ne!(helper, entry);
     assert_eq!(helper.role, InterfaceDeviceRole::Kernel);
     assert_eq!(helper.visibility, InterfaceDeviceVisibility::Private);
-    assert_eq!(fragment.role, InterfaceDeviceRole::Fragment);
-    assert_eq!(fragment.visibility, InterfaceDeviceVisibility::Public);
+    assert_eq!(entry.role, InterfaceDeviceRole::Kernel);
+    assert_eq!(entry.visibility, InterfaceDeviceVisibility::Public);
 }

@@ -146,11 +146,10 @@ fn host_function(hir: &HirModule, def: DefId) -> Option<radix_module::lexer::Sym
     })
 }
 
-/// Classify a declaration as host only when both device-role flags are absent.
-/// Fragments compose into device bodies without being launch kernels, so neither role is host.
-/// The flags come from analyzed HIR; this predicate does not inspect or validate the function body.
+/// Classify a declaration as host unless it is a kernel.
+/// The flag comes from analyzed HIR; this predicate does not inspect or validate the function body.
 fn is_host(function: &HirFunction) -> bool {
-    !function.is_kernel && !function.nucleum_fragment
+    !function.is_kernel
 }
 
 /// Reuse MIR-lowering diagnostic transport, then restore the semantic code and named arguments

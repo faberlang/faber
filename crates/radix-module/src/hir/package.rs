@@ -33,7 +33,6 @@ use crate::hir::{
     HirTypeParamConstraint, NucleumRole,
 };
 use crate::semantic::format_faber_type;
-use crate::semantic::passes::fragment_definition::{DeviceEffectKind, FragmentEffectTable};
 use handroll::FxHashMap;
 use radix_hir_fhir::{FhirPackageModule, SCHEMA_VERSION};
 use radix_types::DeviceMode;
@@ -518,7 +517,7 @@ pub struct DeviceBodyArtifact {
     pub type_constraints: Vec<DeviceBodyConstraint>,
     /// Non-type generic constraints in declaration order; empty if there are no size parameters.
     pub shape_constraints: Vec<DeviceBodyConstraint>,
-    /// Effect category rows from the semantic summary; empty also when no summary was available.
+    /// Effect category rows are retained for schema compatibility and remain empty.
     pub effect_summary: Vec<DeviceEffectRecord>,
     /// Producer version compared exactly at canonical-template access.
     pub compiler_version: String,
@@ -540,7 +539,7 @@ pub struct NucleumItemMetadata {
     pub relative_path: String,
     /// Raw `DefId` number meaningful only in this module's analyzed/lowered unit.
     pub def_id: u32,
-    /// Entry or composition-fragment role, independent of source visibility.
+    /// Kernel role, independent of source visibility.
     pub role: NucleumRole,
     /// Source `@ publica` presence; launch queries also require the entry role.
     pub visibility: NucleumVisibility,
@@ -605,19 +604,17 @@ impl NucleumItemMetadata {
         Ok(body.mir.clone())
     }
 
-    /// Build the portable import contract with role, visibility, and a canonical-or-missing body.
+    /// Build the portable kernel import contract for this metadata item.
     ///
-    /// An entry maps to kernel role and a fragment to fragment role. Body bytes are copied only
-    /// after `canonical_template` succeeds; any of its failures becomes
-    /// `InterfaceBodyChannel::Missing`, with its detailed error discarded. This preserves a
-    /// fail-closed import surface but does not validate MIR contents. Call `canonical_template`
-    /// separately when the error detail is required.
+    /// Body bytes are copied only after `canonical_template` succeeds; any of its failures becomes
+    /// `InterfaceBodyChannel::Missing`, with its detailed error discarded. Metadata without a
+    /// kernel role has no device contract.
     #[must_use]
-    pub fn device_contract(&self) -> InterfaceDeviceContract {
-        let role = match self.role {
-            NucleumRole::Entry => InterfaceDeviceRole::Kernel,
-            NucleumRole::Fragment => InterfaceDeviceRole::Fragment,
-        };
+    pub fn device_contract(&self) -> Option<InterfaceDeviceContract> {
+        if self.role != NucleumRole::Entry {
+            return None;
+        }
+        let role = InterfaceDeviceRole::Kernel;
         let visibility = match self.visibility {
             NucleumVisibility::Public => InterfaceDeviceVisibility::Public,
             NucleumVisibility::Private => InterfaceDeviceVisibility::Private,
@@ -628,7 +625,7 @@ impl NucleumItemMetadata {
             }
             _ => InterfaceBodyChannel::Missing,
         };
-        InterfaceDeviceContract { role, visibility, body }
+        Some(InterfaceDeviceContract { role, visibility, body })
     }
 }
 
@@ -699,17 +696,17 @@ impl NucleumProgramMetadata {
             .sort_by(|left, right| (&left.relative_path, &left.name).cmp(&(&right.relative_path, &right.name)));
     }
 
-    /// Require some body representation for every fragment and every public device item.
+    /// Require some body representation for every public device item.
     ///
-    /// Despite the name, public entries are checked too. Private non-fragment helpers are skipped.
     /// A HIR-body flag or nonempty MIR bytes suffice; hashes, versions, and MIR contents are not
-    /// checked. This is the collection-time presence gate, not the canonical-import gate.
+    /// checked. Empty metadata succeeds. This is the collection-time presence gate, not the
+    /// canonical-import gate.
     ///
     /// # Errors
     ///
     /// Returns the first `NucleumPackageError::SignatureOnlyImport` in item order if an importable
     /// item has neither a HIR body nor nonempty MIR bytes. Empty metadata succeeds.
-    pub fn require_importable_fragment_bodies(&self) -> Result<(), NucleumPackageError> {
+    pub fn require_importable_device_bodies(&self) -> Result<(), NucleumPackageError> {
         for item in &self.items {
             if !is_importable_device_item(item) {
                 continue;
@@ -753,36 +750,11 @@ impl NucleumProgramMetadata {
         Ok(())
     }
 
-    /// Require attached canonical MIR for every fragment.
+    /// Check canonical byte identity for every public device item.
     ///
-    /// Returns the first `NucleumPackageError::MirBodyMissing` in item order for a fragment with no
-    /// artifact or empty bytes. Metadata containing no fragments succeeds.
-    ///
-    /// # Errors
-    ///
-    /// Returns `NucleumPackageError::MirBodyMissing` for the first fragment without a nonempty
-    /// canonical MIR body.
-    pub fn require_canonical_mir(&self) -> Result<(), NucleumPackageError> {
-        for item in &self.items {
-            if item.role != NucleumRole::Fragment {
-                continue;
-            }
-            if item.body.as_ref().is_some_and(|body| !body.mir.is_empty()) {
-                continue;
-            }
-            return Err(NucleumPackageError::MirBodyMissing {
-                name: item.name.clone(),
-                module: item.relative_path.clone(),
-            });
-        }
-        Ok(())
-    }
-
-    /// Check canonical byte identity for every fragment and every public device item.
-    ///
-    /// Runs `NucleumItemMetadata::canonical_template` in item order, skipping private non-fragment
-    /// helpers. Success does not prove MIR validity or outer metadata version compatibility; an
-    /// empty import surface succeeds. No failures degrade to signature-only imports.
+    /// Runs `NucleumItemMetadata::canonical_template` in item order. Success does not prove MIR
+    /// validity or outer metadata version compatibility; an empty import surface succeeds. No
+    /// failures degrade to signature-only imports.
     ///
     /// # Errors
     ///
@@ -860,13 +832,9 @@ impl NucleumProgramMetadata {
     }
 }
 
-/// Whether a kernel item is on the cross-package import surface.
-///
-/// `Fragment` items are importable at any visibility (they exist only to be
-/// composed), and a public device function is a consumer-nameable export.
-/// Private non-fragment device functions are module-internal helpers.
+/// Whether a public kernel item is on the cross-package import surface.
 fn is_importable_device_item(item: &NucleumItemMetadata) -> bool {
-    item.role == NucleumRole::Fragment || item.visibility == NucleumVisibility::Public
+    item.visibility == NucleumVisibility::Public
 }
 
 /// Hash body/toolchain identity with sorted capability and concrete type/shape binding lists.
@@ -996,7 +964,7 @@ fn merge_nucleum_units<'a>(
     for (analysis, relative_path) in units {
         metadata.merge(collect_nucleum_metadata(analysis, relative_path)?);
     }
-    metadata.require_importable_fragment_bodies()?;
+    metadata.require_importable_device_bodies()?;
     metadata.require_acyclic()?;
     Ok(metadata)
 }
@@ -1027,13 +995,6 @@ pub fn collect_nucleum_metadata(
     relative_path: &str,
 ) -> Result<NucleumProgramMetadata, NucleumPackageError> {
     let index = collect_nucleum_index(analysis);
-    let effects = crate::semantic::passes::fragment_definition::check(
-        &analysis.hir,
-        &analysis.resolver,
-        &analysis.types,
-        &analysis.interner,
-    )
-    .summaries;
     let mut metadata = NucleumProgramMetadata::new();
     for item in &analysis.hir.items {
         match &item.kind {
@@ -1045,7 +1006,6 @@ pub fn collect_nucleum_metadata(
                     relative_path,
                     analysis,
                     &index,
-                    &effects,
                 ) {
                     metadata.items.push(record);
                 }
@@ -1059,7 +1019,6 @@ pub fn collect_nucleum_metadata(
                         relative_path,
                         analysis,
                         &index,
-                        &effects,
                     ) {
                         metadata.items.push(record);
                     }
@@ -1071,7 +1030,7 @@ pub fn collect_nucleum_metadata(
     metadata
         .items
         .sort_by(|left, right| left.name.cmp(&right.name));
-    metadata.require_importable_fragment_bodies()?;
+    metadata.require_importable_device_bodies()?;
     metadata.require_acyclic()?;
     Ok(metadata)
 }
@@ -1085,21 +1044,15 @@ fn nucleum_item_from_function(
     relative_path: &str,
     analysis: &AnalyzedModule,
     index: &NucleumIndex,
-    effects: &FragmentEffectTable,
 ) -> Option<NucleumItemMetadata> {
-    let role = function.nucleum_role()?;
+    if !function.is_kernel {
+        return None;
+    }
+    let role = NucleumRole::Entry;
     let name = analysis.interner.resolve(function.name).to_owned();
     let visibility = nucleum_visibility(annotations, &analysis.interner);
     let has_hir_body = function.body.is_some();
-    // Keep both roles in the same body transport. Byte attachment happens only after MIR
-    // lowering, while constraints and effects must come from this analyzed HIR context.
-    let body = device_body_from_hir(
-        function,
-        analysis,
-        effects
-            .get(def_id)
-            .map(|summary| summary.effects.as_slice()),
-    );
+    let body = device_body_from_hir(function, analysis);
     let device_callees = function
         .body
         .as_ref()
@@ -1117,13 +1070,8 @@ fn nucleum_item_from_function(
     })
 }
 
-/// Build a body skeleton from declaration constraints and an optional semantic effect summary.
-/// Missing summaries yield empty effect rows, not a proof of effect-freedom.
-fn device_body_from_hir(
-    function: &HirFunction,
-    analysis: &AnalyzedModule,
-    effects: Option<&[crate::semantic::passes::fragment_definition::DeviceEffect]>,
-) -> DeviceBodyArtifact {
+/// Build a body skeleton from declaration constraints with an empty effect table.
+fn device_body_from_hir(function: &HirFunction, analysis: &AnalyzedModule) -> DeviceBodyArtifact {
     let mut type_constraints = Vec::new();
     let mut shape_constraints = Vec::new();
     for param in &function.type_params {
@@ -1160,11 +1108,6 @@ fn device_body_from_hir(
             binding: format_constraint_type(param.ty, analysis),
         });
     }
-    let effect_summary = effects
-        .unwrap_or(&[])
-        .iter()
-        .map(|effect| DeviceEffectRecord { kind: effect_kind_name(effect.kind).to_owned() })
-        .collect::<Vec<_>>();
     DeviceBodyArtifact {
         device_mode: DeviceMode::Explicit,
         // Pre-attach build state: the canonical MIR bytes and their hash are
@@ -1173,7 +1116,7 @@ fn device_body_from_hir(
         mir: Vec::new(),
         type_constraints,
         shape_constraints,
-        effect_summary,
+        effect_summary: Vec::new(),
         compiler_version: NUCLEUM_COMPILER_VERSION.to_owned(),
         abi_version: NUCLEUM_DEVICE_ABI_VERSION,
         body_hash: String::new(),
@@ -1188,16 +1131,6 @@ fn format_constraint_type(ty: crate::semantic::TypeId, analysis: &AnalyzedModule
             |symbol| analysis.interner.resolve(symbol.name).to_owned(),
         )
     })
-}
-
-/// Use stable effect-category spellings rather than localized diagnostic text.
-fn effect_kind_name(kind: DeviceEffectKind) -> &'static str {
-    match kind {
-        DeviceEffectKind::ArgumentRead => "argument_read",
-        DeviceEffectKind::ArgumentWrite => "argument_write",
-        DeviceEffectKind::FragmentCall => "fragment_call",
-        DeviceEffectKind::DeviceIntrinsic => "device_intrinsic",
-    }
 }
 
 /// Per-unit definition lookup used only while collecting device call names.
@@ -1218,8 +1151,8 @@ fn collect_nucleum_index(analysis: &AnalyzedModule) -> NucleumIndex {
                 index
                     .names
                     .insert(item.def_id, analysis.interner.resolve(function.name).to_owned());
-                if let Some(role) = function.nucleum_role() {
-                    index.roles.insert(item.def_id, role);
+                if function.is_kernel {
+                    index.roles.insert(item.def_id, NucleumRole::Entry);
                 }
             }
             HirItemKind::Struct(strukt) => {
@@ -1227,8 +1160,8 @@ fn collect_nucleum_index(analysis: &AnalyzedModule) -> NucleumIndex {
                     index
                         .names
                         .insert(method.def_id, analysis.interner.resolve(method.func.name).to_owned());
-                    if let Some(role) = method.func.nucleum_role() {
-                        index.roles.insert(method.def_id, role);
+                    if method.func.is_kernel {
+                        index.roles.insert(method.def_id, NucleumRole::Entry);
                     }
                 }
             }

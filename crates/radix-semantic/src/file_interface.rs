@@ -830,8 +830,6 @@ impl InterfaceDeviceContract {
 pub enum InterfaceDeviceRole {
     /// `@ nucleum` compute function; an entry candidate when public and backed by a usable body.
     Kernel,
-    /// `@ nucleum fragment` — composition helper, never a dispatch stage.
-    Fragment,
 }
 
 /// Launch visibility carried by an exported device callable.

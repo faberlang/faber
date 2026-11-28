@@ -771,7 +771,7 @@ fn resolver_snapshot_orders_import_state_independently_of_insertion_order() {
                 (
                     LexSymbol(21),
                     DeviceContractWire {
-                        role: DeviceRoleWire::Fragment,
+                        role: DeviceRoleWire::Kernel,
                         visibility: DeviceVisibilityWire::Private,
                         body: DeviceBodyChannelWire::Missing,
                     },
@@ -1855,7 +1855,7 @@ fn resolver_snapshots_preserve_compiled_device_mode_and_portable_source() {
                     (
                         LexSymbol(4),
                         DeviceContractWire {
-                            role: DeviceRoleWire::Fragment,
+                            role: DeviceRoleWire::Kernel,
                             visibility: DeviceVisibilityWire::Private,
                             body: DeviceBodyChannelWire::Canonical {
                                 template: vec![1, 2, 3],

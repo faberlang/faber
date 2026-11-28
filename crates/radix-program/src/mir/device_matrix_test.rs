@@ -410,20 +410,18 @@ fn unknown_imported_callee_stays_unresolved() {
     );
 }
 
-/// Fragment-role no-hidden-fallback: an exported `@ kernel fragment`
-/// composition helper keeps its Fragment device role through the package
-/// path — it is never silently reclassified as a compute Kernel entry.
+/// A public kernel import retains its dispatchable device role through registration.
 #[test]
-fn fragment_role_twin_registers_as_fragment_never_kernel() {
+fn public_kernel_twin_registers_as_kernel() {
     let library = format!(
-        "{TWIN_LIB}\n@ kernel fragment\n@ public\nfn twin_frag<size M>(tensor<f32, [M]> a) → tensor<f32, [M]> {{\n    return a\n}}\n"
+        "{TWIN_LIB}\n@ kernel\n@ public\nfn twin_entry<size M>(tensor<f32, [M]> a) → tensor<f32, [M]> {{\n    return a\n}}\n"
     );
     let main = TWIN_MAIN.replacen(
         "    print \"ok\"",
-        "    let _ f ← twins.twin_frag(v)\n    print \"ok\"",
+        "    let _ f ← twins.twin_entry(v)\n    print \"ok\"",
         1,
     );
-    let dir = matrix_dir("device-matrix-fragment-role");
+    let dir = matrix_dir("device-matrix-public-kernel");
     let entry = write_twins_package(dir.as_ref(), &library, &main);
     let config = twins_config(dir.as_ref());
 
@@ -432,21 +430,18 @@ fn fragment_role_twin_registers_as_fragment_never_kernel() {
         &entry,
         &crate::test_support::test_mir_seams(),
         |lowered| {
-            let frag = registration_of(lowered, "twin_frag");
+            let registration = registration_of(lowered, "twin_entry");
             assert_eq!(
-                frag.route.contract.role,
-                radix_module::file_interface::InterfaceDeviceRole::Fragment,
-                "a fragment-role export must keep the Fragment role at registration"
-            );
-            assert_ne!(
-                frag.route.contract.role,
+                registration.route.contract.role,
                 radix_module::file_interface::InterfaceDeviceRole::Kernel,
-                "a fragment-role export must never register as a Kernel entry"
+            );
+            assert_eq!(
+                registration.route.contract.visibility,
+                radix_module::file_interface::InterfaceDeviceVisibility::Public,
             );
         },
     );
-    match result {
-        Ok(()) => {}
-        Err(errors) => panic!("fragment composition helper must stay composable, got {errors:?}"),
+    if let Err(errors) = result {
+        panic!("public kernel import should remain composable: {errors:?}");
     }
 }

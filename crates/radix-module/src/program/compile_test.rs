@@ -4031,8 +4031,7 @@ importa ex "probe:probe" probe
     };
     assert!(callable.device.is_none(), "non-device exports carry no device contract");
 
-    // `@ nucleum fragment` keeps the composition Fragment role, distinct from
-    // the v2 compute Kernel role.
+    // The retired fragment marker no longer creates an imported device contract.
     let fragmentum = interface
         .exports
         .get("fragmentum")
@@ -4040,13 +4039,7 @@ importa ex "probe:probe" probe
     let FileExportKind::Function(callable) = &fragmentum.kind else {
         panic!("fragmentum must be a function export");
     };
-    let device = callable
-        .device
-        .as_ref()
-        .expect("fragment carries a device contract");
-    assert_eq!(device.role, InterfaceDeviceRole::Fragment);
-    assert_eq!(device.visibility, InterfaceDeviceVisibility::Public);
-    assert_eq!(device.body, InterfaceBodyChannel::Source);
+    assert!(callable.device.is_none());
 }
 
 /// The package-identity computation records the device-bearing sibling
@@ -4103,6 +4096,96 @@ import from "./kernels" k
     assert_eq!(device.role, InterfaceDeviceRole::Kernel);
     assert_eq!(device.visibility, InterfaceDeviceVisibility::Public);
     assert_eq!(device.body, InterfaceBodyChannel::Source);
+}
+
+/// The syntax probe and the analyzed interface agree on legacy fragments: a
+/// fragment-only declaration is an ordinary function, never a dispatchable
+/// kernel export. A sibling mixing a kernel entry with a legacy fragment
+/// keeps the entry's device contract while the fragment carries none, and a
+/// sibling with only legacy fragments records no device-bearing interface at
+/// all.
+#[test]
+fn package_identity_facts_excludes_legacy_fragment_from_device_interface() {
+    let (_td, home) = temp_dir("device-route-fragment");
+    fs::write(
+        home.join("faber.toml"),
+        r#"[package]
+name = "probe"
+"#,
+    )
+    .expect("manifest");
+    fs::write(
+        home.join("kernels.fab"),
+        r"
+@ kernel
+@ public
+fn scala(f32 x) → f32 {
+    return x + 1.0
+}
+
+@ kernel fragment
+@ public
+fn fragmentum(f32 x) → f32 {
+    return x
+}
+",
+    )
+    .expect("sibling kernels");
+    fs::write(
+        home.join("fragments.fab"),
+        r"
+@ kernel fragment
+@ public
+fn solum(f32 x) → f32 {
+    return x
+}
+",
+    )
+    .expect("sibling fragments");
+    let app = home.join("app.fab");
+    fs::write(
+        &app,
+        r#"
+import from "./kernels" k
+import from "./fragments" f
+"#,
+    )
+    .expect("app");
+
+    let config = english_config();
+    let identities = package_identity_facts_for_path(&app, &config).expect("package identity facts for the consumer");
+
+    let interface = identities
+        .device_interfaces
+        .get("k")
+        .expect("device-bearing sibling interface recorded for the consumer");
+    let scala = interface.exports.get("scala").expect("scala export");
+    let FileExportKind::Function(callable) = &scala.kind else {
+        panic!("scala must be a function export");
+    };
+    let device = callable
+        .device
+        .as_ref()
+        .expect("scala device contract recorded");
+    assert_eq!(device.role, InterfaceDeviceRole::Kernel);
+    assert_eq!(device.visibility, InterfaceDeviceVisibility::Public);
+
+    let fragmentum = interface
+        .exports
+        .get("fragmentum")
+        .expect("fragmentum export");
+    let FileExportKind::Function(callable) = &fragmentum.kind else {
+        panic!("fragmentum must be a function export");
+    };
+    assert!(
+        callable.device.is_none(),
+        "a legacy fragment-only declaration carries no device contract"
+    );
+
+    assert!(
+        identities.device_interfaces.get("f").is_none(),
+        "a sibling with only legacy fragments is not device-bearing"
+    );
 }
 
 /// An imported library that resolves and reads but does not parse is a named
