@@ -51,6 +51,101 @@ fn declared_filum_reduction_accepts_exact_integer_scalar_results() {
     );
 }
 
+#[test]
+fn tensor_fill_row_broadcast_destinationless_row_and_scalar_calls_validate() {
+    let mut types = TypeTable::new();
+    let element = types.primitive(Primitive::Fractus);
+    let rows = types.intern_index(radix_types::IndexExpr::Literal(2));
+    let columns = types.intern_index(radix_types::IndexExpr::Literal(3));
+    let receiver_shape = types.intern_index(radix_types::IndexExpr::Tuple(vec![rows, columns]));
+    let row_shape = types.intern_index(radix_types::IndexExpr::Tuple(vec![columns]));
+    let receiver = MirType::semantic(types.tensor_with_shape(element, receiver_shape));
+    let row = MirType::semantic(types.tensor_with_shape(element, row_shape));
+    let scalar = MirType::semantic(element);
+    let fill = |value| {
+        runtime(
+            MirIntrinsic::Collection(crate::MirCollectionOp::TensorFill),
+            vec![place(0), place(value)],
+            receiver,
+            None,
+        )
+    };
+    let mir = program(
+        &types,
+        vec![local(0, receiver), local(1, row), local(2, scalar)],
+        vec![fill(1), fill(2)],
+    );
+
+    assert!(
+        issues(&mir, &types).is_empty(),
+        "destination-less row and scalar TensorFill calls retain intrinsic validation"
+    );
+}
+
+#[test]
+fn tensor_fill_row_broadcast_destinationless_malformed_calls_still_reject() {
+    let mut types = TypeTable::new();
+    let element = types.primitive(Primitive::Fractus);
+    let extent = types.intern_index(radix_types::IndexExpr::Literal(2));
+    let tensor = MirType::semantic(types.tensor_with_shape(element, extent));
+    let scalar = MirType::semantic(element);
+    let number = MirType::semantic(types.primitive(Primitive::Numerus));
+    let mir = program(
+        &types,
+        vec![local(0, tensor), local(1, scalar), local(2, number)],
+        vec![
+            runtime(
+                MirIntrinsic::Collection(crate::MirCollectionOp::TensorFill),
+                vec![place(1), place(0)],
+                tensor,
+                None,
+            ),
+            runtime(
+                MirIntrinsic::Collection(crate::MirCollectionOp::TensorFill),
+                vec![place(0), place(1)],
+                scalar,
+                None,
+            ),
+            runtime(
+                MirIntrinsic::Collection(crate::MirCollectionOp::TensorFill),
+                vec![place(0), place(1)],
+                tensor,
+                Some(2),
+            ),
+        ],
+    );
+
+    let issues = issues(&mir, &types);
+    assert!(issues.contains(&"mir_validation_tensor_fill_receiver_is_not_tensor".to_owned()));
+    assert!(issues.contains(&"mir_validation_tensor_fill_result_is_not_tensor".to_owned()));
+    assert!(issues.contains(&"mir_validation_destination_type_mismatch".to_owned()));
+    assert!(!issues.contains(&"mir_validation_non_vacuum_result_has_no_destination".to_owned()));
+}
+
+#[test]
+fn tensor_fill_row_broadcast_destinationless_unrelated_result_still_requires_destination() {
+    let mut types = TypeTable::new();
+    let element = types.primitive(Primitive::Fractus);
+    let extent = types.intern_index(radix_types::IndexExpr::Literal(2));
+    let tensor = MirType::semantic(types.tensor_with_shape(element, extent));
+    let number = MirType::semantic(types.primitive(Primitive::Numerus));
+    let mir = program(
+        &types,
+        vec![local(0, tensor)],
+        vec![runtime(
+            MirIntrinsic::Collection(crate::MirCollectionOp::TensorRank),
+            vec![place(0)],
+            number,
+            None,
+        )],
+    );
+
+    assert_eq!(
+        issues(&mir, &types),
+        ["mir_validation_non_vacuum_result_has_no_destination"]
+    );
+}
+
 fn place(id: u32) -> MirOperand {
     MirOperand::Place(MirPlace::local(MirLocalId(id)))
 }

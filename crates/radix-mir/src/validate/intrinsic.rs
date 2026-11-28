@@ -169,11 +169,14 @@ impl Validator<'_, '_> {
     /// Validate a complete runtime-call statement against the current function and context.
     ///
     /// `scope` must describe the containing function and earlier values in the current block.
-    /// `destination == None` is accepted only for the canonical `vacuum` or `numquam` semantic
-    /// IDs by the shared destination checker, not for arbitrary unit-like aliases. A present
-    /// destination is checked using fresh generic and shape bindings; they are not retained as
-    /// semantic metadata or shared with another call. Unlike ordinary calls in `stmt.rs`, this
-    /// entry point does not receive an adjacent tensor shape check as argument-typing evidence.
+    /// `destination == None` normally requires the canonical `vacuum` or `numquam` semantic
+    /// IDs, not aliases or other unit-like types. For `Collection(TensorFill)`, only the
+    /// missing-destination check is exempted so a destination-less fill statement can retain its
+    /// checked tensor result contract. All return, operand, intrinsic, and present-destination
+    /// checks still run. A present destination is checked using fresh generic and shape bindings;
+    /// they are not retained as semantic metadata or shared with another call. Unlike ordinary
+    /// calls in `stmt.rs`, this entry point does not receive an adjacent tensor shape check as
+    /// argument-typing evidence.
     ///
     /// Appends errors rather than returning a status. General operand/result checks precede
     /// intrinsic checks, and destination validation still runs if intrinsic checks report errors.
@@ -193,11 +196,24 @@ impl Validator<'_, '_> {
         self.validate_intrinsic(scope, call, span);
         // Destination errors are independent of a bad intrinsic payload. Keep checking them,
         // but isolate generic bindings so one call cannot constrain an unrelated later call.
+        // TensorFill's destination-less form is a checked in-place statement; suppress only
+        // the shared missing-result diagnostic. Its return type and operands were already
+        // validated above, and a present destination must still satisfy the normal place/type
+        // contract.
+        let expected_destination_ty = if destination.is_none()
+            && matches!(
+                &call.intrinsic,
+                MirIntrinsic::Collection(crate::MirCollectionOp::TensorFill)
+            ) {
+            None
+        } else {
+            Some(call.return_ty)
+        };
         let mut generic_bindings = GenericTypeBindings::default();
         self.validate_optional_destination(
             scope,
             destination,
-            Some(call.return_ty),
+            expected_destination_ty,
             span,
             &mut generic_bindings,
         );
