@@ -938,27 +938,12 @@ pub fn build_device_program_with_emissions(
 
     // Literal dimensions likewise describe the shared version, not a particular binding.
     // Missing vectors add no assertion; every present vector must agree before propagation.
-    let mut shape_by_buffer: BTreeMap<BufferId, Vec<u64>> = BTreeMap::new();
-    for build in &builder.builds {
-        for resource in &build.resources {
-            let Some(shape) = &resource.shape else {
-                continue;
-            };
-            if let Some(previous) = shape_by_buffer.get(&resource.buffer_id) {
-                if previous.as_slice() != shape.as_slice() {
-                    return Err(DeviceProgramBuildError::BufferShape {
-                        buffer: resource.buffer_id,
-                        // The prior diagnostic rendered the first fact as an
-                        // `Option`; keep that rendering byte-for-byte.
-                        first: format!("Some({previous:?})"),
-                        second: format!("Some({shape:?})"),
-                    });
-                }
-            } else {
-                shape_by_buffer.insert(resource.buffer_id, shape.clone());
-            }
-        }
-    }
+    let shape_by_buffer = reconcile_resource_shapes(builder.builds.iter().flat_map(|build| {
+        build
+            .resources
+            .iter()
+            .map(|resource| (resource.buffer_id, resource.shape.as_deref()))
+    }))?;
 
     // Pass 2: materialize the program with the merged identity facts. Launch
     // ids are assigned in declaration order; the launch SEQUENCE is
@@ -1349,6 +1334,7 @@ impl<'a> KernelBuilder<'a> {
             return self.emit_subchain(
                 function,
                 function,
+                self.validation,
                 signature,
                 plan,
                 base_entry,
@@ -1392,6 +1378,7 @@ impl<'a> KernelBuilder<'a> {
                 Ok(signature) => self.emit_subchain(
                     function,
                     function,
+                    self.validation,
                     &signature,
                     CollectionKernelPlan::Elementwise,
                     base_entry,
@@ -1616,6 +1603,7 @@ impl<'a> KernelBuilder<'a> {
             self.emit_subchain(
                 function,
                 &synthetic,
+                subchain_validation,
                 &signature,
                 subchain.plan.clone(),
                 entry,
@@ -1681,6 +1669,7 @@ impl<'a> KernelBuilder<'a> {
         &mut self,
         kernel_source: &MirFunction,
         synthetic: &MirFunction,
+        shape_validation: &crate::MirValidationContext<'_>,
         signature: &MirKernelSignature,
         plan: CollectionKernelPlan,
         entry: String,
@@ -1699,11 +1688,13 @@ impl<'a> KernelBuilder<'a> {
             .resources_by_binding()
             .filter(|resource| resource.kind == MirKernelResourceKind::StorageBuffer)
         {
+            // Resource slots come from the emitted synthetic body and can name types interned
+            // only in its cloned table; resolve their local shapes with that same MIR/table pair.
             let shape = crate::abi::kernel_resource_shape(
                 resource.source_local,
                 resource.source_field(),
-                kernel_source,
-                self.validation,
+                synthetic,
+                shape_validation,
             );
             let role =
                 BufferRole::from_abi_role(resource.role, resource.access).ok_or_else(|| {
@@ -1746,17 +1737,17 @@ impl<'a> KernelBuilder<'a> {
                         Some(index) => crate::abi::kernel_result_slot_shape(
                             kernel_source,
                             index,
-                            self.validation,
+                            shape_validation,
                         ),
-                        None => crate::abi::kernel_result_shape(kernel_source, self.validation),
+                        None => crate::abi::kernel_result_shape(kernel_source, shape_validation),
                     }
                 } else {
                     resource
                         .source_local
                         .and_then(|local| {
-                            crate::abi::kernel_local_shape(synthetic, local, self.validation)
+                            crate::abi::kernel_local_shape(synthetic, local, shape_validation)
                         })
-                        .or_else(|| crate::abi::kernel_result_shape(synthetic, self.validation))
+                        .or_else(|| crate::abi::kernel_result_shape(synthetic, shape_validation))
                 };
                 result_shape.filter(|dims| {
                     dims.iter().try_fold(1u64, |acc, d| acc.checked_mul(*d))
@@ -2155,6 +2146,29 @@ fn merge_buffer_roles(previous: BufferRole, next: BufferRole) -> BufferRole {
         (BufferRole::Output, BufferRole::Output) => BufferRole::Output,
         _ => BufferRole::InOut,
     }
+}
+
+pub(super) fn reconcile_resource_shapes<'a>(
+    shapes: impl IntoIterator<Item = (BufferId, Option<&'a [u64]>)>,
+) -> Result<BTreeMap<BufferId, Vec<u64>>, DeviceProgramBuildError> {
+    let mut shape_by_buffer: BTreeMap<BufferId, Vec<u64>> = BTreeMap::new();
+    for (buffer_id, shape) in shapes {
+        let Some(shape) = shape else {
+            continue;
+        };
+        if let Some(previous) = shape_by_buffer.get(&buffer_id) {
+            if previous.as_slice() != shape {
+                return Err(DeviceProgramBuildError::BufferShape {
+                    buffer: buffer_id,
+                    first: format!("Some({previous:?})"),
+                    second: format!("Some({shape:?})"),
+                });
+            }
+        } else {
+            shape_by_buffer.insert(buffer_id, shape.to_vec());
+        }
+    }
+    Ok(shape_by_buffer)
 }
 
 /// Merge a slot's facts onto an existing unified buffer under one id: the

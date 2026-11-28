@@ -141,6 +141,23 @@ fn collection_statement(
     }
 }
 
+fn axis_sum_statement(source: u32, destination: u32, axis: i64, ty: MirType) -> MirStatement {
+    MirStatement {
+        kind: MirStatementKind::RuntimeCall {
+            destination: Some(MirPlace::local(MirLocalId(destination))),
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::Collection(MirCollectionOp::TensorSumAxis),
+                args: vec![
+                    MirOperand::Place(MirPlace::local(MirLocalId(source))),
+                    MirOperand::Constant(crate::MirConstant::Int(axis)),
+                ],
+                return_ty: ty,
+            },
+        },
+        span: span(),
+    }
+}
+
 /// A tuple-construct statement binding `locals` into a fresh temp, plus the
 /// temp's id — the multi-output return shape the ABI flattens into distinct
 /// output resources.
@@ -358,6 +375,102 @@ fn constructor_excludes_private_named_helpers_from_device_program() {
             .iter()
             .all(|kernel| kernel.function != MirFunctionId(2)),
         "private named helper must be absent from kernel/ABI rows"
+    );
+}
+
+#[test]
+fn constructor_rejects_conflicting_shapes_for_one_buffer_version() {
+    let first = vec![2, 3];
+    let second = vec![3, 2];
+    let error = super::constructor::reconcile_resource_shapes([
+        (BufferId(7), Some(first.as_slice())),
+        (BufferId(7), None),
+        (BufferId(7), Some(second.as_slice())),
+    ])
+    .expect_err("one buffer version cannot carry contradictory shape facts");
+    assert!(matches!(
+        error,
+        super::constructor::DeviceProgramBuildError::BufferShape {
+            buffer: BufferId(7),
+            first,
+            second,
+        } if first == "Some([2, 3])" && second == "Some([3, 2])"
+    ));
+}
+
+#[test]
+fn multiple_reductions_construct_output_resources_with_their_own_shapes() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let matrix = rank2_tensor_ty(&mut types, [2, 3]);
+    let rows = rank1_tensor_ty(&mut types, 3);
+    let columns = rank1_tensor_ty(&mut types, 2);
+    let tuple_ty = MirType::semantic(types.tuple(vec![
+        rows.semantic_id(),
+        rows.semantic_id(),
+        columns.semantic_id(),
+    ]));
+    let (construct, tuple_temp) = tuple_construct(&[1, 2, 3], tuple_ty);
+    let function = device_function(
+        1,
+        &mut interner,
+        "three_reductions",
+        &[
+            (0, "source", matrix),
+            (1, "rows_first", rows),
+            (2, "rows_second", rows),
+            (3, "columns", columns),
+        ],
+        &[0],
+        vec![
+            axis_sum_statement(0, 1, 0, rows),
+            axis_sum_statement(0, 2, 0, rows),
+            axis_sum_statement(0, 3, 1, columns),
+            construct,
+        ],
+        Some(MirOperand::Temp(tuple_temp)),
+        vec![crate::MirTemp {
+            id: tuple_temp,
+            ty: tuple_ty,
+            span: span(),
+        }],
+        tuple_ty,
+        true,
+    );
+    let validated = validated(&types, vec![function]);
+    let metadata = fixture_metadata(&validated.program().functions);
+    let (program, _, _) = build_device_program(
+        &validated,
+        &interner,
+        &MirCompanionMap::default(),
+        None,
+        DeviceProgramLifetime::SingleRun,
+        0,
+        &metadata,
+    )
+    .expect("multiple reductions must materialize distinct output shapes");
+
+    assert!(program.kernels.len() >= 2, "{:#?}", program.kernels);
+    let outputs = program
+        .kernels
+        .iter()
+        .flat_map(|kernel| kernel.resources.iter())
+        .filter(|resource| resource.access == MirKernelResourceAccess::Write)
+        .collect::<Vec<_>>();
+    assert_eq!(outputs.len(), 3);
+    assert_ne!(outputs[0].buffer.id, outputs[1].buffer.id);
+    assert_ne!(outputs[0].buffer.id, outputs[2].buffer.id);
+    assert_ne!(outputs[1].buffer.id, outputs[2].buffer.id);
+    let output_shapes = outputs
+        .iter()
+        .map(|output| {
+            assert_eq!(output.version.version, 1);
+            output.version.shape.clone()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        output_shapes,
+        vec![Some(vec![3]), Some(vec![3]), Some(vec![2])]
     );
 }
 
