@@ -4551,10 +4551,8 @@ impl Emitter<'_> {
         Ok(Operand::new(text, value).with_effect(true))
     }
 
-    /// Emit the C-supported scalar range-sum reduction. Its term is evaluated once per
-    /// range element and folded through the checked exact-integer helper, so the reduction
-    /// remains exact until an enclosing store applies its policy. Other reduction shapes
-    /// keep a named refusal rather than falling through to a generic expression diagnostic.
+    /// Emit a scalar integer range sum or product with checked exact arithmetic.
+    /// Other reduction shapes keep a named refusal.
     fn range_sum_reduction(&mut self, expression: &HirExpression) -> Result<Operand, CodegenError> {
         let HirExpressionKind::Reduction {
             op,
@@ -4571,43 +4569,65 @@ impl Emitter<'_> {
         else {
             return Err(not_yet("reduction outside the C range-sum subset"));
         };
-        if *op != radix_hir::HirReductionOp::Sum
-            || !coordinates.is_empty()
+        if !matches!(
+            op,
+            radix_hir::HirReductionOp::Sum | radix_hir::HirReductionOp::Product
+        ) || !coordinates.is_empty()
             || group.is_some()
             || *filum
             || identity.is_some()
         {
             return Err(not_yet("reduction outside the C range-sum subset"));
         }
-        let (Some(binding), Some(body)) = (*binding, body.as_ref()) else {
-            return Err(not_yet("range sum without an element body"));
-        };
-        let term = match (body.statements.as_slice(), body.expr.as_deref()) {
-            ([], Some(term)) => term,
-            ([statement], None) => match &statement.kind {
-                radix_hir::HirStatementKind::Redde(Some(term)) => term,
+        let term = match body.as_ref() {
+            None => None,
+            Some(body) => Some(match (body.statements.as_slice(), body.expr.as_deref()) {
+                ([], Some(term)) => term,
+                ([statement], None) => match &statement.kind {
+                    radix_hir::HirStatementKind::Redde(Some(term)) => term,
+                    _ => return Err(not_yet("range-sum term outside a single return")),
+                },
                 _ => return Err(not_yet("range-sum term outside a single return")),
-            },
-            _ => return Err(not_yet("range-sum term outside a single return")),
+            }),
         };
 
+        let (identity, helper) = if *op == radix_hir::HirReductionOp::Product {
+            self.support.need(Helper::Mul);
+            (1, "faber_mul")
+        } else {
+            (0, "faber_add")
+        };
         let accumulator = format!("faber_t{}", self.temps);
         self.temps += 1;
-        let mut text = format!("(__extension__ ({{ faber_i128 {accumulator} = INT64_C(0); ");
-        self.range_loop_with_body(&mut text, binding, source, *mutable, |emitter, out| {
-            let value = emitter.expr(term)?;
-            if !value.is_integer() {
-                return Err(unsupported("range-sum term that is not an integer"));
-            }
-            emitter.line(
-                out,
-                &format!(
-                    "{accumulator} = faber_add({accumulator}, (faber_i128)({}));",
-                    value.text
-                ),
-            );
-            Ok(())
-        })?;
+        let mut text =
+            format!("(__extension__ ({{ faber_i128 {accumulator} = INT64_C({identity}); ");
+        if let Some(term) = term {
+            let Some(binding) = *binding else {
+                return Err(not_yet("range sum without an element binding"));
+            };
+            self.range_loop_with_body(&mut text, binding, source, *mutable, |emitter, out| {
+                let value = emitter.expr(term)?;
+                if !matches!(value.value, Value::Int | Value::Exact) {
+                    return Err(unsupported("range-sum term that is not a finite integer"));
+                }
+                emitter.line(
+                    out,
+                    &format!(
+                        "{accumulator} = {helper}({accumulator}, (faber_i128)({}));",
+                        value.text
+                    ),
+                );
+                Ok(())
+            })?;
+        } else {
+            self.range_loop_with_value(&mut text, source, |emitter, out, value| {
+                emitter.line(
+                    out,
+                    &format!("{accumulator} = {helper}({accumulator}, (faber_i128)({value}));"),
+                );
+                Ok(())
+            })?;
+        }
         text.push_str(&accumulator);
         text.push_str("; }))");
         Ok(Operand::new(text, Value::Exact).with_effect(true))

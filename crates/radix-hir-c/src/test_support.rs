@@ -204,7 +204,7 @@ pub(crate) fn run_c_failure_status(body: &str) -> (i32, String) {
 }
 
 /// Compile and execute generated C, retaining the process status and streams for assertions.
-fn run_c_output(code: &str) -> std::process::Output {
+pub(crate) fn run_c_output(code: &str) -> std::process::Output {
     let sequence = NEXT_C_PROGRAM.fetch_add(1, Ordering::Relaxed);
     let directory =
         std::env::temp_dir().join(format!("radix-hir-c-{}-{sequence}", std::process::id()));

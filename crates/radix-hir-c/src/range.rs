@@ -270,6 +270,45 @@ impl Emitter<'_> {
         Ok(())
     }
 
+    /// Emit a range fold without a source binder, passing the current integer element to
+    /// the callback. Magnus ranges remain refused by the scalar exact-integer fold.
+    pub(crate) fn range_loop_with_value(
+        &mut self,
+        out: &mut String,
+        iter: &HirExpression,
+        body: impl FnOnce(&mut Self, &mut String, &str) -> Result<(), CodegenError>,
+    ) -> Result<(), CodegenError> {
+        self.support.need(Helper::Types);
+        self.support.need(Helper::Add);
+        self.support.need(Helper::Sub);
+        self.support.need_bool();
+        let base = self.depth;
+        self.line(out, "{");
+        self.depth = base + 1;
+        let axis = self.range_axis(out, iter)?;
+        if axis.carrier == Carrier::Magnus {
+            return Err(not_yet("magnus range reduction"));
+        }
+        self.line(out, &axis.head());
+        self.depth = base + 2;
+        let value = if axis.narrow.is_some() || axis.native {
+            axis.counter.clone()
+        } else if axis.fits {
+            format!("(int64_t){}", axis.counter)
+        } else {
+            self.support.need(Helper::StoreI64);
+            format!("faber_store_i64({}, \"range binding\")", axis.counter)
+        };
+        self.loops += 1;
+        body(self, out, &value)?;
+        self.loops -= 1;
+        self.depth = base + 1;
+        self.line(out, "}");
+        self.depth = base;
+        self.line(out, "}");
+        Ok(())
+    }
+
     /// Emit a nonempty Cartesian product with one binder per range, first axis outermost.
     /// Requires equal nonzero slice lengths, `Intervallum` axes, integer bounds/strides, and
     /// catalogued binding IDs/symbols from this emitter's context. All axis setup precedes the

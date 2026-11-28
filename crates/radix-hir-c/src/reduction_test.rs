@@ -491,3 +491,127 @@ main {
         "strict C11 pedantic compilation of ordered grid reduction failed:\n{stderr}"
     );
 }
+
+#[test]
+fn presentation_free_integer_range_product() {
+    use radix_codegen_shared::Codegen;
+    use radix_module::driver::{AnalyzeRequest, Config, Session, analyze_source};
+
+    let source = crate::test_support::inline(
+        "main {\n    let int n ← -2\n    print reduce via product exclusive n let i { return i + 1 }\n    print reduce via product inclusive 0 let j { return j + 2 }\n    print reduce via product from 3 … 1 let k { return k }\n}",
+    );
+    let session = Session::new(Config::default().with_dev_locale_root());
+    let analyzed = analyze_source(&session, "product.fab", &source, AnalyzeRequest::default())
+        .expect("analyze product");
+    let code = crate::CCodegen::new(&analyzed.hir, &analyzed.interner)
+        .generate(&analyzed.hir, &analyzed.types, &analyzed.interner)
+        .expect("emit presentation-free product")
+        .code;
+    assert_eq!(crate::test_support::run_c_code(&code), "1\n2\n6\n");
+}
+
+#[test]
+fn filtered_range_product_stays_refused() {
+    assert_eq!(
+        crate::test_support::rejected(
+            "main { print reduce via product from 1 … 3 let i if i ≻ 1 { return i } }"
+        ),
+        "filtered reduction"
+    );
+}
+
+#[test]
+fn bodyless_range_sum_and_product_use_the_held_members() {
+    let source = "fn bound() → int { print 11\n return -3 }\nmain {\n    print reduce via sum exclusive bound()\n    print reduce via product inclusive bound()\n    print reduce via product inclusive 0\n    print reduce via sum inclusive 4\n    print reduce via product from 3 … 1\n}";
+    assert_eq!(
+        crate::test_support::run_c(source),
+        "11\n0\n11\n1\n0\n10\n6\n"
+    );
+}
+
+// The front end currently refuses a stepped range as a reduction value. Preserve
+// the analyzed step from a loop to exercise the semantic HIR caller directly.
+fn bodyless_product_with_step(step_value: i32) -> String {
+    use radix_codegen_shared::Codegen;
+    use radix_hir::{HirExpressionKind as E, HirStatementKind as S};
+    use radix_module::driver::{AnalyzeRequest, Config, Session, analyze_source};
+
+    let source = crate::test_support::inline(&format!(
+        "fn bound() → int {{ print 11\n return -1 }}\nfn stride() → int {{ print 22\n return {step_value} }}\nmain {{\n for exclusive bound() step stride() let i {{ print i }}\n print reduce via product exclusive bound()\n}}"
+    ));
+    let session = Session::new(Config::default().with_dev_locale_root());
+    let mut analyzed = analyze_source(&session, "step.fab", &source, AnalyzeRequest::default())
+        .expect("analyze ranges");
+    let statements = &mut analyzed.hir.entry.as_mut().unwrap().statements;
+    let S::Expr(loop_expr) = &statements[0].kind else {
+        panic!("loop")
+    };
+    let E::Itera { iter, .. } = &loop_expr.kind else {
+        panic!("range loop")
+    };
+    let E::Intervallum { step, .. } = &iter.kind else {
+        panic!("range")
+    };
+    let step = step.clone();
+    let S::Expr(print) = &mut statements[1].kind else {
+        panic!("print")
+    };
+    let E::Scribe(_, args) = &mut print.kind else {
+        panic!("scribe")
+    };
+    let E::Reduction { source, .. } = &mut args[0].kind else {
+        panic!("reduction")
+    };
+    let E::Intervallum { step: target, .. } = &mut source.kind else {
+        panic!("source")
+    };
+    *target = step;
+    statements.remove(0);
+    crate::CCodegen::new(&analyzed.hir, &analyzed.interner)
+        .generate(&analyzed.hir, &analyzed.types, &analyzed.interner)
+        .expect("emit stepped product")
+        .code
+}
+
+#[test]
+fn bodyless_empty_reduction_evaluates_step_once() {
+    assert_eq!(
+        crate::test_support::run_c_code(&bodyless_product_with_step(2)),
+        "11\n22\n1\n"
+    );
+}
+
+#[test]
+fn bodyless_empty_reduction_checks_step() {
+    let code = bodyless_product_with_step(0);
+    assert!(
+        code.find("range step must be positive").unwrap()
+            < code.find("for (int64_t faber_r").unwrap(),
+        "{code}"
+    );
+    let output = crate::test_support::run_c_output(&code);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("range step must be positive"));
+}
+
+#[test]
+fn range_product_evaluates_every_term_and_traps_exact_overflow() {
+    let stderr = crate::test_support::run_c_failure(
+        "main { print reduce via product from 0 … 2 let i { return i * (10 / (1 - i)) } }",
+    );
+    assert!(stderr.contains("integer division failed"), "{stderr}");
+    let stderr = crate::test_support::run_c_failure(
+        "main { print reduce via product inclusive 2 let i { return 9223372036854775807 } }",
+    );
+    assert!(stderr.contains("overflow"), "{stderr}");
+}
+
+#[test]
+fn floating_range_product_stays_refused() {
+    assert_eq!(
+        crate::test_support::rejected(
+            "main { print reduce via product inclusive 2 let i { return 1.5 } }"
+        ),
+        "range-sum term that is not a finite integer"
+    );
+}
