@@ -735,14 +735,13 @@ see `faber targets` before promising another target runs a CLI program.
 The canonical head is `kernel` (la `nucleum`), replacing `fn` for a kernel:
 
 ```text
-kernel name<T>(params) [relaxed|unsafe|fragment] [→ ret] [⇥ err] { … }
+kernel name<T>(params) [relaxed|unsafe] [→ ret] [⇥ err] { … }
 ```
 
 Here brackets denote optional clauses, not source tokens. The mode follows the
 parameter list and any function modifiers, before the optional return/error
-clauses; the body is required. Use at most one of `relaxed`, `unsafe` or
-`fragment` (la `laxus`, `intutus`, `fragment`). Other annotations still precede
-the head:
+clauses; the body is required. Use at most one of `relaxed` or `unsafe` (la
+`laxus`, `intutus`). Other annotations still precede the head:
 
 ```fab
 @ public
@@ -754,21 +753,24 @@ kernel scale(f32 x) → f32 {
 `kernel` is claimed contextually only before a declaration-name/header shape;
 ordinary identifier uses and `kernel(...)` calls are not reserved. There is no
 `fn name(...) kernel` post-signature form. A kernel stays a function internally,
-with the existing kernel flag, fragment/tier and ordinary function parameters;
-the head adds no HIR family, launch form or capability. `@ conversion` must
+with the existing kernel flag, tier and ordinary function parameters; the head
+adds no HIR family, launch form or capability. `@ conversion` must
 accept the kernel head or refuse it by name.
 
-- **Tiers:** `kernel name(...) { … }` is the default tier (IEEE-correct float math, every unproven index check kept), `kernel name(...) relaxed { … }` adds approximate `/` and `sqrt`, fast transcendentals, flush-to-zero and float reassociation, and `kernel name(...) unsafe { … }` includes `relaxed` and permits dropping unproven index checks (out-of-range is undefined behaviour). la `nucleum name(...)`, `nucleum name(...) laxus`, `nucleum name(...) intutus`. One ordered choice, never both tier words (`PARSE018 duplicate_nucleum_tier`); an unknown word is `unknown_nucleum_tier`, a tier on a fragment is `nucleum_tier_on_fragment`, on anything but a kernel function `nucleum_tier_non_kernel`. `faber run --safe`, `faber build --safe` and `safe = true` under `[device]` in `faber.toml` run every kernel at the default tier (they only lower a tier; no environment variable). Exemplars `corpus/reference/annotation/nucleum/tier.fab`, `tier-la.fab` still use accepted legacy annotations; tier checks: `crates/radix-semantic/src/passes/kernel_tier_test.rs`.
-- **Fragments:** `kernel helper(...) fragment { … }` (la `nucleum helper(...) fragment`) is a device-composition helper, not a dispatch entry; it takes the tier of the entry that composes it and cannot also declare a tier. Graphics shader stages are not compiler built-ins: libraries declare annotation contracts (`@ annotation { target = fn } class Vertex { }`, `Fragment`, and `@ annotation { target = field } class Position { }`) and bind them in their target manifest `[annotations]` table; a standalone `@ vertex` or `@ fragment` without a contract is refused as `SEM018 annotatio_unknown_contract`.
+- **Tiers:** `kernel name(...) { … }` is the default tier (IEEE-correct float math, every unproven index check kept), `kernel name(...) relaxed { … }` adds approximate `/` and `sqrt`, fast transcendentals, flush-to-zero and float reassociation, and `kernel name(...) unsafe { … }` includes `relaxed` and permits dropping unproven index checks (out-of-range is undefined behaviour). la `nucleum name(...)`, `nucleum name(...) laxus`, `nucleum name(...) intutus`. One ordered choice, never both tier words (`PARSE018 duplicate_nucleum_tier`); an unknown word is `unknown_nucleum_tier`, a tier on anything but a kernel function is `nucleum_tier_non_kernel`. `faber run --safe`, `faber build --safe` and `safe = true` under `[device]` in `faber.toml` run every kernel at the default tier (they only lower a tier; no environment variable). Exemplars `corpus/reference/annotation/nucleum/tier.fab`, `tier-la.fab` still use accepted legacy annotations; tier checks: `crates/radix-semantic/src/passes/kernel_tier_test.rs`.
+- **Retired kernel composition mode:** The former mode and its legacy annotation form are refused as `PARSE018:nucleum_fragment_mode_retired`. Graphics shader stages are not compiler built-ins: libraries declare annotation contracts (`@ annotation { target = fn } class Vertex { }`, `Fragment`, and `@ annotation { target = field } class Position { }`) and bind them in their target manifest `[annotations]` table; a standalone `@ vertex` or `@ fragment` without a contract is refused as `SEM018 annotatio_unknown_contract`.
 - **Constrained generic kernels:** the same constrained parameter words as `fn` are admitted in a `kernel` head and lower through kernel monomorphization — `kernel keep<float F>(F value) → F`, `kernel total<signed I>(…)` (witnesses `i2`..`i64`), `kernel mix<unsigned U>(…)` (witnesses `u1`..`u64`), and `kernel keep<bits B>(B value) → B`.
 - **Kernel contracts in 1.17:** the tiers state permissions, not that every backend implements each one: Metal selects precise or fast math from the tier; CUDA does not yet select math by tier, so `--safe` is no precise-math guarantee there, and `unsafe` does not yet remove unproven index checks. Explicit source checks stay and integer and decimal results stay exact. **Kernel numeric widths:** `i64`, `u64`, `wrapping<u64>`, `saturating<u64>` and `d64` are legal kernel values (`nucleum_wide_integer` and `nucleum_d64` are retired); Metal carries wide integer lanes and decimals (stores round half-even to eight fractional digits; overflow and division by zero are device faults); unsupported operations or devices refuse by name. `f64` is legal, including inferred integer `÷` results at 32- and 64-bit widths: the CPU device and CUDA carry native binary64, while Metal and WGSL refuse it and AMD refuses it pending a verified native path. No target silently narrows or emulates it; explicitly `f32` destinations retain their rounding rules. Select CPU explicitly (or in the manifest) without a compatible GPU, since `auto` remains GPU-only (`corpus/reference/kernel/f64-cpu/f64-cpu.fab`). A host-free kernel may declare `⇥ string`; another error type is `SEM008 nucleum_typed_error_channel`.
 
 **Accepted legacy form:** `@ kernel` followed by `fn` (la `@ nucleum` followed
-by `functio`) remains accepted, including tier and fragment annotations. Ordinary
+by `functio`) remains accepted, including tier annotations. Ordinary
 formatting preserves it; only explicit format/convert normalization
 (`--normalize-kernel-heads`) may rewrite it to the keyword head. A declaration
 carrying both the kernel annotation and the keyword head is a named error, never
 a silent merge.
+
+The former kernel composition-helper mode, including its legacy annotation
+form, is refused as `PARSE018:nucleum_fragment_mode_retired`.
 
 ## Annotations (general)
 
@@ -780,7 +782,7 @@ Common annotations include:
 - compiler/runtime metadata: `@ radix lane "air" | "mir" | "hir-direct"`, `@ radix typus ...`, `@ rename ...` (la `@ verte ...`)
 - contracts/data: `@ annotation` (la `@ annotatio`; defaults to `target = fn`, opts in to `target = field` for class fields; a `target = fn` contract on a field is `SEM018 annotatio_invalid_attachment`), application `@ Contract { field = value }` (metadata only unless bound in the declaring library's target manifest), `@ json`, `@ json { name = "wire" }`
 - testing: `test "name" skip "why" | only | tag "x" | timeout N | bench | repeat N | flaky N | todo "why" | expect_failure { … }` are `test`/`describe` modifiers, not annotations (la `proba "name" omitte "why" | solum | tag "x" | temporis N | metior | repete N | fragilis N | futurum "why" | erratur { … }`, `probandum`); `expect_failure` expects a failure captured from the body (such as an assertion failure or runtime fault), not an error-channel escape; clean completion fails, while timeout, step-budget exhaustion and blocked/capability outcomes are not expected body failures
-- legacy compute annotations: `@ kernel fn`, `@ kernel relaxed fn`, `@ kernel unsafe fn` and `@ kernel fragment fn` (la `@ nucleum` with `functio`, tiers `laxus` / `intutus`) stay accepted; these snippets abbreviate the annotation followed by a function declaration. The braced form carries `fragment` only. Prefer the [kernel declaration head](#kernel-declarations) for new code; ordinary formatting does not normalize legacy heads.
+- legacy compute annotations: `@ kernel fn`, `@ kernel relaxed fn` and `@ kernel unsafe fn` (la `@ nucleum` with `functio`, tiers `laxus` / `intutus`) stay accepted; these snippets abbreviate the annotation followed by a function declaration. Prefer the [kernel declaration head](#kernel-declarations) for new code; ordinary formatting does not normalize legacy heads.
 - availability: `@ unstable [TARGET] ["reason"]` (la `@ nondum`) marks a declaration planned but unavailable; with no `TARGET` it is unavailable on every target. A top-level `fn` or a `class` method marked this way may omit its block (`nondum_functio_decl`, `nondum_method_decl`); a signature-only `fn` or method without it is `PARSE012 function_body_absent`. The function or method may be declared and exported, but any use (call, call through an imported namespace or name, or taken as a value; for a method, a call through an instance, `self`, or an imported class) is `SEM017 nondum_function_for_target` (interface methods: `nondum_method_for_target`). Corpus: `corpus/reference/annotation/nondum/nondum-function.fab`, `nondum-method.fab`, `nondum.fab`
 
 Do not add `@ externa` or `@ subsidia` to current Norma/Triga/Gradus/Tela source.
@@ -795,8 +797,9 @@ corresponding idiom entry for:
 - shared union fields (`@ shared`, la `@ commune`)
 - generic class and explicit call-site application, including the newly landed
   `size` (la `magnitudo`) kind
-- kernel fragments (`kernel helper(...) fragment`, la `nucleum helper(...) fragment`) and
-  manifest-bound stage contracts (`@ annotation { target = fn }` / `target = field`; `@ vertex` and `@ fragment` have no built-in meaning)
+- retired kernel composition mode is refused as `PARSE018:nucleum_fragment_mode_retired`;
+  manifest-bound stage contracts (`@ annotation { target = fn }` / `target = field`;
+  `@ vertex` and `@ fragment` have no built-in meaning) are covered in the idioms
 - tagged-union `variant` construction and `case` payload binding
 - recoverable `require`
 - its boolean opposite `reject` (throws when the condition holds)
