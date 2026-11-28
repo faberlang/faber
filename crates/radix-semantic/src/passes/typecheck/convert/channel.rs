@@ -19,7 +19,7 @@ impl TypeChecker<'_> {
     ///
     /// # Errors
     ///
-    /// For a recognized failable pair, delegates to `check_text_failure_channel`
+    /// For a recognized failable pair, delegates to `check_conversion_failure_channel`
     /// to infer a sink or report an absent/incompatible one. This returns no
     /// success token: diagnostics and inference changes stay on the checker.
     pub(crate) fn check_conversion_propagation_channel(
@@ -31,6 +31,17 @@ impl TypeChecker<'_> {
         if !self.conversion_can_propagate_failure(source_ty, target_resolved) {
             return;
         }
+        self.check_conversion_failure_channel(source_ty, target_resolved, span);
+    }
+
+    /// Admit the failure channel for a built-in conversion row. Stream
+    /// materialization has its own admission path and does not use this seam.
+    pub(crate) fn check_conversion_failure_channel(
+        &mut self,
+        source_ty: TypeId,
+        target_resolved: TypeId,
+        span: radix_lexer::Span,
+    ) {
         self.check_text_failure_channel(source_ty, target_resolved, span);
     }
 

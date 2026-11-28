@@ -216,7 +216,7 @@ impl TypeChecker<'_> {
         if let Some(recovery) = recovery {
             self.note_conversion_recovery_checked(recovery, result);
         } else if failable {
-            self.check_text_failure_channel(source_ty, result, span);
+            self.check_conversion_failure_channel(source_ty, result, span);
         }
         result
     }

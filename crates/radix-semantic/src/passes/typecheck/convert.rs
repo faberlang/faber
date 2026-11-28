@@ -959,7 +959,7 @@ impl TypeChecker<'_> {
                 // channel carries the text payload like any other failable
                 // numeric `↦`, so a direct `fac`/`cape` infers `textus`
                 // instead of the `ignotum` escape.
-                self.check_text_failure_channel(source_ty, target_resolved, span);
+                self.check_conversion_failure_channel(source_ty, target_resolved, span);
             }
             return target_resolved;
         }
@@ -1350,7 +1350,7 @@ impl TypeChecker<'_> {
             if self.numeric_conversion_can_fail(source, source_ty, target_resolved, params)
                 || self.tensor_conversion_can_fail(source, source_ty, target_resolved, params)
             {
-                self.check_text_failure_channel(source_ty, target_resolved, span);
+                self.check_conversion_failure_channel(source_ty, target_resolved, span);
             }
         }
         target_resolved

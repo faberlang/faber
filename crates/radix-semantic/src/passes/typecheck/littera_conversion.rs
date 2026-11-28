@@ -72,7 +72,7 @@ impl TypeChecker<'_> {
         match (row, recovery) {
             (_, Some(recovery)) => self.note_conversion_recovery_checked(recovery, target_resolved),
             (LitteraRow::Failable, None) => {
-                self.check_text_failure_channel(source, target_resolved, span);
+                self.check_conversion_failure_channel(source, target_resolved, span);
             }
             (LitteraRow::Infallible, None) => {}
         }
