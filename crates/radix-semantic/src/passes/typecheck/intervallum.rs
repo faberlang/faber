@@ -72,11 +72,11 @@ impl TypeChecker<'_> {
     /// `step == None` denotes the implicit unit stride. An unresolved bound or
     /// step defaults toward `numerus`; bounds must satisfy the shared interval
     /// predicate, and an explicit step must be numeric. Literal nonpositive steps
-    /// and negated numeric literals are diagnosed without folding compound expressions.
-    /// Integer endpoints first use the range join; other pairs, including two integer
-    /// constants that both fold into `i128`, require exact type equality. Stored steps
-    /// additionally pass `stored_intervallum_step`; direct-consumer steps do not enter
-    /// type identity.
+    /// are diagnosed for explicit ranges, while implied-start ranges defer them to
+    /// the runtime consumer's unconditional entry check. Integer endpoints first
+    /// use the range join; other pairs, including two integer constants that both
+    /// fold into `i128`, require exact type equality. Stored steps additionally pass
+    /// `stored_intervallum_step`; direct-consumer steps do not enter type identity.
     /// The caller supplies children and spans from this analysis; no ordering or
     /// containment relationship between endpoint values is required or established.
     ///
@@ -89,6 +89,7 @@ impl TypeChecker<'_> {
         start: &mut HirExpression,
         end: &mut HirExpression,
         step: &mut Option<Box<HirExpression>>,
+        implied_start: bool,
         span: radix_lexer::Span,
     ) -> TypeId {
         let mut start_ty = self.check_expr(start);
@@ -118,7 +119,10 @@ impl TypeChecker<'_> {
             if !self.is_numeric(step_ty) {
                 self.invalid_operand_types(ISSUE_RANGE_STEP_MUST_BE_NUMERIC, step_expr.span);
             }
-            if constant_step_is_not_positive(step_expr) {
+            // Implied-zero walks defer even literal nonpositive steps to the
+            // unconditional entry check. Explicit ranges retain their semantic
+            // refusal; compound expressions remain the runtime consumer's concern.
+            if !implied_start && constant_step_is_not_positive(step_expr) {
                 self.error_issue(
                     SemanticErrorKind::OperandTypesInvalid,
                     ISSUE_RANGE_STEP_NOT_POSITIVE,

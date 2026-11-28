@@ -1312,8 +1312,12 @@ impl TypeChecker<'_> {
                 expr.span,
             ),
             HirExpressionKind::Intervallum {
-                start, end, step, ..
-            } => self.check_intervallum_expr(start, end, step, expr.span),
+                start,
+                end,
+                step,
+                implied_start,
+                ..
+            } => self.check_intervallum_expr(start, end, step, *implied_start, expr.span),
             HirExpressionKind::Assign(target, value) => self.check_assign(target, value),
             HirExpressionKind::Marked {
                 marker,

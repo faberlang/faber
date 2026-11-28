@@ -1,0 +1,21 @@
++++ toml
+locale = "en"
+term = "implied-literal-step-trap"
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "itera_stmt", "itera_clause", "implied_range", "literal"]
+category = "loop"
+summary = "An implied range's literal negative step reaches the unconditional run-time validation and traps."
+no_expected = "traps-by-design"
+syntax = "for exclusive 0 step -2 let i { … }"
+related = ["itera", "exclusive", "range-implied-zero-step-trap"]
+
+[case.expect]
+exit = 70
+stderr_contains = "range step must be positive"
+
++++ faber
+main {
+    for exclusive 0 step -2 let i {
+        print i
+    }
+}

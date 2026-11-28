@@ -1789,6 +1789,10 @@ mod gate_law_totality_test;
 mod integer_range_test;
 
 #[cfg(test)]
+#[path = "intervallum_step_test.rs"]
+mod intervallum_step_test;
+
+#[cfg(test)]
 #[path = "potentia_exponent_test.rs"]
 mod potentia_exponent_test;
 
