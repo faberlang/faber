@@ -209,6 +209,38 @@ fn authored_range_lockstep_reaches_qualification() {
     for (latin, source) in [
         (
             true,
+            "incipit { nota reducta via summa usque 0 et 0 … 0 sit x et y { redde x + y } }",
+        ),
+        (
+            true,
+            "incipit { nota reducta via summa ex 0 … 0 et usque 0 sit x et y { redde x + y } }",
+        ),
+        (
+            false,
+            "main { print reduce via sum inclusive 0 and 0 … 0 let x and y { return x + y } }",
+        ),
+        (
+            false,
+            "main { print reduce via sum from 0 … 0 and inclusive 0 let x and y { return x + y } }",
+        ),
+        (
+            true,
+            "incipit { nota reducta via summa ante -3 et usque -1 sit x et y { redde x + y } }",
+        ),
+        (
+            true,
+            "incipit { nota reducta via summa usque -1 et ante 0 sit x et y { redde x + y } }",
+        ),
+        (
+            false,
+            "main { print reduce via sum exclusive -3 and inclusive -1 let x and y { return x + y } }",
+        ),
+        (
+            false,
+            "main { print reduce via sum inclusive -1 and exclusive 0 let x and y { return x + y } }",
+        ),
+        (
+            true,
             "incipit { nota reducta via summa ante 4 et 0 ‥ 4 sit x et y { redde x + y } }",
         ),
         (
@@ -275,6 +307,77 @@ fn authored_mixed_range_tensor_lockstep_reaches_qualification() {
             assert_eq!(errors[0].args.len(), 1);
             assert_eq!(errors[0].args[0].name, "issue");
             assert_eq!(errors[0].args[0].value, "reducta_lockstep_unsupported");
+        }
+    }
+}
+
+#[test]
+fn authored_range_lockstep_length_diagnostics() {
+    for (latin, source, issue, lengths) in [
+        (
+            false,
+            "main { print reduce via sum exclusive -1 and inclusive 0 let x and y { return x + y } }",
+            "itera_lockstep_length_mismatch",
+            Some(("0", "1")),
+        ),
+        (
+            false,
+            "main { print reduce via sum inclusive 0 and exclusive -1 let x and y { return x + y } }",
+            "itera_lockstep_length_mismatch",
+            Some(("1", "0")),
+        ),
+        (
+            true,
+            "incipit { nota reducta via summa ante -1 et usque 0 sit x et y { redde x + y } }",
+            "itera_lockstep_length_mismatch",
+            Some(("0", "1")),
+        ),
+        (
+            true,
+            "incipit { nota reducta via summa usque 0 et ante -1 sit x et y { redde x + y } }",
+            "itera_lockstep_length_mismatch",
+            Some(("1", "0")),
+        ),
+        (
+            false,
+            "fn t(int n) → int { return reduce via sum exclusive n and inclusive -1 let x and y { return x + y } } main { }",
+            "itera_lockstep_length_unproven",
+            None,
+        ),
+        (
+            true,
+            "functio t(numerus n) → numerus { redde reducta via summa usque -1 et ante n sit x et y { redde x + y } } incipit { }",
+            "itera_lockstep_length_unproven",
+            None,
+        ),
+    ] {
+        let cfg = Config::default()
+            .with_dev_locale_root()
+            .with_target(Target::HirFaber);
+        let cfg = if latin { cfg.with_latin_locale() } else { cfg };
+        let errors = match analyze_source(&Session::new(cfg), "ranges.fab", source, AnalyzeRequest::default()) {
+            Ok(_) => panic!("expected {issue}: {source}"),
+            Err(errors) => errors,
+        };
+        let error = errors
+            .iter()
+            .find(|error| error.issue() == Some(issue))
+            .unwrap_or_else(|| panic!("{source}: {errors:?}"));
+        assert_eq!(error.code, Some("SEM010"));
+        if let Some((expected, actual)) = lengths {
+            for (name, value) in [("expected", expected), ("actual", actual)] {
+                assert_eq!(
+                    error
+                        .args
+                        .iter()
+                        .find(|arg| arg.name == name)
+                        .unwrap()
+                        .value,
+                    value
+                );
+            }
+        } else {
+            assert_eq!(error.args.len(), 1);
         }
     }
 }

@@ -274,6 +274,70 @@ fn range_lockstep_reduction_length_diagnostics_have_stable_identity_and_argument
     checker.insert_binding(DefId(900), number);
     checker.insert_binding(DefId(901), number);
 
+    for (left_end, left_kind, right_end, right_kind, left_len, right_len) in [
+        (
+            0,
+            HirRangeKind::Exclusive,
+            -3,
+            HirRangeKind::Inclusive,
+            0,
+            0,
+        ),
+        (
+            -3,
+            HirRangeKind::Exclusive,
+            0,
+            HirRangeKind::Inclusive,
+            0,
+            1,
+        ),
+        (
+            0,
+            HirRangeKind::Inclusive,
+            -3,
+            HirRangeKind::Exclusive,
+            1,
+            0,
+        ),
+        (
+            -1,
+            HirRangeKind::Inclusive,
+            0,
+            HirRangeKind::Exclusive,
+            0,
+            0,
+        ),
+    ] {
+        checker.errors.clear();
+        let mut pair = reduction(
+            range(left_end, left_kind, true),
+            range(right_end, right_kind, true),
+        );
+        checker.check_expr(&mut pair);
+        if left_len == right_len {
+            assert!(checker.errors.is_empty(), "{:?}", checker.errors);
+        } else {
+            let error = checker
+                .errors
+                .iter()
+                .find(|e| e.issue() == Some("itera_lockstep_length_mismatch"))
+                .expect("unequal implied ranges must be diagnosed");
+            assert_eq!(crate::semantic_spec(error.kind).code, "SEM010");
+            for (name, value) in [("expected", left_len), ("actual", right_len)] {
+                assert_eq!(
+                    error
+                        .args
+                        .iter()
+                        .find(|arg| arg.name == name)
+                        .unwrap()
+                        .value,
+                    value.to_string()
+                );
+            }
+        }
+    }
+
+    checker.errors.clear();
     let mut mismatch = reduction(
         range_from(integer(0), integer(4), HirRangeKind::Exclusive),
         range_from(integer(0), integer(2), HirRangeKind::Exclusive),
@@ -327,6 +391,27 @@ fn range_lockstep_reduction_length_diagnostics_have_stable_identity_and_argument
         "independently dynamic ranges are not evidence of equal lengths: {:?}",
         checker.errors
     );
+
+    for dynamic_first in [true, false] {
+        checker.errors.clear();
+        let mut dynamic_range = range(0, HirRangeKind::Inclusive, true);
+        let HirExpressionKind::Intervallum { end, .. } = &mut dynamic_range.kind else {
+            panic!()
+        };
+        **end = expr(HirExpressionKind::Path(DefId(900)));
+        let empty = range(-1, HirRangeKind::Inclusive, true);
+        let mut pair = if dynamic_first {
+            reduction(dynamic_range, empty)
+        } else {
+            reduction(empty, dynamic_range)
+        };
+        checker.check_expr(&mut pair);
+        assert_eq!(checker.errors.len(), 1, "{:?}", checker.errors);
+        let error = &checker.errors[0];
+        assert_eq!(crate::semantic_spec(error.kind).code, "SEM010");
+        assert_eq!(error.issue(), Some("itera_lockstep_length_unproven"));
+        assert_eq!(error.args.len(), 1);
+    }
 
     checker.errors.clear();
     let huge = expr(HirExpressionKind::Literal(HirLiteral::Int(u64::MAX)));
