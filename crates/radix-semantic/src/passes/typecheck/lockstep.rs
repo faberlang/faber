@@ -440,16 +440,15 @@ fn literal_range_length(
     if ascending && end < start {
         return Some(0);
     }
-    let distance = if end >= start {
-        end.checked_sub(start)?
-    } else {
-        start.checked_sub(end)?
-    };
+    // Bounds may span the full signed domain even when a large step makes
+    // their iteration count small enough to prove. Compute distance unsigned.
+    let distance = start.abs_diff(end);
+    let step = step as u128;
     let count = if inclusive {
-        distance.checked_div(step)?.checked_add(1)?
+        (distance / step).checked_add(1)?
     } else {
-        let quotient = distance.checked_div(step)?;
-        quotient.checked_add(i128::from(distance.checked_rem(step)? != 0))?
+        let quotient = distance / step;
+        quotient.checked_add(u128::from(distance % step != 0))?
     };
     u64::try_from(count).ok()
 }
