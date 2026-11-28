@@ -556,6 +556,7 @@ impl Emitter<'_> {
             end,
             step,
             kind,
+            ..
         } = &index.kind
         else {
             return Err(not_yet("list window with a non-interval index"));

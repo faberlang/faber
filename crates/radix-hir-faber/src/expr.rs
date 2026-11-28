@@ -1009,6 +1009,7 @@ impl super::FaberCodegen<'_> {
                 end,
                 step,
                 kind,
+                ..
             } => {
                 self.write_expr(start, names, surface, writer);
                 // Range glyphs use the same space padding as other infix glyphs,
@@ -1555,7 +1556,15 @@ impl super::FaberCodegen<'_> {
                     writer.write(surface.contextual_keyword(op.keyword_key()));
                 }
                 writer.write(" ");
-                let implied_range = if self.implied_range_starts.contains(&source.id) {
+                // The authored range word (`ante`/`usque`) is carried on the node:
+                // only an implied zero start re-emits the word form.
+                let implied_range = if matches!(
+                    &source.kind,
+                    HirExpressionKind::Intervallum {
+                        implied_start: true,
+                        ..
+                    }
+                ) {
                     match &source.kind {
                         HirExpressionKind::Intervallum {
                             kind, end, step, ..
@@ -1864,9 +1873,16 @@ impl super::FaberCodegen<'_> {
         surface: &impl KeywordSurface,
         writer: &mut CodeWriter,
     ) {
+        // The authored range word (`ante`/`usque`) is carried on the node:
+        // only an implied zero start re-emits the word form.
         let implied_range = if mode == radix_hir::HirIteraMode::Ab
-            && self.implied_range_starts.contains(&iter.id)
-        {
+            && matches!(
+                &iter.kind,
+                HirExpressionKind::Intervallum {
+                    implied_start: true,
+                    ..
+                }
+            ) {
             match &iter.kind {
                 HirExpressionKind::Intervallum {
                     kind, end, step, ..

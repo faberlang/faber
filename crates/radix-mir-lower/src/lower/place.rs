@@ -219,7 +219,7 @@ impl FunctionBuilder<'_> {
         index: &HirExpression,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
-        let HirExpressionKind::Intervallum { start, end, step, kind } = &index.kind else {
+        let HirExpressionKind::Intervallum { start, end, step, kind, .. } = &index.kind else {
             self.errors
                 .push(MirError::not_yet(index.span, "vector bracket range needs literal bounds"));
             return None;
@@ -787,7 +787,7 @@ impl FunctionBuilder<'_> {
         index: &HirExpression,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
-        let HirExpressionKind::Intervallum { start, end, step, kind } = &index.kind else {
+        let HirExpressionKind::Intervallum { start, end, step, kind, .. } = &index.kind else {
             return self.lower_tensor_bracket_get(object, index, expr);
         };
         let receiver = self.lower_expr_value(object)?;
@@ -865,7 +865,7 @@ impl FunctionBuilder<'_> {
                 ));
                 return None;
             };
-            if let HirExpressionKind::Intervallum { start, end, step, kind } = &slot.kind {
+            if let HirExpressionKind::Intervallum { start, end, step, kind, .. } = &slot.kind {
                 starts.push(self.lower_expr_value(start)?);
                 ends.push(self.lower_expr_value(end)?);
                 steps.push(match step.as_deref() {
@@ -963,7 +963,7 @@ impl FunctionBuilder<'_> {
     /// A scalar gives one `u8` coordinate; a range delegates to `literal_range_coordinates`.
     /// Neither path compares coordinates with the source axis extent.
     fn matrix_slot_indices(&mut self, slot: &HirExpression, span: Span) -> Option<Vec<u8>> {
-        if let HirExpressionKind::Intervallum { start, end, step, kind } = &slot.kind {
+        if let HirExpressionKind::Intervallum { start, end, step, kind, .. } = &slot.kind {
             return self.literal_range_coordinates(
                 start,
                 end,

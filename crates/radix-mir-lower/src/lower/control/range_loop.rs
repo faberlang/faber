@@ -234,7 +234,7 @@ impl FunctionBuilder<'_> {
 
         let mut members = Vec::with_capacity(ranges.len());
         for range in ranges {
-            let HirExpressionKind::Intervallum { start, end, step, kind } = &range.kind else {
+            let HirExpressionKind::Intervallum { start, end, step, kind, .. } = &range.kind else {
                 self.errors.push(MirError::not_yet(
                     range.span,
                     "itera range product member before range MIR lowering",

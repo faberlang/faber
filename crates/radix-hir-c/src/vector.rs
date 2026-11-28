@@ -212,6 +212,7 @@ impl Emitter<'_> {
             end,
             step,
             kind,
+            ..
         } = &index.kind
         else {
             return Err(not_yet("vector range slice with a non-interval index"));

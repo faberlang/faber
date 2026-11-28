@@ -43,6 +43,12 @@ impl KeywordSurface for EnglishSurface {
 }
 
 fn range(id: u32, inclusive: bool, name: DefId) -> HirExpression {
+    range_implied(id, inclusive, name, false)
+}
+
+/// A `0 .. n` interval whose zero start is either authored or implied by a
+/// range word; the distinction travels on the node's `implied_start`.
+fn range_implied(id: u32, inclusive: bool, name: DefId, implied_start: bool) -> HirExpression {
     HirExpression {
         id: HirId(id),
         kind: HirExpressionKind::Intervallum {
@@ -64,6 +70,7 @@ fn range(id: u32, inclusive: bool, name: DefId) -> HirExpression {
             } else {
                 HirRangeKind::Exclusive
             },
+            implied_start,
         },
         ty: None,
         span: Span::default(),
@@ -94,14 +101,11 @@ fn emit(inclusive: bool, implied: bool) -> String {
     let mut interner = Interner::new();
     let n = interner.intern("n");
     let i = interner.intern("i");
-    let source = range(10, inclusive, DefId(1));
+    let source = range_implied(10, inclusive, DefId(1), implied);
     let expr = loop_expr(20, source, i);
     let mut names = FxHashMap::default();
     names.insert(DefId(1), n);
-    let mut codegen = FaberCodegen::new(&types, &interner);
-    if implied {
-        codegen.implied_range_starts.insert(HirId(10));
-    }
+    let codegen = FaberCodegen::new(&types, &interner);
     let mut writer = CodeWriter::new();
     codegen.write_expr(&expr, &names, &EnglishSurface, &mut writer);
     writer.finish()
@@ -309,7 +313,7 @@ fn implied_range_reduction_keeps_its_word() {
     let mut interner = Interner::new();
     let n = interner.intern("n");
     let k = interner.intern("k");
-    let source = range(10, true, DefId(1));
+    let source = range_implied(10, true, DefId(1), true);
     let expr = HirExpression {
         id: HirId(30),
         kind: HirExpressionKind::Reduction {
@@ -331,8 +335,7 @@ fn implied_range_reduction_keeps_its_word() {
     };
     let mut names = FxHashMap::default();
     names.insert(DefId(1), n);
-    let mut codegen = FaberCodegen::new(&types, &interner);
-    codegen.implied_range_starts.insert(HirId(10));
+    let codegen = FaberCodegen::new(&types, &interner);
     let mut writer = CodeWriter::new();
     codegen.write_expr(&expr, &names, &EnglishSurface, &mut writer);
     let sugar = writer.finish();
@@ -346,7 +349,7 @@ fn bodyless_implied_range_reduction_keeps_its_word() {
     let types = TypeTable::new();
     let mut interner = Interner::new();
     let n = interner.intern("n");
-    let source = range(10, false, DefId(1));
+    let source = range_implied(10, false, DefId(1), true);
     let expr = HirExpression {
         id: HirId(30),
         kind: HirExpressionKind::Reduction {
@@ -367,8 +370,7 @@ fn bodyless_implied_range_reduction_keeps_its_word() {
         span: Span::default(),
     };
     let names = FxHashMap::from_iter([(DefId(1), n)]);
-    let mut codegen = FaberCodegen::new(&types, &interner);
-    codegen.implied_range_starts.insert(HirId(10));
+    let codegen = FaberCodegen::new(&types, &interner);
     let mut writer = CodeWriter::new();
     codegen.write_expr(&expr, &names, &EnglishSurface, &mut writer);
     let emitted = writer.finish();

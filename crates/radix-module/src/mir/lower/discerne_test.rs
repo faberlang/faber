@@ -447,6 +447,7 @@ fn range_itera_stops_when_bounds_fail_to_lower() {
             end: Box::new(end),
             step: None,
             kind: HirRangeKind::Exclusive,
+            implied_start: false,
         },
         ty: Some(numerus),
         span,

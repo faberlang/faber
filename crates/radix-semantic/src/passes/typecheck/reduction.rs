@@ -1367,6 +1367,7 @@ fn range_proven_nonempty(source: &HirExpression) -> bool {
         end,
         step: None,
         kind,
+        ..
     } = &source.kind
     else {
         return false;

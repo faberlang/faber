@@ -104,6 +104,7 @@ fn implied_loop_with_negative_bound_and_step_keeps_its_range_witness() {
             end,
             step,
             kind,
+            implied_start,
         } = &iter.kind
         else {
             panic!("expected interval");
@@ -135,6 +136,9 @@ fn implied_loop_with_negative_bound_and_step_keeps_its_range_witness() {
                 .contains(&iter.id),
             index == 0
         );
+        // The semantic origin matches the presentation witness: the range
+        // word implies the zero start, the authored `0 ‥` does not.
+        assert_eq!(*implied_start, index == 0);
     }
     assert_eq!(entry.statements.len(), 2);
     assert_eq!(fixture.result.presentation.implied_range_starts.len(), 1);

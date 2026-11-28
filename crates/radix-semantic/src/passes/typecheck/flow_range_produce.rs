@@ -743,6 +743,7 @@ impl TypeChecker<'_> {
                 end,
                 step,
                 kind,
+                ..
             } = &rhs.kind
             else {
                 return None;
@@ -829,6 +830,7 @@ impl TypeChecker<'_> {
             end,
             step,
             kind,
+            ..
         } = &iter.kind
         else {
             return None;

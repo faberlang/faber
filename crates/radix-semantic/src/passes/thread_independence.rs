@@ -1726,6 +1726,7 @@ impl BodyProof<'_> {
                 end,
                 step,
                 kind,
+                ..
             },
         ) = (thread, &source.kind)
         {
@@ -1762,6 +1763,7 @@ impl BodyProof<'_> {
                 end,
                 step,
                 kind,
+                ..
             } = &source.kind
         {
             let axes = lane_axes(coordinates, binding, source);
@@ -2357,6 +2359,7 @@ fn prove(
         end,
         step,
         kind,
+        ..
     } = &source.kind
     {
         let axes = lane_axes(coords, binding, source);

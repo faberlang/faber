@@ -346,6 +346,7 @@ impl Emitter<'_> {
             end,
             step,
             kind,
+            ..
         } = &range.kind
         else {
             return Err(unsupported("range loop over a value that is not a range"));

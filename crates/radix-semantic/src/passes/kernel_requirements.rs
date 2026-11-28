@@ -3553,6 +3553,7 @@ impl BodyFacts<'_> {
             end,
             step,
             kind,
+            ..
         } = &rhs.kind
         else {
             return;
@@ -3589,6 +3590,7 @@ impl BodyFacts<'_> {
             end,
             step,
             kind,
+            ..
         } = &expr.kind
         else {
             return self.peek_range(expr);

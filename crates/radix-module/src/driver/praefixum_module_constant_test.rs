@@ -66,18 +66,24 @@ fn folded_module_constant_retains_implied_range_for_authored_body_and_loads_in_f
     struct FindRange {
         id: crate::hir::HirId,
         found: bool,
+        implied: bool,
     }
     impl HirVisitor for FindRange {
         fn visit_expr(&mut self, expr: &HirExpression) {
-            if expr.id == self.id && matches!(expr.kind, HirExpressionKind::Intervallum { .. }) {
+            if expr.id == self.id
+                && let HirExpressionKind::Intervallum { implied_start, .. } = &expr.kind
+            {
                 self.found = true;
+                self.implied = *implied_start;
             }
             radix_hir::visit::walk_expr(self, expr);
         }
     }
-    let mut range = FindRange { id: authored_range_id, found: false };
+    let mut range = FindRange { id: authored_range_id, found: false, implied: false };
     range.visit_expr(authored);
     assert!(range.found, "range witness remains on the authored constant body");
+    // Folding preserves the semantic implied-zero origin on the retained body.
+    assert!(range.implied, "authored range keeps its semantic implied start");
     assert_fhir_loads(&unit);
 }
 

@@ -1725,6 +1725,7 @@ fn concrete_range_values(source: &HirExpression) -> Option<Vec<i64>> {
         end,
         step,
         kind,
+        ..
     } = &source.kind
     else {
         return None;

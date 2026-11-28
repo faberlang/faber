@@ -662,7 +662,7 @@ impl FunctionBuilder<'_> {
         }
         match mode {
             HirIteraMode::Ab => {
-                if let HirExpressionKind::Intervallum { start, end, step, kind } = &iter.kind {
+                if let HirExpressionKind::Intervallum { start, end, step, kind, .. } = &iter.kind {
                     self.lower_range_itera(&RangeIteraLowering {
                         binding: Some(binding),
                         name: Some(name),

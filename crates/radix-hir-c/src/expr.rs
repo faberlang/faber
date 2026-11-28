@@ -841,6 +841,7 @@ impl Emitter<'_> {
                 end,
                 step,
                 kind,
+                ..
             } => self.intervallum_value(start, end, step.as_deref(), *kind, expr.ty),
             // `v ↦ lo‥hi`: clamp into the interval's member span. A range
             // source takes the target's inclusivity and stride instead.
@@ -3823,6 +3824,7 @@ impl Emitter<'_> {
             end,
             step,
             kind,
+            ..
         } = &range.kind
         else {
             return Err(not_yet("membership over a value that is not a range"));

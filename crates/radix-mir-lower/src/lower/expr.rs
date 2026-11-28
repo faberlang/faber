@@ -123,7 +123,7 @@ pub trait HirExpressionLoweringVisitor {
             HirExpressionKind::Format { value, spec } => self.visit_format_expr(value, *spec, expr),
             HirExpressionKind::Adfirma(cond, message) => self.visit_adfirma_expr(cond, message.as_deref(), expr),
             HirExpressionKind::Ad { route, opener } => self.visit_ad_expr(*route, opener.as_deref(), expr),
-            HirExpressionKind::Intervallum { start, end, step, kind } => {
+            HirExpressionKind::Intervallum { start, end, step, kind, .. } => {
                 self.visit_interval_expr(start, end, step.as_deref(), *kind, expr)
             }
             HirExpressionKind::Conversio { source, target, params, recovery, route, implicit } => {

@@ -331,6 +331,7 @@ fn adjacent_pair_slices(
             end,
             step: None,
             kind: radix_hir::HirRangeKind::Exclusive,
+            ..
         } = &range.kind
         else {
             return None;

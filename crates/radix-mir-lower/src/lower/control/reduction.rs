@@ -599,7 +599,7 @@ impl FunctionBuilder<'_> {
         expr: &HirExpression,
     ) -> Option<MirOperand> {
         use radix_hir::HirReductionOp as Op;
-        let radix_hir::HirExpressionKind::Intervallum { start, end, step, kind } = &source.kind else {
+        let radix_hir::HirExpressionKind::Intervallum { start, end, step, kind, .. } = &source.kind else {
             return None;
         };
         let (binding, name) = match (binding, body) {

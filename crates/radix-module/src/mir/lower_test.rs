@@ -265,6 +265,7 @@ fn unsupported_range_expr(numerus: crate::semantic::TypeId, span: crate::lexer::
                     end: Box::new(literal(4, 1)),
                     step: None,
                     kind: HirRangeKind::Exclusive,
+                    implied_start: false,
                 },
                 ty: Some(numerus),
                 span,

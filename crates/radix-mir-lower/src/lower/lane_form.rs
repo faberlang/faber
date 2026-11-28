@@ -772,7 +772,7 @@ impl FunctionBuilder<'_> {
         if !reduce_coordinates.is_empty() || term_body.expr.is_some() || term_body.statements.len() != 1 {
             return None;
         }
-        let HirExpressionKind::Intervallum { start, end, step: None, kind: HirRangeKind::Exclusive } = &source.kind
+        let HirExpressionKind::Intervallum { start, end, step: None, kind: HirRangeKind::Exclusive, .. } = &source.kind
         else {
             return None;
         };

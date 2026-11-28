@@ -2426,6 +2426,7 @@ impl Lowerer<'_> {
                 radix_syntax::RangeKind::Exclusive => radix_hir::HirRangeKind::Exclusive,
                 radix_syntax::RangeKind::Inclusive => radix_hir::HirRangeKind::Inclusive,
             },
+            implied_start: range.implied_start,
         }
     }
 

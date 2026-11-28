@@ -105,8 +105,6 @@ pub struct FaberCodegen<'a> {
     /// Ids of `Si` expressions lowered from `requirit`/`reice` guards; only
     /// these re-sugar to the guard statement form on emission.
     pub(crate) guard_si_ids: FxHashSet<radix_hir::HirId>,
-    /// Intervals whose zero start was implied by a loop-head range word.
-    pub(crate) implied_range_starts: FxHashSet<radix_hir::HirId>,
     /// Ids of `Discerne` expressions lowered from `elige` statements; only
     /// these re-emit with the `elige` vocabulary and a `ceterum` default arm.
     pub(crate) elige_expr_ids: FxHashSet<radix_hir::HirId>,
@@ -215,7 +213,6 @@ impl<'a> FaberCodegen<'a> {
             qualified_local_variants: FxHashMap::default(),
             imported_variant_union_path_ids: FxHashSet::default(),
             guard_si_ids: FxHashSet::default(),
-            implied_range_starts: FxHashSet::default(),
             elige_expr_ids: FxHashSet::default(),
             glyph_ids: FxHashSet::default(),
             coalesce_each_ids: FxHashSet::default(),
@@ -446,7 +443,6 @@ impl FaberCodegen<'_> {
         *self.type_emission_error.borrow_mut() = None;
         self.trivia = TriviaIndex::from_presentation(presentation);
         self.guard_si_ids = presentation.guard_si_ids.iter().copied().collect();
-        self.implied_range_starts = presentation.implied_range_starts.iter().copied().collect();
         self.elige_expr_ids = presentation.elige_expr_ids.iter().copied().collect();
         self.glyph_ids = presentation.glyph_ids.iter().copied().collect();
         self.coalesce_each_ids = presentation.coalesce_each_ids.iter().copied().collect();

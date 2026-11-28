@@ -553,7 +553,7 @@ impl FunctionBuilder<'_> {
     ) -> Option<MirOperand> {
         let ty = self.expr_ty(expr)?;
         let value = self.lower_expr_value(lhs)?;
-        let contained = if let HirExpressionKind::Intervallum { start, end, step: None, kind } = &rhs.kind {
+        let contained = if let HirExpressionKind::Intervallum { start, end, step: None, kind, .. } = &rhs.kind {
             let low = self.lower_expr_value(start)?;
             let high = self.lower_expr_value(end)?;
             let upper = if matches!(kind, HirRangeKind::Inclusive) {

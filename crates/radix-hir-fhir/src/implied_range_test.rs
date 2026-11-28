@@ -8,7 +8,11 @@ use radix_hir::{
 };
 use radix_lexer::Span;
 
-fn range_artifact(start: HirLiteral, witnesses: &[HirId]) -> crate::artifact::HirArtifact {
+fn range_artifact(
+    start: HirLiteral,
+    implied_start: bool,
+    witnesses: &[HirId],
+) -> crate::artifact::HirArtifact {
     let mut artifact = stub_artifact();
     let range = HirExpression {
         id: HirId(77),
@@ -27,6 +31,7 @@ fn range_artifact(start: HirLiteral, witnesses: &[HirId]) -> crate::artifact::Hi
             }),
             step: None,
             kind: HirRangeKind::Exclusive,
+            implied_start,
         },
         ty: None,
         span: Span::default(),
@@ -47,15 +52,19 @@ fn range_artifact(start: HirLiteral, witnesses: &[HirId]) -> crate::artifact::Hi
     artifact
 }
 
-fn range_start(start: HirLiteral, witnesses: &[HirId]) -> Result<(), HirArtifactError> {
-    let artifact = range_artifact(start, witnesses);
+fn range_start(
+    start: HirLiteral,
+    implied_start: bool,
+    witnesses: &[HirId],
+) -> Result<(), HirArtifactError> {
+    let artifact = range_artifact(start, implied_start, witnesses);
     let bytes = encode(&artifact).expect("encode artifact");
     decode(&bytes).map(|_| ())
 }
 
 #[test]
 fn implied_range_witness_requires_an_interval_with_literal_zero_start() {
-    let error = range_start(HirLiteral::Int(1), &[HirId(77)])
+    let error = range_start(HirLiteral::Int(1), true, &[HirId(77)])
         .expect_err("nonzero implied start must be rejected");
     assert!(matches!(
         error,
@@ -68,27 +77,46 @@ fn implied_range_witness_requires_an_interval_with_literal_zero_start() {
 
 #[test]
 fn witness_validation_cases() {
-    range_start(HirLiteral::Int(0), &[HirId(77)]).expect("zero start is valid");
+    range_start(HirLiteral::Int(0), true, &[HirId(77)]).expect("zero start is valid");
     // Explicit intervals do not require a zero lower bound.
-    range_start(HirLiteral::Int(1), &[]).expect("explicit nonzero start is valid");
+    range_start(HirLiteral::Int(1), false, &[]).expect("explicit nonzero start is valid");
+    // An authored zero start (`0 ‥ n`) is not an implied origin.
+    range_start(HirLiteral::Int(0), false, &[])
+        .expect("authored zero start without witness is valid");
     assert!(matches!(
-        range_start(HirLiteral::Bool(false), &[HirId(77)]),
+        range_start(HirLiteral::Bool(false), true, &[HirId(77)]),
         Err(HirArtifactError::InvalidPresentation {
             issue: "implied_range_start_not_zero",
             anchor: 77
         })
     ));
     assert!(matches!(
-        range_start(HirLiteral::Int(0), &[HirId(78)]),
+        range_start(HirLiteral::Int(0), true, &[HirId(78)]),
         Err(HirArtifactError::InvalidPresentation {
             issue: "implied_range_start_not_range",
             anchor: 78
         })
     ));
     assert!(matches!(
-        range_start(HirLiteral::Int(0), &[HirId(77), HirId(77)]),
+        range_start(HirLiteral::Int(0), true, &[HirId(77), HirId(77)]),
         Err(HirArtifactError::InvalidPresentation {
             issue: "duplicate_implied_range_start",
+            anchor: 77
+        })
+    ));
+    // A witnessed interval must carry the semantic implied-zero origin, and a
+    // semantically implied interval must carry its witness.
+    assert!(matches!(
+        range_start(HirLiteral::Int(0), false, &[HirId(77)]),
+        Err(HirArtifactError::InvalidPresentation {
+            issue: "implied_range_start_not_implied",
+            anchor: 77
+        })
+    ));
+    assert!(matches!(
+        range_start(HirLiteral::Int(0), true, &[]),
+        Err(HirArtifactError::InvalidPresentation {
+            issue: "implied_range_start_unwitnessed",
             anchor: 77
         })
     ));
@@ -98,7 +126,7 @@ fn witness_validation_cases() {
 fn implied_and_explicit_ranges_survive_both_wire_formats() {
     for implied in [true, false] {
         let witnesses = if implied { &[HirId(77)][..] } else { &[] };
-        let mut artifact = range_artifact(HirLiteral::Int(0), witnesses);
+        let mut artifact = range_artifact(HirLiteral::Int(0), implied, witnesses);
         let HirItemKind::Function(function) = &mut artifact.hir.items[0].kind else {
             panic!("expected function");
         };
@@ -133,10 +161,12 @@ fn implied_and_explicit_ranges_survive_both_wire_formats() {
                 end,
                 step,
                 kind,
+                implied_start,
             } = &range.kind
             else {
                 panic!("expected interval");
             };
+            assert_eq!(*implied_start, implied);
             assert!(matches!(
                 start.kind,
                 HirExpressionKind::Literal(HirLiteral::Int(0))
@@ -161,12 +191,12 @@ fn implied_and_explicit_ranges_survive_both_wire_formats() {
 
 #[test]
 fn msgpack_rejects_invalid_implied_start_but_accepts_explicit_start() {
-    let explicit = range_artifact(HirLiteral::Int(1), &[]);
+    let explicit = range_artifact(HirLiteral::Int(1), false, &[]);
     let bytes = crate::msgpack::encode_msgpack(&explicit).expect("encode explicit range");
     crate::msgpack::decode_msgpack(&bytes).expect("nonzero explicit start is valid");
 
     for start in [HirLiteral::Int(1), HirLiteral::Bool(false)] {
-        let artifact = range_artifact(start, &[HirId(77)]);
+        let artifact = range_artifact(start, true, &[HirId(77)]);
         let bytes = crate::msgpack::encode_msgpack(&artifact).expect("encode malformed range");
         assert!(matches!(
             crate::msgpack::decode_msgpack(&bytes),

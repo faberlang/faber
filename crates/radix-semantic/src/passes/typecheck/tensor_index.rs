@@ -1193,6 +1193,7 @@ pub(super) fn classify_static_index_range(
             end,
             step: _,
             kind,
+            ..
         } = &index.kind
     {
         let Some(start) = static_signed_number_literal(start) else {
@@ -1405,6 +1406,7 @@ pub(super) fn check_matrix_bracket_slot_list_index(
             end,
             step,
             kind,
+            ..
         } = &mut slot.kind
         {
             range_axes[axis] = true;
@@ -1611,6 +1613,7 @@ pub(super) fn check_tensor_bracket_slot_list_index(
             end,
             step,
             kind,
+            ..
         } = &mut slot.kind
         {
             has_range = true;
@@ -2002,6 +2005,7 @@ pub(super) fn check_tensor_bracket_range_index(
         end,
         step,
         kind,
+        ..
     } = &mut index.kind
     else {
         return tensor_with_fresh_shape(checker, elem);
@@ -2105,6 +2109,7 @@ pub(super) fn check_vector_bracket_range_index(
         end,
         step,
         kind,
+        ..
     } = &mut index.kind
     else {
         return checker.error_type;
