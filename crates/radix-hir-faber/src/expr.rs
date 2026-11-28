@@ -1834,11 +1834,7 @@ impl super::FaberCodegen<'_> {
             }
             current = nested;
         }
-        if chain.len() > 1
-            && let Some(first) = chain.first()
-            && let HirExpressionKind::Itera { coordinates, .. } = &first.kind
-            && coordinates.len() != chain.len()
-        {
+        if chain.len() > 1 {
             final_body.map(|body| (chain, body))
         } else {
             None

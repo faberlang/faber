@@ -355,6 +355,9 @@ impl FunctionBuilder<'_> {
                     .collect(),
             );
         }
+        if self.is_device_lowering() {
+            return self.tensor_axis_extents(tensor, None, rank, span);
+        }
         let integer = MirType::semantic(self.types.primitive(Primitive::Numerus));
         let Some(array) = self.types.find_array(integer.semantic_id()) else {
             self.errors

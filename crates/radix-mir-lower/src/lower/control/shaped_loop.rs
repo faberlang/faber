@@ -144,7 +144,7 @@ impl FunctionBuilder<'_> {
                 loop_after_id,
             )?;
         } else {
-            self.lower_shaped_tensor_body(iter, collection, element, binding, increment_id, loop_after_id)?;
+            self.lower_shaped_tensor_body(iter, collection, element, binding, bounds, increment_id, loop_after_id)?;
         }
 
         self.switch_to(increment_id);
@@ -164,54 +164,90 @@ impl FunctionBuilder<'_> {
     }
 
     /// Gather the current coordinate tuple and read the known-in-range tensor element.
-    /// Requires bound coordinate locals, their list type, and the element option type;
-    /// missing facts return `None`. Continue/break target this innermost axis only.
+    /// Device bodies read through a row-major linear `Index` projection; host bodies build
+    /// the coordinate list and call `TensorGet` plus an assumed unwrap. Continue/break target
+    /// this innermost axis only.
     pub(super) fn lower_shaped_tensor_body(
         &mut self,
         iter: &ArrayIteraLowering<'_>,
         collection: MirPlace,
         element: TypeId,
         binding: MirLocalId,
+        bounds: &[MirOperand],
         increment_id: MirBlockId,
         loop_after_id: MirBlockId,
     ) -> Option<()> {
         let numerus = self.bindings.get(&iter.coordinates.first()?.0)?.ty;
-        let index_array = self.require_array(numerus.semantic_id(), iter.iter.span, "shaped itera coordinate list")?;
-        let mut coordinate_operands = Vec::with_capacity(iter.coordinates.len());
-        for (def_id, _) in iter.coordinates {
-            let Some(binding) = self.bindings.get(def_id) else {
+        if self.is_device_lowering() {
+            // A device body reads its element through one linear place projection;
+            // the host index list (`TensorGet`) has no device form.
+            let mut coordinate_locals = Vec::with_capacity(iter.coordinates.len());
+            for (def_id, _) in iter.coordinates {
+                let Some(coord) = self.bindings.get(def_id) else {
+                    self.errors
+                        .push(MirError::validation(iter.iter.span, "shaped itera coordinate has no binding"));
+                    return None;
+                };
+                coordinate_locals.push(coord.local);
+            }
+            let mut linear = MirOperand::Place(MirPlace::local(coordinate_locals[0]));
+            for (axis, coord_local) in coordinate_locals.iter().enumerate().skip(1) {
+                let scaled = self.binary_temp(MirBinOp::Mul, linear, bounds[axis].clone(), numerus, iter.span);
+                linear = self.binary_temp(
+                    MirBinOp::Add,
+                    scaled,
+                    MirOperand::Place(MirPlace::local(*coord_local)),
+                    numerus,
+                    iter.span,
+                );
+            }
+            let mut cell = collection;
+            cell.projections.push(MirProjection::Index(linear));
+            self.assign(
+                MirPlace::local(binding),
+                MirOperand::Place(cell),
+                MirType::semantic(element),
+                iter.span,
+            );
+        } else {
+            let index_array =
+                self.require_array(numerus.semantic_id(), iter.iter.span, "shaped itera coordinate list")?;
+            let mut coordinate_operands = Vec::with_capacity(iter.coordinates.len());
+            for (def_id, _) in iter.coordinates {
+                let Some(binding) = self.bindings.get(def_id) else {
+                    self.errors
+                        .push(MirError::validation(iter.iter.span, "shaped itera coordinate has no binding"));
+                    return None;
+                };
+                coordinate_operands.push(MirAggregateItem::Operand(MirOperand::Place(MirPlace::local(binding.local))));
+            }
+            let index_list = self.construct_temp(
+                MirAggregateKind::Array,
+                MirAggregateFields::Ordered(coordinate_operands),
+                MirType::semantic(index_array),
+                iter.span,
+            );
+            let Some(option_ty) = self.types.find_equal(&Type::Option(element)) else {
                 self.errors
-                    .push(MirError::validation(iter.iter.span, "shaped itera coordinate has no binding"));
+                    .push(MirError::missing_type(iter.iter.span, "shaped itera element option"));
                 return None;
             };
-            coordinate_operands.push(MirAggregateItem::Operand(MirOperand::Place(MirPlace::local(binding.local))));
+            let option = self.runtime_call_value(
+                MirIntrinsic::Collection(MirCollectionOp::TensorGet),
+                vec![MirOperand::Place(collection), index_list],
+                MirType::semantic(option_ty),
+                iter.iter.span,
+            );
+            if !self.current_is_open() {
+                return None;
+            }
+            let value = self.assign_temp(
+                MirValueKind::Option(MirOptionOp::Unwrap { value: option, mode: MirOptionUnwrapMode::Assume }),
+                MirType::semantic(element),
+                iter.span,
+            );
+            self.assign(MirPlace::local(binding), value, MirType::semantic(element), iter.span);
         }
-        let index_list = self.construct_temp(
-            MirAggregateKind::Array,
-            MirAggregateFields::Ordered(coordinate_operands),
-            MirType::semantic(index_array),
-            iter.span,
-        );
-        let Some(option_ty) = self.types.find_equal(&Type::Option(element)) else {
-            self.errors
-                .push(MirError::missing_type(iter.iter.span, "shaped itera element option"));
-            return None;
-        };
-        let option = self.runtime_call_value(
-            MirIntrinsic::Collection(MirCollectionOp::TensorGet),
-            vec![MirOperand::Place(collection), index_list],
-            MirType::semantic(option_ty),
-            iter.iter.span,
-        );
-        if !self.current_is_open() {
-            return None;
-        }
-        let value = self.assign_temp(
-            MirValueKind::Option(MirOptionOp::Unwrap { value: option, mode: MirOptionUnwrapMode::Assume }),
-            MirType::semantic(element),
-            iter.span,
-        );
-        self.assign(MirPlace::local(binding), value, MirType::semantic(element), iter.span);
         self.breakables.push(BreakableContext {
             perge_target: Some(increment_id),
             rumpe_target: loop_after_id,

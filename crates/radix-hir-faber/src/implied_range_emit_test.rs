@@ -16,6 +16,7 @@ impl KeywordSurface for EnglishSurface {
     fn keyword(&self, kind: TokenKind) -> &str {
         match kind {
             TokenKind::Itera => "for",
+            TokenKind::Ex => "from",
             TokenKind::Apud => "at",
             TokenKind::Sit => "let",
             TokenKind::Varia => "mut",
@@ -225,6 +226,81 @@ fn distinct_lane_ids_keep_hand_written_thread_loops_nested() {
     assert_eq!(emitted.matches("for ").count(), 2, "{emitted:?}");
     assert_eq!(emitted.matches("thread lane").count(), 2, "{emitted:?}");
     assert!(!emitted.contains(", range"), "{emitted:?}");
+}
+
+#[test]
+fn same_lane_rank2_first_clause_still_emits_one_comma_head() {
+    let types = TypeTable::new();
+    let mut interner = Interner::new();
+    let grid = interner.intern("grid");
+    let cols = interner.intern("cols");
+    let r = interner.intern("r");
+    let c = interner.intern("c");
+    let j = interner.intern("j");
+    let cell = interner.intern("cell");
+    let col = interner.intern("col");
+    let inner = HirExpression {
+        id: HirId(20),
+        kind: HirExpressionKind::Itera {
+            mode: radix_hir::HirIteraMode::Ex,
+            coordinates: vec![(DefId(6), j)],
+            filum: Some(5),
+            binding: DefId(7),
+            binding_name: col,
+            binding_ty: None,
+            iter: Box::new(HirExpression {
+                id: HirId(21),
+                kind: HirExpressionKind::Path(DefId(2)),
+                ty: None,
+                span: Span::default(),
+            }),
+            body: HirBlock::simple(Vec::new(), None, Span::default()),
+            mutable: false,
+        },
+        ty: None,
+        span: Span::default(),
+    };
+    let outer = HirExpression {
+        id: HirId(22),
+        kind: HirExpressionKind::Itera {
+            mode: radix_hir::HirIteraMode::Ex,
+            coordinates: vec![(DefId(3), r), (DefId(4), c)],
+            filum: Some(5),
+            binding: DefId(5),
+            binding_name: cell,
+            binding_ty: None,
+            iter: Box::new(HirExpression {
+                id: HirId(23),
+                kind: HirExpressionKind::Path(DefId(1)),
+                ty: None,
+                span: Span::default(),
+            }),
+            body: HirBlock::simple(
+                vec![HirStatement {
+                    id: HirId(24),
+                    kind: HirStatementKind::Expr(inner),
+                    span: Span::default(),
+                }],
+                None,
+                Span::default(),
+            ),
+            mutable: false,
+        },
+        ty: None,
+        span: Span::default(),
+    };
+    let names = FxHashMap::from_iter([(DefId(1), grid), (DefId(2), cols)]);
+    let codegen = FaberCodegen::new(&types, &interner);
+    let mut writer = CodeWriter::new();
+    codegen.write_expr(&outer, &names, &EnglishSurface, &mut writer);
+    let emitted = writer.finish();
+
+    assert!(
+        emitted.starts_with("for from grid, from cols at [r, c, j] thread lane let cell, col {"),
+        "{emitted:?}"
+    );
+    assert_eq!(emitted.matches("for ").count(), 1, "{emitted:?}");
+    assert_eq!(emitted.matches("thread ").count(), 1, "{emitted:?}");
 }
 
 #[test]
