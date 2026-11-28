@@ -1,0 +1,65 @@
++++ toml
+locale = "en"
+term = "range-head-sugar-en"
+kind = "concept"
+category = "reduction"
+grammar = ["reducta_expr", "implied_range"]
+canonical = false
+summary = "Optional reduction results copy, reassign, test nil and coalesce lazily across calls."
+syntax = "let int ∪ none result ← reduce via max exclusive <end>"
+related = ["reduce", "coalesce", "nulla"]
+
++++ faber
+fn identity(int ∪ none value) → int ∪ none {
+    return value
+}
+
+fn noisy() → int {
+    print "fallback"
+    return 42
+}
+
+main {
+    let int ∪ none empty ← reduce via max exclusive 0
+    let int ∪ none winner ← reduce via min inclusive 2
+    print empty coalesce 7
+    print winner coalesce noisy()
+
+    if empty is none {
+        print "empty is none"
+    }
+
+    if winner not is none {
+        print "winner present"
+    }
+
+    mut int ∪ none result ← 5
+    let int ∪ none copy ← result
+    result ← reduce via max from 3 … -1 let k {
+        return k * 2
+    }
+    print copy coalesce 8
+    print result coalesce 9
+    result ← null
+    print result coalesce 10
+    print identity(null)
+    print identity(12)
+    print identity(empty)
+    print identity(winner)
+    print empty coalesce noisy()
+}
+
++++ text stdout
+7
+0
+empty is none
+winner present
+5
+6
+10
+none
+12
+none
+0
+fallback
+42

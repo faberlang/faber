@@ -1,0 +1,57 @@
++++ toml
+locale = "en"
+term = "range-head-sugar-en"
+kind = "concept"
+category = "reduction"
+grammar = ["reducta_expr", "implied_range", "range_expr"]
+canonical = false
+summary = "Optional integer extrema reductions keep none for empty walks and tag the winner otherwise."
+syntax = "print reduce via max exclusive <end>"
+related = ["reduce", "max", "min", "first"]
+
++++ faber
+main {
+    print reduce via max exclusive 0
+    print reduce via min exclusive -3
+    print reduce via max inclusive 0 let k {
+        return k - 10
+    }
+    print reduce via min inclusive 2
+    print reduce via max exclusive -2 let k {
+        return k
+    }
+    print reduce via min from 3 … 1 let k {
+        return k * 2
+    }
+    print reduce via max inclusive 3
+    print reduce via first inclusive 3 let k {
+        return k ≻ 1
+    }
+    print reduce via first exclusive -1 let k {
+        return k ≻ 0
+    }
+    print reduce via first from 3 … -1 let k {
+        return k ≺ 2
+    }
+    let int negative ← -4
+    print reduce via max exclusive negative let k {
+        return k + 1
+    }
+    print reduce via max from 3 … 0 step 2 let k {
+        return k
+    }
+}
+
++++ text stdout
+none
+none
+-10
+0
+none
+2
+3
+2
+none
+1
+none
+3
