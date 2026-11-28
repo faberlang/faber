@@ -4551,13 +4551,15 @@ impl Emitter<'_> {
         Ok(Operand::new(text, value).with_effect(true))
     }
 
-    /// Emit integer range sum/product and body-based boolean count/all/any.
+    /// Emit integer range sum/product/extrema and body-based boolean count/all/any.
     /// Other reduction shapes keep a named refusal.
     fn range_sum_reduction(&mut self, expression: &HirExpression) -> Result<Operand, CodegenError> {
         let HirExpressionKind::Reduction {
             op,
             source,
+            lockstep,
             coordinates,
+            walk_coordinates,
             group,
             filum,
             binding,
@@ -4573,10 +4575,14 @@ impl Emitter<'_> {
             op,
             radix_hir::HirReductionOp::Sum
                 | radix_hir::HirReductionOp::Product
+                | radix_hir::HirReductionOp::Max
+                | radix_hir::HirReductionOp::Min
                 | radix_hir::HirReductionOp::Count
                 | radix_hir::HirReductionOp::All
                 | radix_hir::HirReductionOp::Any
-        ) || !coordinates.is_empty()
+        ) || !lockstep.is_empty()
+            || !coordinates.is_empty()
+            || !walk_coordinates.is_empty()
             || group.is_some()
             || *filum
             || identity.is_some()
@@ -4596,6 +4602,67 @@ impl Emitter<'_> {
         };
 
         use radix_hir::HirReductionOp;
+        if matches!(op, HirReductionOp::Max | HirReductionOp::Min) {
+            let result = expression
+                .ty
+                .map(|ty| classify(self.type_view(), ty))
+                .transpose()?;
+            let optional = match result {
+                Some(Ty::Int) => false,
+                Some(Ty::Opt(Inner::Int)) => true,
+                _ => return Err(not_yet("range extremum outside plain integer result")),
+            };
+            let n = self.temps;
+            self.temps += 1;
+            let best = format!("faber_best{n}");
+            let seen = format!("faber_seen{n}");
+            let candidate = format!("faber_candidate{n}");
+            let cmp = if *op == HirReductionOp::Max { ">" } else { "<" };
+            let mut text =
+                format!("(__extension__ ({{ bool {seen} = false; faber_i128 {best} = 0; ");
+            let update = |emitter: &mut Self, out: &mut String, value: &str| {
+                emitter.line(
+                    out,
+                    &format!("faber_i128 {candidate} = (faber_i128)({value});"),
+                );
+                emitter.line(out, &format!("if (!{seen} || {candidate} {cmp} {best}) {{ {best} = {candidate}; {seen} = true; }}"));
+            };
+            if let Some(term) = term {
+                let Some(binding) = *binding else {
+                    return Err(not_yet("range reduction without an element binding"));
+                };
+                self.range_loop_with_body(&mut text, binding, source, *mutable, |emitter, out| {
+                    let value = emitter.expr(term)?;
+                    if !matches!(value.value, Value::Int | Value::Exact) {
+                        return Err(unsupported(
+                            "range extremum term that is not a finite integer",
+                        ));
+                    }
+                    update(emitter, out, &value.text);
+                    Ok(())
+                })?;
+            } else {
+                if binding.is_some() {
+                    return Err(not_yet("range reduction with incomplete body metadata"));
+                }
+                self.range_loop_with_value(&mut text, source, |emitter, out, value| {
+                    update(emitter, out, value);
+                    Ok(())
+                })?;
+            }
+            self.support.need(Helper::StoreI64);
+            if optional {
+                self.need_class(Ty::Opt(Inner::Int));
+                text.push_str(&format!(
+                    "((faber_opt_i64){{{seen}, faber_store_i64({best}, \"range extremum\")}}); }}))"
+                ));
+                return Ok(Operand::new(text, Value::Opt(Inner::Int)).with_effect(true));
+            }
+            text.push_str(&format!(
+                "faber_store_i64({best}, \"range extremum\"); }}))"
+            ));
+            return Ok(Operand::new(text, Value::Int).with_effect(true));
+        }
         if matches!(
             op,
             HirReductionOp::Count | HirReductionOp::All | HirReductionOp::Any

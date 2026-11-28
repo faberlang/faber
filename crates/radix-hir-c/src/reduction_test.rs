@@ -531,13 +531,13 @@ fn bodyless_range_sum_and_product_use_the_held_members() {
 
 // The front end currently refuses a stepped range as a reduction value. Preserve
 // the analyzed step from a loop to exercise the semantic HIR caller directly.
-fn bodyless_product_with_step(step_value: i32) -> String {
+fn bodyless_range_with_step(op: &str, bound_value: i32, step_value: i32) -> String {
     use radix_codegen_shared::Codegen;
     use radix_hir::{HirExpressionKind as E, HirStatementKind as S};
     use radix_module::driver::{AnalyzeRequest, Config, Session, analyze_source};
 
     let source = crate::test_support::inline(&format!(
-        "fn bound() → int {{ print 11\n return -1 }}\nfn stride() → int {{ print 22\n return {step_value} }}\nmain {{\n for exclusive bound() step stride() let i {{ print i }}\n print reduce via product exclusive bound()\n}}"
+        "fn bound() → int {{ print 11\n return {bound_value} }}\nfn stride() → int {{ print 22\n return {step_value} }}\nmain {{\n for exclusive bound() step stride() let i {{ print i }}\n print reduce via {op} exclusive bound()\n}}"
     ));
     let session = Session::new(Config::default().with_dev_locale_root());
     let mut analyzed = analyze_source(&session, "step.fab", &source, AnalyzeRequest::default())
@@ -569,21 +569,21 @@ fn bodyless_product_with_step(step_value: i32) -> String {
     statements.remove(0);
     crate::CCodegen::new(&analyzed.hir, &analyzed.interner)
         .generate(&analyzed.hir, &analyzed.types, &analyzed.interner)
-        .expect("emit stepped product")
+        .expect("emit stepped reduction")
         .code
 }
 
 #[test]
 fn bodyless_empty_reduction_evaluates_step_once() {
     assert_eq!(
-        crate::test_support::run_c_code(&bodyless_product_with_step(2)),
+        crate::test_support::run_c_code(&bodyless_range_with_step("product", -1, 2)),
         "11\n22\n1\n"
     );
 }
 
 #[test]
 fn bodyless_empty_reduction_checks_step() {
-    let code = bodyless_product_with_step(0);
+    let code = bodyless_range_with_step("product", -1, 0);
     assert!(
         code.find("range step must be positive").unwrap()
             < code.find("for (int64_t faber_r").unwrap(),
@@ -592,6 +592,90 @@ fn bodyless_empty_reduction_checks_step() {
     let output = crate::test_support::run_c_output(&code);
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("range step must be positive"));
+}
+
+#[test]
+fn bodyless_extremum_checks_step_before_empty_walk() {
+    assert_eq!(
+        crate::test_support::run_c_code(&bodyless_range_with_step("max", -1, 2)),
+        "11\n22\nnihil\n"
+    );
+    assert_eq!(
+        crate::test_support::run_c_code(&bodyless_range_with_step("max", 5, 2)),
+        "11\n22\n4\n"
+    );
+    let output = crate::test_support::run_c_output(&bodyless_range_with_step("min", -1, -2));
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("range step must be positive"));
+}
+
+#[test]
+fn integer_range_extrema_honor_implied_and_explicit_direction() {
+    let source = "fn bound() → int { print 11\n return -3 }\nmain {\n let int n ← 4\n let int high ← 3\n print reduce via max exclusive bound()\n print reduce via min inclusive bound()\n print reduce via max inclusive 0\n print reduce via min from 3 … 1\n print reduce via max inclusive n\n print reduce via min from high … 1\n print reduce via max inclusive -1 let i { return i * 2 }\n print reduce via max inclusive 3 let i { return i * 2 }\n}";
+    assert_eq!(
+        crate::test_support::run_c(source),
+        "11\nnone\n11\nnone\n0\n1\n4\n1\nnone\n6\n"
+    );
+}
+
+#[test]
+fn integer_range_extrema_evaluate_every_term_and_refuse_float_terms() {
+    let stderr = crate::test_support::run_c_failure(
+        "main { print reduce via max from 0 … 2 let i { return i * (10 / (1 - i)) } }",
+    );
+    assert!(stderr.contains("integer division failed"), "{stderr}");
+    assert_eq!(
+        crate::test_support::rejected(
+            "main { print reduce via min inclusive 2 let i { return 1.5 } }"
+        ),
+        "range extremum outside plain integer result"
+    );
+}
+
+#[test]
+fn range_extrema_refuse_unimplemented_lockstep_and_walk_coordinates() {
+    use radix_codegen_shared::Codegen;
+    use radix_hir::{HirExpressionKind as E, HirReductionLockstep, HirStatementKind as S};
+    use radix_module::driver::{AnalyzeRequest, Config, Session, analyze_source};
+
+    let session = Session::new(Config::default().with_dev_locale_root());
+    let source =
+        crate::test_support::inline("main { print reduce via max inclusive 2 let i { return i } }");
+    let analyzed =
+        analyze_source(&session, "extremum.fab", &source, AnalyzeRequest::default()).unwrap();
+    for coordinates in [false, true] {
+        let mut hir = analyzed.hir.clone();
+        let S::Expr(print) = &mut hir.entry.as_mut().unwrap().statements[0].kind else {
+            panic!("print")
+        };
+        let E::Scribe(_, args) = &mut print.kind else {
+            panic!("scribe")
+        };
+        let E::Reduction {
+            source,
+            binding,
+            lockstep,
+            walk_coordinates,
+            ..
+        } = &mut args[0].kind
+        else {
+            panic!("reduction")
+        };
+        let binder = binding.unwrap();
+        if coordinates {
+            walk_coordinates.push(binder);
+        } else {
+            lockstep.push(HirReductionLockstep {
+                source: (**source).clone(),
+                binding: binder,
+            });
+        }
+        let err = crate::CCodegen::new(&hir, &analyzed.interner)
+            .generate(&hir, &analyzed.types, &analyzed.interner)
+            .expect_err("unsupported reduction metadata");
+        assert!(err.args.iter().any(|arg| arg.name == "construct"
+            && arg.value == "reduction outside the C range-sum subset"));
+    }
 }
 
 #[test]
