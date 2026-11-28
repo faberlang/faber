@@ -209,6 +209,19 @@ fn fill_row_program(case: &FillProgram, types: &mut TypeTable) -> (MirProgram, T
         ),
         nota(MirOperand::Place(place(6)), unit),
         nota(MirOperand::Place(place(0)), unit),
+        // Filling the result again must not mutate either earlier tensor.
+        call(
+            Some(place(7)),
+            MirIntrinsic::Collection(MirCollectionOp::TensorFill),
+            vec![
+                MirOperand::Place(place(6)),
+                MirOperand::Constant(MirConstant::Float(-9.5)),
+            ],
+            receiver,
+        ),
+        nota(MirOperand::Place(place(7)), unit),
+        nota(MirOperand::Place(place(6)), unit),
+        nota(MirOperand::Place(place(0)), unit),
     ];
     let locals = [
         receiver,
@@ -217,6 +230,7 @@ fn fill_row_program(case: &FillProgram, types: &mut TypeTable) -> (MirProgram, T
         fill_tensor,
         data_list,
         shape_list,
+        receiver,
         receiver,
     ]
     .into_iter()
@@ -278,6 +292,12 @@ fn cases() -> Vec<Case> {
             scalar: false,
         },
         Case {
+            shape: vec![2, 0],
+            fill_shape: vec![2],
+            fill: vec![7.5, 8.5],
+            scalar: true,
+        },
+        Case {
             shape: vec![2, 3],
             fill_shape: vec![2],
             fill: vec![7.5, 8.5],
@@ -308,7 +328,8 @@ fn expected(case: &Case) -> String {
             .join(", ")
     );
     let zeros = format!("[{}]\n", vec!["0.0"; count].join(", "));
-    format!("{dense}{zeros}")
+    let replaced = format!("[{}]\n", vec!["-9.5"; count].join(", "));
+    format!("{dense}{zeros}{replaced}{dense}{zeros}")
 }
 
 #[test]
