@@ -61,3 +61,54 @@ kernel flux_component<size F>(tensor<f32, [F]> rho_left, tensor<f32, [F]> moment
         }
     }
 }
+
+@ public
+kernel flux_all<size F>(tensor<f32, [F]> rho_left, tensor<f32, [F]> momentum_left, tensor<f32, [F]> energy_left, tensor<f32, [F]> rho_right, tensor<f32, [F]> momentum_right, tensor<f32, [F]> energy_right, f32 gamma, mut tensor<f32, [F]> mass_flux, mut tensor<f32, [F]> momentum_flux, mut tensor<f32, [F]> energy_flux) → void {
+    for from rho_left at [face] thread lane let density_l {
+        let f32 density_r ← rho_right[[face]]
+        let f32 momentum_l ← momentum_left[[face]]
+        let f32 momentum_r ← momentum_right[[face]]
+        let f32 energy_l ← energy_left[[face]]
+        let f32 energy_r ← energy_right[[face]]
+        let f32 velocity_l ← momentum_l / density_l
+        let f32 velocity_r ← momentum_r / density_r
+        let f32 pressure_l ← (gamma - 1.0) * (energy_l - 0.5 * momentum_l * momentum_l / density_l)
+        let f32 pressure_r ← (gamma - 1.0) * (energy_r - 0.5 * momentum_r * momentum_r / density_r)
+        let f32 sound_l ← (gamma * pressure_l / density_l).sqrt()
+        let f32 sound_r ← (gamma * pressure_r / density_r).sqrt()
+        let f32 enthalpy_l ← (energy_l + pressure_l) / density_l
+        let f32 enthalpy_r ← (energy_r + pressure_r) / density_r
+        let f32 sqrt_density_l ← density_l.sqrt()
+        let f32 sqrt_density_r ← density_r.sqrt()
+        let f32 roe_denominator ← sqrt_density_l + sqrt_density_r
+        let f32 roe_velocity ← (sqrt_density_l * velocity_l + sqrt_density_r * velocity_r) / roe_denominator
+        let f32 roe_enthalpy ← (sqrt_density_l * enthalpy_l + sqrt_density_r * enthalpy_r) / roe_denominator
+        let f32 roe_sound ← ((gamma - 1.0) * (roe_enthalpy - 0.5 * roe_velocity * roe_velocity)).sqrt()
+        let f32 speed_left ← (velocity_l - sound_l).minimum(velocity_r - sound_r).minimum(roe_velocity - roe_sound)
+        let f32 speed_right ← (velocity_l + sound_l).maximum(velocity_r + sound_r).maximum(roe_velocity + roe_sound)
+        let f32 f0_l ← momentum_l
+        let f32 f0_r ← momentum_r
+        let f32 f1_l ← momentum_l * velocity_l + pressure_l
+        let f32 f1_r ← momentum_r * velocity_r + pressure_r
+        let f32 f2_l ← velocity_l * (energy_l + pressure_l)
+        let f32 f2_r ← velocity_r * (energy_r + pressure_r)
+
+        if speed_left ≥ 0.0 {
+            mass_flux[[face]] ← f0_l
+            momentum_flux[[face]] ← f1_l
+            energy_flux[[face]] ← f2_l
+        }
+        elif speed_right ≤ 0.0 {
+            mass_flux[[face]] ← f0_r
+            momentum_flux[[face]] ← f1_r
+            energy_flux[[face]] ← f2_r
+        }
+        else {
+            let f32 denom ← speed_right - speed_left
+            let f32 s_prod ← speed_left * speed_right
+            mass_flux[[face]] ← (speed_right * f0_l - speed_left * f0_r + s_prod * (density_r - density_l)) / denom
+            momentum_flux[[face]] ← (speed_right * f1_l - speed_left * f1_r + s_prod * (momentum_r - momentum_l)) / denom
+            energy_flux[[face]] ← (speed_right * f2_l - speed_left * f2_r + s_prod * (energy_r - energy_l)) / denom
+        }
+    }
+}

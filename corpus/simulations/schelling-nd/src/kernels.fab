@@ -62,32 +62,38 @@ kernel probe_u<size A, size C>(tensor<i32, [A]> visit, tensor<i32, [C]> board, t
         mut i32 out ← 0
         let u32 Au ← 4294967295
 
-        if k ≢ Au {
+        if k ≢ Au and k ≺ A {
             {
                 let i32 agent ← visit[k]
-                let i32 x ← pos[agent]
-                let i32 col ← board[x]
 
-                if col ≢ 0 {
-                    {
-                        let f32 like ← col ≡ 1 ✓ cnt_a[x] ✗ cnt_b[x]
-                        let f32 occ ← cnt_a[x] + cnt_b[x]
-                        let f32 num ← thr[agent]
+                if agent ≥ 0 and agent ≺ A {
+                    let i32 x ← pos[agent]
 
-                        if not (occ ≡ zero or like * den ≥ num * occ) {
+                    if x ≥ 0 and x ≺ C {
+                        let i32 col ← board[x]
+
+                        if col ≢ 0 {
                             {
-                                if i ≡ 0 {
+                                let f32 like ← col ≡ 1 ✓ cnt_a[x] ✗ cnt_b[x]
+                                let f32 occ ← cnt_a[x] + cnt_b[x]
+                                let f32 num ← thr[agent]
+
+                                if not (occ ≡ zero or like * den ≥ num * occ) {
                                     {
-                                        out ← col
+                                        if i ≡ 0 {
+                                            {
+                                                out ← col
+                                            }
+                                        }
+                                        elif i ≡ 1 {
+                                            {
+                                                out ← x
+                                            }
+                                        }
+                                        else {
+                                            out ← agent
+                                        }
                                     }
-                                }
-                                elif i ≡ 1 {
-                                    {
-                                        out ← x
-                                    }
-                                }
-                                else {
-                                    out ← agent
                                 }
                             }
                         }
@@ -108,10 +114,13 @@ kernel probe_f<size A>(tensor<i32, [A]> visit, tensor<i32, [A]> pos, tensor<f32,
         mut f32 out ← 0.0
         let u32 Au ← 4294967295
 
-        if k ≢ Au {
+        if k ≢ Au and k ≺ A {
             {
                 let i32 agent ← visit[k]
-                out ← thr[agent]
+
+                if agent ≥ 0 and agent ≺ A {
+                    out ← thr[agent]
+                }
             }
         }
 
@@ -122,7 +131,7 @@ kernel probe_f<size A>(tensor<i32, [A]> visit, tensor<i32, [A]> pos, tensor<f32,
 # Candidate priorities (lane over prio): the least rank among satisfying
 # empty cells wins; BIG means not a candidate.
 @ public
-kernel mask_prio<size C>(f32 den, tensor<i32, [C]> board, tensor<f32, [C]> cnt_a, tensor<f32, [C]> cnt_b, tensor<f32, [C]> order, tensor<f32, [C]> c0, tensor<f32, [C]> c1, tensor<f32, [C]> c2, tensor<f32, [C]> c3, tensor<f32, [C]> c4, tensor<f32, [C]> c5, tensor<f32, [3]> consts, i32 D, tensor<i32, [3]> info_u, tensor<f32, [1]> info_f, mut tensor<f32, [C]> prio) → void {
+kernel mask_prio<size C>(f32 den, tensor<i32, [C]> board, tensor<f32, [C]> cnt_a, tensor<f32, [C]> cnt_b, tensor<f32, [C]> order, tensor<f32, [C]> c0, tensor<f32, [C]> c1, tensor<f32, [C]> c2, tensor<f32, [C]> c3, tensor<f32, [C]> c4, tensor<f32, [C]> c5, tensor<f32, [3]> consts, i32 D, tensor<i32, [3]> info_u, tensor<f32, [3]> info_f, mut tensor<f32, [C]> prio) → void {
     let f32 fzero ← 0.0
     let f32 fone ← 1.0
     let f32 big ← 16777216.0
@@ -170,23 +179,25 @@ kernel mask_prio<size C>(f32 den, tensor<i32, [C]> board, tensor<f32, [C]> cnt_a
 
                             mut f32 cx ← fzero
 
-                            if a ≡ 0 {
-                                cx ← c0[x]
-                            }
-                            elif a ≡ 1 {
-                                cx ← c1[x]
-                            }
-                            elif a ≡ 2 {
-                                cx ← c2[x]
-                            }
-                            elif a ≡ 3 {
-                                cx ← c3[x]
-                            }
-                            elif a ≡ 4 {
-                                cx ← c4[x]
-                            }
-                            else {
-                                cx ← c5[x]
+                            if x ≥ 0 and x ≺ C {
+                                if a ≡ 0 {
+                                    cx ← c0[x]
+                                }
+                                elif a ≡ 1 {
+                                    cx ← c1[x]
+                                }
+                                elif a ≡ 2 {
+                                    cx ← c2[x]
+                                }
+                                elif a ≡ 3 {
+                                    cx ← c3[x]
+                                }
+                                elif a ≡ 4 {
+                                    cx ← c4[x]
+                                }
+                                else {
+                                    cx ← c5[x]
+                                }
                             }
 
                             mut f32 d0 ← cy - cx
@@ -268,7 +279,7 @@ kernel decide<size C>(tensor<f32, [C]> prio, mut tensor<i32, [1]> tgt) → void 
     for from tgt at [z] thread lane let tv {
         tgt[z] ← imax
 
-        if tv ≥ 0 {
+        if tv ≥ 0 and tv ≺ C {
             {
                 if prio[tv] ≢ big {
                     {
@@ -326,7 +337,7 @@ kernel update_counts<size C>(tensor<i32, [1]> tgt, tensor<i32, [3]> info_u, tens
         mut f32 db ← 0.0
         let i32 t ← tgt[0]
 
-        if t ≢ imax {
+        if t ≢ imax and t ≥ 0 and t ≺ C {
             let i32 x ← info_u[1]
             let i32 col ← board[t]
             # adjacency of lane cell y to x (origin, count leaves) and to
@@ -369,23 +380,25 @@ kernel update_counts<size C>(tensor<i32, [1]> tgt, tensor<i32, [3]> info_u, tens
 
                         mut f32 cx ← fzero
 
-                        if a ≡ 0 {
-                            cx ← c0[x]
-                        }
-                        elif a ≡ 1 {
-                            cx ← c1[x]
-                        }
-                        elif a ≡ 2 {
-                            cx ← c2[x]
-                        }
-                        elif a ≡ 3 {
-                            cx ← c3[x]
-                        }
-                        elif a ≡ 4 {
-                            cx ← c4[x]
-                        }
-                        else {
-                            cx ← c5[x]
+                        if x ≥ 0 and x ≺ C {
+                            if a ≡ 0 {
+                                cx ← c0[x]
+                            }
+                            elif a ≡ 1 {
+                                cx ← c1[x]
+                            }
+                            elif a ≡ 2 {
+                                cx ← c2[x]
+                            }
+                            elif a ≡ 3 {
+                                cx ← c3[x]
+                            }
+                            elif a ≡ 4 {
+                                cx ← c4[x]
+                            }
+                            else {
+                                cx ← c5[x]
+                            }
                         }
 
                         mut f32 ct ← fzero
@@ -478,11 +491,13 @@ kernel update_counts<size C>(tensor<i32, [1]> tgt, tensor<i32, [3]> info_u, tens
                                     od ← od - side
                                 }
 
-                                if od ≅ wrapped_dx {
+                                let f32 odf ← od ↦ f32
+
+                                if odf ≡ wrapped_dx {
                                     axisx ← axisx + fone
                                 }
 
-                                if od ≅ wrapped_dt {
+                                if odf ≡ wrapped_dt {
                                     axist ← axist + fone
                                 }
                             }
@@ -561,19 +576,22 @@ kernel update_who<size A, size C>(tensor<i32, [A]> visit, tensor<i32, [A]> pos, 
     for from who at [y] thread lane let wv {
         let i32 t ← tgt[0]
 
-        if t ≢ imax {
+        if t ≢ imax and k ≺ A {
             {
                 let i32 agent ← visit[k]
-                let i32 x ← pos[agent]
 
-                if y ≡ x {
-                    {
-                        who[y] ← imax
+                if agent ≥ 0 and agent ≺ A {
+                    let i32 x ← pos[agent]
+
+                    if y ≡ x {
+                        {
+                            who[y] ← imax
+                        }
                     }
-                }
-                elif y ≡ t {
-                    {
-                        who[y] ← agent
+                    elif y ≡ t {
+                        {
+                            who[y] ← agent
+                        }
                     }
                 }
             }
@@ -602,16 +620,19 @@ kernel transfer_cid<size C>(tensor<i32, [1]> tgt, tensor<i32, [3]> info_u, tenso
         if t ≢ imax {
             {
                 let i32 x ← info_u[1]
-                let f32 mov ← cid_prev[x]
 
-                if y ≡ t {
-                    {
-                        cid_c[y] ← mov
+                if x ≥ 0 and x ≺ C {
+                    let f32 mov ← cid_prev[x]
+
+                    if y ≡ t {
+                        {
+                            cid_c[y] ← mov
+                        }
                     }
-                }
-                elif y ≡ x {
-                    {
-                        cid_c[y] ← -1.0
+                    elif y ≡ x {
+                        {
+                            cid_c[y] ← -1.0
+                        }
                     }
                 }
             }
@@ -634,10 +655,15 @@ kernel flip_cid<size C, size A>(f32 den, tensor<i32, [1]> tgt, tensor<i32, [3]> 
     for from cid_c at [y] thread lane let cv {
         let i32 t ← tgt[0]
 
-        if t ≢ imax {
+        if t ≢ imax and t ≥ 0 and t ≺ C {
             {
                 let i32 x ← info_u[1]
-                let f32 mcid ← cid_prev[x]
+                mut f32 mcid ← -1.0
+
+                if x ≥ 0 and x ≺ C {
+                    mcid ← cid_prev[x]
+                }
+
                 mut f32 touched ← fzero
                 mut f32 chebt ← fzero
 
@@ -675,23 +701,25 @@ kernel flip_cid<size C, size A>(f32 den, tensor<i32, [1]> tgt, tensor<i32, [3]> 
 
                             mut f32 cx ← fzero
 
-                            if a ≡ 0 {
-                                cx ← c0[x]
-                            }
-                            elif a ≡ 1 {
-                                cx ← c1[x]
-                            }
-                            elif a ≡ 2 {
-                                cx ← c2[x]
-                            }
-                            elif a ≡ 3 {
-                                cx ← c3[x]
-                            }
-                            elif a ≡ 4 {
-                                cx ← c4[x]
-                            }
-                            else {
-                                cx ← c5[x]
+                            if x ≥ 0 and x ≺ C {
+                                if a ≡ 0 {
+                                    cx ← c0[x]
+                                }
+                                elif a ≡ 1 {
+                                    cx ← c1[x]
+                                }
+                                elif a ≡ 2 {
+                                    cx ← c2[x]
+                                }
+                                elif a ≡ 3 {
+                                    cx ← c3[x]
+                                }
+                                elif a ≡ 4 {
+                                    cx ← c4[x]
+                                }
+                                else {
+                                    cx ← c5[x]
+                                }
                             }
 
                             mut f32 ct ← fzero
@@ -792,7 +820,7 @@ kernel flip_cid<size C, size A>(f32 den, tensor<i32, [1]> tgt, tensor<i32, [3]> 
                 if touched ≡ fone {
                     let i32 b ← who[y]
 
-                    if b ≢ imax {
+                    if b ≢ imax and b ≥ 0 and b ≺ A {
                         let f32 occ ← cnt_a[y] + cnt_b[y]
                         let f32 like ← board[y] ≡ 1 ✓ cnt_a[y] ✗ cnt_b[y]
 
@@ -822,7 +850,7 @@ kernel update_sat<size C, size A>(f32 den, tensor<i32, [1]> tgt, tensor<i32, [3]
     for from sat_c at [y] thread lane let sv {
         let i32 t ← tgt[0]
 
-        if t ≢ imax {
+        if t ≢ imax and t ≥ 0 and t ≺ C {
             {
                 let i32 x ← info_u[1]
                 mut f32 touched ← fzero
@@ -862,23 +890,25 @@ kernel update_sat<size C, size A>(f32 den, tensor<i32, [1]> tgt, tensor<i32, [3]
 
                             mut f32 cx ← fzero
 
-                            if a ≡ 0 {
-                                cx ← c0[x]
-                            }
-                            elif a ≡ 1 {
-                                cx ← c1[x]
-                            }
-                            elif a ≡ 2 {
-                                cx ← c2[x]
-                            }
-                            elif a ≡ 3 {
-                                cx ← c3[x]
-                            }
-                            elif a ≡ 4 {
-                                cx ← c4[x]
-                            }
-                            else {
-                                cx ← c5[x]
+                            if x ≥ 0 and x ≺ C {
+                                if a ≡ 0 {
+                                    cx ← c0[x]
+                                }
+                                elif a ≡ 1 {
+                                    cx ← c1[x]
+                                }
+                                elif a ≡ 2 {
+                                    cx ← c2[x]
+                                }
+                                elif a ≡ 3 {
+                                    cx ← c3[x]
+                                }
+                                elif a ≡ 4 {
+                                    cx ← c4[x]
+                                }
+                                else {
+                                    cx ← c5[x]
+                                }
                             }
 
                             mut f32 ct ← fzero
@@ -979,7 +1009,7 @@ kernel update_sat<size C, size A>(f32 den, tensor<i32, [1]> tgt, tensor<i32, [3]
                 if touched ≡ fone {
                     let i32 b ← who[y]
 
-                    if b ≢ imax {
+                    if b ≢ imax and b ≥ 0 and b ≺ A {
                         let f32 occ ← cnt_a[y] + cnt_b[y]
                         let f32 like ← board[y] ≡ 1 ✓ cnt_a[y] ✗ cnt_b[y]
 
@@ -1022,7 +1052,7 @@ kernel write_log_cid<size C, size A>(tensor<i32, [1]> tgt, tensor<f32, [C]> cid_
     for from log_cid at [y] thread lane let lv {
         let i32 t ← tgt[0]
 
-        if t ≢ imax {
+        if t ≢ imax and t ≥ 0 and t ≺ C {
             {
                 if y ≡ k {
                     {
@@ -1042,7 +1072,7 @@ kernel update_pos<size A>(tensor<i32, [A]> visit, tensor<i32, [1]> tgt, u32 k, m
     for from pos at [y] thread lane let pv {
         let i32 t ← tgt[0]
 
-        if t ≢ imax {
+        if t ≢ imax and k ≺ A {
             {
                 let i32 agent ← visit[k]
 
@@ -1066,5 +1096,598 @@ kernel bump_ctr(tensor<i32, [1]> tgt, mut tensor<f32, [1]> ctr) → void {
         {
             ctr[0] ← ctr[0] + 1.0
         }
+    }
+}
+
+# Fused [C] pass: apply_board + update_who + snap_cid in one launch.
+@ public
+kernel apply_move_and_snap<size A, size C>(tensor<i32, [A]> visit, tensor<i32, [A]> pos, tensor<i32, [1]> tgt, tensor<i32, [3]> info_u, tensor<f32, [C]> cid_c, u32 k, mut tensor<i32, [C]> board, mut tensor<i32, [C]> who, mut tensor<f32, [C]> cid_prev) → void {
+    let i32 imax ← 2147483647
+
+    for from board at [y] thread lane let bv {
+        cid_prev[y] ← cid_c[y]
+        let i32 t ← tgt[0]
+
+        if t ≢ imax {
+            let i32 x ← info_u[1]
+            let i32 col ← info_u[0]
+
+            if y ≡ x {
+                board[y] ← 0
+            }
+            elif y ≡ t {
+                board[y] ← col
+            }
+
+            if k ≺ A {
+                let i32 agent ← visit[k]
+
+                if agent ≥ 0 and agent ≺ A {
+                    let i32 px ← pos[agent]
+
+                    if y ≡ px {
+                        who[y] ← imax
+                    }
+                    elif y ≡ t {
+                        who[y] ← agent
+                    }
+                }
+            }
+        }
+    }
+}
+
+# Fused [C] pass: transfer_cid + flip_cid + update_sat in one launch, computing
+# the wrapped torus adjacency check once per cell instead of twice.
+@ public
+kernel transfer_flip_update_sat<size C, size A>(f32 den, tensor<i32, [1]> tgt, tensor<i32, [3]> info_u, tensor<i32, [C]> who, tensor<i32, [C]> board, tensor<f32, [C]> cnt_a, tensor<f32, [C]> cnt_b, tensor<f32, [A]> thr, tensor<f32, [C]> cid_prev, tensor<f32, [C]> c0, tensor<f32, [C]> c1, tensor<f32, [C]> c2, tensor<f32, [C]> c3, tensor<f32, [C]> c4, tensor<f32, [C]> c5, tensor<f32, [3]> consts, i32 D, mut tensor<f32, [C]> cid_c, mut tensor<f32, [C]> flip_mark, mut tensor<f32, [C]> flip_dist_sum, mut tensor<f32, [C]> sat_c) → void {
+    let f32 fzero ← 0.0
+    let f32 fone ← 1.0
+    let i32 imax ← 2147483647
+    let f32 Lu ← consts[0]
+    let f32 Ru ← consts[1]
+    let f32 vn ← consts[2]
+
+    for from sat_c at [y] thread lane let sv {
+        let i32 t ← tgt[0]
+
+        if t ≢ imax and t ≥ 0 and t ≺ C {
+            let i32 x ← info_u[1]
+            mut f32 mcid ← -1.0
+            mut bool write_cid ← false
+            mut f32 next_cid ← cid_prev[y]
+
+            if x ≥ 0 and x ≺ C {
+                mcid ← cid_prev[x]
+
+                if y ≡ t {
+                    next_cid ← mcid
+                    write_cid ← true
+                }
+                elif y ≡ x {
+                    next_cid ← -1.0
+                    write_cid ← true
+                }
+            }
+
+            mut f32 touched ← fzero
+            mut f32 chebt ← fzero
+
+            if y ≡ t {
+                touched ← fone
+            }
+
+            mut f32 chebx ← fzero
+            mut f32 onesx ← fzero
+            mut f32 onest ← fzero
+
+            for exclusive 6 let a {
+                if a ≺ D {
+                    mut f32 cy ← fzero
+
+                    if a ≡ 0 {
+                        cy ← c0[y]
+                    }
+                    elif a ≡ 1 {
+                        cy ← c1[y]
+                    }
+                    elif a ≡ 2 {
+                        cy ← c2[y]
+                    }
+                    elif a ≡ 3 {
+                        cy ← c3[y]
+                    }
+                    elif a ≡ 4 {
+                        cy ← c4[y]
+                    }
+                    else {
+                        cy ← c5[y]
+                    }
+
+                    mut f32 cx ← fzero
+
+                    if x ≥ 0 and x ≺ C {
+                        if a ≡ 0 {
+                            cx ← c0[x]
+                        }
+                        elif a ≡ 1 {
+                            cx ← c1[x]
+                        }
+                        elif a ≡ 2 {
+                            cx ← c2[x]
+                        }
+                        elif a ≡ 3 {
+                            cx ← c3[x]
+                        }
+                        elif a ≡ 4 {
+                            cx ← c4[x]
+                        }
+                        else {
+                            cx ← c5[x]
+                        }
+                    }
+
+                    mut f32 ct ← fzero
+
+                    if a ≡ 0 {
+                        ct ← c0[t]
+                    }
+                    elif a ≡ 1 {
+                        ct ← c1[t]
+                    }
+                    elif a ≡ 2 {
+                        ct ← c2[t]
+                    }
+                    elif a ≡ 3 {
+                        ct ← c3[t]
+                    }
+                    elif a ≡ 4 {
+                        ct ← c4[t]
+                    }
+                    else {
+                        ct ← c5[t]
+                    }
+
+                    mut f32 dx ← cy - cx
+
+                    if dx ≺ fzero {
+                        dx ← -dx
+                    }
+
+                    let f32 lwx ← Lu - dx
+
+                    if dx ≻ lwx {
+                        dx ← lwx
+                    }
+
+                    if dx ≻ chebx {
+                        chebx ← dx
+                    }
+
+                    if dx ≡ fone {
+                        onesx ← onesx + fone
+                    }
+
+                    mut f32 dt ← cy - ct
+
+                    if dt ≺ fzero {
+                        dt ← -dt
+                    }
+
+                    let f32 lwt ← Lu - dt
+
+                    if dt ≻ lwt {
+                        dt ← lwt
+                    }
+
+                    if dt ≻ chebt {
+                        chebt ← dt
+                    }
+
+                    if dt ≡ fone {
+                        onest ← onest + fone
+                    }
+                }
+            }
+
+            if vn ≡ fzero {
+                if y ≢ x {
+                    if not (chebx ≻ Ru) {
+                        touched ← fone
+                    }
+                }
+
+                if y ≢ t {
+                    if not (chebt ≻ Ru) {
+                        touched ← fone
+                    }
+                }
+            }
+            else {
+                if y ≢ x {
+                    if chebx ≡ fone {
+                        if onesx ≡ fone {
+                            touched ← fone
+                        }
+                    }
+                }
+
+                if y ≢ t {
+                    if chebt ≡ fone {
+                        if onest ≡ fone {
+                            touched ← fone
+                        }
+                    }
+                }
+            }
+
+            if touched ≡ fone {
+                let i32 b ← who[y]
+
+                if b ≢ imax and b ≥ 0 and b ≺ A {
+                    let f32 occ ← cnt_a[y] + cnt_b[y]
+                    let f32 like ← board[y] ≡ 1 ✓ cnt_a[y] ✗ cnt_b[y]
+
+                    if occ ≡ fzero or like * den ≥ thr[b] * occ {
+                        sat_c[y] ← fone
+                    }
+                    else {
+                        sat_c[y] ← fzero
+
+                        if sv ≡ fone {
+                            next_cid ← mcid
+                            write_cid ← true
+                            flip_mark[y] ← flip_mark[y] + fone
+                            flip_dist_sum[y] ← flip_dist_sum[y] + chebt
+                        }
+                    }
+                }
+            }
+
+            if write_cid {
+                cid_c[y] ← next_cid
+            }
+        }
+    }
+}
+
+# Fused [A] pass: write_log_to + write_log_cid + update_pos in one launch.
+@ public
+kernel commit_agent_step<size C, size A>(tensor<i32, [A]> visit, tensor<i32, [1]> tgt, tensor<f32, [C]> cid_c, u32 ku, i32 k32, mut tensor<i32, [A]> log_to, mut tensor<f32, [A]> log_cid, mut tensor<i32, [A]> pos) → void {
+    let i32 imax ← 2147483647
+
+    for from pos at [y] thread lane let pv {
+        let i32 t ← tgt[0]
+
+        if t ≢ imax {
+            if y ≡ k32 {
+                log_to[y] ← t
+
+                if t ≥ 0 and t ≺ C {
+                    log_cid[y] ← cid_c[t]
+                }
+            }
+
+            if ku ≺ A {
+                let i32 agent ← visit[ku]
+
+                if y ≡ agent {
+                    pos[y] ← t
+                }
+            }
+        }
+    }
+}
+
+# Fused per-visit probe (3 lanes): writes both info_u[3] and info_f[3] (slot 0 = thr[agent]).
+@ public
+kernel probe_all<size A, size C>(tensor<i32, [A]> visit, tensor<i32, [C]> board, tensor<f32, [C]> cnt_a, tensor<f32, [C]> cnt_b, tensor<i32, [A]> pos, f32 den, tensor<f32, [A]> thr, u32 k, mut tensor<i32, [3]> info_u, mut tensor<f32, [3]> info_f) → void {
+    let f32 zero ← 0.0
+
+    for from info_u at [i] thread lane let iv {
+        mut i32 out_u ← 0
+        mut f32 out_f ← 0.0
+        let u32 Au ← 4294967295
+
+        if k ≢ Au and k ≺ A {
+            let i32 agent ← visit[k]
+
+            if agent ≥ 0 and agent ≺ A {
+                let f32 num ← thr[agent]
+                out_f ← num
+                let i32 x ← pos[agent]
+
+                if x ≥ 0 and x ≺ C {
+                    let i32 col ← board[x]
+
+                    if col ≢ 0 {
+                        let f32 like ← col ≡ 1 ✓ cnt_a[x] ✗ cnt_b[x]
+                        let f32 occ ← cnt_a[x] + cnt_b[x]
+
+                        if not (occ ≡ zero or like * den ≥ num * occ) {
+                            if i ≡ 0 {
+                                out_u ← col
+                            }
+                            elif i ≡ 1 {
+                                out_u ← x
+                            }
+                            else {
+                                out_u ← agent
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        info_u[i] ← out_u
+        info_f[i] ← out_f
+    }
+}
+
+# Fused [C] pass: apply_board + update_who + snap_cid + update_counts in one launch.
+@ public
+kernel apply_move_and_counts<size A, size C>(tensor<i32, [A]> visit, tensor<i32, [A]> pos, tensor<i32, [1]> tgt, tensor<i32, [3]> info_u, tensor<f32, [C]> cid_c, tensor<f32, [C]> c0, tensor<f32, [C]> c1, tensor<f32, [C]> c2, tensor<f32, [C]> c3, tensor<f32, [C]> c4, tensor<f32, [C]> c5, tensor<f32, [3]> consts, i32 D, i32 side, i32 radius, u32 k, mut tensor<i32, [C]> board, mut tensor<i32, [C]> who, mut tensor<f32, [C]> cid_prev, mut tensor<f32, [C]> cnt_a, mut tensor<f32, [C]> cnt_b) → void {
+    let i32 one ← 1
+    let f32 fone ← 1.0
+    let i32 imax ← 2147483647
+    let f32 fzero ← 0.0
+    let f32 Lu ← consts[0]
+    let f32 Ru ← consts[1]
+    let f32 vn ← consts[2]
+
+    for from cnt_a at [y] thread lane let ca {
+        cid_prev[y] ← cid_c[y]
+        mut f32 da ← 0.0
+        mut f32 db ← 0.0
+        let i32 t ← tgt[0]
+
+        if t ≢ imax {
+            let i32 x ← info_u[1]
+            let i32 col ← info_u[0]
+
+            if y ≡ x {
+                board[y] ← 0
+            }
+            elif y ≡ t {
+                board[y] ← col
+            }
+
+            if k ≺ A {
+                let i32 agent ← visit[k]
+
+                if agent ≥ 0 and agent ≺ A {
+                    let i32 px ← pos[agent]
+
+                    if y ≡ px {
+                        who[y] ← imax
+                    }
+                    elif y ≡ t {
+                        who[y] ← agent
+                    }
+                }
+            }
+
+            if t ≥ 0 and t ≺ C {
+                mut f32 adjx ← fzero
+                mut f32 adjt ← fzero
+                mut f32 chebx ← fzero
+                mut f32 onesx ← fzero
+                mut f32 chebt ← fzero
+                mut f32 onest ← fzero
+                mut f32 waysx ← fone
+                mut f32 wayst ← fone
+                mut f32 vnwaysx ← fzero
+                mut f32 vnwayst ← fzero
+
+                for exclusive 6 let a {
+                    if a ≺ D {
+                        mut f32 cy ← fzero
+
+                        if a ≡ 0 {
+                            cy ← c0[y]
+                        }
+                        elif a ≡ 1 {
+                            cy ← c1[y]
+                        }
+                        elif a ≡ 2 {
+                            cy ← c2[y]
+                        }
+                        elif a ≡ 3 {
+                            cy ← c3[y]
+                        }
+                        elif a ≡ 4 {
+                            cy ← c4[y]
+                        }
+                        else {
+                            cy ← c5[y]
+                        }
+
+                        mut f32 cx ← fzero
+
+                        if x ≥ 0 and x ≺ C {
+                            if a ≡ 0 {
+                                cx ← c0[x]
+                            }
+                            elif a ≡ 1 {
+                                cx ← c1[x]
+                            }
+                            elif a ≡ 2 {
+                                cx ← c2[x]
+                            }
+                            elif a ≡ 3 {
+                                cx ← c3[x]
+                            }
+                            elif a ≡ 4 {
+                                cx ← c4[x]
+                            }
+                            else {
+                                cx ← c5[x]
+                            }
+                        }
+
+                        mut f32 ct ← fzero
+
+                        if a ≡ 0 {
+                            ct ← c0[t]
+                        }
+                        elif a ≡ 1 {
+                            ct ← c1[t]
+                        }
+                        elif a ≡ 2 {
+                            ct ← c2[t]
+                        }
+                        elif a ≡ 3 {
+                            ct ← c3[t]
+                        }
+                        elif a ≡ 4 {
+                            ct ← c4[t]
+                        }
+                        else {
+                            ct ← c5[t]
+                        }
+
+                        mut f32 wrapped_dx ← cy - cx
+
+                        if wrapped_dx ≺ fzero {
+                            wrapped_dx ← wrapped_dx + Lu
+                        }
+
+                        mut f32 dx ← cy - cx
+
+                        if dx ≺ fzero {
+                            dx ← -dx
+                        }
+
+                        let f32 lwx ← Lu - dx
+
+                        if dx ≻ lwx {
+                            dx ← lwx
+                        }
+
+                        if dx ≻ chebx {
+                            chebx ← dx
+                        }
+
+                        if dx ≡ fone {
+                            onesx ← onesx + fone
+                        }
+
+                        mut f32 wrapped_dt ← cy - ct
+
+                        if wrapped_dt ≺ fzero {
+                            wrapped_dt ← wrapped_dt + Lu
+                        }
+
+                        mut f32 dt ← cy - ct
+
+                        if dt ≺ fzero {
+                            dt ← -dt
+                        }
+
+                        let f32 lwt ← Lu - dt
+
+                        if dt ≻ lwt {
+                            dt ← lwt
+                        }
+
+                        if dt ≻ chebt {
+                            chebt ← dt
+                        }
+
+                        if dt ≡ fone {
+                            onest ← onest + fone
+                        }
+
+                        mut f32 axisx ← fzero
+                        mut f32 axist ← fzero
+
+                        for range -radius ‥ radius + 1 let off {
+                            if vn ≡ fzero or off ≢ 0 {
+                                mut i32 od ← off
+
+                                while od ≺ 0 {
+                                    od ← od + side
+                                }
+
+                                while od ≥ side {
+                                    od ← od - side
+                                }
+
+                                let f32 odf ← od ↦ f32
+
+                                if odf ≡ wrapped_dx {
+                                    axisx ← axisx + fone
+                                }
+
+                                if odf ≡ wrapped_dt {
+                                    axist ← axist + fone
+                                }
+                            }
+                        }
+
+                        if vn ≡ fzero {
+                            waysx ← waysx * axisx
+                            wayst ← wayst * axist
+                        }
+                        elif dx ≡ fone {
+                            vnwaysx ← axisx
+                        }
+
+                        if vn ≢ fzero and dt ≡ fone {
+                            vnwayst ← axist
+                        }
+                    }
+                }
+
+                if vn ≡ fzero {
+                    if not (chebx ≻ Ru) {
+                        adjx ← waysx
+
+                        if y ≡ x {
+                            adjx ← adjx - fone
+                        }
+                    }
+
+                    if not (chebt ≻ Ru) {
+                        adjt ← wayst
+
+                        if y ≡ t {
+                            adjt ← adjt - fone
+                        }
+                    }
+                }
+                else {
+                    if onesx ≡ fone {
+                        adjx ← vnwaysx
+                    }
+
+                    if onest ≡ fone {
+                        adjt ← vnwayst
+                    }
+                }
+
+                if adjx ≻ fzero {
+                    if col ≡ one {
+                        da ← da - adjx
+                    }
+                    else {
+                        db ← db - adjx
+                    }
+                }
+
+                if adjt ≻ fzero {
+                    if col ≡ one {
+                        da ← da + adjt
+                    }
+                    else {
+                        db ← db + adjt
+                    }
+                }
+            }
+        }
+
+        cnt_a[y] ← ca + da
+        cnt_b[y] ← cnt_b[y] + db
     }
 }

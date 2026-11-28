@@ -213,7 +213,7 @@ kernel flip_rate(f64 start, f64 duration, f64 power, f64 k, f64 t) → f64 {
 
     if s ≤ 0.0 or s ≥ duration then return 0.0
 
-    return k * sin64(KIN_PI * s / duration).power(2.0 * power)
+    return k * (2.0 * power * sin64(KIN_PI * s / duration).ln()).exp()
 }
 
 # theta''(t), the derivative of flip_rate (A2 flip_accel, f64).
@@ -224,7 +224,7 @@ kernel flip_accel(f64 start, f64 duration, f64 power, f64 k, f64 t) → f64 {
 
     let f64 x ← KIN_PI * s / duration
     let f64 p ← 2.0 * power
-    return k * p * sin64(x).power(p - 1.0) * cos64(x) * KIN_PI / duration
+    return k * p * ((p - 1.0) * sin64(x).ln()).exp() * cos64(x) * KIN_PI / duration
 }
 
 # Component k (0, 1, 2) of the spin axis in crust coordinates: the crust has
@@ -1069,7 +1069,7 @@ kernel combine<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, t
 
                 if stage2 ≡ 1.0 and dhn ≥ h_dry {
                     let f64 vmag ← (dqx * dqx + dqy * dqy + dqz * dqz).sqrt() / dhn
-                    let f64 sf ← g * manning * manning * vmag / dhn.power(4.0 ÷ 3.0)
+                    let f64 sf ← g * manning * manning * vmag / ((4.0 ÷ 3.0) * dhn.ln()).exp()
                     let f64 damp ← 1.0 / (1.0 + dt * sf)
                     dqx ← dqx * damp
                     dqy ← dqy * damp
@@ -1127,7 +1127,7 @@ kernel combine<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, t
 
                 if stage2 ≡ 1.0 and dh1 ≥ h_dry {
                     let f64 vmag ← (dq1x * dq1x + dq1y * dq1y + dq1z * dq1z).sqrt() / dh1
-                    let f64 sf ← g * manning * manning * vmag / dh1.power(4.0 ÷ 3.0)
+                    let f64 sf ← g * manning * manning * vmag / ((4.0 ÷ 3.0) * dh1.ln()).exp()
                     let f64 damp ← 1.0 / (1.0 + dt * sf)
                     dq1x ← dq1x * damp
                     dq1y ← dq1y * damp
@@ -1185,7 +1185,7 @@ kernel combine<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, t
 
                 if stage2 ≡ 1.0 and dh2 ≥ h_dry {
                     let f64 vmag ← (dq2x * dq2x + dq2y * dq2y + dq2z * dq2z).sqrt() / dh2
-                    let f64 sf ← g * manning * manning * vmag / dh2.power(4.0 ÷ 3.0)
+                    let f64 sf ← g * manning * manning * vmag / ((4.0 ÷ 3.0) * dh2.ln()).exp()
                     let f64 damp ← 1.0 / (1.0 + dt * sf)
                     dq2x ← dq2x * damp
                     dq2y ← dq2y * damp
@@ -1243,7 +1243,7 @@ kernel combine<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, t
 
                 if stage2 ≡ 1.0 and dh3 ≥ h_dry {
                     let f64 vmag ← (dq3x * dq3x + dq3y * dq3y + dq3z * dq3z).sqrt() / dh3
-                    let f64 sf ← g * manning * manning * vmag / dh3.power(4.0 ÷ 3.0)
+                    let f64 sf ← g * manning * manning * vmag / ((4.0 ÷ 3.0) * dh3.ln()).exp()
                     let f64 damp ← 1.0 / (1.0 + dt * sf)
                     dq3x ← dq3x * damp
                     dq3y ← dq3y * damp
@@ -1309,7 +1309,7 @@ kernel combine<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, t
                 # Second stage: Manning friction (A2 finish).
                 if stage2 ≡ 1.0 and hn ≥ h_dry {
                     let f64 vmag ← (qxn * qxn + qyn * qyn + qzn * qzn).sqrt() / hn
-                    let f64 sf ← g * manning * manning * vmag / hn.power(4.0 ÷ 3.0)
+                    let f64 sf ← g * manning * manning * vmag / ((4.0 ÷ 3.0) * hn.ln()).exp()
                     let f64 damp ← 1.0 / (1.0 + dt * sf)
                     qxn ← qxn * damp
                     qyn ← qyn * damp

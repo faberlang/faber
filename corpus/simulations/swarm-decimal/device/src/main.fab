@@ -6,7 +6,7 @@ locale = "en"
 # with phase 2, the whole decision step (`decide_prey`, `decide_pred`), as `@ kernel` lane
 # loops (`decide_prey`, `decide_pred` below). Phases 1, 3, 4, 5 and the hash stay on the host.
 #
-#   faber run --device cpu|metal corpus/simulations/swarm-decimal/device
+#   faber run --device cpu|metal|cuda corpus/simulations/swarm-decimal/device -- [TICKS]
 #
 # Every number is a d64. Each `let`/`mut`/field/element assignment below is a
 # STORE (rounded half-even to scale 8 once, trapping outside the i64 range); the
@@ -548,27 +548,32 @@ kernel decide_prey<size NP, size NQ, size NF>(u32 tick, tensor<u32, [NP]> pid, t
                     let i32 c ← (cz * 20 + cy) * 20 + cx
 
                     for range starts[[1, c]] ‥ starts[[1, c + 1]] let s {
-                        let i32 j ← gqi[[s]].minimum(1000000).maximum(0)
-                        let wrapping<i32> jw ← j ↦ wrapping<i32>
-                        let d64 dx ← x - Qk[[0, j]]
-                        let d64 dy ← y - Qk[[1, j]]
-                        let d64 dz ← z - Qk[[2, j]]
+                        if s ≥ 0 and s ≺ NQ {
+                            let i32 j ← gqi[[s]]
 
-                        if dx * dx + dy * dy + dz * dz ≤ R_FLEE2 {
-                            if bj ≡ NONE {
-                                bj ← jw
-                                bx ← dx
-                                by ← dy
-                                bz ← dz
-                            }
-                            else {
-                                let i32 k ← cmp3_k(dx, dy, dz, bx, by, bz)
+                            if j ≥ 0 and j ≺ NQ {
+                                let wrapping<i32> jw ← j ↦ wrapping<i32>
+                                let d64 dx ← x - Qk[[0, j]]
+                                let d64 dy ← y - Qk[[1, j]]
+                                let d64 dz ← z - Qk[[2, j]]
 
-                                if k ≺ 0 or k ≡ 0 and jw ≺ bj {
-                                    bj ← jw
-                                    bx ← dx
-                                    by ← dy
-                                    bz ← dz
+                                if dx * dx + dy * dy + dz * dz ≤ R_FLEE2 {
+                                    if bj ≡ NONE {
+                                        bj ← jw
+                                        bx ← dx
+                                        by ← dy
+                                        bz ← dz
+                                    }
+                                    else {
+                                        let i32 k ← cmp3_k(dx, dy, dz, bx, by, bz)
+
+                                        if k ≺ 0 or k ≡ 0 and jw ≺ bj {
+                                            bj ← jw
+                                            bx ← dx
+                                            by ← dy
+                                            bz ← dz
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -608,27 +613,32 @@ kernel decide_prey<size NP, size NQ, size NF>(u32 tick, tensor<u32, [NP]> pid, t
                         let i32 c ← (cz * 20 + cy) * 20 + cx
 
                         for range starts[[2, c]] ‥ starts[[2, c + 1]] let s {
-                            let i32 j ← gfi[[s]].minimum(1000000).maximum(0)
-                            let wrapping<i32> jw ← j ↦ wrapping<i32>
-                            let d64 dx ← Fk[[0, j]] - x
-                            let d64 dy ← Fk[[1, j]] - y
-                            let d64 dz ← Fk[[2, j]] - z
+                            if s ≥ 0 and s ≺ NF {
+                                let i32 j ← gfi[[s]]
 
-                            if Fk[[3, j]] ≥ BITE and dx * dx + dy * dy + dz * dz ≤ R_FOOD2 {
-                                if fj ≡ NONE {
-                                    fj ← jw
-                                    fx ← dx
-                                    fy ← dy
-                                    fz ← dz
-                                }
-                                else {
-                                    let i32 k ← cmp3_k(dx, dy, dz, fx, fy, fz)
+                                if j ≥ 0 and j ≺ NF {
+                                    let wrapping<i32> jw ← j ↦ wrapping<i32>
+                                    let d64 dx ← Fk[[0, j]] - x
+                                    let d64 dy ← Fk[[1, j]] - y
+                                    let d64 dz ← Fk[[2, j]] - z
 
-                                    if k ≺ 0 or k ≡ 0 and jw ≺ fj {
-                                        fj ← jw
-                                        fx ← dx
-                                        fy ← dy
-                                        fz ← dz
+                                    if Fk[[3, j]] ≥ BITE and dx * dx + dy * dy + dz * dz ≤ R_FOOD2 {
+                                        if fj ≡ NONE {
+                                            fj ← jw
+                                            fx ← dx
+                                            fy ← dy
+                                            fz ← dz
+                                        }
+                                        else {
+                                            let i32 k ← cmp3_k(dx, dy, dz, fx, fy, fz)
+
+                                            if k ≺ 0 or k ≡ 0 and jw ≺ fj {
+                                                fj ← jw
+                                                fx ← dx
+                                                fy ← dy
+                                                fz ← dz
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -668,24 +678,29 @@ kernel decide_prey<size NP, size NQ, size NF>(u32 tick, tensor<u32, [NP]> pid, t
                         let i32 c ← (cz * 20 + cy) * 20 + cx
 
                         for range starts[[0, c]] ‥ starts[[0, c + 1]] let s {
-                            let i32 j ← gpi[[s]].minimum(1000000).maximum(0)
-                            let d64 dx ← x - Pk[[0, j]]
-                            let d64 dy ← y - Pk[[1, j]]
-                            let d64 dz ← z - Pk[[2, j]]
+                            if s ≥ 0 and s ≺ NP {
+                                let i32 j ← gpi[[s]]
 
-                            if j ≢ i and dx * dx + dy * dy + dz * dz ≤ R_FLOCK2 {
-                                n ← n + 1
-                                sx ← sx + Pk[[0, j]]
-                                sy ← sy + Pk[[1, j]]
-                                sz ← sz + Pk[[2, j]]
-                                svx ← svx + Pk[[3, j]]
-                                svy ← svy + Pk[[4, j]]
-                                svz ← svz + Pk[[5, j]]
+                                if j ≥ 0 and j ≺ NP {
+                                    let d64 dx ← x - Pk[[0, j]]
+                                    let d64 dy ← y - Pk[[1, j]]
+                                    let d64 dz ← z - Pk[[2, j]]
 
-                                if dx * dx + dy * dy + dz * dz ≤ R_SEP2 {
-                                    qx ← qx + dx
-                                    qy ← qy + dy
-                                    qz ← qz + dz
+                                    if j ≢ i and dx * dx + dy * dy + dz * dz ≤ R_FLOCK2 {
+                                        n ← n + 1
+                                        sx ← sx + Pk[[0, j]]
+                                        sy ← sy + Pk[[1, j]]
+                                        sz ← sz + Pk[[2, j]]
+                                        svx ← svx + Pk[[3, j]]
+                                        svy ← svy + Pk[[4, j]]
+                                        svz ← svz + Pk[[5, j]]
+
+                                        if dx * dx + dy * dy + dz * dz ≤ R_SEP2 {
+                                            qx ← qx + dx
+                                            qy ← qy + dy
+                                            qz ← qz + dz
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -769,27 +784,32 @@ kernel decide_pred<size NP, size NQ>(u32 tick, tensor<u32, [NQ]> qid, tensor<d64
                     let i32 c ← (cz * 20 + cy) * 20 + cx
 
                     for range starts[[0, c]] ‥ starts[[0, c + 1]] let s {
-                        let i32 j ← gpi[[s]].minimum(1000000).maximum(0)
-                        let wrapping<i32> jw ← j ↦ wrapping<i32>
-                        let d64 dx ← Pk[[0, j]] - x
-                        let d64 dy ← Pk[[1, j]] - y
-                        let d64 dz ← Pk[[2, j]] - z
+                        if s ≥ 0 and s ≺ NP {
+                            let i32 j ← gpi[[s]]
 
-                        if dx * dx + dy * dy + dz * dz ≤ R_SENSE2 {
-                            if bj ≡ NONE {
-                                bj ← jw
-                                bx ← dx
-                                by ← dy
-                                bz ← dz
-                            }
-                            else {
-                                let i32 k ← cmp3_k(dx, dy, dz, bx, by, bz)
+                            if j ≥ 0 and j ≺ NP {
+                                let wrapping<i32> jw ← j ↦ wrapping<i32>
+                                let d64 dx ← Pk[[0, j]] - x
+                                let d64 dy ← Pk[[1, j]] - y
+                                let d64 dz ← Pk[[2, j]] - z
 
-                                if k ≺ 0 or k ≡ 0 and jw ≺ bj {
-                                    bj ← jw
-                                    bx ← dx
-                                    by ← dy
-                                    bz ← dz
+                                if dx * dx + dy * dy + dz * dz ≤ R_SENSE2 {
+                                    if bj ≡ NONE {
+                                        bj ← jw
+                                        bx ← dx
+                                        by ← dy
+                                        bz ← dz
+                                    }
+                                    else {
+                                        let i32 k ← cmp3_k(dx, dy, dz, bx, by, bz)
+
+                                        if k ≺ 0 or k ≡ 0 and jw ≺ bj {
+                                            bj ← jw
+                                            bx ← dx
+                                            by ← dy
+                                            bz ← dz
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1056,8 +1076,15 @@ fn decide_device(World w, int t) → Decisions {
     mut tensor<d64, [size NQ]> qdy ← td64[size NQ] {}
     mut tensor<d64, [size NQ]> qdz ← td64[size NQ] {}
     let u32 tick ← t ↦ u32 ⊥ 0
-    decide_prey(tick, pid, Pk, Qk, Fk, starts, gpi, gqi, gfi, mut pc, mut pdx, mut pdy, mut pdz)
-    decide_pred(tick, qid, Pk, Qk, starts, gpi, mut qc, mut qdx, mut qdy, mut qdz)
+
+    do device {
+        decide_prey(tick, pid, Pk, Qk, Fk, starts, gpi, gqi, gfi, mut pc, mut pdx, mut pdy, mut pdz)
+        decide_pred(tick, qid, Pk, Qk, starts, gpi, mut qc, mut qdx, mut qdy, mut qdz)
+    }
+    catch err {
+        panic "swarm-decimal device fault"
+    }
+
     mut Decisions out ← Decisions {}
 
     for exclusive np let i {
@@ -1601,7 +1628,21 @@ fn snapshot(World w) → list<string> {
     return rows
 }
 
-main {
+main args args {
+    if args.length() ≻ 1 {
+        panic "usage: swarm-decimal-device [TICKS]"
+    }
+
+    mut int ticks ← TICKS
+
+    if args.length() ≻ 0 {
+        ticks ← args[0] ↦ int ⊥ (-1)
+    }
+
+    if ticks ≺ 0 {
+        panic "ticks must be non-negative"
+    }
+
     mut World w ← world_new()
     mut list<string> summary ← empty
     summary.append("tick,prey,predators,food,prey_wander,prey_flock,prey_flee,prey_graze,pred_wander,pred_chase,pred_eat,pred_rest")
@@ -1610,7 +1651,7 @@ main {
     mut list<string> snap500 ← empty
     print "== hashes"
 
-    for exclusive TICKS + 1 let t {
+    for exclusive ticks + 1 let t {
         if t ≻ 0 {
             step(mut w)
         }

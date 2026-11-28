@@ -133,7 +133,7 @@ kernel momentum_source_partials<size N, size F>(tensor<f32, [N]> cell_pressure, 
         for exclusive 32 let lane {
             let wrapping<u32> lane_index ← lane ↦ wrapping<u32>
             let wrapping<u32> wrapped_cell ← block_index * 32 + lane_index
-            let int cell ← wrapped_cell ↦ int ⊥ 0
+            let i32 cell ← wrapped_cell ↦ i32 ⊥ 0
             let f32 pressure ← cell_pressure.get([cell]) ⊥ 0.0
             let f32 area_left ← face_area.get([cell]) ⊥ 0.0
             let f32 area_right ← face_area.get([cell + 1]) ⊥ 0.0
@@ -178,6 +178,58 @@ kernel gather_source_value<size L>(tensor<f32, [1]> source, f32 output_slot, mut
 
         if selected_slot ≡ output_slot {
             diagnostics[[slot]] ← source[[0]]
+        }
+    }
+}
+
+@ public
+kernel gather_step_diagnostics<size F, size L>(tensor<f32, [F]> current_mass_flux, tensor<f32, [F]> current_momentum_flux, tensor<f32, [F]> current_energy_flux, tensor<f32, [F]> stage_mass_flux, tensor<f32, [F]> stage_momentum_flux, tensor<f32, [F]> stage_energy_flux, tensor<f32, [1]> source_start, tensor<f32, [1]> source_stage, i32 base_slot, mut tensor<f32, [L]> diagnostics) → void {
+    for from diagnostics at [slot] thread lane let unused {
+        if slot ≥ base_slot and slot ≺ base_slot + 14 and F ≥ 1 {
+            let i32 rel ← slot - base_slot
+
+            if rel ≡ 0 {
+                diagnostics[[slot]] ← current_mass_flux[[0]]
+            }
+            elif rel ≡ 1 {
+                diagnostics[[slot]] ← current_mass_flux[[F - 1]]
+            }
+            elif rel ≡ 2 {
+                diagnostics[[slot]] ← current_momentum_flux[[0]]
+            }
+            elif rel ≡ 3 {
+                diagnostics[[slot]] ← current_momentum_flux[[F - 1]]
+            }
+            elif rel ≡ 4 {
+                diagnostics[[slot]] ← current_energy_flux[[0]]
+            }
+            elif rel ≡ 5 {
+                diagnostics[[slot]] ← current_energy_flux[[F - 1]]
+            }
+            elif rel ≡ 6 {
+                diagnostics[[slot]] ← stage_mass_flux[[0]]
+            }
+            elif rel ≡ 7 {
+                diagnostics[[slot]] ← stage_mass_flux[[F - 1]]
+            }
+            elif rel ≡ 8 {
+                diagnostics[[slot]] ← stage_momentum_flux[[0]]
+            }
+            elif rel ≡ 9 {
+                diagnostics[[slot]] ← stage_momentum_flux[[F - 1]]
+            }
+            elif rel ≡ 10 {
+                diagnostics[[slot]] ← stage_energy_flux[[0]]
+            }
+            elif rel ≡ 11 {
+                diagnostics[[slot]] ← stage_energy_flux[[F - 1]]
+            }
+            elif rel ≡ 12 {
+                diagnostics[[slot]] ← source_start[[0]]
+            }
+            else {
+                diagnostics[[slot]] ← source_stage[[0]]
+            }
         }
     }
 }
@@ -273,7 +325,7 @@ kernel residual_partial_component<size N>(tensor<f32, [N]> cell_volume, tensor<f
         for exclusive 32 let lane {
             let wrapping<u32> lane_index ← lane ↦ wrapping<u32>
             let wrapping<u32> wrapped_cell ← block_index * 32 + lane_index
-            let int cell ← wrapped_cell ↦ int ⊥ 0
+            let i32 cell ← wrapped_cell ↦ i32 ⊥ 0
             let f32 volume ← cell_volume.get([cell]) ⊥ 0.0
             let f32 value ← component_rhs.get([cell]) ⊥ 0.0
             total ← total + volume * value.abs()
@@ -893,37 +945,23 @@ fn advance_case_batch<size N, size F>(mut tensor<f32, [N]> density, mut tensor<f
                     momentum_source_partials(cell_pressure, face_area, mut source_partials)
                     sum_momentum_source(source_partials, mut source_start)
                     q1d_time.spectral_radii(density, momentum_x, total_energy, area_left, area_right, cell_volume, gamma, mut radius)
-                    q1d_time.partial_maxima(radius, mut radius_partials)
-                    q1d_time.reduce_maximum(radius_partials, mut maximum_radius)
+                    q1d_time.max_value(radius, mut maximum_radius)
                     q1d_time.make_dt(maximum_radius, options.cfl, mut dt_lane)
-                    q1d_step.stage1_component(density, current_density_rhs, dt_lane, mut stage_density)
-                    q1d_step.stage1_component(momentum_x, current_momentum_rhs, dt_lane, mut stage_momentum)
-                    q1d_step.stage1_component(total_energy, current_energy_rhs, dt_lane, mut stage_energy)
+                    q1d_step.stage1_all(density, momentum_x, total_energy, current_density_rhs, current_momentum_rhs, current_energy_rhs, dt_lane, mut stage_density, mut stage_momentum, mut stage_energy)
                     q1d_step.invalid_flags(stage_density, stage_momentum, stage_energy, gamma, mut bad_flags)
-                    q1d_time.partial_maxima(bad_flags, mut bad_partials)
-                    q1d_time.reduce_maximum(bad_partials, mut stride_stage_maximum)
+                    q1d_time.max_value(bad_flags, mut stride_stage_maximum)
                     device_fields.spatial_operator_flow(stage_density, stage_momentum, stage_energy, center_x, face_x, face_area, cell_volume, gamma, stagnation_pressure, stagnation_density, back_pressure, order, mut cell_pressure, mut stage_mass_flux, mut stage_momentum_flux, mut stage_energy_flux, mut stage_density_rhs, mut stage_momentum_rhs, mut stage_energy_rhs, mut stride_boundary_summary, mut stride_inlet_validity, mut stride_outlet_validity, mut stride_left_face_x, mut stride_right_face_x, mut stride_rho_left, mut stride_velocity_left, mut stride_pressure_left, mut stride_rho_right, mut stride_velocity_right, mut stride_pressure_right, mut stride_inlet_density, mut stride_inlet_momentum, mut stride_inlet_energy, mut stride_outlet_density, mut stride_outlet_momentum, mut stride_outlet_energy, mut stride_density_left, mut stride_momentum_left, mut stride_energy_left, mut stride_density_right, mut stride_momentum_right, mut stride_energy_right)
                     momentum_source_partials(cell_pressure, face_area, mut source_partials)
                     sum_momentum_source(source_partials, mut source_stage)
-                    q1d_step.stage2_component(density, stage_density, stage_density_rhs, dt_lane, mut candidate_density)
-                    q1d_step.stage2_component(momentum_x, stage_momentum, stage_momentum_rhs, dt_lane, mut candidate_momentum)
-                    q1d_step.stage2_component(total_energy, stage_energy, stage_energy_rhs, dt_lane, mut candidate_energy)
+                    q1d_step.stage2_all(density, momentum_x, total_energy, stage_density, stage_momentum, stage_energy, stage_density_rhs, stage_momentum_rhs, stage_energy_rhs, dt_lane, mut candidate_density, mut candidate_momentum, mut candidate_energy)
                     q1d_step.invalid_flags(candidate_density, candidate_momentum, candidate_energy, gamma, mut bad_flags)
-                    q1d_time.partial_maxima(bad_flags, mut bad_partials)
-                    q1d_time.reduce_maximum(bad_partials, mut bad_maximum)
+                    q1d_time.max_value(bad_flags, mut bad_maximum)
                     boundary.inlet_state_validity(candidate_density, candidate_momentum, candidate_energy, gamma, stagnation_pressure, stagnation_density, mut inlet_validity)
                     boundary.outlet_state_validity(candidate_density, candidate_momentum, candidate_energy, gamma, back_pressure, mut outlet_validity)
                     device_fields.boundary_validity_summary(inlet_validity, outlet_validity, mut endpoint_validity)
                     step_verdict(stride_stage_maximum, bad_maximum, stride_boundary_summary, endpoint_validity, dt_lane, k ↦ i32 ⊥ 0, mut stride_dt_log, mut stride_status_log)
                     commit_candidate(stride_status_log, k ↦ i32 ⊥ 0, candidate_density, candidate_momentum, candidate_energy, mut density, mut momentum_x, mut total_energy)
-                    gather_flux_pair(current_mass_flux, k * 14 ↦ f32, mut stride_diagnostics)
-                    gather_flux_pair(current_momentum_flux, (k * 14 + 2) ↦ f32, mut stride_diagnostics)
-                    gather_flux_pair(current_energy_flux, (k * 14 + 4) ↦ f32, mut stride_diagnostics)
-                    gather_flux_pair(stage_mass_flux, (k * 14 + 6) ↦ f32, mut stride_diagnostics)
-                    gather_flux_pair(stage_momentum_flux, (k * 14 + 8) ↦ f32, mut stride_diagnostics)
-                    gather_flux_pair(stage_energy_flux, (k * 14 + 10) ↦ f32, mut stride_diagnostics)
-                    gather_source_value(source_start, (k * 14 + 12) ↦ f32, mut stride_diagnostics)
-                    gather_source_value(source_stage, (k * 14 + 13) ↦ f32, mut stride_diagnostics)
+                    gather_step_diagnostics(current_mass_flux, current_momentum_flux, current_energy_flux, stage_mass_flux, stage_momentum_flux, stage_energy_flux, source_start, source_stage, k * 14 ↦ i32 ⊥ 0, mut stride_diagnostics)
                 }
 
                 # Replay: accept logged steps while their dt bits keep the

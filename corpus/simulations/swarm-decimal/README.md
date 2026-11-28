@@ -30,6 +30,7 @@ faber run --device cpu --threads 2 corpus/simulations/swarm-decimal/smoke
 | --- | --- |
 | CPU (8 workers) | `faber run --device cpu --threads 8 corpus/simulations/swarm-decimal/device` |
 | Metal | `faber run --device metal corpus/simulations/swarm-decimal/device` |
+| CUDA (`sm_80+`) | `faber run --device cuda corpus/simulations/swarm-decimal/device` |
 
 `compare.py` can compare each of those routes against the five checked-in
 output sections, byte for byte:
@@ -39,11 +40,13 @@ python3 corpus/simulations/swarm-decimal/compare.py \
   --faber /path/to/faber --targets device-reference,device-cpu-8,device-metal
 ```
 
-**Device routes require the released `faber` binary.** The open-source build
-excludes the device route implementation. The checked-in output sections are
-recorded data, not a live interpreter oracle (the interpreter is not run). CUDA is not listed:
-the simulation's device package uses lane-form kernels, which the released CUDA
-route does not lower. No partitioned result is claimed.
+**Device routes:** In this checkout, `cargo build -p faber` includes the CPU,
+Metal (macOS), and CUDA (`sm_80+`, PTX `d64` decimals) device runtimes; the
+public export omits the device runtimes and requires a released `faber` binary.
+The checked-in output sections are recorded data (build with `--features
+interpreter` if running `--device interpreter`). Both `smoke/` and the full
+500-tick `device/` package run end-to-end on `--device cuda`. No partitioned
+result is claimed.
 
 ## Timing record
 

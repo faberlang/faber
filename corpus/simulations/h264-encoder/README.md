@@ -19,10 +19,10 @@ runner.
 
 ## Build and run
 
-From the repository root, build the compiler from this tree and use it:
+From the repository root, build the compiler with the Rust emitter feature and use it:
 
 ```sh
-cargo build -p faber
+cargo build -p faber --features hir-rust
 target/debug/faber build --target rust --release corpus/simulations/h264-encoder
 
 work=$(mktemp -d)
@@ -59,9 +59,9 @@ target/debug/faber run corpus/simulations/h264-encoder/smoke
 target/debug/faber corpus corpus/simulations --target runner --case h264-encoder/smoke
 ```
 
-The runner route is the interpreter executing the serial path; it is not the
-native Rust build and its timing is not the encoder's compiled speed. The
-`--target rust` build above uses the compiler built from this repository;
+Plain `faber run` runs the serial path on the Cranelift JIT (`clif-jit`); it is
+not the native Rust build and its timing is not the encoder's compiled speed. The
+`--target rust` build above requires `--features hir-rust` in this repository;
 the public export omits that backend and genuinely needs a released binary.
 This workload is native CPU work, not a device workload. Its
 `workers` argument controls concurrent native conversation jobs; the resulting

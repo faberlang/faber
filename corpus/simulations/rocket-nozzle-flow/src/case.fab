@@ -210,9 +210,7 @@ fn integer_field(map<string, value> fields, string key, string path) → int ⇥
 }
 
 fn finite_float(float number) → bool {
-    let u64 bits ← (number ↦ b64) ↦ u64
-    let u64 exponent ← bits ⇒ 52 ∧ 2047 ∷ u64
-    return exponent ≢ 2047 ∷ u64
+    return number ≡ number and number ≺ ∞ and number ≻ -∞
 }
 
 fn numeric_value(value raw, string path) → float ⇥ string {

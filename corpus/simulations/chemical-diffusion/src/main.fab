@@ -55,8 +55,13 @@ fn initialize<size R, size C>(i32 case_id, i32 center_seed_cells, i32 corner_see
 }
 
 fn advance_one<size R, size C>(i32 case_id, f32 dt, tensor<f32, [R, C]> old_u, tensor<f32, [R, C]> old_v, mut tensor<f32, [R, C]> next_u, mut tensor<f32, [R, C]> next_v, mut tensor<f32, [R, C]> reacted_u, mut tensor<f32, [R, C]> reacted_v) → void {
-    kernels.react(old_u, old_v, mut reacted_u, mut reacted_v, case_id, dt)
-    kernels.diffuse(reacted_u, reacted_v, mut next_u, mut next_v, case_id, dt)
+    do device {
+        kernels.react(old_u, old_v, mut reacted_u, mut reacted_v, case_id, dt)
+        kernels.diffuse(reacted_u, reacted_v, mut next_u, mut next_v, case_id, dt)
+    }
+    catch err {
+        panic "chemical-diffusion device fault"
+    }
 }
 
 fn advance<size R, size C>(int steps, i32 case_id, f32 dt, mut tensor<f32, [R, C]> current_u, mut tensor<f32, [R, C]> current_v, mut tensor<f32, [R, C]> next_u, mut tensor<f32, [R, C]> next_v, mut tensor<f32, [R, C]> reacted_u, mut tensor<f32, [R, C]> reacted_v) → void {

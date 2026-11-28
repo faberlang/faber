@@ -23,36 +23,26 @@ functio tabula<magnitudo G>(varia tensor<f32, [G, G, 4]> data) → vacuum {
 }
 
 # Horner: valores p0,p1 et derivatae in coordinata cellae m0,m1.
-@ nucleum
-functio hermite(f32 p0, f32 p1, f32 m0, f32 m1, f32 t) → f32 {
+nucleum hermite(f32 p0, f32 p1, f32 m0, f32 m1, f32 t) → f32 {
     sit f32 a ← 2.0 * (p0 - p1) + m0 + m1
     sit f32 b ← 3.0 * (p1 - p0) - 2.0 * m0 - m1
     redde ((a * t + b) * t + m0) * t + p0
 }
 
-@ nucleum
-functio derivata(f32 p0, f32 p1, f32 m0, f32 m1, f32 t) → f32 {
+nucleum derivata(f32 p0, f32 p1, f32 m0, f32 m1, f32 t) → f32 {
     sit f32 a ← 2.0 * (p0 - p1) + m0 + m1
     sit f32 b ← 3.0 * (p1 - p0) - 2.0 * m0 - m1
     redde (3.0 * a * t + 2.0 * b) * t + m0
 }
 
-@ nucleum
-functio cella(f32 q, i64 ultima) → i64 {
-    varia i64 i ← 0
-
-    dum i ≺ ultima et ((i + 1) ↦ f32) ≤ q {
-        i ← i + 1
-    }
-
-    redde i.maximus(0).minimus(9223372036854775807)
+nucleum cella(f32 q, i64 ultima) → i64 {
+    redde (q ↦ i64 via floor ⊥ 0).maximus(0).minimus(ultima)
 }
 
 # r,z intra [2,4] x [-1,1]; extrema ut cellae ultimae fines leguntur.
 # Coordinatae extra tabulam ad fines limitantur, sicut in veteri campus.
 @ publica
-@ nucleum
-functio pars<magnitudo G>(tensor<f32, [G, G, 4]> data, f32 r, f32 z, i32 component) → f32 {
+nucleum pars<magnitudo G>(tensor<f32, [G, G, 4]> data, f32 r, f32 z, i32 component) → f32 {
     si component ≡ 1 ergo redde 3.0 / r
 
     sit i64 ultima ← G - 2
@@ -83,9 +73,8 @@ functio pars<magnitudo G>(tensor<f32, [G, G, 4]> data, f32 r, f32 z, i32 compone
 }
 
 # Una particula per filum; velocitas tempore dimidio posita est.
-@ nucleum
 @ publica
-functio integra<magnitudo N, magnitudo G>(tensor<f32, [N]> semina, tensor<f32, [N, 6]> initia, tensor<f32, [G, G, 4]> tabula, i32 summa_graduum, f32 delta_t, varia tensor<f32, [N]> muri, varia tensor<f32, [N]> gradus_ultimi, varia tensor<f32, [N]> loca_x, varia tensor<f32, [N]> loca_y, varia tensor<f32, [N]> loca_z, varia tensor<f32, [N]> velocitates_x, varia tensor<f32, [N]> velocitates_y, varia tensor<f32, [N]> velocitates_z, varia tensor<f32, [N]> errores_energiae, varia tensor<f32, [N]> tempora_ictuum) → vacuum {
+nucleum integra<magnitudo N, magnitudo G>(tensor<f32, [N]> semina, tensor<f32, [N, 6]> initia, tensor<f32, [G, G, 4]> tabula, i32 summa_graduum, f32 delta_t, varia tensor<f32, [N]> muri, varia tensor<f32, [N]> gradus_ultimi, varia tensor<f32, [N]> loca_x, varia tensor<f32, [N]> loca_y, varia tensor<f32, [N]> loca_z, varia tensor<f32, [N]> velocitates_x, varia tensor<f32, [N]> velocitates_y, varia tensor<f32, [N]> velocitates_z, varia tensor<f32, [N]> errores_energiae, varia tensor<f32, [N]> tempora_ictuum) → vacuum {
     itera ex semina apud [p] filum lane sit semen {
         varia f32 x ← initia[[p, 0]]
         varia f32 y ← initia[[p, 1]]

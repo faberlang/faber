@@ -48,26 +48,36 @@ incipit {
     varia tensor<f32, [magnitudo N]> velocitates_y ← tf32[magnitudo N] {}
     varia tensor<f32, [magnitudo N]> velocitates_z ← tf32[magnitudo N] {}
     varia tensor<f32, [magnitudo N]> errores_energiae ← tf32[magnitudo N] {}
-    varia tensor<f32, [1]> summa ← tf32[1] {}
-    magna.semina(0 ↦ i32, varia initia)
-    orbita.integra(dominium, initia, tabula, 1000, 0.05, 0, varia muri, varia gradus_ultimi, varia loca_x, varia loca_y, varia loca_z, varia velocitates_x, varia velocitates_y, varia velocitates_z, varia errores_energiae)
-    magna.census(muri, -0.5, 0.5, varia summa)
-    sit f32 m0 ← summa[0]
-    magna.census(muri, 0.5, 1.5, varia summa)
-    sit f32 m1 ← summa[0]
-    magna.census(muri, 1.5, 2.5, varia summa)
-    sit f32 m2 ← summa[0]
-    magna.census(muri, 2.5, 3.5, varia summa)
-    sit f32 m3 ← summa[0]
-    magna.census(muri, 3.5, 4.5, varia summa)
-    sit f32 m4 ← summa[0]
-    magna.error_maximus(errores_energiae, varia summa)
-    sit f32 error ← summa[0]
-    varia i64 gradus ← 0
+    varia tensor<f32, [1]> s0 ← tf32[1] {}
+    varia tensor<f32, [1]> s1 ← tf32[1] {}
+    varia tensor<f32, [1]> s2 ← tf32[1] {}
+    varia tensor<f32, [1]> s3 ← tf32[1] {}
+    varia tensor<f32, [1]> s4 ← tf32[1] {}
+    varia tensor<f32, [1]> serr ← tf32[1] {}
+    varia tensor<f32, [1]> sgrad ← tf32[1] {}
 
-    itera ex gradus_ultimi apud [i] sit g {
-        gradus ← gradus + (g ↦ i64 via floor ⊥ 0)
+    fac machina {
+        magna.semina(0 ↦ i32, varia initia)
+        orbita.integra(dominium, initia, tabula, 1000, 0.05, 0, varia muri, varia gradus_ultimi, varia loca_x, varia loca_y, varia loca_z, varia velocitates_x, varia velocitates_y, varia velocitates_z, varia errores_energiae)
+        magna.census(muri, -0.5, 0.5, varia s0)
+        magna.census(muri, 0.5, 1.5, varia s1)
+        magna.census(muri, 1.5, 2.5, varia s2)
+        magna.census(muri, 2.5, 3.5, varia s3)
+        magna.census(muri, 3.5, 4.5, varia s4)
+        magna.error_maximus(errores_energiae, varia serr)
+        magna.summa_graduum(gradus_ultimi, varia sgrad)
     }
+    cape err {
+        mori "fusion-containment smoke device fault"
+    }
+
+    sit f32 m0 ← s0[0]
+    sit f32 m1 ← s1[0]
+    sit f32 m2 ← s2[0]
+    sit f32 m3 ← s3[0]
+    sit f32 m4 ← s4[0]
+    sit f32 error ← serr[0]
+    sit i64 gradus ← sgrad[0] ↦ i64 via floor ⊥ 0
 
     nota "summary,§,§,1000,§,§,§,§,§,§,§"(0, N, m0, m1, m2, m3, m4, error, gradus)
 

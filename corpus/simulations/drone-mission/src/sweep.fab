@@ -16,15 +16,16 @@ locale = "en"
 #
 # Output sections (marked lines): `== scenarios` (CSV), `== summary` (the format of
 # reference/golden/summary.csv), `== time` (seconds, not part of the comparison).
-# The kernel is f32 (f64 is a refused kernel value, GAPS.md); the host holds the
-# search state in f64 as the host port does.
+# The kernel stays f32 so the same source runs across CPU, Metal and CUDA
+# (Metal has no native binary64); the host holds the search state in f64 as
+# the host port does.
 import from "norma:time"
 
 import from "./data"
 
 import from "./sweep_kernel" let kernel
 
-const float PI = 3.141592653589793
+const float PI = π
 
 const list<float> SUMMARY_DISTANCES_M = [1000.0, 2000.0, 3000.0]
 

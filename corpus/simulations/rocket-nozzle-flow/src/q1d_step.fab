@@ -34,6 +34,28 @@ kernel stage2_component<size N>(tensor<f32, [N]> initial, tensor<f32, [N]> stage
 }
 
 @ public
+kernel stage1_all<size N>(tensor<f32, [N]> density, tensor<f32, [N]> momentum_x, tensor<f32, [N]> total_energy, tensor<f32, [N]> density_rhs, tensor<f32, [N]> momentum_rhs, tensor<f32, [N]> energy_rhs, tensor<f32, [1]> dt, mut tensor<f32, [N]> stage_density, mut tensor<f32, [N]> stage_momentum, mut tensor<f32, [N]> stage_energy) → void {
+    let f32 step_dt ← dt[0]
+
+    for from density at [i] thread lane let rho {
+        stage_density[[i]] ← rho + step_dt * density_rhs[[i]]
+        stage_momentum[[i]] ← momentum_x[[i]] + step_dt * momentum_rhs[[i]]
+        stage_energy[[i]] ← total_energy[[i]] + step_dt * energy_rhs[[i]]
+    }
+}
+
+@ public
+kernel stage2_all<size N>(tensor<f32, [N]> density, tensor<f32, [N]> momentum_x, tensor<f32, [N]> total_energy, tensor<f32, [N]> stage_density, tensor<f32, [N]> stage_momentum, tensor<f32, [N]> stage_energy, tensor<f32, [N]> stage_density_rhs, tensor<f32, [N]> stage_momentum_rhs, tensor<f32, [N]> stage_energy_rhs, tensor<f32, [1]> dt, mut tensor<f32, [N]> candidate_density, mut tensor<f32, [N]> candidate_momentum, mut tensor<f32, [N]> candidate_energy) → void {
+    let f32 step_dt ← dt[0]
+
+    for from stage_density at [i] thread lane let s_rho {
+        candidate_density[[i]] ← 0.5 * (density[[i]] + (s_rho + step_dt * stage_density_rhs[[i]]))
+        candidate_momentum[[i]] ← 0.5 * (momentum_x[[i]] + (stage_momentum[[i]] + step_dt * stage_momentum_rhs[[i]]))
+        candidate_energy[[i]] ← 0.5 * (total_energy[[i]] + (stage_energy[[i]] + step_dt * stage_energy_rhs[[i]]))
+    }
+}
+
+@ public
 kernel invalid_flags<size N>(tensor<f32, [N]> density, tensor<f32, [N]> momentum_x, tensor<f32, [N]> total_energy, f32 gamma, mut tensor<f32, [N]> bad) → void {
     let f32 finite_limit ← 3.4028234e38
     let bool gamma_finite ← gamma ≡ gamma and gamma ≤ finite_limit and gamma ≥ -finite_limit

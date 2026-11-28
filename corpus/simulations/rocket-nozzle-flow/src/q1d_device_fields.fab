@@ -33,7 +33,7 @@ kernel face_conserved_component<size N, size F>(tensor<f32, [N]> rho_left_face, 
             boundary_value ← outlet_component[[N - 1]]
         }
         else {
-            mut int cell ← face
+            mut i32 cell ← face
 
             if side ≡ 0 {
                 cell ← face - 1
@@ -64,10 +64,58 @@ kernel face_conserved_component<size N, size F>(tensor<f32, [N]> rho_left_face, 
 }
 
 @ public
+kernel assemble_face_states<size N, size F>(tensor<f32, [N]> rho_left_face, tensor<f32, [N]> velocity_left_face, tensor<f32, [N]> pressure_left_face, tensor<f32, [N]> rho_right_face, tensor<f32, [N]> velocity_right_face, tensor<f32, [N]> pressure_right_face, tensor<f32, [N]> inlet_density, tensor<f32, [N]> inlet_momentum, tensor<f32, [N]> inlet_energy, tensor<f32, [N]> outlet_density, tensor<f32, [N]> outlet_momentum, tensor<f32, [N]> outlet_energy, f32 gamma, mut tensor<f32, [F]> density_left, mut tensor<f32, [F]> momentum_left, mut tensor<f32, [F]> energy_left, mut tensor<f32, [F]> density_right, mut tensor<f32, [F]> momentum_right, mut tensor<f32, [F]> energy_right) → void {
+    for from density_left at [face] thread lane let unused {
+        if face ≡ 0 {
+            if 0 ≺ N {
+                density_left[[face]] ← inlet_density[[0]]
+                momentum_left[[face]] ← inlet_momentum[[0]]
+                energy_left[[face]] ← inlet_energy[[0]]
+            }
+        }
+        else {
+            let i32 cell_l ← face - 1
+
+            if cell_l ≥ 0 and cell_l ≺ N {
+                let f32 rho_l ← rho_right_face[[cell_l]]
+                let f32 vel_l ← velocity_right_face[[cell_l]]
+                let f32 pres_l ← pressure_right_face[[cell_l]]
+                density_left[[face]] ← rho_l
+                momentum_left[[face]] ← rho_l * vel_l
+                energy_left[[face]] ← pres_l / (gamma - 1.0) + 0.5 * rho_l * vel_l * vel_l
+            }
+        }
+
+        if face ≡ N {
+            if N - 1 ≥ 0 and N - 1 ≺ N {
+                density_right[[face]] ← outlet_density[[N - 1]]
+                momentum_right[[face]] ← outlet_momentum[[N - 1]]
+                energy_right[[face]] ← outlet_energy[[N - 1]]
+            }
+        }
+        else {
+            if face ≥ 0 and face ≺ N {
+                let f32 rho_r ← rho_left_face[[face]]
+                let f32 vel_r ← velocity_left_face[[face]]
+                let f32 pres_r ← pressure_left_face[[face]]
+                density_right[[face]] ← rho_r
+                momentum_right[[face]] ← rho_r * vel_r
+                energy_right[[face]] ← pres_r / (gamma - 1.0) + 0.5 * rho_r * vel_r * vel_r
+            }
+        }
+    }
+}
+
+@ public
 kernel cell_face_coordinates<size N, size F>(tensor<f32, [F]> face_x, tensor<f32, [N]> center_x, mut tensor<f32, [N]> left_face_x, mut tensor<f32, [N]> right_face_x) → void {
     for from center_x at [cell] thread lane let center {
-        left_face_x[[cell]] ← face_x[[cell]]
-        right_face_x[[cell]] ← face_x[[cell + 1]]
+        let i32 c0 ← cell
+        let i32 c1 ← cell + 1
+
+        if c0 ≥ 0 and c0 ≺ F and c1 ≥ 0 and c1 ≺ F {
+            left_face_x[[cell]] ← face_x[[c0]]
+            right_face_x[[cell]] ← face_x[[c1]]
+        }
     }
 }
 
@@ -143,41 +191,20 @@ fn spatial_operator_flow<size N, size F>(tensor<f32, [N]> density, tensor<f32, [
         throw "Q1DDEVICE unsupported_reconstruction_order"
     }
 
-    boundary.inlet_state_validity(density, momentum_x, total_energy, gamma, stagnation_pressure, stagnation_density, mut inlet_validity)
-    boundary.outlet_state_validity(density, momentum_x, total_energy, gamma, back_pressure, mut outlet_validity)
+    boundary.inlet_state_all(density, momentum_x, total_energy, gamma, stagnation_pressure, stagnation_density, mut inlet_density, mut inlet_momentum, mut inlet_energy, mut inlet_validity)
+    boundary.outlet_state_all(density, momentum_x, total_energy, gamma, back_pressure, mut outlet_density, mut outlet_momentum, mut outlet_energy, mut outlet_validity)
     boundary_validity_summary(inlet_validity, outlet_validity, mut boundary_summary)
 
     gas.pressure_lanes(density, momentum_x, total_energy, gamma, mut cell_pressure)
 
     cell_face_coordinates(face_x, center_x, mut left_face_x, mut right_face_x)
 
-    reconstruction.reconstruct_component(density, momentum_x, total_energy, center_x, left_face_x, right_face_x, gamma, 0, 0, order, mut rho_left)
-    reconstruction.reconstruct_component(density, momentum_x, total_energy, center_x, left_face_x, right_face_x, gamma, 1, 0, order, mut velocity_left)
-    reconstruction.reconstruct_component(density, momentum_x, total_energy, center_x, left_face_x, right_face_x, gamma, 2, 0, order, mut pressure_left)
-    reconstruction.reconstruct_component(density, momentum_x, total_energy, center_x, left_face_x, right_face_x, gamma, 0, 1, order, mut rho_right)
-    reconstruction.reconstruct_component(density, momentum_x, total_energy, center_x, left_face_x, right_face_x, gamma, 1, 1, order, mut velocity_right)
-    reconstruction.reconstruct_component(density, momentum_x, total_energy, center_x, left_face_x, right_face_x, gamma, 2, 1, order, mut pressure_right)
+    reconstruction.reconstruct_all(density, momentum_x, total_energy, center_x, left_face_x, right_face_x, gamma, order, mut rho_left, mut velocity_left, mut pressure_left, mut rho_right, mut velocity_right, mut pressure_right)
 
-    boundary.inlet_state_component(density, momentum_x, total_energy, gamma, stagnation_pressure, stagnation_density, 0, mut inlet_density)
-    boundary.inlet_state_component(density, momentum_x, total_energy, gamma, stagnation_pressure, stagnation_density, 1, mut inlet_momentum)
-    boundary.inlet_state_component(density, momentum_x, total_energy, gamma, stagnation_pressure, stagnation_density, 2, mut inlet_energy)
-    boundary.outlet_state_component(density, momentum_x, total_energy, gamma, back_pressure, 0, mut outlet_density)
-    boundary.outlet_state_component(density, momentum_x, total_energy, gamma, back_pressure, 1, mut outlet_momentum)
-    boundary.outlet_state_component(density, momentum_x, total_energy, gamma, back_pressure, 2, mut outlet_energy)
+    assemble_face_states(rho_left, velocity_left, pressure_left, rho_right, velocity_right, pressure_right, inlet_density, inlet_momentum, inlet_energy, outlet_density, outlet_momentum, outlet_energy, gamma, mut density_left, mut momentum_left, mut energy_left, mut density_right, mut momentum_right, mut energy_right)
 
-    face_conserved_component(rho_left, velocity_left, pressure_left, rho_right, velocity_right, pressure_right, inlet_density, outlet_density, gamma, 0, 0, mut density_left)
-    face_conserved_component(rho_left, velocity_left, pressure_left, rho_right, velocity_right, pressure_right, inlet_momentum, outlet_momentum, gamma, 1, 0, mut momentum_left)
-    face_conserved_component(rho_left, velocity_left, pressure_left, rho_right, velocity_right, pressure_right, inlet_energy, outlet_energy, gamma, 2, 0, mut energy_left)
-    face_conserved_component(rho_left, velocity_left, pressure_left, rho_right, velocity_right, pressure_right, inlet_density, outlet_density, gamma, 0, 1, mut density_right)
-    face_conserved_component(rho_left, velocity_left, pressure_left, rho_right, velocity_right, pressure_right, inlet_momentum, outlet_momentum, gamma, 1, 1, mut momentum_right)
-    face_conserved_component(rho_left, velocity_left, pressure_left, rho_right, velocity_right, pressure_right, inlet_energy, outlet_energy, gamma, 2, 1, mut energy_right)
+    hlle.flux_all(density_left, momentum_left, energy_left, density_right, momentum_right, energy_right, gamma, mut mass_flux, mut momentum_flux, mut energy_flux)
 
-    hlle.flux_component(density_left, momentum_left, energy_left, density_right, momentum_right, energy_right, gamma, 0, mut mass_flux)
-    hlle.flux_component(density_left, momentum_left, energy_left, density_right, momentum_right, energy_right, gamma, 1, mut momentum_flux)
-    hlle.flux_component(density_left, momentum_left, energy_left, density_right, momentum_right, energy_right, gamma, 2, mut energy_flux)
-
-    finite_volume.residual_component(mass_flux, face_area, cell_volume, cell_pressure, 0, mut density_rhs)
-    finite_volume.residual_component(momentum_flux, face_area, cell_volume, cell_pressure, 1, mut momentum_rhs)
-    finite_volume.residual_component(energy_flux, face_area, cell_volume, cell_pressure, 2, mut energy_rhs)
+    finite_volume.residual_all(mass_flux, momentum_flux, energy_flux, face_area, cell_volume, cell_pressure, mut density_rhs, mut momentum_rhs, mut energy_rhs)
     return
 }

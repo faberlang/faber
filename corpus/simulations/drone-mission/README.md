@@ -31,21 +31,19 @@ For the measured sweep, repeat the same source and arguments for each route:
 | Metal | `faber run --device metal corpus/simulations/drone-mission/src/sweep.fab -- 0 1` |
 | CUDA | `faber run --device cuda corpus/simulations/drone-mission/src/sweep.fab -- 0 1` |
 
-The sweep uses whole-tensor kernels, so Metal and CUDA are supported by the
-released device implementation. These runs have been compared against the
-float64 scalar model; the CPU run is the exact f32 kernel oracle and GPU
-statistics use the stated tolerance in the retained acceptance receipts. No
-partitioned run is claimed here.
+The sweep uses whole-tensor kernels, so CPU, Metal, and CUDA (`sm_80+`) all run
+the same source. `fly_scenarios` declares the `relaxed` kernel tier (pass
+`--safe` to force the default IEEE-rounded tier for verification; both produce
+identical summary answers). These runs have been compared against the float64
+scalar model; the CPU run is the exact f32 kernel oracle and GPU statistics use
+the stated tolerance in the retained acceptance receipts. No partitioned run is
+claimed here.
 
-**Use the compiler built in your checkout.** Every route above — reference,
-cpu, metal, cuda — runs with the `faber` binary built from the repository you
-stand in (`cargo build -p faber`; use `--release` for anything timed). This
-paragraph replaced an older note that required the released `faber` binary for
-device routes: that was true in October 2026, before the corpus reorg, and is
-stale — the in-repository rust emitter and device implementation run the
-whole corpus from a worktree build. Never time through an installed release
-binary; it is ancient relative to the tree and its emitters cannot build
-current packages.
+**Use a current compiler build.** Every route above — cpu, metal, cuda — runs
+with a `faber` binary built from this checkout (`cargo build -p faber`; use
+`--release` for anything timed; add `--features interpreter` for `--device
+interpreter` and `--features hir-rust` for `--target rust`), or with a matching
+`faber-edge` release binary on Linux/macOS.
 
 ## Recorded device timings
 

@@ -24,10 +24,11 @@ refused at the engine level first, and that host-half refusal is fixed.
 
 ## Run
 
-From the repository root, build the local compiler and the native host package:
+From the repository root, build the local compiler (with `--features hir-rust`
+for `--target rust`) and the native host package:
 
 ```sh
-cargo build -p faber
+cargo build -p faber --features hir-rust
 target/debug/faber check corpus/simulations/structural-fea --deny-warnings
 target/debug/faber build corpus/simulations/structural-fea --target rust
 corpus/simulations/structural-fea/target/debug/structural-fea

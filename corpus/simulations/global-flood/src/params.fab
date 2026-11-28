@@ -261,7 +261,7 @@ fn flip_profile(float duration_hours) → FlipProfile {
 
     for exclusive n let i {
         let float s ← ((i ↦ float) + 0.5) ÷ (n ↦ float) * duration_seconds
-        integral ← integral + math.sin(math.PI() * s ÷ duration_seconds).power(2.0 * power)
+        integral ← integral + (math.sin(math.PI() * s ÷ duration_seconds).power(2.0 * power) ⊥ 0.0)
     }
 
     let float k ← angle ÷ (integral * duration_seconds ÷ (n ↦ float))

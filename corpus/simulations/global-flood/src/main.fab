@@ -6,7 +6,11 @@ locale = "en"
 #
 #   faber run corpus/simulations/global-flood                  (cpu, threaded)
 #   faber run --device cpu --threads 4 corpus/simulations/global-flood
+#   faber run --device cuda corpus/simulations/global-flood -- [STEPS [N]]
 #   faber run --device interpreter corpus/simulations/global-flood
+#
+# Optional positional arguments override STEPS (default 100) and cubed-sphere
+# face resolution N (default 8 -> C8; e.g. 16, 32, 64).
 #
 # The full launch graph (PLAN.md): the grid, tables and aquaplanet are
 # built on the device, the state starts at rest, and the solve loop runs
@@ -31,8 +35,33 @@ import from "./kernels"
 
 const int STEPS = 100
 
-main {
-    let int n ← params.CORPUS_N
+main args args {
+    if args.length() ≻ 2 {
+        print "usage: global-flood [STEPS [N]]"
+        process.exit_process(2)
+    }
+
+    mut int steps ← STEPS
+    mut int n ← params.CORPUS_N
+
+    if args.length() ≻ 0 {
+        steps ← args[0] ↦ int ⊥ (-1)
+    }
+
+    if args.length() ≻ 1 {
+        n ← args[1] ↦ int ⊥ (-1)
+    }
+
+    if steps ≺ 1 {
+        print "global-flood: steps must be at least 1"
+        process.exit_process(2)
+    }
+
+    if n ≺ 4 {
+        print "global-flood: N must be at least 4"
+        process.exit_process(2)
+    }
+
     let int p ← n + 2 * params.GHOST
     let size R ← 6 * p
     let size C ← p
@@ -190,8 +219,8 @@ main {
     # finish, hb is the rotated start (u0) and the stage-2 base, hc the
     # stage-2 output; no call ever takes one tensor in two slots, so no
     # GF14 copies. The readback happens once, after the loop.
-    for exclusive STEPS let step {
-        do device {
+    do device {
+        for exclusive steps let step {
             # Strang pre-half: hb = R(dt/2, Omega_start) ha.
             kernels.combine(prm, clock, w_pre, kind, dr_r0, dr_r1, dr_c0, dr_c1, wtx, wty, area, nx, ny, nz, x_mass, x_rx, x_ry, x_rz, ha, hax, hay, haz, hc, hcx, hcy, hcz, mut hb, mut hbx, mut hby, mut hbz)
             # First stage on the rotated state (u0 = hb): u1 -> ha.
@@ -218,10 +247,10 @@ main {
             # 10-step cadence needs a device-visible step counter).
             kernels.potential(prm, clock, src_row, src_col, kind, dr_r0, dr_r1, dr_c0, dr_c1, wtx, wty, ha, bed_static, sill_static_x, sill_static_y, nx, ny, nz, mut bed, mut sill_x, mut sill_y)
         }
-        catch err {
-            print "global-flood: kernel failure at step §"(step)
-            process.exit_process(1)
-        }
+    }
+    catch err {
+        print "global-flood: kernel failure during solve"
+        process.exit_process(1)
     }
 
     # --- Report (host): quantized against the reference ------------------------
@@ -256,7 +285,7 @@ main {
     let list<f64> st2 ← stats.flatten()
     let list<f64> ck2 ← clock.flatten()
     let f64 final_mass_ppb ← (st2[params.ST_MASS ↦ int] ÷ (sphere_area * depth) - 1.0) * 1000000000.0
-    print "global-flood,steps,§"(STEPS)
+    print "global-flood,steps,§"(steps)
     print "global-flood,final-time-seconds,§"(ck2[params.CLK_T ↦ int] ↦ int via floor)
     print "global-flood,final-mass-error-ppb,§"((final_mass_ppb + 0.5) ↦ int via floor)
 }

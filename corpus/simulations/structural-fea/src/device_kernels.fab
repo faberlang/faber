@@ -30,7 +30,7 @@ kernel element_row<size D>(tensor<f32, [D]> u, tensor<f32, [24, 24]> stiffness, 
 }
 
 kernel jacobi_diagonal(tensor<f32, [24, 24]> stiffness, wrapping<i64> nx, wrapping<i64> ny, wrapping<i64> nz, wrapping<i64> ix, wrapping<i64> iy, wrapping<i64> iz, wrapping<i64> axis) → f32 ⇥ string {
-    let wrapping<i64> zero ← 0 ↦ wrapping<i64>
+    let wrapping<i64> zero ← 0
     mut f32 total ← 0.0
 
     for exclusive 8 let a {
@@ -45,7 +45,7 @@ kernel jacobi_diagonal(tensor<f32, [24, 24]> stiffness, wrapping<i64> nx, wrappi
         let wrapping<i64> ez ← iz - oz
 
         if ex ≥ zero and ex ≺ nx and ey ≥ zero and ey ≺ ny and ez ≥ zero and ez ≺ nz {
-            let wrapping<i64> a64 ← a ↦ wrapping<i64>
+            let wrapping<i64> a64 ← a_index ↦ wrapping<i64>
             let i64 row ← (3 * a64 + axis) ↦ i64
             total ← total + stiffness.get([row, row])
         }

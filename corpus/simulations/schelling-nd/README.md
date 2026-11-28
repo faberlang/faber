@@ -101,17 +101,16 @@ identical on all three routes.
 
 ## Routes and shape
 
-One source runs on `--device interpreter` (sequential oracle), `--device
-cpu --threads N` and `--device metal`. The device ABI at this compiler
-state admits only lane kernels writing their own coordinate (sequential
-kernels: one mut buffer, no scatters — see GAPS.md), so a move is a
-fixed sequence of small lane kernels — probe, mask priorities, argmin
-pick, apply, counts, occupancy, cascade transfer/flip, satisfaction,
-logs, position, counter — each mutating exactly one tensor, all inside
-one `do device` region per visit with a per-round readback of the move
-counter (the only scheduled sync). The initial counts pass and the
-per-move mask/argmin passes are lane-parallel board sweeps (thread-scaling
-material); the sequential visit order is the model's own.
+One source runs on `--device cpu --threads N`, `--device metal`, and
+`--device cuda` (`sm_80+`; build with `--features interpreter` for `--device
+interpreter`). The device kernels each write only their own lane coordinate
+(all indirect index reads are range-guarded with zero `WARN033` warnings), so a
+move is a fixed sequence of small lane kernels — probe, mask priorities, argmin
+pick, apply, counts, occupancy, cascade transfer/flip, satisfaction, logs,
+position, counter — inside one `do device` region per visit with a per-round
+readback of the move counter (the only scheduled sync). The initial counts pass
+and the per-move mask/argmin passes are lane-parallel board sweeps
+(thread-scaling material); the sequential visit order is the model's own.
 
 Perf notes live in `performance/PATTERNS.md` (A12 and section 5 item 13 cite
 this simulation); the timing receipts are under `receipts/`:

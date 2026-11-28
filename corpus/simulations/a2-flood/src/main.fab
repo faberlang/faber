@@ -7,11 +7,15 @@ locale = "en"
 #   faber run --device interpreter corpus/simulations/a2-flood
 #   faber run --device cpu --threads 2 corpus/simulations/a2-flood
 #   faber run --device metal corpus/simulations/a2-flood
+#   faber run --device cuda corpus/simulations/a2-flood -- [STEPS [GRID]]
 #
 # The synthetic 8 x 8 grid is built on the host (no input files), the 20-step
 # solve is exactly the acceptance program's launch graph with this member's
 # tiny-run params, and the one depth readback prints a summary quantized to
 # whole metres (floor) plus the final device-chosen time step in centiseconds.
+# Optional positional arguments override STEPS (default 20) and synthetic square
+# GRID extent (default 8; grids larger than 16 print a compact wet/max-depth
+# summary instead of per-cell depths).
 # The quantization is the contract with the independent binary64 reference in
 # `reference/`: the f32 device computation and the reference agree far inside
 # half a quantum, so both print the same bytes on every route.
@@ -24,9 +28,35 @@ import from "./grid"
 
 import from "./kernels"
 
-main {
+main args args {
+    if args.length() ≻ 2 {
+        print "usage: a2-flood [STEPS [GRID]]"
+        process.exit_process(2)
+    }
+
+    mut int steps ← params.STEPS
+    mut int grid_n ← 8
+
+    if args.length() ≻ 0 {
+        steps ← args[0] ↦ int ⊥ (-1)
+    }
+
+    if args.length() ≻ 1 {
+        grid_n ← args[1] ↦ int ⊥ (-1)
+    }
+
+    if steps ≺ 1 {
+        print "a2-flood: steps must be at least 1"
+        process.exit_process(2)
+    }
+
+    if grid_n ≺ 4 {
+        print "a2-flood: grid must be at least 4"
+        process.exit_process(2)
+    }
+
     # --- Inputs (host): the synthetic corpus grid ---------------------------
-    let params.Meta meta ← grid.meta()
+    let params.Meta meta ← grid.meta_sized(grid_n)
     let int h ← meta.height
     let int w ← meta.width
     let int gh ← meta.geo.height
@@ -42,7 +72,7 @@ main {
 
     for exclusive h let y {
         for exclusive w let x {
-            let float z ← grid.terrain_z(x, y)
+            let float z ← grid.terrain_z_sized(grid_n, x, y)
             elev_list.append(z ↦ f32)
             mut int kind ← 0
 
@@ -77,7 +107,7 @@ main {
         kernels.init_state(p, elev, kinds, mut b)
         kernels.wave_speed(p, a, mut clock)
 
-        for exclusive params.STEPS let k {
+        for exclusive steps let k {
             kernels.advance(p, mut clock)
 
             if k % params.POTENTIAL_EVERY ≡ 0 {
@@ -98,12 +128,31 @@ main {
 
     # --- Output (host): the one readback, quantized ---------------------------
     let list<f32> flat ← depth.flatten()
-    let int steps ← params.STEPS
     print "a2-flood,grid,§,§,steps,§"(meta.width, meta.height, steps)
 
-    for exclusive flat.length() let k {
-        let float depth_m ← flat[k] ↦ float
-        print depth_m ↦ int via floor
+    if grid_n ≤ 16 {
+        for exclusive flat.length() let k {
+            let float depth_m ← flat[k] ↦ float
+            print depth_m ↦ int via floor
+        }
+    }
+    else {
+        mut int wet ← 0
+        mut float max_depth ← 0.0
+
+        for exclusive flat.length() let k {
+            let float depth_m ← flat[k] ↦ float
+
+            if depth_m ≻ 0.01 {
+                wet ← wet + 1
+            }
+
+            if depth_m ≻ max_depth {
+                max_depth ← depth_m
+            }
+        }
+
+        print "a2-flood,summary,wet,§,max-depth-m,§"(wet, max_depth ↦ int via floor)
     }
 
     let float dt ← clock[params.CLK_DT] ↦ float

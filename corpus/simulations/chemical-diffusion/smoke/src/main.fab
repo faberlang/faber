@@ -3,56 +3,68 @@
 category = "simulation"
 
 +++ faber
-# A self-contained, one-step boundary-crossing CPU smoke. Package import
-# isolation prevents reaching into the sibling package source tree.
+# A self-contained, one-step periodic boundary-crossing smoke using shifted
+# edge<wrap> views (zero unproven kernel indexes) and a `do device` region.
 @ public
-kernel react(tensor<f32, [323]> old_u, tensor<f32, [323]> old_v, mut tensor<f32, [323]> stage_u, mut tensor<f32, [323]> stage_v) → void {
-    for from old_u at [i] thread lane let u {
-        let f32 v ← old_v[[i]]
+kernel react(tensor<f32, [17, 19]> old_u, tensor<f32, [17, 19]> old_v, mut tensor<f32, [17, 19]> stage_u, mut tensor<f32, [17, 19]> stage_v) → void {
+    for from old_u at [row, col] thread lane let u {
+        let f32 v ← old_v[[row, col]]
         let f32 uvv ← u * v * v
-        stage_u[[i]] ← u + 0.1 * (-uvv + 0.04 * (1.0 - u))
-        stage_v[[i]] ← v + 0.1 * (uvv - 0.10 * v)
+        stage_u[[row, col]] ← u + 0.1 * (-uvv + 0.04 * (1.0 - u))
+        stage_v[[row, col]] ← v + 0.1 * (uvv - 0.10 * v)
     }
 }
 
 @ public
-kernel diffuse(tensor<f32, [323]> stage_u, tensor<f32, [323]> stage_v, mut tensor<f32, [323]> next_u, mut tensor<f32, [323]> next_v) → void {
-    for from stage_u at [i] thread lane let u {
-        let f32 v ← stage_v[[i]]
+kernel diffuse(tensor<f32, [17, 19]> stage_u, tensor<f32, [17, 19]> stage_v, mut tensor<f32, [17, 19]> next_u, mut tensor<f32, [17, 19]> next_v) → void {
+    let tensor<f32, [17, 19]> up_u ← stage_u.shift([1, 0]).edge<wrap>()
+    let tensor<f32, [17, 19]> down_u ← stage_u.shift([-1, 0]).edge<wrap>()
+    let tensor<f32, [17, 19]> left_u ← stage_u.shift([0, 1]).edge<wrap>()
+    let tensor<f32, [17, 19]> right_u ← stage_u.shift([0, -1]).edge<wrap>()
+    let tensor<f32, [17, 19]> up_v ← stage_v.shift([1, 0]).edge<wrap>()
+    let tensor<f32, [17, 19]> down_v ← stage_v.shift([-1, 0]).edge<wrap>()
+    let tensor<f32, [17, 19]> left_v ← stage_v.shift([0, 1]).edge<wrap>()
+    let tensor<f32, [17, 19]> right_v ← stage_v.shift([0, -1]).edge<wrap>()
+
+    for from stage_u at [row, col] thread lane let u {
+        let f32 v ← stage_v[[row, col]]
         let f32 dt ← 0.1
         let f32 du ← 0.16
         let f32 dv ← 0.08
-        let i32 row ← i / 19
-        let i32 col ← i % 19
-        let i32 up ← (row + 17 - 1) % 17 * 19 + col
-        let i32 down ← (row + 1) % 17 * 19 + col
-        let i32 left ← row * 19 + (col + 19 - 1) % 19
-        let i32 right ← row * 19 + (col + 1) % 19
-        let f32 lap_u ← stage_u[[up]] + stage_u[[down]] + stage_u[[left]] + stage_u[[right]] - 4.0 * u
-        let f32 lap_v ← stage_v[[up]] + stage_v[[down]] + stage_v[[left]] + stage_v[[right]] - 4.0 * v
-        next_u[[i]] ← u + dt * du * lap_u
-        next_v[[i]] ← v + dt * dv * lap_v
+        let f32 lap_u ← up_u[[row, col]] + down_u[[row, col]] + left_u[[row, col]] + right_u[[row, col]] - 4.0 * u
+        let f32 lap_v ← up_v[[row, col]] + down_v[[row, col]] + left_v[[row, col]] + right_v[[row, col]] - 4.0 * v
+        next_u[[row, col]] ← u + dt * du * lap_u
+        next_v[[row, col]] ← v + dt * dv * lap_v
     }
 }
 
 main {
-    mut tensor<f32, [323]> u ← tf32[323] {}
-    mut tensor<f32, [323]> v ← tf32[323] {}
-    mut tensor<f32, [323]> stage_u ← tf32[323] {}
-    mut tensor<f32, [323]> stage_v ← tf32[323] {}
-    mut tensor<f32, [323]> next_u ← tf32[323] {}
-    mut tensor<f32, [323]> next_v ← tf32[323] {}
+    mut tensor<f32, [17, 19]> u ← tf32[17, 19] {}
+    mut tensor<f32, [17, 19]> v ← tf32[17, 19] {}
+    mut tensor<f32, [17, 19]> stage_u ← tf32[17, 19] {}
+    mut tensor<f32, [17, 19]> stage_v ← tf32[17, 19] {}
+    mut tensor<f32, [17, 19]> next_u ← tf32[17, 19] {}
+    mut tensor<f32, [17, 19]> next_v ← tf32[17, 19] {}
 
-    for exclusive 323 let i {
-        u[[i]] ← 1.0
-        v[[i]] ← 0.0
+    for exclusive 17 let row {
+        for exclusive 19 let col {
+            u[[row, col]] ← 1.0
+            v[[row, col]] ← 0.0
+        }
     }
 
-    u[[0]] ← 0.5
-    v[[0]] ← 0.25
-    react(u, v, mut stage_u, mut stage_v)
-    diffuse(stage_u, stage_v, mut next_u, mut next_v)
-    print "chemical boundary exchange §,§"(next_u[[1]], next_v[[1]])
+    u[[0, 0]] ← 0.5
+    v[[0, 0]] ← 0.25
+
+    do device {
+        react(u, v, mut stage_u, mut stage_v)
+        diffuse(stage_u, stage_v, mut next_u, mut next_v)
+    }
+    catch err {
+        panic "chemical-diffusion smoke device fault"
+    }
+
+    print "chemical boundary exchange §,§"(next_u[[0, 1]], next_v[[0, 1]])
 }
 
 +++ text stdout

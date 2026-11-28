@@ -61,6 +61,13 @@ nucleum error_maximus<magnitudo N>(tensor<f32, [N]> errores, varia tensor<f32, [
     } vel 0.0
 }
 
+@ publica
+nucleum summa_graduum<magnitudo N>(tensor<f32, [N]> gradus_ultimi, varia tensor<f32, [1]> summa) → vacuum {
+    summa[0] ← reducta via summa ex gradus_ultimi apud [i] filum lane sit g {
+        redde g
+    }
+}
+
 functio campus(varia tensor<f32, [33, 33, 3]> tabula) → vacuum {
     itera ante 33 sit i {
         sit f64 r ← 2.0 + (i ↦ f64) / 16.0
@@ -96,29 +103,40 @@ incipit argumenta args {
     varia tensor<f32, [magnitudo N]> velocitates_y ← tf32[magnitudo N] {}
     varia tensor<f32, [magnitudo N]> velocitates_z ← tf32[magnitudo N] {}
     varia tensor<f32, [magnitudo N]> errores_energiae ← tf32[magnitudo N] {}
-    varia tensor<f32, [1]> summa ← tf32[1] {}
+    varia tensor<f32, [1]> s0 ← tf32[1] {}
+    varia tensor<f32, [1]> s1 ← tf32[1] {}
+    varia tensor<f32, [1]> s2 ← tf32[1] {}
+    varia tensor<f32, [1]> s3 ← tf32[1] {}
+    varia tensor<f32, [1]> s4 ← tf32[1] {}
+    varia tensor<f32, [1]> serr ← tf32[1] {}
+    varia tensor<f32, [1]> sgrad ← tf32[1] {}
 
     itera ante args.greges sit grex {
         sit numerus initium_gregis ← args.initium + grex * args.particulae
-        semina(initium_gregis ↦ i32, varia initia)
-        orbita.integra(dominium, initia, tabula, 1000, 0.05, 0, varia muri, varia gradus_ultimi, varia loca_x, varia loca_y, varia loca_z, varia velocitates_x, varia velocitates_y, varia velocitates_z, varia errores_energiae)
-        census(muri, -0.5, 0.5, varia summa)
-        sit f32 m0 ← summa[0]
-        census(muri, 0.5, 1.5, varia summa)
-        sit f32 m1 ← summa[0]
-        census(muri, 1.5, 2.5, varia summa)
-        sit f32 m2 ← summa[0]
-        census(muri, 2.5, 3.5, varia summa)
-        sit f32 m3 ← summa[0]
-        census(muri, 3.5, 4.5, varia summa)
-        sit f32 m4 ← summa[0]
-        error_maximus(errores_energiae, varia summa)
-        sit f32 error ← summa[0]
-        varia i64 gradus ← 0
+        sit i32 initium_i32 ← initium_gregis ↦ i32
 
-        itera ex gradus_ultimi apud [i] sit g {
-            gradus ← gradus + (g ↦ i64 via floor ⊥ 0)
+        fac machina {
+            semina(initium_i32, varia initia)
+            orbita.integra(dominium, initia, tabula, 1000, 0.05, 0, varia muri, varia gradus_ultimi, varia loca_x, varia loca_y, varia loca_z, varia velocitates_x, varia velocitates_y, varia velocitates_z, varia errores_energiae)
+            census(muri, -0.5, 0.5, varia s0)
+            census(muri, 0.5, 1.5, varia s1)
+            census(muri, 1.5, 2.5, varia s2)
+            census(muri, 2.5, 3.5, varia s3)
+            census(muri, 3.5, 4.5, varia s4)
+            error_maximus(errores_energiae, varia serr)
+            summa_graduum(gradus_ultimi, varia sgrad)
         }
+        cape err {
+            mori "fusion-containment device fault"
+        }
+
+        sit f32 m0 ← s0[0]
+        sit f32 m1 ← s1[0]
+        sit f32 m2 ← s2[0]
+        sit f32 m3 ← s3[0]
+        sit f32 m4 ← s4[0]
+        sit f32 error ← serr[0]
+        sit i64 gradus ← sgrad[0] ↦ i64 via floor ⊥ 0
 
         nota "summary,§,§,1000,§,§,§,§,§,§,§"(initium_gregis, args.particulae, m0, m1, m2, m3, m4, error, gradus)
 

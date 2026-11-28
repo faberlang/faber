@@ -11,7 +11,7 @@ locale = "en"
 
 import from "./data"
 
-const float PI = 3.141592653589793
+const float PI = π
 
 const float G = 9.80665
 
@@ -302,7 +302,6 @@ fn fly(data.Aircraft ac, data.Mission m, float payload, float dist, float ∪ no
     let Phase first ← phases[0]
     mut State s ← State { soc = m.start_soc, t = 0.0, alt = 0.0, p = 0, q = first.qty }
     mut Stats st ← Stats {}
-    st.final_soc ← s.soc
     run_phases(ac, m, d, phases, payload, fail_t coalesce ∞, record, mut s, mut st)
     st.final_soc ← s.soc
     return st

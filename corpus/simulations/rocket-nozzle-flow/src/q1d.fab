@@ -10,11 +10,10 @@ import from "./q1d_device_step" let device_step
 import from "./q1d_report" let report
 import from "./q1d_checkpoint" let checkpoint
 
-const f64 PI = 3.141592653589793238462643383279502884
+const f64 PI = π
 
-@ kernel
 @ public
-fn initialize_uniform<size N>(
+kernel initialize_uniform<size N>(
     mut tensor<f32, [N]> density,
     mut tensor<f32, [N]> momentum_x,
     mut tensor<f32, [N]> total_energy,

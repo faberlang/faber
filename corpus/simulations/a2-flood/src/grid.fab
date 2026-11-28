@@ -21,15 +21,26 @@ import from "./params"
 const int GRID = 8
 
 @ public
+fn meta_sized(int grid_n) → params.Meta {
+    mut int geo_step ← 16
+
+    if grid_n ≻ geo_step {
+        geo_step ← grid_n
+    }
+
+    return params.Meta { width = grid_n, height = grid_n, cell = 2000, geo = params.GeoMeta { step = geo_step, width = 2, height = 2 } }
+}
+
+@ public
 fn meta() → params.Meta {
-    return params.Meta { width = GRID, height = GRID, cell = 2000, geo = params.GeoMeta { step = 16, width = 2, height = 2 } }
+    return meta_sized(GRID)
 }
 
 # Bed elevation of cell (x, y): west ocean sloping to -200 m, east land
 # rising, and a bump island around (0.3 N, 0.5 N).
 @ public
-fn terrain_z(int x, int y) → float {
-    let float n ← GRID ↦ float
+fn terrain_z_sized(int grid_n, int x, int y) → float {
+    let float n ← grid_n ↦ float
     let float fx ← x ↦ float
     let float fy ← y ↦ float
     mut float z ← 5.0 + 40.0 * (fx - n * 0.6)
@@ -43,6 +54,11 @@ fn terrain_z(int x, int y) → float {
     }
 
     return z
+}
+
+@ public
+fn terrain_z(int x, int y) → float {
+    return terrain_z_sized(GRID, x, y)
 }
 
 # The 2 x 2 geo lattice: (lat, lon, gamma, unused) per node, the first corner

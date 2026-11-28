@@ -1020,7 +1020,8 @@ fn sha256_hex(list<int> data) → string {
 
     for from data let b {
         let wrapping<u8> w ← b ↦ wrapping<u8>
-        bytes.append(w ↦ b8)
+        let u8 u ← w
+        bytes.append(u ↦ b8)
     }
 
     mut string out ← ""

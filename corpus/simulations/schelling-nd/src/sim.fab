@@ -548,7 +548,7 @@ fn run(int d, int L, int mode, int radius, int num_in, int seed_in, int cap) →
     mut tensor<f32, [size SC]> cid_prev ← tensor<f32, [size SC]> {}
     mut tensor<f32, [size SC]> prio ← tensor<f32, [size SC]> {}
     mut tensor<i32, [3]> info_u ← tensor<i32, [3]> {}
-    mut tensor<f32, [1]> info_f ← tensor<f32, [1]> {}
+    mut tensor<f32, [3]> info_f ← tensor<f32, [3]> {}
     mut tensor<i32, [1]> tgt ← tensor<i32, [1]> {}
     mut tensor<f32, [1]> ctr ← tensor<f32, [1]> {}
     mut list<f32> flipm_init ← []
@@ -628,21 +628,13 @@ fn run(int d, int L, int mode, int radius, int num_in, int seed_in, int cap) →
             for exclusive A let k {
                 let u32 ku ← k ↦ u32 ⊥ 0
                 let i32 k32 ← k ↦ i32 ⊥ 0
-                kernels.probe_u(visit, boardm, cnt_a, cnt_b, posm, den, thr, ku, mut info_u)
-                kernels.probe_f(visit, posm, thr, ku, mut info_f)
+                kernels.probe_all(visit, boardm, cnt_a, cnt_b, posm, den, thr, ku, mut info_u, mut info_f)
                 kernels.mask_prio(den, boardm, cnt_a, cnt_b, order, cord0, cord1, cord2, cord3, cord4, cord5, consts, d32, info_u, info_f, mut prio)
                 kernels.argmin_pick(prio, mut tgt)
                 kernels.decide(prio, mut tgt)
-                kernels.apply_board(visit, posm, tgt, info_u, ku, mut boardm)
-                kernels.update_counts(tgt, info_u, boardm, cord0, cord1, cord2, cord3, cord4, cord5, consts, d32, L, wrap_radius, mut cnt_a, mut cnt_b)
-                kernels.update_who(visit, posm, tgt, ku, mut whom)
-                kernels.snap_cid(cid_cm, mut cid_prev)
-                kernels.transfer_cid(tgt, info_u, cid_prev, mut cid_cm)
-                kernels.flip_cid(den, tgt, info_u, whom, boardm, cnt_a, cnt_b, thr, sat_cm, cid_prev, cord0, cord1, cord2, cord3, cord4, cord5, consts, d32, mut cid_cm, mut flip_mark, mut flip_dist_sum)
-                kernels.update_sat(den, tgt, info_u, whom, boardm, cnt_a, cnt_b, thr, cord0, cord1, cord2, cord3, cord4, cord5, consts, d32, mut sat_cm)
-                kernels.write_log_to(tgt, k32, mut log_to)
-                kernels.write_log_cid(tgt, cid_cm, k32, mut log_cid)
-                kernels.update_pos(visit, tgt, ku, mut posm)
+                kernels.apply_move_and_counts(visit, posm, tgt, info_u, cid_cm, cord0, cord1, cord2, cord3, cord4, cord5, consts, d32, L, wrap_radius, ku, mut boardm, mut whom, mut cid_prev, mut cnt_a, mut cnt_b)
+                kernels.transfer_flip_update_sat(den, tgt, info_u, whom, boardm, cnt_a, cnt_b, thr, cid_prev, cord0, cord1, cord2, cord3, cord4, cord5, consts, d32, mut cid_cm, mut flip_mark, mut flip_dist_sum, mut sat_cm)
+                kernels.commit_agent_step(visit, tgt, cid_cm, ku, k32, mut log_to, mut log_cid, mut posm)
                 kernels.bump_ctr(tgt, mut ctr)
             }
         }

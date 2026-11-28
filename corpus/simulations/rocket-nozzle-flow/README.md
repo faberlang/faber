@@ -32,16 +32,19 @@ exact case content and mesh size. A segment-limit result is classified
 `not_converged`; it does not claim steady flow.
 
 From the repository root, build the Faber CLI if needed and run a bounded
-Metal segment:
+GPU segment (`--device metal` on Apple Silicon or `--device cuda` on NVIDIA `sm_80+`):
 
 ```sh
 cargo build -p faber
 
 target/debug/faber run --device metal corpus/simulations/rocket-nozzle-flow -- \
   corpus/simulations/rocket-nozzle-flow/fixtures/p89.json --segment-steps 1000
+target/debug/faber run --device cuda corpus/simulations/rocket-nozzle-flow -- \
+  corpus/simulations/rocket-nozzle-flow/fixtures/p89.json --segment-steps 1000
 ```
 
-The existing initial-state gas controls remain available explicitly:
+The existing initial-state gas controls remain available explicitly (build with
+`--features interpreter` for `--device interpreter`):
 
 ```sh
 target/debug/faber run --device interpreter corpus/simulations/rocket-nozzle-flow -- \
@@ -89,11 +92,12 @@ builder, selects the case's own `coarse` mesh level (64 axial cells), and
 drives the production device solver (`advance_case_batch`, wired exactly as
 `run_case` wires it) for four accepted SSP-RK2 steps. Its `+++ text stdout`
 oracle is the real reference-route output, quantized to integers; the
-reference and multicore CPU routes print the same bytes:
+CPU, Metal, and CUDA (`sm_80+`) routes print the same bytes:
 
 ```sh
-target/debug/faber run --device interpreter corpus/simulations/rocket-nozzle-flow/smoke
 target/debug/faber run --device cpu --threads 2 corpus/simulations/rocket-nozzle-flow/smoke
+target/debug/faber run --device metal corpus/simulations/rocket-nozzle-flow/smoke
+target/debug/faber run --device cuda corpus/simulations/rocket-nozzle-flow/smoke
 ```
 
 The suite runs this case on the runner lane (`rocket-nozzle-flow/smoke` in

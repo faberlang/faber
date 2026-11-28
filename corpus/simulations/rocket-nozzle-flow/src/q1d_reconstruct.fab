@@ -107,3 +107,62 @@ kernel reconstruct_component<size N>(tensor<f32, [N]> density, tensor<f32, [N]> 
         output[[i]] ← reconstructed
     }
 }
+
+@ public
+kernel reconstruct_all<size N>(tensor<f32, [N]> density, tensor<f32, [N]> momentum_x, tensor<f32, [N]> total_energy, tensor<f32, [N]> center_x, tensor<f32, [N]> left_face_x, tensor<f32, [N]> right_face_x, f32 gamma, i32 order, mut tensor<f32, [N]> rho_left_out, mut tensor<f32, [N]> velocity_left_out, mut tensor<f32, [N]> pressure_left_out, mut tensor<f32, [N]> rho_right_out, mut tensor<f32, [N]> velocity_right_out, mut tensor<f32, [N]> pressure_right_out) → void {
+    let tensor<f32, [N]> density_west ← density.shift([-1]).edge<clamp>()
+    let tensor<f32, [N]> density_east ← density.shift([1]).edge<clamp>()
+    let tensor<f32, [N]> momentum_west ← momentum_x.shift([-1]).edge<clamp>()
+    let tensor<f32, [N]> momentum_east ← momentum_x.shift([1]).edge<clamp>()
+    let tensor<f32, [N]> energy_west ← total_energy.shift([-1]).edge<clamp>()
+    let tensor<f32, [N]> energy_east ← total_energy.shift([1]).edge<clamp>()
+    let tensor<f32, [N]> center_west ← center_x.shift([-1]).edge<clamp>()
+    let tensor<f32, [N]> center_east ← center_x.shift([1]).edge<clamp>()
+
+    for from density at [i] thread lane let rho {
+        let f32 mx ← momentum_x[[i]]
+        let f32 energy ← total_energy[[i]]
+        let f32 x ← center_x[[i]]
+        let f32 rho_w ← density_west[[i]]
+        let f32 rho_e ← density_east[[i]]
+        let f32 mx_w ← momentum_west[[i]]
+        let f32 mx_e ← momentum_east[[i]]
+        let f32 energy_w ← energy_west[[i]]
+        let f32 energy_e ← energy_east[[i]]
+        let f32 x_w ← center_west[[i]]
+        let f32 x_e ← center_east[[i]]
+        let f32 velocity ← mx / rho
+        let f32 velocity_w ← mx_w / rho_w
+        let f32 velocity_e ← mx_e / rho_e
+        let f32 pressure ← pressure_from_conserved(rho, mx, energy, gamma)
+        let f32 pressure_w ← pressure_from_conserved(rho_w, mx_w, energy_w, gamma)
+        let f32 pressure_e ← pressure_from_conserved(rho_e, mx_e, energy_e, gamma)
+        let f32 rho_slope ← limited_slope(rho_w, rho, rho_e, x_w, x, x_e)
+        let f32 velocity_slope ← limited_slope(velocity_w, velocity, velocity_e, x_w, x, x_e)
+        let f32 pressure_slope ← limited_slope(pressure_w, pressure, pressure_e, x_w, x, x_e)
+        let f32 left_offset ← left_face_x[[i]] - x
+        let f32 right_offset ← right_face_x[[i]] - x
+        mut f32 factor ← 1.0
+        factor ← positive_slope_factor(rho, rho_slope, left_offset, factor)
+        factor ← positive_slope_factor(rho, rho_slope, right_offset, factor)
+        factor ← positive_slope_factor(pressure, pressure_slope, left_offset, factor)
+        factor ← positive_slope_factor(pressure, pressure_slope, right_offset, factor)
+
+        if order ≡ 1 {
+            rho_left_out[[i]] ← rho + factor * rho_slope * left_offset
+            velocity_left_out[[i]] ← velocity + factor * velocity_slope * left_offset
+            pressure_left_out[[i]] ← pressure + factor * pressure_slope * left_offset
+            rho_right_out[[i]] ← rho + factor * rho_slope * right_offset
+            velocity_right_out[[i]] ← velocity + factor * velocity_slope * right_offset
+            pressure_right_out[[i]] ← pressure + factor * pressure_slope * right_offset
+        }
+        else {
+            rho_left_out[[i]] ← rho
+            velocity_left_out[[i]] ← velocity
+            pressure_left_out[[i]] ← pressure
+            rho_right_out[[i]] ← rho
+            velocity_right_out[[i]] ← velocity
+            pressure_right_out[[i]] ← pressure
+        }
+    }
+}

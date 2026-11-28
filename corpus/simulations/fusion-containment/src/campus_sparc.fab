@@ -79,19 +79,22 @@ nucleum interpola<magnitudo NR, magnitudo NZ, magnitudo N>(tensor<f32, [NR, NZ, 
         sit i64 jp ← (j + 1).maximus(0).minimus(NZ - 1)
         sit f32 u ← qr - (i ↦ f32)
         sit f32 v ← qz - (j ↦ f32)
-        sit vf32[4] psi00 ← [coefficientes[[i, j, 0]], coefficientes[[i, j, 1]], coefficientes[[i, j, 2]], coefficientes[[i, j, 3]]] ↦ vector<f32, magnitudo 4>
-        sit vf32[4] psi10 ← [coefficientes[[ip, j, 0]], coefficientes[[ip, j, 1]], coefficientes[[ip, j, 2]], coefficientes[[ip, j, 3]]] ↦ vector<f32, magnitudo 4>
-        sit vf32[4] psi01 ← [coefficientes[[i, jp, 0]], coefficientes[[i, jp, 1]], coefficientes[[i, jp, 2]], coefficientes[[i, jp, 3]]] ↦ vector<f32, magnitudo 4>
-        sit vf32[4] psi11 ← [coefficientes[[ip, jp, 0]], coefficientes[[ip, jp, 1]], coefficientes[[ip, jp, 2]], coefficientes[[ip, jp, 3]]] ↦ vector<f32, magnitudo 4>
-        sit vf32[4] bphi00 ← [coefficientes[[i, j, 4]], coefficientes[[i, j, 5]], coefficientes[[i, j, 6]], coefficientes[[i, j, 7]]] ↦ vector<f32, magnitudo 4>
-        sit vf32[4] bphi10 ← [coefficientes[[ip, j, 4]], coefficientes[[ip, j, 5]], coefficientes[[ip, j, 6]], coefficientes[[ip, j, 7]]] ↦ vector<f32, magnitudo 4>
-        sit vf32[4] bphi01 ← [coefficientes[[i, jp, 4]], coefficientes[[i, jp, 5]], coefficientes[[i, jp, 6]], coefficientes[[i, jp, 7]]] ↦ vector<f32, magnitudo 4>
-        sit vf32[4] bphi11 ← [coefficientes[[ip, jp, 4]], coefficientes[[ip, jp, 5]], coefficientes[[ip, jp, 6]], coefficientes[[ip, jp, 7]]] ↦ vector<f32, magnitudo 4>
-        sit vf32[4] exitus ← campum(psi00, psi10, psi01, psi11, bphi00, bphi10, bphi01, bphi11, u, v, radius, dr, dz)
-        psi_exitu[[q]] ← exitus[0]
-        br_exitu[[q]] ← exitus[1]
-        bphi_exitu[[q]] ← exitus[2]
-        bz_exitu[[q]] ← exitus[3]
+
+        si i ≥ 0 et i ≺ NR et ip ≥ 0 et ip ≺ NR et j ≥ 0 et j ≺ NZ et jp ≥ 0 et jp ≺ NZ {
+            sit vf32[4] psi00 ← [coefficientes[[i, j, 0]], coefficientes[[i, j, 1]], coefficientes[[i, j, 2]], coefficientes[[i, j, 3]]] ↦ vector<f32, magnitudo 4>
+            sit vf32[4] psi10 ← [coefficientes[[ip, j, 0]], coefficientes[[ip, j, 1]], coefficientes[[ip, j, 2]], coefficientes[[ip, j, 3]]] ↦ vector<f32, magnitudo 4>
+            sit vf32[4] psi01 ← [coefficientes[[i, jp, 0]], coefficientes[[i, jp, 1]], coefficientes[[i, jp, 2]], coefficientes[[i, jp, 3]]] ↦ vector<f32, magnitudo 4>
+            sit vf32[4] psi11 ← [coefficientes[[ip, jp, 0]], coefficientes[[ip, jp, 1]], coefficientes[[ip, jp, 2]], coefficientes[[ip, jp, 3]]] ↦ vector<f32, magnitudo 4>
+            sit vf32[4] bphi00 ← [coefficientes[[i, j, 4]], coefficientes[[i, j, 5]], coefficientes[[i, j, 6]], coefficientes[[i, j, 7]]] ↦ vector<f32, magnitudo 4>
+            sit vf32[4] bphi10 ← [coefficientes[[ip, j, 4]], coefficientes[[ip, j, 5]], coefficientes[[ip, j, 6]], coefficientes[[ip, j, 7]]] ↦ vector<f32, magnitudo 4>
+            sit vf32[4] bphi01 ← [coefficientes[[i, jp, 4]], coefficientes[[i, jp, 5]], coefficientes[[i, jp, 6]], coefficientes[[i, jp, 7]]] ↦ vector<f32, magnitudo 4>
+            sit vf32[4] bphi11 ← [coefficientes[[ip, jp, 4]], coefficientes[[ip, jp, 5]], coefficientes[[ip, jp, 6]], coefficientes[[ip, jp, 7]]] ↦ vector<f32, magnitudo 4>
+            sit vf32[4] exitus ← campum(psi00, psi10, psi01, psi11, bphi00, bphi10, bphi01, bphi11, u, v, radius, dr, dz)
+            psi_exitu[[q]] ← exitus[0]
+            br_exitu[[q]] ← exitus[1]
+            bphi_exitu[[q]] ← exitus[2]
+            bz_exitu[[q]] ← exitus[3]
+        }
     }
 }
 
@@ -303,6 +306,9 @@ nucleum campum_ad_punctum<magnitudo NR, magnitudo NZ>(tensor<f32, [NR, NZ, 8]> c
     sit i64 jp ← (j + 1).maximus(0).minimus(NZ - 1)
     sit f32 u ← qr - (i ↦ f32)
     sit f32 v ← qz - (j ↦ f32)
+
+    si i ≺ 0 aut i ≥ NR aut ip ≺ 0 aut ip ≥ NR aut j ≺ 0 aut j ≥ NZ aut jp ≺ 0 aut jp ≥ NZ ergo redde [∞, 0.0, 0.0, 0.0] ↦ vector<f32, magnitudo 4>
+
     sit vf32[4] psi00 ← [coefficientes[[i, j, 0]], coefficientes[[i, j, 1]], coefficientes[[i, j, 2]], coefficientes[[i, j, 3]]] ↦ vector<f32, magnitudo 4>
     sit vf32[4] psi10 ← [coefficientes[[ip, j, 0]], coefficientes[[ip, j, 1]], coefficientes[[ip, j, 2]], coefficientes[[ip, j, 3]]] ↦ vector<f32, magnitudo 4>
     sit vf32[4] psi01 ← [coefficientes[[i, jp, 0]], coefficientes[[i, jp, 1]], coefficientes[[i, jp, 2]], coefficientes[[i, jp, 3]]] ↦ vector<f32, magnitudo 4>

@@ -22,7 +22,7 @@ nucleum interpola(tensor<f32, [33, 33, 3]> tabula, i32 ir, i32 iz, i32 pars, f32
 
 # Una particula per filum; velocitas tempore dimidio posita est.
 @ publica
-nucleum integra<magnitudo N>(tensor<f32, [N]> semina, tensor<f32, [N, 6]> initia, tensor<f32, [33, 33, 3]> tabula, i32 summa_graduum, f32 delta_t, i32 recenter, varia tensor<f32, [N]> muri, varia tensor<f32, [N]> gradus_ultimi, varia tensor<f32, [N]> loca_x, varia tensor<f32, [N]> loca_y, varia tensor<f32, [N]> loca_z, varia tensor<f32, [N]> velocitates_x, varia tensor<f32, [N]> velocitates_y, varia tensor<f32, [N]> velocitates_z, varia tensor<f32, [N]> errores_energiae) → vacuum {
+nucleum integra<magnitudo N>(tensor<f32, [N]> semina, tensor<f32, [N, 6]> initia, tensor<f32, [33, 33, 3]> tabula, i32 summa_graduum, f32 delta_t, i32 recenter, varia tensor<f32, [N]> muri, varia tensor<f32, [N]> gradus_ultimi, varia tensor<f32, [N]> loca_x, varia tensor<f32, [N]> loca_y, varia tensor<f32, [N]> loca_z, varia tensor<f32, [N]> velocitates_x, varia tensor<f32, [N]> velocitates_y, varia tensor<f32, [N]> velocitates_z, varia tensor<f32, [N]> errores_energiae) laxus → vacuum {
     itera ex semina apud [p] filum lane sit semen {
         varia f32 x ← initia[[p, 0]]
         varia f32 y ← initia[[p, 1]]
@@ -67,9 +67,9 @@ nucleum integra<magnitudo N>(tensor<f32, [N]> semina, tensor<f32, [N, 6]> initia
         sit f32 vis_initia ← vx * vx + vy * vy + vz * vz
         varia i32 gradus ← 0
         varia f32 murus ← 0.0
+        varia f32 r ← (x * x + y * y).sqrt()
 
         dum gradus ≺ summa_graduum et murus ≤ 0.0 {
-            sit f32 r ← (x * x + y * y).sqrt()
             sit f32 qr ← ((r - 2.0) * 16.0).maximus(0.0).minimus(32.0)
             sit f32 qz ← ((z + 1.0) * 16.0).maximus(0.0).minimus(32.0)
             sit i32 i ← (qr ↦ i32 via floor ⊥ 0).maximus(0).minimus(31)
@@ -79,9 +79,11 @@ nucleum integra<magnitudo N>(tensor<f32, [N]> semina, tensor<f32, [N, 6]> initia
             sit f32 br ← interpola(tabula, i, j, 0, u, w)
             sit f32 bp ← interpola(tabula, i, j, 1, u, w)
             sit f32 bz ← interpola(tabula, i, j, 2, u, w)
-            sit f32 tx ← (br * x / r - bp * y / r) * delta_t * 0.5
-            sit f32 ty ← (br * y / r + bp * x / r) * delta_t * 0.5
-            sit f32 tz ← bz * delta_t * 0.5
+            sit f32 inv_r ← 1.0 / r
+            sit f32 half_dt ← delta_t * 0.5
+            sit f32 tx ← (br * x - bp * y) * inv_r * half_dt
+            sit f32 ty ← (br * y + bp * x) * inv_r * half_dt
+            sit f32 tz ← bz * half_dt
             sit f32 s ← 2.0 / (1.0 + tx * tx + ty * ty + tz * tz)
             sit f32 ax ← vx + vy * tz - vz * ty
             sit f32 ay ← vy + vz * tx - vx * tz
@@ -96,14 +98,14 @@ nucleum integra<magnitudo N>(tensor<f32, [N]> semina, tensor<f32, [N, 6]> initia
             y ← y + vy * delta_t
             z ← z + vz * delta_t
             gradus ← gradus + 1
-            sit f32 radius ← (x * x + y * y).sqrt()
+            r ← (x * x + y * y).sqrt()
 
-            si (radius - 3.0) * (radius - 3.0) + z * z ≥ 1.0 {
+            si (r - 3.0) * (r - 3.0) + z * z ≥ 1.0 {
                 si z ≥ 0.0 {
-                    murus ← radius ≥ 3.0 ✓ 1.0 ✗ 2.0
+                    murus ← r ≥ 3.0 ✓ 1.0 ✗ 2.0
                 }
                 secus {
-                    murus ← radius ≺ 3.0 ✓ 3.0 ✗ 4.0
+                    murus ← r ≺ 3.0 ✓ 3.0 ✗ 4.0
                 }
             }
         }

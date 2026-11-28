@@ -119,13 +119,13 @@ From the repository root:
 cargo build -p faber
 target/debug/faber run corpus/simulations/global-flood
 target/debug/faber run --device cpu --threads 4 corpus/simulations/global-flood
-target/debug/faber run --device interpreter corpus/simulations/global-flood
-target/debug/faber corpus corpus/simulations --target runner --case global-flood/smoke
+# Build with `--features interpreter` for `--device interpreter`.
 python3 corpus/simulations/global-flood/reference/global_reference.py
 ```
 
 The default device is the multi-threaded CPU (`[device]` in `faber.toml`;
-half the cores unless `--threads N`). Metal and WGSL have no f64.
+half the cores unless `--threads N`). Metal and WGSL have no f64; CUDA
+(`sm_80+`) carries native binary64.
 
 The 20-step cell-by-cell check against the independent Python solver (the
 unit-5 oracle; `--device interpreter` gives the same dump bit for bit):

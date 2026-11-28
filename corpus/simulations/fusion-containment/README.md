@@ -1,13 +1,15 @@
 # Fusion containment: one source, CPU or GPU
 
 This package uses a prescribed toroidal magnetic field and Boris integration to
-compare the same particle workload across the reference runner, the multicore
-CPU device and Metal. It is an illustrative numerical simulation, not a
+compare the same particle workload across the multicore CPU device, Metal, and
+CUDA (`sm_80+`). It is an illustrative numerical simulation, not a
 plasma-equilibrium solver or a prediction of a fusion device. It is the
 headline CPU/GPU clustering example: Faber runs the same particle-lane source
-on the CPU worker device or the Metal GPU. This is one host's CPU or one GPU,
-not a multi-node/multi-GPU claim. The Latin source files and the existing Latin
-README remain below; `src/magna.fab` is the small same-source route example.
+on the CPU worker device, Metal GPU, or CUDA GPU (`fac machina` device-resident
+launch sequence, on-device reductions, and `laxus` tier with `--safe`
+verification). This is one host's CPU or one GPU, not a multi-node/multi-GPU
+claim. The Latin source files and the existing Latin README remain below;
+`src/magna.fab` is the small same-source route example.
 
 ## Performance versus optimized Python (2026-11-04)
 
@@ -195,9 +197,11 @@ binary64 oracle.
 ```sh
 cargo build -p faber
 
-target/debug/faber run --device interpreter corpus/simulations/fusion-containment/src/magna.fab -- 256 1 0
 target/debug/faber run --device cpu --threads 4 corpus/simulations/fusion-containment/src/magna.fab -- 256 1 0
 target/debug/faber run --device metal corpus/simulations/fusion-containment/src/magna.fab -- 256 1 0
+target/debug/faber run --device cuda corpus/simulations/fusion-containment/src/magna.fab -- 256 1 0
+# Add `--features interpreter` to the cargo build for `--device interpreter`;
+# pass `--safe` on GPU routes to force default-tier IEEE rounding.
 
 python3 corpus/acceptance/fusion-containment/smoke_routes.py --require-metal \
   --output corpus/acceptance/fusion-containment/receipts/released-1.17.0-route-smoke-2026-10-30
@@ -205,17 +209,14 @@ python3 corpus/acceptance/fusion-containment/run_partitions.py \
   --output corpus/acceptance/fusion-containment/receipts/partition-audit-public-2026-10-30
 ```
 
-`--device interpreter` is the plain sequential oracle route. The CPU and Metal
-device routes run from the build in this repository: the `cargo build -p faber`
-above produces the `target/debug/faber` that serves them, and timed runs use
-the release build (`cargo build -p faber --release`, then
-`target/release/faber ...`). All three fixture routes were verified with that
-in-repo build of this tree (2026-11-05 simulation lane, worktree compiler at
-the frozen base). CUDA was not run on an NVIDIA host and is not claimed for
-this example. The older instruction that device routes "need the released
-Faber binary" described the October pre-reorg state, when the device seam was
-excluded from the open-source export; it is history, not instruction, and the
-retained route receipt verifies that historical installed 1.17.0 executable
+`--device interpreter` is the plain sequential oracle route (requires building
+with `--features interpreter`). The CPU, Metal, and CUDA (`sm_80+`) device
+routes run from the in-repo `cargo build -p faber` build (use `--release` for
+timed runs) or a matching `faber-edge` release binary. The older instruction
+that device routes "need the released Faber binary" described the October
+pre-reorg state, when the device seam was excluded from the open-source export;
+it is history, not instruction, and the retained route receipt verifies that
+historical installed 1.17.0 executable
 only.
 
 The single timing table below reports end-to-end process wall time, not kernel
