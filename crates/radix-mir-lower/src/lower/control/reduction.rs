@@ -615,7 +615,9 @@ impl FunctionBuilder<'_> {
             }
         };
         let result_ty = MirType::semantic(expr.ty?);
-        let term = if let Some(body) = body {
+        let term = if op == Op::First && body.is_none() {
+            self.types.primitive(Primitive::Bivalens)
+        } else if let Some(body) = body {
             struct TermType(Option<TypeId>);
             impl HirVisitor for TermType {
                 fn visit_stmt(&mut self, stmt: &HirStatement) {
@@ -714,7 +716,7 @@ impl FunctionBuilder<'_> {
         });
         self.reduction_fold = previous;
         let identity = lowered?.identity;
-        if matches!(op, Op::Max | Op::Min) {
+        if matches!(op, Op::Max | Op::Min | Op::First) {
             if let Some(identity) = identity {
                 self.reduction_empty_identity(&bucket, identity, accumulator_ty, expr.span);
             } else if optional {

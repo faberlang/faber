@@ -157,6 +157,12 @@ impl FunctionBuilder<'_> {
             hir_id: range.hir_id,
         });
         self.switch_to(body_id);
+        let previous_element = self.reduction_fold.as_ref().and_then(|fold| fold.element);
+        if let Some(fold) = &mut self.reduction_fold {
+            if fold.op == radix_hir::HirReductionOp::First && fold.element.is_none() {
+                fold.element = Some(index);
+            }
+        }
         match (binder, range.body) {
             (Some(binder), Some(body)) => {
                 self.copy_range_binder(binder, index, index_ty, range.span);
@@ -176,7 +182,16 @@ impl FunctionBuilder<'_> {
                 self.visit_block(body);
             }
             (None, None) if range.fold_counter => {
-                self.fold_reduction_value(MirOperand::Place(MirPlace::local(index)), range.span);
+                let value = if self
+                    .reduction_fold
+                    .as_ref()
+                    .is_some_and(|fold| fold.op == radix_hir::HirReductionOp::First)
+                {
+                    MirOperand::Constant(MirConstant::Bool(true))
+                } else {
+                    MirOperand::Place(MirPlace::local(index))
+                };
+                self.fold_reduction_value(value, range.span);
             }
             _ => {
                 self.errors
@@ -184,6 +199,9 @@ impl FunctionBuilder<'_> {
                 self.breakables.pop();
                 return None;
             }
+        }
+        if let Some(fold) = &mut self.reduction_fold {
+            fold.element = previous_element;
         }
         self.breakables.pop();
         self.terminate_open_current(MirTerminatorKind::Goto(increment_id), range.span);

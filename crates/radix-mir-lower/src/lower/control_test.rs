@@ -2428,3 +2428,173 @@ fn implied_lockstep_range_sources_are_refused_before_a_walk_is_emitted() {
     assert!(builder.blocks[entry.0 as usize].statements.is_empty());
     assert!(builder.blocks[entry.0 as usize].terminator.is_none());
 }
+
+#[test]
+fn range_first_lowering_builds_optional_counter_for_both_forms() {
+    use radix_hir::HirReductionOp;
+    use radix_mir::MirOptionOp;
+    let mut types = TypeTable::new();
+    let integer = types.primitive(Primitive::Numerus);
+    let boolean = types.primitive(Primitive::Bivalens);
+    let interval = types.intervallum(integer);
+    let optional = types.option(integer);
+    for body_present in [false, true] {
+        for implied_start in [false, true] {
+            let source = HirExpression {
+                id: HirId(3),
+                kind: HirExpressionKind::Intervallum {
+                    start: Box::new(int_literal(0, integer, HirId(1))),
+                    end: Box::new(neg_int_literal(3, integer, HirId(2))),
+                    step: None,
+                    kind: HirRangeKind::Exclusive,
+                    implied_start,
+                },
+                ty: Some(interval),
+                span: Span::default(),
+            };
+            let result = HirExpression {
+                id: HirId(4),
+                kind: HirExpressionKind::Vacua,
+                ty: Some(optional),
+                span: Span::default(),
+            };
+            let body = HirBlock::simple(
+                vec![HirStatement {
+                    id: HirId(5),
+                    kind: HirStatementKind::Redde(Some(HirExpression {
+                        id: HirId(6),
+                        kind: HirExpressionKind::Literal(HirLiteral::Bool(false)),
+                        ty: Some(boolean),
+                        span: Span::default(),
+                    })),
+                    span: Span::default(),
+                }],
+                None,
+                Span::default(),
+            );
+            let binding = (BINDER, ITEM);
+            let mut builder = FunctionBuilder::new(&types);
+            let entry = builder.fresh_block(Span::default());
+            builder.switch_to(entry);
+            builder
+                .lower_reduction_expr(
+                    HirReductionOp::First,
+                    &source,
+                    &[],
+                    &[],
+                    None,
+                    false,
+                    body_present.then_some(&binding),
+                    None,
+                    body_present.then_some(&body),
+                    None,
+                    &result,
+                )
+                .expect("first range lowering");
+            assert!(builder.errors.is_empty(), "{:?}", builder.errors);
+            let (_, counter, _) = advance_block(&builder);
+            let statements = || builder.blocks.iter().flat_map(|block| &block.statements);
+            assert!(
+                statements().any(|s| matches!(&s.kind,
+                MirStatementKind::Assign { value: MirValue { kind: MirValueKind::Binary {
+                    op: MirBinOp::And,
+                    lhs: MirOperand::Constant(MirConstant::Bool(predicate)), ..
+                }, .. }, .. } if *predicate != body_present)),
+                "first folds true without a body and the predicate otherwise"
+            );
+            assert!(statements().any(|s| matches!(&s.kind,
+                MirStatementKind::Assign { place: MirPlace { base: MirPlaceBase::Temp(_), .. },
+                    value: MirValue { kind: MirValueKind::Operand(MirOperand::Place(MirPlace { base: MirPlaceBase::Local(local), .. })), .. }, .. }
+                    if *local == counter)), "first stores the current range element");
+            assert!(statements().any(|s| matches!(
+                &s.kind,
+                MirStatementKind::Assign {
+                    value: MirValue { kind: MirValueKind::Option(MirOptionOp::Some(_)), .. },
+                    ..
+                }
+            )));
+            assert!(statements().any(|s| matches!(
+                &s.kind,
+                MirStatementKind::Assign {
+                    value: MirValue { kind: MirValueKind::Operand(MirOperand::Constant(MirConstant::Nil)), .. },
+                    ..
+                }
+            )));
+        }
+    }
+}
+
+#[test]
+fn nested_range_keeps_the_enclosing_first_element() {
+    let types = TypeTable::new();
+    let integer = types.primitive(Primitive::Numerus);
+    let boolean = types.primitive(Primitive::Bivalens);
+    let integer_ty = MirType::semantic(integer);
+    let boolean_ty = MirType::semantic(boolean);
+    let mut builder = FunctionBuilder::new(&types);
+    builder.add_param(DefId(90), Symbol(90), integer, HirParamMode::Owned, Span::default());
+    let outer_element = builder.bindings[&DefId(90)].local;
+    let entry = builder.fresh_block(Span::default());
+    builder.switch_to(entry);
+    let bucket = ReductionBucket {
+        accumulator: builder.push_temp(integer_ty, Span::default()),
+        score: builder.push_temp(boolean_ty, Span::default()),
+        seen: builder.push_temp(boolean_ty, Span::default()),
+        coordinates: Vec::new(),
+    };
+    builder.reduction_fold = Some(ReductionFoldContext {
+        op: radix_hir::HirReductionOp::First,
+        term_ty: boolean_ty,
+        accumulator_ty: integer_ty,
+        buckets: vec![bucket.clone()],
+        coordinates: Vec::new(),
+        coordinate_ty: integer_ty,
+        group: None,
+        group_dims: Vec::new(),
+        error_tensor: None,
+        dynamic_output: None,
+        element: Some(outer_element),
+    });
+    let start = int_literal(0, integer, HirId(1));
+    let end = int_literal(2, integer, HirId(2));
+    let body = HirBlock::simple(
+        vec![HirStatement {
+            id: HirId(3),
+            kind: HirStatementKind::Redde(Some(HirExpression {
+                id: HirId(4),
+                kind: HirExpressionKind::Literal(HirLiteral::Bool(true)),
+                ty: Some(boolean),
+                span: Span::default(),
+            })),
+            span: Span::default(),
+        }],
+        None,
+        Span::default(),
+    );
+    builder
+        .lower_range_itera(&RangeIteraLowering {
+            binding: Some(BINDER),
+            name: Some(ITEM),
+            mutable: false,
+            start: &start,
+            end: &end,
+            step: None,
+            identity: None,
+            implied_start: true,
+            kind: HirRangeKind::Exclusive,
+            filter: None,
+            body: Some(&body),
+            fold_counter: false,
+            hir_id: None,
+            span: Span::default(),
+        })
+        .expect("nested range lowers");
+    assert_eq!(builder.reduction_fold.as_ref().unwrap().element, Some(outer_element));
+    assert!(builder.blocks.iter().flat_map(|block| &block.statements).any(|s| matches!(
+        &s.kind,
+        MirStatementKind::Assign {
+            place: MirPlace { base: MirPlaceBase::Temp(temp), .. },
+            value: MirValue { kind: MirValueKind::Operand(MirOperand::Place(MirPlace { base: MirPlaceBase::Local(local), .. })), .. }, ..
+        } if *temp == bucket.accumulator && *local == outer_element
+    )), "nested range must retain the enclosing reduction element");
+}
