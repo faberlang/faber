@@ -2,7 +2,7 @@
 term = "bounded-buffer"
 kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "type_annotation", "owned_type", "base_type", "type_arguments", "type_argument", "clausura_expr", "clausura_signature", "expression", "array_literal", "nota_stmt"]
-category = "ownership"
+category = "binding"
 canonical = false
 summary = "A closure cannot capture a bounded buffer from an outer named place."
 syntax = "let () → int read ← () → int ∴ values[0] — rejected"
