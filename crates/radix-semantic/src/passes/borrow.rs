@@ -512,6 +512,8 @@ struct BorrowChecker<'a> {
     /// An assignment entered at zero selects `Rebind::Must`, otherwise `May`.
     /// Mutable parameters are treated as may-rebinds regardless of this depth.
     flow_depth: u32,
+    /// Consumed by the next expression visit; only value-producing branches rearm it.
+    return_expr: bool,
     /// Parameters declared `mut` (`in` mode or a `mut` access marker).
     mut_params: FxHashSet<DefId>,
     /// Active `page P` generic type parameter names in the current function.
@@ -774,6 +776,7 @@ impl<'a> BorrowChecker<'a> {
             unknown_field_provenance: FxHashSet::default(),
             element_alias_roots: FxHashMap::default(),
             flow_depth: 0,
+            return_expr: false,
             mut_params: FxHashSet::default(),
             page_params: FxHashSet::default(),
             in_kernel: false,
@@ -986,7 +989,9 @@ impl<'a> BorrowChecker<'a> {
             );
         }
         if let Some(body) = &func.body {
-            self.check_block(body);
+            // The tail is a result even when the function's return type is inferred.
+            // Individual terminal expressions are checked using their typed HIR.
+            self.check_return_block(body);
             self.emit_mode_lints();
         }
     }
@@ -1034,6 +1039,14 @@ impl<'a> BorrowChecker<'a> {
     /// callers handle syntactic branch/loop divergence separately rather than
     /// treating this walk as a reachability analysis.
     fn check_block(&mut self, block: &HirBlock) {
+        self.check_block_result(block, false);
+    }
+
+    fn check_return_block(&mut self, block: &HirBlock) {
+        self.check_block_result(block, true);
+    }
+
+    fn check_block_result(&mut self, block: &HirBlock, returns: bool) {
         let named_roots = self.named_roots.clone();
         let bounded_buffer_roots = self.bounded_buffer_roots.clone();
         self.push_scope();
@@ -1041,7 +1054,11 @@ impl<'a> BorrowChecker<'a> {
             self.check_stmt(stmt);
         }
         if let Some(expr) = &block.expr {
-            self.check_expr(expr);
+            if returns {
+                self.check_return_expr(expr);
+            } else {
+                self.check_expr(expr);
+            }
         }
         self.pop_scope();
         self.named_roots = named_roots;
@@ -1069,7 +1086,7 @@ impl<'a> BorrowChecker<'a> {
 
     /// Select the statement's region location before its access events. Return
     /// statements check for tracked tensor views escaping the function boundary;
-    /// block tails are instead visited by `check_block` as ordinary expressions.
+    /// only result tails are visited in return context.
     fn check_stmt_inner(&mut self, stmt: &HirStatement) {
         self.stmt_node = self
             .regions
@@ -1087,7 +1104,6 @@ impl<'a> BorrowChecker<'a> {
             }
             HirStatementKind::Redde(value) => {
                 if let Some(expr) = value {
-                    self.check_bounded_return(expr);
                     // Kernel return values are written to the caller's output
                     // buffer by device lowering, so a view-producing expression
                     // is materialized at this boundary rather than escaping as
@@ -1104,7 +1120,7 @@ impl<'a> BorrowChecker<'a> {
                     {
                         usage.facts.record(ParamUsageFacts::RETURNED);
                     }
-                    self.check_expr(expr);
+                    self.check_return_expr(expr);
                 }
             }
             HirStatementKind::ReddeFilum(value) => {
@@ -1163,13 +1179,35 @@ impl<'a> BorrowChecker<'a> {
         }
     }
 
+    fn check_return_expr(&mut self, expr: &HirExpression) {
+        self.return_expr = true;
+        self.visit_expr(expr);
+    }
+
     /// A projection or a parameter is not a movable local return.
     fn check_bounded_return(&mut self, value: &HirExpression) {
-        if let Some(root) = Self::root_def_id(value)
+        if let Some(root) = Self::bounded_return_root(value)
             && (!matches!(value.kind, HirExpressionKind::Path(_))
                 || self.bounded_return_params.contains(&root))
         {
-            self.check_bounded_named_place(value);
+            self.report_bounded_named_place(value, root);
+        }
+    }
+
+    /// Returned places stop at calls, whose results are fresh values.
+    fn bounded_return_root(expr: &HirExpression) -> Option<DefId> {
+        match &expr.kind {
+            HirExpressionKind::Path(def_id) => Some(*def_id),
+            HirExpressionKind::Field(inner, _)
+            | HirExpressionKind::Index(inner, _)
+            | HirExpressionKind::Deref(inner)
+            | HirExpressionKind::NonNull(
+                inner,
+                radix_hir::HirNonNullKind::Value
+                | radix_hir::HirNonNullKind::Member(_)
+                | radix_hir::HirNonNullKind::Index(_),
+            ) => Self::bounded_return_root(inner),
+            _ => None,
         }
     }
 
@@ -1177,8 +1215,13 @@ impl<'a> BorrowChecker<'a> {
     fn check_bounded_named_place(&mut self, value: &HirExpression) {
         if let Some(source) = Self::root_def_id(value)
             && self.named_roots.contains(&source)
-            && value.ty.is_some_and(|ty| self.types.is_explicit_value(ty))
         {
+            self.report_bounded_named_place(value, source);
+        }
+    }
+
+    fn report_bounded_named_place(&mut self, value: &HirExpression, source: DefId) {
+        if value.ty.is_some_and(|ty| self.types.is_explicit_value(ty)) {
             let mut error =
                 SemanticError::structured(SemanticErrorKind::BoundedBufferCapture, value.span)
                     .with_arg("issue", "bounded_buffer_named_place");
@@ -4381,7 +4424,12 @@ impl HirVisitor for BorrowChecker<'_> {
     /// and recovery operands, without a dead-name snapshot/join. Only the
     /// explicit `Si` and `Discerne` cases below restore sibling flow marks.
     fn visit_expr(&mut self, expr: &HirExpression) {
+        let returns = std::mem::take(&mut self.return_expr);
+        if returns {
+            self.check_bounded_return(expr);
+        }
         match &expr.kind {
+            HirExpressionKind::Block(block) if returns => self.check_return_block(block),
             HirExpressionKind::Path(def_id) => self.read_use(*def_id, expr.span),
             HirExpressionKind::Field(object, _) | HirExpressionKind::Index(object, _)
                 if matches!(object.kind, HirExpressionKind::Path(_)) =>
@@ -4415,7 +4463,11 @@ impl HirVisitor for BorrowChecker<'_> {
                 for arm in arms {
                     self.restore_marks(&base);
                     self.push_scope();
-                    self.visit_expr(&arm.body);
+                    if returns {
+                        self.check_return_expr(&arm.body);
+                    } else {
+                        self.visit_expr(&arm.body);
+                    }
                     self.pop_scope();
                     if !matches!(&arm.body.kind, HirExpressionKind::Block(block) if own_arg::block_diverges(block))
                     {
@@ -4437,7 +4489,11 @@ impl HirVisitor for BorrowChecker<'_> {
                 // A missing else is a fallthrough path with the incoming facts.
                 // Syntactically diverging blocks do not constrain later uses.
                 let base = self.flow_marks();
-                self.check_block(then_block);
+                if returns {
+                    self.check_return_block(then_block);
+                } else {
+                    self.check_block(then_block);
+                }
                 if let Some(catch) = then_catch {
                     self.visit_cape(catch);
                 }
@@ -4447,7 +4503,11 @@ impl HirVisitor for BorrowChecker<'_> {
                 }
                 self.restore_marks(&base);
                 if let Some(else_block) = else_block {
-                    self.check_block(else_block);
+                    if returns {
+                        self.check_return_block(else_block);
+                    } else {
+                        self.check_block(else_block);
+                    }
                     if !own_arg::block_diverges(else_block) {
                         joined.push(self.flow_marks());
                     }
@@ -4678,8 +4738,7 @@ impl HirVisitor for BorrowChecker<'_> {
                         self.own.note_unmarked_param(param.def_id);
                     }
                 }
-                self.check_bounded_return(body);
-                self.visit_expr(body);
+                self.check_return_expr(body);
                 self.pop_scope();
                 self.named_roots = named_roots;
                 self.bounded_buffer_roots = bounded_buffer_roots;

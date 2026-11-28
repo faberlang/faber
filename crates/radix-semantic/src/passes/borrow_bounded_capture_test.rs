@@ -628,3 +628,369 @@ fn bounded_return_shadowed_parameter_is_a_local_move() {
         result.diagnostics
     );
 }
+
+#[test]
+fn bounded_implicit_return_tails_and_branches_in_both_modes() {
+    let source = "class Holder {\n    mut list<int, size 4> values\n}\nfn parameter(list<int, size 4> a) → list<int, size 4> { return a }\nfn field(Holder h) → list<int, size 4> { return h.values }\nfn branch(bool b, list<int, size 4> a) → list<int, size 4> { return b ✓ a ✗ a }\nmain {\n    let (list<int, size 4>) → list<int, size 4> f ← (list<int, size 4> a) → list<int, size 4> ∴ a\n    print f([1])[0]\n}\n";
+    for borrow_analysis in [false, true] {
+        let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+        config.borrow_analysis = borrow_analysis;
+        config.locale_pack = Some(
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
+                "en",
+            ))
+            .unwrap(),
+        );
+        let result = analyze_source_with_config(source, config);
+        let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
+        assert_eq!(
+            errors.len(),
+            5,
+            "borrow_analysis={borrow_analysis}: {:?}",
+            result.diagnostics
+        );
+        for error in errors {
+            assert_eq!(issue(error), Some("bounded_buffer_named_place"));
+            assert_eq!(crate::semantic_spec(error.kind).code, "SEM067");
+        }
+    }
+}
+
+#[test]
+fn bounded_return_controls_in_both_modes() {
+    let source = "fn read(list<int, size 4> a) → int { return a[0] }\nfn fresh() → list<int, size 4> { return [1] }\nfn branch_fresh(list<int, size 4> a) → list<int, size 4> { return a[0] ≻ 0 ✓ [1] ✗ [2] }\nfn local() → list<int, size 4> {\n    let list<int, size 4> a ← [1]\n    return a\n}\nfn copied(list<int, size 4> a) → list<int, size 4> {\n    let list<int, size 4> b ← copy a\n    return b\n}\nmain {\n    let list<int, size 4> a ← fresh()\n    print read(a) + branch_fresh(a)[0] + local()[0] + copied(a)[0]\n}\n";
+    for borrow_analysis in [false, true] {
+        let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+        config.borrow_analysis = borrow_analysis;
+        config.locale_pack = Some(
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
+                "en",
+            ))
+            .unwrap(),
+        );
+        let result = analyze_source_with_config(source, config);
+        assert!(
+            !result.diagnostics.iter().any(|d| d.is_error()),
+            "borrow_analysis={borrow_analysis}: {:?}",
+            result.diagnostics
+        );
+    }
+}
+
+#[test]
+fn bounded_inferred_closure_conditional_return_in_both_modes() {
+    let source =
+        "main {\n    let _ f ← (list<int, size 4> a) ∴ true ✓ a ✗ a\n    print f([1])[0]\n}\n";
+    for borrow_analysis in [false, true] {
+        let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+        config.borrow_analysis = borrow_analysis;
+        config.locale_pack = Some(
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
+                "en",
+            ))
+            .unwrap(),
+        );
+        let result = analyze_source_with_config(source, config);
+        let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
+        assert_eq!(
+            errors.len(),
+            2,
+            "borrow_analysis={borrow_analysis}: {:?}",
+            result.diagnostics
+        );
+        for error in errors {
+            assert_eq!(issue(error), Some("bounded_buffer_named_place"));
+            assert_eq!(crate::semantic_spec(error.kind).code, "SEM067");
+        }
+    }
+}
+
+#[test]
+fn bounded_method_and_nested_conditional_returns_in_both_modes() {
+    let source = "class Holder {\n    mut list<int, size 4> values\n    fn get() → list<int, size 4> { return self.values }\n}\nfn nested(bool b, list<int, size 4> a, Holder h) → list<int, size 4> {\n    return b ✓ a ✗ h.values\n}\nmain {}\n";
+    for borrow_analysis in [false, true] {
+        let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+        config.borrow_analysis = borrow_analysis;
+        config.locale_pack = Some(
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
+                "en",
+            ))
+            .unwrap(),
+        );
+        let result = analyze_source_with_config(source, config);
+        let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
+        assert_eq!(
+            errors.len(),
+            3,
+            "borrow_analysis={borrow_analysis}: {:?}",
+            result.diagnostics
+        );
+        for error in errors {
+            assert_eq!(issue(error), Some("bounded_buffer_named_place"));
+            assert_eq!(crate::semantic_spec(error.kind).code, "SEM067");
+        }
+    }
+}
+
+#[test]
+fn bounded_hir_function_and_method_result_tails_in_both_modes() {
+    use radix_hir::{HirItemKind, HirStatementKind};
+
+    let mut fixture = analyze(
+        "class Holder {\n    mut list<int, size 4> values\n    fn get(list<int, size 4> a) → list<int, size 4> { return a }\n}\nfn f(list<int, size 4> a) → list<int, size 4> { return a }\nfn shadow(list<int, size 4> a) → list<int, size 4> {\n    let list<int, size 4> a ← [2]\n    return a\n}\nmain {}\n",
+    );
+    let hir = fixture.result.hir.as_mut().expect("typed HIR");
+    let mut changed = 0;
+    for item in &mut hir.items {
+        let func = match &mut item.kind {
+            HirItemKind::Function(func) if func.params.len() == 1 => func,
+            HirItemKind::Struct(class) if !class.methods.is_empty() => &mut class.methods[0].func,
+            _ => continue,
+        };
+        let body = func.body.as_mut().unwrap();
+        let statement = body.statements.pop().unwrap();
+        let HirStatementKind::Redde(Some(expr)) = statement.kind else {
+            panic!("expected return")
+        };
+        body.expr = Some(Box::new(expr));
+        changed += 1;
+    }
+    assert_eq!(changed, 3);
+    let hir = fixture.result.hir.as_ref().unwrap();
+    for borrow_analysis in [false, true] {
+        let result = if borrow_analysis {
+            super::borrow::analyze(
+                hir,
+                &fixture.result.resolver,
+                &fixture.result.types,
+                &fixture.interner,
+            )
+        } else {
+            super::borrow::analyze_modes(
+                hir,
+                &fixture.result.resolver,
+                &fixture.result.types,
+                &fixture.interner,
+            )
+        };
+        let diagnostics = result.unwrap_err();
+        let errors: Vec<_> = diagnostics.iter().filter(|d| d.is_error()).collect();
+        assert_eq!(
+            errors.len(),
+            2,
+            "borrow_analysis={borrow_analysis}: {diagnostics:?}"
+        );
+        for error in errors {
+            assert_eq!(issue(error), Some("bounded_buffer_named_place"));
+            assert_eq!(crate::semantic_spec(error.kind).code, "SEM067");
+        }
+    }
+}
+
+#[test]
+fn bounded_hir_inferred_function_and_method_result_tails_in_both_modes() {
+    use radix_hir::{HirItemKind, HirStatementKind};
+
+    let mut fixture = analyze(
+        "class Holder {\n    mut list<int, size 4> values\n    fn get(list<int, size 4> a) → list<int, size 4> { return a }\n}\nfn f(list<int, size 4> a) → list<int, size 4> { return a }\nfn field(Holder h) → list<int, size 4> { return h.values }\nfn shadow(list<int, size 4> a) → list<int, size 4> {\n    let list<int, size 4> a ← [2]\n    return a\n}\nmain {}\n",
+    );
+    let hir = fixture.result.hir.as_mut().expect("typed HIR");
+    let mut changed = 0;
+    for item in &mut hir.items {
+        let func = match &mut item.kind {
+            HirItemKind::Function(func) if func.params.len() == 1 => func,
+            HirItemKind::Struct(class) if !class.methods.is_empty() => &mut class.methods[0].func,
+            _ => continue,
+        };
+        func.ret_ty = None;
+        let body = func.body.as_mut().unwrap();
+        let statement = body.statements.pop().unwrap();
+        let HirStatementKind::Redde(Some(expr)) = statement.kind else {
+            panic!("expected return")
+        };
+        body.expr = Some(Box::new(expr));
+        changed += 1;
+    }
+    assert_eq!(changed, 4);
+    let hir = fixture.result.hir.as_ref().unwrap();
+    for borrow_analysis in [false, true] {
+        let result = if borrow_analysis {
+            super::borrow::analyze(
+                hir,
+                &fixture.result.resolver,
+                &fixture.result.types,
+                &fixture.interner,
+            )
+        } else {
+            super::borrow::analyze_modes(
+                hir,
+                &fixture.result.resolver,
+                &fixture.result.types,
+                &fixture.interner,
+            )
+        };
+        let diagnostics = result.unwrap_err();
+        let errors: Vec<_> = diagnostics.iter().filter(|d| d.is_error()).collect();
+        assert_eq!(
+            errors.len(),
+            3,
+            "borrow_analysis={borrow_analysis}: {diagnostics:?}"
+        );
+        for error in errors {
+            assert_eq!(issue(error), Some("bounded_buffer_named_place"));
+            assert_eq!(crate::semantic_spec(error.kind).code, "SEM067");
+        }
+    }
+}
+
+#[test]
+fn bounded_hir_nested_statement_tail_is_not_a_return() {
+    use radix_hir::{HirExpressionKind, HirItemKind, HirStatementKind};
+
+    let mut fixture = analyze(
+        "fn f(list<int, size 4> a) → list<int, size 4> {\n    if true { print a[0] }\n    return a\n}\nmain {}\n",
+    );
+    let hir = fixture.result.hir.as_mut().expect("typed HIR");
+    let func = hir
+        .items
+        .iter_mut()
+        .find_map(|item| match &mut item.kind {
+            HirItemKind::Function(func) if func.params.len() == 1 => Some(func),
+            _ => None,
+        })
+        .unwrap();
+    let body = func.body.as_mut().unwrap();
+    let HirStatementKind::Redde(Some(expr)) = body.statements.pop().unwrap().kind else {
+        panic!("expected return")
+    };
+    let HirStatementKind::Expr(if_expr) = &mut body.statements[0].kind else {
+        panic!("expected if")
+    };
+    let HirExpressionKind::Si { then_block, .. } = &mut if_expr.kind else {
+        panic!("expected conditional")
+    };
+    then_block.expr = Some(Box::new(expr));
+    let hir = fixture.result.hir.as_ref().unwrap();
+    for borrow_analysis in [false, true] {
+        let result = if borrow_analysis {
+            super::borrow::analyze(
+                hir,
+                &fixture.result.resolver,
+                &fixture.result.types,
+                &fixture.interner,
+            )
+        } else {
+            super::borrow::analyze_modes(
+                hir,
+                &fixture.result.resolver,
+                &fixture.result.types,
+                &fixture.interner,
+            )
+        };
+        let diagnostics = result.err().unwrap_or_default();
+        assert!(
+            !diagnostics.iter().any(|d| d.is_error()),
+            "borrow_analysis={borrow_analysis}: {diagnostics:?}"
+        );
+    }
+}
+
+#[test]
+fn bounded_nonnull_call_returns_are_fresh_in_both_modes() {
+    let source = "class Holder {\n    mut list<int, size 4> values\n}\nfn call((int) → list<int, size 4> f) → list<int, size 4> { return f!(1) }\nfn field_of_call((int) → Holder f) → list<int, size 4> { return f!(1).values }\nfn index_of_call((int) → list<list<int, size 4>> f) → list<int, size 4> { return f!(1)![0] }\nfn member(Holder h) → list<int, size 4> { return h!.values }\nfn indexed(list<list<int, size 4>> xs) → list<int, size 4> { return xs![0] }\nmain {\n    let _ closure ← ((int) → list<int, size 4> f) ∴ f!(1)\n}\n";
+    for borrow_analysis in [false, true] {
+        let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+        config.borrow_analysis = borrow_analysis;
+        config.locale_pack = Some(
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
+                "en",
+            ))
+            .unwrap(),
+        );
+        let result = analyze_source_with_config(source, config);
+        let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
+        assert_eq!(
+            errors.len(),
+            2,
+            "borrow_analysis={borrow_analysis}: {:?}",
+            result.diagnostics
+        );
+        let mut names = Vec::new();
+        for error in errors {
+            assert_eq!(issue(error), Some("bounded_buffer_named_place"));
+            assert_eq!(crate::semantic_spec(error.kind).code, "SEM067");
+            names.push(
+                error
+                    .args
+                    .iter()
+                    .find(|arg| arg.name == "name")
+                    .unwrap()
+                    .value
+                    .as_str(),
+            );
+        }
+        names.sort_unstable();
+        assert_eq!(names, ["h", "xs"]);
+    }
+    // Exercise the same places as actual result tails, not only explicit returns.
+    use radix_hir::{HirItemKind, HirStatementKind};
+    let mut fixture = analyze(source);
+    let hir = fixture.result.hir.as_mut().expect("typed HIR");
+    let mut changed = 0;
+    for item in &mut hir.items {
+        let HirItemKind::Function(func) = &mut item.kind else {
+            continue;
+        };
+        if func.params.is_empty() {
+            continue;
+        }
+        let body = func.body.as_mut().unwrap();
+        let HirStatementKind::Redde(Some(expr)) = body.statements.pop().unwrap().kind else {
+            panic!("expected return")
+        };
+        body.expr = Some(Box::new(expr));
+        changed += 1;
+    }
+    assert_eq!(changed, 5);
+    let hir = fixture.result.hir.as_ref().unwrap();
+    for borrow_analysis in [false, true] {
+        let result = if borrow_analysis {
+            super::borrow::analyze(
+                hir,
+                &fixture.result.resolver,
+                &fixture.result.types,
+                &fixture.interner,
+            )
+        } else {
+            super::borrow::analyze_modes(
+                hir,
+                &fixture.result.resolver,
+                &fixture.result.types,
+                &fixture.interner,
+            )
+        };
+        let diagnostics = result.unwrap_err();
+        let errors: Vec<_> = diagnostics.iter().filter(|d| d.is_error()).collect();
+        assert_eq!(
+            errors.len(),
+            2,
+            "borrow_analysis={borrow_analysis}: {diagnostics:?}"
+        );
+        let mut names = Vec::new();
+        for error in errors {
+            assert_eq!(issue(error), Some("bounded_buffer_named_place"));
+            assert_eq!(crate::semantic_spec(error.kind).code, "SEM067");
+            names.push(
+                error
+                    .args
+                    .iter()
+                    .find(|arg| arg.name == "name")
+                    .unwrap()
+                    .value
+                    .as_str(),
+            );
+        }
+        names.sort_unstable();
+        assert_eq!(names, ["h", "xs"]);
+    }
+}
