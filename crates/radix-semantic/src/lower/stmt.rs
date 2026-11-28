@@ -2244,21 +2244,13 @@ impl Lowerer<'_> {
 
     /// Lower `rumpe` (`break`), refusing breaks that target a carried reduction.
     fn lower_rumpe(&mut self, span: Span) -> HirStatementKind {
-        for frame in self.body_frames.iter().rev() {
-            match frame {
-                BodyFrame::Loop | BodyFrame::Breakable | BodyFrame::Filum => {
-                    return HirStatementKind::Rumpe;
-                }
-                BodyFrame::Carried => {
-                    self.push_error(
-                        SemanticErrorKind::TypeMismatch,
-                        vec![DiagnosticArg::new("issue", "reducta_carry_break_refused")],
-                        span,
-                    );
-                    return HirStatementKind::Tacet;
-                }
-                BodyFrame::Closure | BodyFrame::TermBody => break,
-            }
+        if matches!(self.body_frames.last(), Some(BodyFrame::Carried)) {
+            self.push_error(
+                SemanticErrorKind::TypeMismatch,
+                vec![DiagnosticArg::new("issue", "reducta_carry_break_refused")],
+                span,
+            );
+            return HirStatementKind::Tacet;
         }
         HirStatementKind::Rumpe
     }

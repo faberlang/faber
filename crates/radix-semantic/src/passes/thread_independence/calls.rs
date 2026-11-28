@@ -1259,7 +1259,6 @@ impl CarriedPurity<'_, '_> {
             self.report(span, "generator_effect");
             return;
         }
-        let mut visited = FxHashSet::default();
         let summary = analyze_callable_effects(
             def_id,
             func,
@@ -1267,7 +1266,6 @@ impl CarriedPurity<'_, '_> {
             self.module,
             self.types,
             self.interner,
-            &mut visited,
         );
         if let Some(reason) = summary.host_effect {
             self.report(span, reason);
@@ -1454,15 +1452,51 @@ impl HirVisitor for CarriedPurity<'_, '_> {
 }
 
 /// Transitive effect summary for a local function or struct method called from a carried body.
-#[derive(Default)]
+#[derive(Clone, Default, PartialEq, Eq)]
 struct CallableEffectSummary {
     host_effect: Option<&'static str>,
     mutates_ego: bool,
     mutated_params: FxHashSet<usize>,
 }
 
+impl CallableEffectSummary {
+    /// Monotonically join `other` into `self`, returning `true` iff any field grew.
+    fn merge_from(&mut self, other: &Self) -> bool {
+        let mut changed = false;
+        if self.host_effect.is_none() && other.host_effect.is_some() {
+            self.host_effect = other.host_effect;
+            changed = true;
+        }
+        if other.mutates_ego && !self.mutates_ego {
+            self.mutates_ego = true;
+            changed = true;
+        }
+        for &idx in &other.mutated_params {
+            if self.mutated_params.insert(idx) {
+                changed = true;
+            }
+        }
+        changed
+    }
+}
+
+/// Shared state for transitive callable-effect summarization.
+struct EffectAnalysisCtx<'a> {
+    module: &'a Module<'a>,
+    types: &'a TypeTable,
+    interner: &'a Interner,
+    in_progress: FxHashSet<DefId>,
+    memo: FxHashMap<DefId, CallableEffectSummary>,
+    cycle_approx: FxHashMap<DefId, CallableEffectSummary>,
+}
+
 /// Transitively inspect a local function or method body for host effects and mutations
-/// of its parameters or `ego` receiver. Cycles (recursion) terminate cleanly via `visited`.
+/// of its parameters or `ego` receiver.
+///
+/// Non-cyclic callees are memoized by `DefId` so repeated call sites to the same callee
+/// always observe its full summary rather than a dropped empty revisit. Recursive cycles
+/// use `in_progress` to break back-edges and iterate monotonically to the exact fixed point
+/// over the finite product lattice `(host_effect, mutates_ego, mutated_params)`.
 fn analyze_callable_effects(
     def_id: DefId,
     func: &HirFunction,
@@ -1470,22 +1504,68 @@ fn analyze_callable_effects(
     module: &Module<'_>,
     types: &TypeTable,
     interner: &Interner,
-    visited: &mut FxHashSet<DefId>,
 ) -> CallableEffectSummary {
-    let mut summary = CallableEffectSummary::default();
-    if !visited.insert(def_id) {
-        return summary;
+    let mut ctx = EffectAnalysisCtx {
+        module,
+        types,
+        interner,
+        in_progress: FxHashSet::default(),
+        memo: FxHashMap::default(),
+        cycle_approx: FxHashMap::default(),
+    };
+    let mut prev = CallableEffectSummary::default();
+    loop {
+        ctx.in_progress.clear();
+        let prev_approx = ctx.cycle_approx.clone();
+        let mut hit_cycle = false;
+        let next =
+            analyze_callable_effects_inner(def_id, func, ego_struct, &mut ctx, &mut hit_cycle);
+        let grew_prev = prev.merge_from(&next);
+        if !hit_cycle {
+            return prev;
+        }
+        let grew_entry = ctx
+            .cycle_approx
+            .entry(def_id)
+            .or_default()
+            .merge_from(&next);
+        if !grew_prev && !grew_entry && ctx.cycle_approx == prev_approx {
+            return prev;
+        }
     }
+}
+
+fn analyze_callable_effects_inner(
+    def_id: DefId,
+    func: &HirFunction,
+    ego_struct: Option<DefId>,
+    ctx: &mut EffectAnalysisCtx<'_>,
+    hit_cycle: &mut bool,
+) -> CallableEffectSummary {
+    if let Some(cached) = ctx.memo.get(&def_id) {
+        return cached.clone();
+    }
+    if !ctx.in_progress.insert(def_id) {
+        *hit_cycle = true;
+        return ctx.cycle_approx.get(&def_id).cloned().unwrap_or_default();
+    }
+    let mut summary = CallableEffectSummary::default();
     if func.is_async || func.posture.is_async() {
         summary.host_effect = Some("async_posture");
+        ctx.in_progress.remove(&def_id);
+        ctx.memo.insert(def_id, summary.clone());
         return summary;
     }
     if func.is_generator || func.posture.is_stream() {
         summary.host_effect = Some("generator_effect");
+        ctx.in_progress.remove(&def_id);
+        ctx.memo.insert(def_id, summary.clone());
         return summary;
     }
     let Some(body) = &func.body else {
         summary.host_effect = Some("host_effect");
+        ctx.in_progress.remove(&def_id);
+        ctx.memo.insert(def_id, summary.clone());
         return summary;
     };
     let param_index: FxHashMap<DefId, usize> = func
@@ -1497,18 +1577,16 @@ fn analyze_callable_effects(
     let mut owned = Owned::default();
     owned.visit_block(body);
 
-    struct CalleeScan<'a> {
-        module: &'a Module<'a>,
-        types: &'a TypeTable,
-        interner: &'a Interner,
+    struct CalleeScan<'a, 'b> {
+        ctx: &'a mut EffectAnalysisCtx<'b>,
         ego_struct: Option<DefId>,
         param_index: FxHashMap<DefId, usize>,
         owned: FxHashSet<DefId>,
-        visited: &'a mut FxHashSet<DefId>,
+        child_hit_cycle: bool,
         summary: CallableEffectSummary,
     }
 
-    impl CalleeScan<'_> {
+    impl CalleeScan<'_, '_> {
         fn record_write(&mut self, target: &HirExpression) {
             let Some(root) = CarriedPurity::place_root(target) else {
                 return;
@@ -1544,7 +1622,7 @@ fn analyze_callable_effects(
         }
     }
 
-    impl HirVisitor for CalleeScan<'_> {
+    impl HirVisitor for CalleeScan<'_, '_> {
         fn visit_stmt(&mut self, stmt: &HirStatement) {
             if let HirStatementKind::IncDec(inc) = &stmt.kind {
                 self.record_write(&inc.target);
@@ -1570,18 +1648,16 @@ fn analyze_callable_effects(
                     self.set_effect("generator_effect");
                 }
                 HirExpressionKind::Call(callee, _, args, _) => {
-                    if is_foreign_callee(callee.ty, self.types) {
+                    if is_foreign_callee(callee.ty, self.ctx.types) {
                         self.set_effect("foreign_call_effect");
                     } else if let HirExpressionKind::Path(callee_def) = &callee.kind {
-                        if let Some(nested_func) = self.module.all_functions.get(callee_def) {
-                            let nested = analyze_callable_effects(
+                        if let Some(nested_func) = self.ctx.module.all_functions.get(callee_def) {
+                            let nested = analyze_callable_effects_inner(
                                 *callee_def,
                                 nested_func,
                                 None,
-                                self.module,
-                                self.types,
-                                self.interner,
-                                self.visited,
+                                self.ctx,
+                                &mut self.child_hit_cycle,
                             );
                             if let Some(reason) = nested.host_effect {
                                 self.set_effect(reason);
@@ -1593,10 +1669,12 @@ fn analyze_callable_effects(
                             }
                         } else if self.owned.contains(callee_def)
                             || self
+                                .ctx
                                 .module
                                 .resolver
                                 .is_some_and(|r| r.gpu_builtin(*callee_def).is_some())
                             || self
+                                .ctx
                                 .module
                                 .resolver
                                 .and_then(|r| r.get_symbol(*callee_def))
@@ -1606,7 +1684,7 @@ fn analyze_callable_effects(
                         } else if callee.ty.is_some_and(|ty| {
                             let mut t = ty;
                             loop {
-                                match self.types.get(t) {
+                                match self.ctx.types.get(t) {
                                     Type::Alias(_, inner)
                                     | Type::Ref(_, inner)
                                     | Type::Option(inner) => t = *inner,
@@ -1624,13 +1702,17 @@ fn analyze_callable_effects(
                     }
                 }
                 HirExpressionKind::MethodCall(receiver, method, _, args, _) => {
-                    if is_foreign_callee(receiver.ty, self.types) {
+                    if is_foreign_callee(receiver.ty, self.ctx.types) {
                         self.set_effect("foreign_call_effect");
-                    } else if super::is_construct_call(receiver, *method, args.len(), self.interner)
-                    {
+                    } else if super::is_construct_call(
+                        receiver,
+                        *method,
+                        args.len(),
+                        self.ctx.interner,
+                    ) {
                         // Type constructor.
                     } else if let HirExpressionKind::Path(rec_def) = &receiver.kind
-                        && let Some(resolver) = self.module.resolver
+                        && let Some(resolver) = self.ctx.module.resolver
                         && let Some(sym) = resolver.get_symbol(*rec_def)
                         && sym.kind == crate::SymbolKind::Module
                     {
@@ -1638,19 +1720,18 @@ fn analyze_callable_effects(
                             self.set_effect("host_effect");
                         }
                     } else if let Some(ty) = receiver.ty
-                        && let Some(struct_def) = struct_def_from_type(ty, self.types)
-                        && let Some(&method_def) = self.module.methods.get(&(struct_def, *method))
+                        && let Some(struct_def) = struct_def_from_type(ty, self.ctx.types)
+                        && let Some(&method_def) =
+                            self.ctx.module.methods.get(&(struct_def, *method))
                         && let Some((nested_func, owner_struct)) =
-                            self.module.all_struct_methods.get(&method_def)
+                            self.ctx.module.all_struct_methods.get(&method_def)
                     {
-                        let nested = analyze_callable_effects(
+                        let nested = analyze_callable_effects_inner(
                             method_def,
                             nested_func,
                             Some(*owner_struct),
-                            self.module,
-                            self.types,
-                            self.interner,
-                            self.visited,
+                            self.ctx,
+                            &mut self.child_hit_cycle,
                         );
                         if let Some(reason) = nested.host_effect {
                             self.set_effect(reason);
@@ -1664,15 +1745,15 @@ fn analyze_callable_effects(
                             }
                         }
                     } else if let Some(ty) = receiver.ty {
-                        let resolved = self.types.peel_access_marker(ty).1;
-                        let spelling = self.interner.resolve(*method);
+                        let resolved = self.ctx.types.peel_access_marker(ty).1;
+                        let spelling = self.ctx.interner.resolve(*method);
                         let spelling = spelling
                             .strip_prefix("__faber_glyph_round:")
                             .unwrap_or(spelling);
                         let mut matched_intrinsic = spelling == "__faber_glyph_transpose";
                         if !matched_intrinsic {
                             for family in
-                                radix_intrinsics::receivers_for_type_id(resolved, self.types)
+                                radix_intrinsics::receivers_for_type_id(resolved, self.ctx.types)
                             {
                                 if let Some(entry) =
                                     radix_intrinsics::lookup_method(*family, spelling, args.len())
@@ -1699,17 +1780,27 @@ fn analyze_callable_effects(
     }
 
     let mut scan = CalleeScan {
-        module,
-        types,
-        interner,
+        ctx,
         ego_struct,
         param_index,
         owned: owned.defs,
-        visited,
+        child_hit_cycle: false,
         summary,
     };
     scan.visit_block(body);
-    scan.summary
+    let summary = scan.summary;
+    let saw_cycle = scan.child_hit_cycle;
+    ctx.in_progress.remove(&def_id);
+    if saw_cycle {
+        *hit_cycle = true;
+        ctx.cycle_approx
+            .entry(def_id)
+            .or_default()
+            .merge_from(&summary);
+    } else {
+        ctx.memo.insert(def_id, summary.clone());
+    }
+    summary
 }
 
 /// Runs the inlined analysis on each helper call of a term, and nothing else:

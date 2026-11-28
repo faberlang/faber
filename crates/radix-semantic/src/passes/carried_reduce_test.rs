@@ -373,6 +373,95 @@ functio mala(lista<numerus> xs) → numerus {
 ",
         "outer_write",
     );
+    // A helper calling the same mutating callee twice must preserve the callee's
+    // summary on the second call site (where the outer mutable argument is passed).
+    assert_effect_reason_la(
+        r"
+functio adde(varia lista<numerus> buf, numerus v) → vacuum {
+    buf.appende(v)
+}
+
+functio bis(varia lista<numerus> extra, numerus v) → numerus {
+    varia lista<numerus> local ← []
+    adde(varia local, v)
+    adde(varia extra, v)
+    redde v
+}
+
+functio mala(lista<numerus> xs) → numerus {
+    varia lista<numerus> extra ← []
+    redde reducta ex xs cum 0 ut acc sit x {
+        redde acc + bis(varia extra, x)
+    }
+}
+",
+        "outer_write",
+    );
+    // A recursive helper that swaps its mutable parameters must reach the fixed-point
+    // summary and still catch an outer write through the swapped parameter.
+    assert_effect_reason_la(
+        r"
+functio permuta(numerus n, varia lista<numerus> a, varia lista<numerus> b, numerus v) → numerus {
+    si n ≤ 0 {
+        b.appende(v)
+        redde v
+    }
+    redde permuta(n - 1, varia b, varia a, v)
+}
+
+functio mala(lista<numerus> xs) → numerus {
+    varia lista<numerus> extra ← []
+    redde reducta ex xs cum 0 ut acc sit x {
+        varia lista<numerus> local ← []
+        redde acc + permuta(1, varia extra, varia local, x)
+    }
+}
+",
+        "outer_write",
+    );
+    // A recursive callee permuting more than 32 mutable parameters (called through a small
+    // wrapper) must iterate to full convergence rather than stopping at a fixed cap.
+    let n = 35usize;
+    let params = (0..n)
+        .map(|i| format!("varia lista<numerus> p{i}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let rotated = (1..n)
+        .chain(std::iter::once(0))
+        .map(|i| format!("varia p{i}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let locals = (1..n)
+        .map(|i| format!("    varia lista<numerus> l{i} ← []\n"))
+        .collect::<String>();
+    let call_args = std::iter::once("varia extra".to_owned())
+        .chain((1..n).map(|i| format!("varia l{i}")))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let long_cycle = format!(
+        "
+functio rota(numerus n, {params}, numerus v) → numerus {{
+    si n ≤ 0 {{
+        p{last}.appende(v)
+        redde v
+    }}
+    redde rota(n - 1, {rotated}, v)
+}}
+
+functio involucrum(varia lista<numerus> extra, numerus v) → numerus {{
+{locals}    redde rota(34, {call_args}, v)
+}}
+
+functio mala(lista<numerus> xs) → numerus {{
+    varia lista<numerus> extra ← []
+    redde reducta ex xs cum 0 ut acc sit x {{
+        redde acc + involucrum(varia extra, x)
+    }}
+}}
+",
+        last = n - 1,
+    );
+    assert_effect_reason_la(&long_cycle, "outer_write");
 }
 
 #[test]
