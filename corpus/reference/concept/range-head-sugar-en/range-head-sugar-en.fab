@@ -81,9 +81,9 @@ main {
         print i
     }
 
-    print "literal negative inclusive"
+    print "literal negative-one inclusive"
 
-    for inclusive -3 let i {
+    for inclusive -1 let i {
         print i
     }
 
@@ -175,7 +175,7 @@ dynamic inclusive zero
 negative exclusive
 negative inclusive
 literal negative exclusive
-literal negative inclusive
+literal negative-one inclusive
 nested implied ranges
 0 0
 0 1
