@@ -230,7 +230,7 @@ fn range_first_selects_integer_members_and_requires_boolean_predicates() {
     use crate::test_support::{analyze_ok_la, assert_rejects_with_issue_la};
 
     let _ = analyze_ok_la(
-        "incipit { sit numerus ∪ nihil a ← reducta via prima ante -2\n sit numerus ∪ nihil b ← reducta via prima usque 0\n sit numerus ∪ nihil c ← reducta via prima usque 4 sit i { redde i ≻ 1 } }",
+        "incipit { sit numerus ∪ nihil a ← reducta via prima ante -2\n sit numerus ∪ nihil b ← reducta via prima usque 0\n sit numerus ∪ nihil c ← reducta via prima usque 4 sit i { redde i ≻ 1 }\n sit numerus ∪ nihil d ← reducta via prima ex 3 … 0\n sit numerus ∪ nihil e ← reducta via prima ex 3 ‥ 0 sit i { redde i ≺ 2 } }",
     );
     assert_rejects_with_issue_la(
         "incipit { nota reducta via prima usque 4 sit i { redde i } }",

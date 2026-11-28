@@ -12,6 +12,16 @@ related = ["reduce", "range", "exclusive", "inclusive"]
 +++ faber
 # These pairs agree for positive ends. Negative implied ends are empty,
 # while explicit zero-start ranges can descend. Long form comes first.
+fn first_bound() → int {
+    print "first bound"
+    return 4
+}
+
+fn first_step() → int {
+    print "first step"
+    return 2
+}
+
 main {
     print reduce via sum from 0 … 4
     print reduce via sum inclusive 4
@@ -53,6 +63,22 @@ main {
     print reduce via min exclusive -3
     print reduce via first inclusive -1 let k {
         return true
+    }
+    print reduce via first exclusive 0
+    print reduce via first inclusive 0
+    print reduce via first exclusive 4
+    print reduce via first inclusive 4 let k {
+        return k > 1
+    }
+    print reduce via first inclusive 4 let k {
+        return k > 4
+    }
+    print reduce via first from 3 … 0
+    print reduce via first from 3 … 0 let k {
+        return k < 2
+    }
+    print reduce via first inclusive first_bound() step first_step() let k {
+        return k > 0
     }
 
     print reduce via sum exclusive -3 let k {
@@ -107,6 +133,16 @@ false
 none
 none
 none
+none
+0
+0
+2
+none
+3
+1
+first bound
+first step
+2
 0
 none
 1
