@@ -4201,3 +4201,312 @@ fn package_mir_runs_corpus_product_cross_package_ad() {
     let actual = run_mir_ok(&config, &entry, "corpus/product/cross-package-ad");
     assert_eq!(actual, expected);
 }
+
+#[cfg(feature = "device")]
+fn whole_local_tuple_fields(
+    fields: &[&radix::module::mir::MirOperand],
+) -> Option<Vec<radix::module::mir::MirLocalId>> {
+    fields
+        .iter()
+        .map(|field| {
+            let radix::module::mir::MirOperand::Place(place) = field else {
+                return None;
+            };
+            if !place.projections.is_empty() {
+                return None;
+            }
+            let radix::module::mir::MirPlaceBase::Local(local) = place.base else {
+                return None;
+            };
+            Some(local)
+        })
+        .collect()
+}
+
+#[cfg(feature = "device")]
+#[test]
+fn whole_local_tuple_fields_rejects_projected_and_nonlocal_operands() {
+    use radix::module::mir::{MirLocalId, MirOperand, MirPlace, MirProjection, MirTempId};
+
+    let local = MirLocalId(7);
+    let whole = MirOperand::Place(MirPlace::local(local));
+    let mut projected_place = MirPlace::local(local);
+    projected_place
+        .projections
+        .push(MirProjection::VectorLane(0));
+    let projected = MirOperand::Place(projected_place);
+    assert_eq!(whole_local_tuple_fields(&[&whole]), Some(vec![local]));
+    assert_eq!(whole_local_tuple_fields(&[&whole, &projected]), None);
+    assert_eq!(
+        whole_local_tuple_fields(&[&whole, &MirOperand::Place(MirPlace::temp(MirTempId(0)))]),
+        None
+    );
+}
+
+#[cfg(feature = "device")]
+#[test]
+fn probe_generic_backward_companion_provenance() {
+    let dir = test_temp_dir("probe-generic-backward-companions");
+    let entry = write_en_bin_package(
+        &dir.join("app"),
+        "probe-generic-two-sizes",
+        r#"+++
+locale = "en"
++++
+@ radix { lane = "air" }
+@ radix backward "loss_backward"
+@ public
+kernel loss<size M, size K, size N>(tensor<f32, [M, K]> x, tensor<f32, [K, N]> w, tensor<f32, [M, N]> b) → f32 {
+    let _ h ← x · w
+    let _ hb ← h + b
+    return hb.mean()
+}
+
+fn nil() → void { pass }
+
+main {
+    let list<f32> d4 ← [1.0, 2.0, 3.0, 4.0, 1.0, 2.0, 3.0, 4.0, 1.0, 2.0, 3.0, 4.0, 1.0, 2.0, 3.0, 4.0]
+    let tensor<f32, [4, 4]> x4 ← d4 ↦ tensor<f32, [4, 4]>
+    let tensor<f32, [4, 4]> b4 ← d4 ↦ tensor<f32, [4, 4]>
+    print loss(x4, x4, b4)
+    let _ g4 ← loss_backward(x4, x4, b4, nil(), 1.0)
+    let [gx4, gw4, gb4] ← g4
+    print gx4[[0, 0]] coalesce 0.0
+
+    let list<f32> x28d ← [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0]
+    let list<f32> w84d ← [1.0, 0.0, 2.0, 0.0, 1.0, 0.0, 2.0, 0.0, 1.0, 0.0, 2.0, 0.0, 1.0, 0.0, 2.0, 0.0, 1.0, 0.0, 2.0, 0.0, 1.0, 0.0, 2.0, 0.0, 1.0, 0.0, 2.0, 0.0, 1.0, 0.0, 2.0, 0.0]
+    let list<f32> b24d ← [0.0, 1.0, 2.0, 3.0, 0.0, 1.0, 2.0, 3.0]
+    let tensor<f32, [2, 8]> x28 ← x28d ↦ tensor<f32, [2, 8]>
+    let tensor<f32, [8, 4]> w84 ← w84d ↦ tensor<f32, [8, 4]>
+    let tensor<f32, [2, 4]> b24 ← b24d ↦ tensor<f32, [2, 4]>
+    print loss(x28, w84, b24)
+    let _ g24 ← loss_backward(x28, w84, b24, nil(), 1.0)
+    let [gx28, gw84, gb24] ← g24
+    print gx28[[0, 0]] coalesce 0.0
+}
+"#,
+    );
+    let mut host = BufferHost::default();
+    let outcome = radix::program::mir::with_interpreted_bound_package_mir(
+        &Config::default(),
+        &entry,
+        &mut host,
+        &mir::faber_mir_seams(),
+        |lowered, validated, _exit, _host| {
+            // Both size specializations must reach the probe as companion rows: one
+            // primal-to-companion relation per instantiated call site (4x4x4 and 2x8x4).
+            let companions: Vec<_> = lowered.companions.iter().collect();
+            assert_eq!(
+                companions.len(),
+                2,
+                "expected both generic-backward companion instances (4x4x4 and 2x8x4), found {}",
+                companions.len()
+            );
+            // Per-instance output element counts (primary then extras); pinned below so a
+            // collapsed or missing specialization fails the probe instead of passing silently.
+            let mut instance_output_counts: Vec<Vec<u64>> = Vec::new();
+            for companion in companions {
+                eprintln!(
+                    "ENTRY primal={:?} companion={:?} device_resident={} selected_inputs={:?}",
+                    companion.primal,
+                    companion.companion,
+                    companion.device_resident,
+                    companion
+                        .selected_inputs
+                        .iter()
+                        .map(|input| (input.position, input.ty, input.gradient_slot))
+                        .collect::<Vec<_>>()
+                );
+                let matches: Vec<_> = validated
+                    .program()
+                    .functions
+                    .iter()
+                    .filter(|function| function.source == Some(companion.companion))
+                    .collect();
+                assert_eq!(
+                    matches.len(),
+                    1,
+                    "companion {:?} must match exactly one MIR function, found {}",
+                    companion.companion,
+                    matches.len()
+                );
+                for function in matches {
+                    eprintln!(
+                        "FN id={:?} name={:?} blocks={} params={:?} ret={:?}",
+                        function.id,
+                        function.name,
+                        function.blocks.len(),
+                        function.params.iter().map(|p| p.local).collect::<Vec<_>>(),
+                        function.return_ty
+                    );
+                    for (block_index, block) in function.blocks.iter().enumerate() {
+                        for statement in &block.statements {
+                            eprintln!("  b{block_index} {:?}", statement.kind);
+                        }
+                        eprintln!("  b{block_index} TERM {:?}", block.terminator.kind);
+                    }
+                    // Mirror the image's result-row lookup: the return operand must name
+                    // a locally constructed tuple whose fields are whole locals.
+                    let return_tuple_fields: Option<Vec<radix::module::mir::MirLocalId>> =
+                        function.blocks.first().and_then(|block| {
+                            let radix::module::mir::MirTerminatorKind::Return(Some(operand)) =
+                                &block.terminator.kind
+                            else {
+                                return None;
+                            };
+                            let returned = match operand {
+                                radix::module::mir::MirOperand::Temp(temp) => {
+                                    radix::module::mir::MirPlace::temp(*temp)
+                                }
+                                radix::module::mir::MirOperand::Place(place)
+                                    if place.projections.is_empty() =>
+                                {
+                                    place.clone()
+                                }
+                                _ => return None,
+                            };
+                            block.statements.iter().find_map(|statement| {
+                                let radix::module::mir::MirStatementKind::Construct {
+                                    destination,
+                                    aggregate,
+                                } = &statement.kind
+                                else {
+                                    return None;
+                                };
+                                if destination != &returned {
+                                    return None;
+                                }
+                                whole_local_tuple_fields(&aggregate.fields.operands())
+                            })
+                        });
+                    let fields = return_tuple_fields.unwrap_or_else(|| {
+                        panic!(
+                            "companion {:?} function {:?}: return operand must name a locally \
+                             constructed tuple whose fields are whole locals",
+                            companion.companion, function.id
+                        )
+                    });
+                    assert_eq!(
+                        fields.len(),
+                        3,
+                        "companion {:?} function {:?}: returned tuple must carry the three \
+                         gradient fields",
+                        companion.companion,
+                        function.id
+                    );
+                    let signature =
+                        radix_mir::abi::MirKernelSignature::storage_buffer_kernel_with_interner_for_target_entry(
+                            function,
+                            validated.validation(),
+                            &lowered.interner,
+                        );
+                    let signature = signature.unwrap_or_else(|refusal| {
+                        panic!(
+                            "companion {:?} function {:?}: kernel signature refused: {:?}",
+                            companion.companion, function.id, refusal
+                        )
+                    });
+                    // Size-generic provenance: the ABI output chain (primary then
+                    // extras) must be exactly the returned tuple's field locals in
+                    // source order, per instance, so the dispatcher's result row
+                    // resolves to the buffers the companion's units wrote.
+                    let chain: Vec<Option<radix_mir::MirLocalId>> =
+                        std::iter::once(signature.output.source_local)
+                            .chain(
+                                signature
+                                    .extra_outputs
+                                    .iter()
+                                    .map(|resource| resource.source_local),
+                            )
+                            .collect();
+                    let fields: Vec<Option<radix_mir::MirLocalId>> =
+                        fields.iter().map(|local| Some(*local)).collect();
+                    assert_eq!(
+                        chain, fields,
+                        "companion {:?} function {:?}: ABI output chain must trace to the returned tuple fields",
+                        companion.companion, function.id
+                    );
+                    instance_output_counts.push(
+                        std::iter::once(signature.output.element_count)
+                            .chain(
+                                signature
+                                    .extra_outputs
+                                    .iter()
+                                    .map(|resource| resource.element_count),
+                            )
+                            .collect(),
+                    );
+                    eprintln!(
+                        "SIG output(source_local={:?} binding={} count={}) extra={:?}",
+                        signature.output.source_local,
+                        signature.output.binding,
+                        signature.output.element_count,
+                        signature
+                            .extra_outputs
+                            .iter()
+                            .map(|resource| (
+                                resource.binding,
+                                resource.source_local,
+                                resource.element_count
+                            ))
+                            .collect::<Vec<_>>()
+                    )
+                }
+            }
+            // Both expected instances, distinguished by their specialized output sizes:
+            // the 4x4x4 instance emits 16/16/16 elements and the 2x8x4 instance 16/32/8.
+            let mut expected_output_counts = vec![vec![16, 16, 16], vec![16, 32, 8]];
+            let mut actual_output_counts = instance_output_counts.clone();
+            expected_output_counts.sort();
+            actual_output_counts.sort();
+            assert_eq!(
+                actual_output_counts, expected_output_counts,
+                "both size specializations (4x4x4 and 2x8x4) must be traced"
+            );
+            Ok(())
+        },
+    );
+    outcome.expect("probe package prepared");
+
+    // Device-image facts per kernel unit.
+    let mut host = BufferHost::default();
+    let outcome = radix::program::mir::with_interpreted_bound_package_mir(
+        &Config::default(),
+        &entry,
+        &mut host,
+        &mir::faber_mir_seams(),
+        |lowered, _validated, _exit, _host| {
+            let (image, omissions, _timing) = crate::package::device::device_image_for_lowered(
+                lowered,
+                crate::package::device::DeviceImageBackend::Cpu,
+                None,
+            )
+            .expect("device image builds");
+            for (function, unit) in &image.kernels {
+                eprintln!(
+                    "UNIT fn={:?} entry={:?} plan={:?}",
+                    function, unit.entry, unit.plan
+                );
+                for resource in &unit.resources {
+                    eprintln!(
+                        "  RES binding={:?} access={:?} buffer-id={:?} name={:?} role={:?} version-shape={:?}",
+                        resource.binding,
+                        resource.access,
+                        resource.buffer.id,
+                        resource.buffer.name,
+                        resource.buffer.role,
+                        resource.version.shape
+                    );
+                }
+            }
+            eprintln!("OMISSIONS {:?}", omissions);
+            eprintln!("RESULT_BUFFERS {:?}", image.result_buffers);
+            eprintln!("PARAM_BUFFERS {:?}", image.param_buffers);
+            eprintln!("EXTENTS {:?}", image.extents);
+            eprintln!("SOURCE_ROWS {:?}", image.resource_sources);
+            eprintln!("REFUSED {:?}", image.refused);
+            Ok(())
+        },
+    );
+    outcome.expect("probe image built");
+}
