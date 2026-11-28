@@ -1700,12 +1700,34 @@ impl TypeChecker<'_> {
         // return, declaration), and the text intrinsic contract checks — here and
         // in MIR validation — read the node. A refused call keeps the slot type so
         // cascades stay suppressed.
+        let synthesized_resolved = self.resolve_inferred_type(synthesized);
         if matches!(expr.kind, HirExpressionKind::MethodCall(..))
             && ty != self.error_type
-            && resolved != self.resolve_inferred_type(synthesized)
-            && self.resolve_inferred_type(synthesized) == self.text_type()
+            && resolved != synthesized_resolved
+            && synthesized_resolved == self.text_type()
         {
-            resolved = self.resolve_inferred_type(synthesized);
+            resolved = synthesized_resolved;
+        }
+        // A register expression (matrix or vector) records its own shaped result
+        // type, not an optional or union slot it widened into: the widening
+        // belongs to the store boundary (return, declaration, assignment, arg),
+        // while MIR lowering and aggregate validation require the expression
+        // node itself to carry its concrete matrix/vector shape. Exclude `Path`
+        // so narrowed optional bindings keep their slot-typed read semantics.
+        if !matches!(expr.kind, HirExpressionKind::Path(_))
+            && ty != self.error_type
+            && resolved != synthesized_resolved
+            && matches!(
+                self.types.get(self.peel_nominal_aliases(resolved)),
+                Type::Option(_) | Type::Union(_)
+            )
+            && matches!(
+                self.types
+                    .get(self.peel_nominal_aliases(synthesized_resolved)),
+                Type::Matrix(..) | Type::Vector(..)
+            )
+        {
+            resolved = synthesized_resolved;
         }
         // A binding that received an unresolved tensor edge-policy view keeps
         // that context; a path expression reading it is marked in turn, so

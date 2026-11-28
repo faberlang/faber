@@ -945,7 +945,7 @@ impl FunctionBuilder<'_> {
                 expr.span,
             );
         }
-        let declared = match self.types.get(result_ty.semantic_id()) {
+        let declared = match self.normalized_type(result_ty.semantic_id()) {
             Type::Matrix(_, shape) => radix_semantic::literal_matrix_shape(*shape, self.types),
             _ => None,
         };

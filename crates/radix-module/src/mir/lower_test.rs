@@ -6643,3 +6643,95 @@ main {
     group_dims.sort();
     assert_eq!(group_dims, vec![vec![2], vec![3], vec![3]]);
 }
+
+#[test]
+fn register_products_into_optional_and_union_returns_lower_cleanly() {
+    let session = Session::new(Config::default());
+    let source = r#"+++
+locale = "en"
++++
+type Mat2 = matrix<f32, [2, 2]>
+
+fn compose(matrix<f32, [2, 2]> a, matrix<f32, [2, 2]> b) → matrix<f32, [2, 2]> ∪ none {
+    return a · b
+}
+
+fn compose_method(matrix<f32, [2, 2]> a, matrix<f32, [2, 2]> b) → matrix<f32, [2, 2]> ∪ none {
+    return a.matmul(b)
+}
+
+fn compose_union(matrix<f32, [2, 2]> a, matrix<f32, [2, 2]> b) → matrix<f32, [2, 2]> ∪ int {
+    return a · b
+}
+
+fn compose_alias(Mat2 a, Mat2 b) → Mat2 ∪ none {
+    return a · b
+}
+
+fn transpose_opt(matrix<f32, [2, 3]> a) → matrix<f32, [3, 2]> ∪ none {
+    return a.transpose()
+}
+
+fn matvec_opt(matrix<f32, [2, 2]> a, vector<f32, size 2> v) → vector<f32, size 2> ∪ none {
+    return a · v
+}
+
+fn vecmat_opt(vector<f32, size 2> v, matrix<f32, [2, 2]> a) → vector<f32, size 2> ∪ none {
+    return v · a
+}
+
+fn outer_opt(vector<f32, size 2> u, vector<f32, size 2> v) → matrix<f32, [2, 2]> ∪ none {
+    return u ⊗ v
+}
+
+main {
+    let matrix<f32, [2, 2]> a ← [[1.0, 0.0], [0.0, 1.0]] ↦ matrix<f32, [2, 2]>
+    let matrix<f32, [2, 3]> r ← [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]] ↦ matrix<f32, [2, 3]>
+    let vector<f32, size 2> v ← [1.0, 2.0] ↦ vector<f32, size 2>
+    let _ c1 ← compose(a, a)
+    let _ c2 ← compose_method(a, a)
+    let _ c3 ← compose_union(a, a)
+    let _ c4 ← compose_alias(a, a)
+    let _ c5 ← transpose_opt(r)
+    let _ c6 ← matvec_opt(a, v)
+    let _ c7 ← vecmat_opt(v, a)
+    let _ c8 ← outer_opt(v, v)
+    print c1 is none
+    print c2 is none
+    print c3 is int
+    print c4 is none
+    print c5 is none
+    print c6 is none
+    print c7 is none
+    print c8 is none
+}
+"#;
+    let unit = crate::driver::analyze_source(&session, "matrix_optional_return.fab", source, AnalyzeRequest::default())
+        .expect("register optional/union returns check");
+    let lowered = lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())
+        .expect("register optional/union returns lower and validate");
+    let compose_fn = lowered
+        .validated
+        .program()
+        .functions
+        .iter()
+        .find(|function| {
+            function
+                .name
+                .is_some_and(|name| unit.interner.resolve(name) == "compose")
+        })
+        .expect("compose function present in lowered MIR");
+    let builds_matrix = compose_fn.blocks.iter().any(|block| {
+        block.statements.iter().any(|statement| {
+            matches!(
+                &statement.kind,
+                MirStatementKind::Construct { aggregate, .. }
+                    if aggregate.kind == radix_mir::MirAggregateKind::Matrix
+            )
+        })
+    });
+    assert!(
+        builds_matrix,
+        "compose must construct a concrete Matrix aggregate before returning into the optional slot"
+    );
+}
