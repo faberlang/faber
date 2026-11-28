@@ -423,7 +423,19 @@ Before writing any loop, check whether a dedicated construct states the intent:
   `lockstep-proven-length.fab`; declines in `lockstep-decline.fab`. Never keep
   aligned lists together with a hand-written counter — the lockstep series
   exists exactly for that index-free shape.
-- **Nested range walk** — `for range a ‥ b, range c ‥ d let i, j` opens a loop inward at each comma; `i` is outermost and `j` innermost. The same comma rule applies when a range and a `from` clause are mixed. A range clause has one range source; joining ranges with `and` is refused. Aligned lists instead use lockstep `for from a and b let x and y`. Range walks visit the same product coordinates as the nested loops they spell, but the AST is clause-grouped. Reductions stay explicit (`reduce via sum` and its sibling operators). Authority: `corpus/reference/keyword/itera/range-product-n2.fab`, `range-product-n3.fab`.
+- Lockstep reduction over N aligned sources → `reduce via sum from a and b let x and y { return x * y }`
+  (la `reducta via summa ex a et b sit x et y { redde x * y }`). Same joining rule as a lockstep
+  `for` head: every source is tight, `and` joins another source to the head, and every other
+  operator after the last source applies to the result (`reduce via sum from xs + 1` is
+  `(reduce via sum from xs) + 1`), so a logical AND on the result needs parentheses
+  (`(reduce via all from flags) and ready`). A body is required and binds exactly one name per
+  source; sources need provably equal extents — the same equal-length proof as a lockstep
+  `for` head, with a known mismatch refused at check and an unproven one refused too (never
+  truncated). The optional shared `at [i]` names the one coordinate every source walks
+  (`corpus/reference/keyword/itera/lockstep-at-index.fab`). A comma clause, `per`, `thread`
+  and a joined written range are refused by name. Authority:
+  `corpus/reference/concept/reducta-lockstep-en/`, `reducta-lockstep-la/`.
+- **Nested range walk** — `for range a ‥ b, range c ‥ d let i, j` opens a loop inward at each comma; `i` is outermost and `j` innermost. The same comma rule applies when a range and a `from` clause are mixed. A range clause has one range source; joining ranges with `and` is refused. Aligned lists instead use lockstep `for from a and b let x and y`. Range walks visit the same product coordinates as the nested loops they spell, but the AST is clause-grouped. Reductions stay explicit (`reduce via sum` and its sibling operators) — the lockstep reduce head is the one carve-out: `and` joins another source to the head instead of opening a clause. Authority: `corpus/reference/keyword/itera/range-product-n2.fab`, `range-product-n3.fab`.
 - Sum/reduce over an axis → `reduce via sum from` (la `reducta via summa ex`).
   A body returns one term per element:
   `reduce via sum from a at [i] let s { return s }`
