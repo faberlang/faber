@@ -1389,7 +1389,6 @@ impl<'a> Lowerer<'a> {
                 is_async: false,
                 is_generator: false,
                 is_kernel: false,
-                nucleum_fragment: false,
                 test: Some(HirTestMetadata {
                     name: case.name,
                     suite_path: suite_path.to_vec(),

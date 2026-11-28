@@ -78,7 +78,6 @@ fn emits_basic_function_and_entry() {
         is_async: false,
         is_generator: false,
         is_kernel: false,
-        nucleum_fragment: false,
         field_walk_template: false,
         field_walk_instance: false,
 
@@ -133,7 +132,6 @@ fn emits_alternate_exit_signature() {
                 is_async: false,
                 is_generator: false,
                 is_kernel: false,
-                nucleum_fragment: false,
 
                 test: None,
                 field_walk_template: false,
@@ -198,7 +196,6 @@ fn emits_post_name_declaration_markers_for_params_and_fields() {
                     is_async: false,
                     is_generator: false,
                     is_kernel: false,
-                    nucleum_fragment: false,
 
                     test: None,
                     field_walk_template: false,
@@ -406,7 +403,6 @@ fn emits_parameter_references_with_original_names() {
         is_async: false,
         is_generator: false,
         is_kernel: false,
-        nucleum_fragment: false,
         field_walk_template: false,
         field_walk_instance: false,
 
@@ -546,7 +542,6 @@ fn emits_if_elif_else_chain_with_then_return() {
         is_async: false,
         is_generator: false,
         is_kernel: false,
-        nucleum_fragment: false,
         field_walk_template: false,
         field_walk_instance: false,
 
@@ -651,7 +646,6 @@ fn canonical_if_continuations_start_on_new_lines() {
         is_async: false,
         is_generator: false,
         is_kernel: false,
-        nucleum_fragment: false,
         field_walk_template: false,
         field_walk_instance: false,
 
@@ -1060,7 +1054,6 @@ fn emits_synthetic_test_functions_as_test_cases() {
         is_async: false,
         is_generator: false,
         is_kernel: false,
-        nucleum_fragment: false,
         field_walk_template: false,
         field_walk_instance: false,
 
@@ -1471,7 +1464,6 @@ fn emits_async_posture_word_from_hir() {
         is_async: true,
         is_generator: false,
         is_kernel: false,
-        nucleum_fragment: false,
         field_walk_template: false,
         field_walk_instance: false,
         test: None,
@@ -1833,7 +1825,6 @@ fn re_emits_self_as_self_keyword_not_type_name() {
             is_async: false,
             is_generator: false,
             is_kernel: false,
-            nucleum_fragment: false,
             field_walk_template: false,
             field_walk_instance: false,
             test: None,

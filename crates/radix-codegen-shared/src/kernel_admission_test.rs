@@ -17,7 +17,6 @@ fn function() -> HirFunction {
         is_async: false,
         is_generator: false,
         is_kernel: false,
-        nucleum_fragment: false,
         test: None,
         field_walk_template: false,
         field_walk_instance: false,
@@ -40,39 +39,23 @@ fn ordinary_function_is_admitted() {
 }
 
 #[test]
-fn each_device_role_is_rejected_with_named_facts() {
-    for (set_role, expected_role) in [(0, "kernel"), (1, "nucleum_fragment")] {
-        let mut func = function();
-        match set_role {
-            0 => func.is_kernel = true,
-            1 => func.nucleum_fragment = true,
-            _ => unreachable!(),
-        }
-        let error = reject_kernel_role_function("swift", "paint", &func)
-            .expect_err("role-bearing function must be refused");
-        assert_eq!(
-            args_of(&error),
-            vec![
-                (
-                    "issue",
-                    "emitted_kernel_parallel_lowering_unavailable_not_yet"
-                ),
-                ("target", "swift"),
-                ("function", "paint"),
-                ("role", expected_role),
-            ]
-        );
-    }
-}
-
-#[test]
-fn kernel_role_takes_precedence_when_flags_coexist() {
+fn the_kernel_role_is_rejected_with_named_facts() {
     let mut func = function();
     func.is_kernel = true;
-    func.nucleum_fragment = true;
-    let error = reject_kernel_role_function("ts", "blend", &func)
-        .expect_err("first matching role must be reported");
-    assert_eq!(args_of(&error).last(), Some(&("role", "kernel")));
+    let error = reject_kernel_role_function("swift", "paint", &func)
+        .expect_err("role-bearing function must be refused");
+    assert_eq!(
+        args_of(&error),
+        vec![
+            (
+                "issue",
+                "emitted_kernel_parallel_lowering_unavailable_not_yet"
+            ),
+            ("target", "swift"),
+            ("function", "paint"),
+            ("role", "kernel"),
+        ]
+    );
 }
 
 #[test]
@@ -83,11 +66,9 @@ fn plain_kernel_is_admitted_for_kernel_capable_emitters() {
 }
 
 #[test]
-fn kernel_plus_fragment_role_reports_kernel_role() {
+fn plain_kernel_is_admitted_without_parallel_lowering_check() {
     let mut func = function();
     func.is_kernel = true;
-    func.nucleum_fragment = true;
-    let error = reject_non_kernel_device_role("swift", "blend", &func)
-        .expect_err("kernel plus composition fragment role must be refused");
-    assert_eq!(args_of(&error).last(), Some(&("role", "kernel")));
+    assert!(reject_kernel_role_function("go", "blend", &func).is_err());
+    assert!(reject_non_kernel_device_role("swift", "blend", &func).is_ok());
 }

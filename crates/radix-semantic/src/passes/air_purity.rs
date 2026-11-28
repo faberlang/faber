@@ -171,9 +171,7 @@ impl AirPurityChecker<'_> {
         // A backward-annotated device function needs AIR for its generated derivative,
         // while the device representation still supplies the forward implementation.
         // Plain kernels/fragments have no such AIR role and remain outside this subset.
-        if (function.is_kernel || function.nucleum_fragment)
-            && self.lanes.backward_for(def_id).is_none()
-        {
+        if (function.is_kernel) && self.lanes.backward_for(def_id).is_none() {
             self.reject(span, "kernel_device_function");
         }
         if function.cli_args.is_some() {

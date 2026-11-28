@@ -10,11 +10,10 @@ use crate::CodegenError;
 use radix_diagnostics::DiagnosticArg;
 use radix_hir::HirFunction;
 
-/// Admit a plain `kernel` function; refuse composition fragments.
+/// Admit a plain `kernel` function; refuse any other device role.
 ///
-/// When `func` is a kernel without a composition-fragment role the function is
-/// admitted; otherwise the role refusal is delegated to
-/// [`reject_kernel_role_function`].
+/// When `func` is a kernel the function is admitted; otherwise the role
+/// refusal is delegated to [`reject_kernel_role_function`].
 ///
 /// # Errors
 /// Returns a `CodegenError` with issue
@@ -25,7 +24,7 @@ pub fn reject_non_kernel_device_role(
     name: &str,
     func: &HirFunction,
 ) -> Result<(), CodegenError> {
-    if func.is_kernel && !func.nucleum_fragment {
+    if func.is_kernel {
         return Ok(());
     }
     reject_kernel_role_function(target, name, func)
@@ -34,9 +33,9 @@ pub fn reject_non_kernel_device_role(
 /// Reject a function carrying a device role for an emitter without parallel
 /// kernel lowering.
 ///
-/// Kernel precedes nucleum fragment in the role selection. The diagnostic
+/// Kernel precedes other roles in the role selection. The diagnostic
 /// facts identify the target, source function name, and first role found.
-/// Functions without either role are admitted.
+/// Functions without a device role are admitted.
 ///
 /// # Errors
 /// Returns a `CodegenError` with issue
@@ -46,13 +45,7 @@ pub fn reject_kernel_role_function(
     name: &str,
     func: &HirFunction,
 ) -> Result<(), CodegenError> {
-    let role = if func.is_kernel {
-        Some("kernel")
-    } else if func.nucleum_fragment {
-        Some("nucleum_fragment")
-    } else {
-        None
-    };
+    let role = if func.is_kernel { Some("kernel") } else { None };
 
     let Some(role) = role else {
         return Ok(());

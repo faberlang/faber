@@ -860,7 +860,7 @@ impl<'a> BorrowChecker<'a> {
         if let Some(sources) = returned_parameter_indexes(func) {
             self.function_return_params.insert(def_id, sources);
         }
-        if func.is_kernel || func.nucleum_fragment {
+        if func.is_kernel {
             self.kernel_fns.insert(def_id);
         }
     }
@@ -941,7 +941,7 @@ impl<'a> BorrowChecker<'a> {
                 self.page_params.insert(tp.name);
             }
         }
-        self.in_kernel = func.is_kernel || func.nucleum_fragment;
+        self.in_kernel = func.is_kernel;
         for param in &func.params {
             self.names.insert(param.def_id, param.name);
             self.named_roots.insert(param.def_id);

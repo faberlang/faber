@@ -641,7 +641,7 @@ impl MirLowerer<'_> {
             let HirItemKind::Function(original) = &item.kind else {
                 continue;
             };
-            if original.nucleum_role().is_some() {
+            if original.is_kernel {
                 continue;
             }
             let parent = self
@@ -663,7 +663,7 @@ impl MirLowerer<'_> {
             let HirItemKind::Function(original) = &item.kind else {
                 continue;
             };
-            if original.nucleum_role().is_some() {
+            if original.is_kernel {
                 continue;
             }
             let Some(parent) = self
@@ -694,7 +694,6 @@ impl MirLowerer<'_> {
             // entry or a helper demanded transitively by another device function.
             let mut variant = original.as_ref().clone();
             variant.is_kernel = true;
-            variant.nucleum_fragment = false;
             let parts = self.lower_callable_body(
                 body_ctx,
                 &CallableLoweringConfig {

@@ -26,15 +26,14 @@
 //! device-safe MIR boundary can still reject an unsupported representation.
 
 use super::kernel_legality_body::{
-    check_fragment_lane_ids, check_host_block, check_host_function, check_kernel_function,
-    check_policy_callback,
+    check_host_block, check_host_function, check_kernel_function, check_policy_callback,
 };
 use crate::{
     ResolvedTensorEdgePolicy, Resolver, SemanticError, SemanticErrorKind, TensorEdgePolicyTable,
     Type, TypeId, TypeTable, WarningKind,
 };
 use handroll::{FxHashMap, FxHashSet};
-use radix_hir::{DefId, HirAnnotation, HirFunction, HirItemKind, HirModule, NucleumRole};
+use radix_hir::{DefId, HirAnnotation, HirFunction, HirItemKind, HirModule};
 use radix_lexer::{Interner, Span, Symbol};
 use radix_target::Target;
 use std::sync::LazyLock;
@@ -167,8 +166,6 @@ pub struct KernelLegalityReport {
 /// What the pass knows about one kernel declared in this module.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct KernelFact {
-    /// `Entry` for `@ nucleum`, `Fragment` for `@ nucleum fragment`.
-    pub role: NucleumRole,
     /// Whether the definition carries `@ publica`: only public kernels are
     /// launchable from host code.
     pub public: bool,
@@ -478,7 +475,7 @@ pub fn check_with_eligible_helpers_for_target(
     }
     for helper in eligible_helpers {
         if let Some((function, span)) = callables.get(helper).copied()
-            && function.nucleum_role().is_none()
+            && !function.is_kernel
         {
             edges.insert(
                 *helper,
@@ -548,17 +545,13 @@ fn check_function(
     function: &HirFunction,
     span: Span,
 ) {
-    match function.nucleum_role() {
-        Some(NucleumRole::Entry) => {
-            // An entry kernel's callees join the call graph, which the
-            // recursion scan and the requirement inference read.
-            let callees = check_kernel_function(env, sink, function, span);
-            edges.insert(def_id, callees);
-        }
-        // Composition helpers own their definition check, but a raw lane id
-        // is illegal in every user-written device body.
-        Some(NucleumRole::Fragment) => check_fragment_lane_ids(env, sink, function),
-        None => check_host_function(env, sink, function),
+    if function.is_kernel {
+        // A kernel's callees join the call graph, which the recursion scan
+        // and the requirement inference read.
+        let callees = check_kernel_function(env, sink, function, span);
+        edges.insert(def_id, callees);
+    } else {
+        check_host_function(env, sink, function);
     }
 }
 
@@ -628,18 +621,15 @@ fn record_callable(
     interner: &Interner,
 ) {
     facts.names.insert(def_id, function.name);
-    match function.nucleum_role() {
-        Some(role) => {
-            // `@ publica` on any of the item's annotations makes the kernel
-            // launchable from host code.
-            let public = annotations
-                .iter()
-                .any(|annotation| interner.resolve(annotation.family) == "publica");
-            facts.kernels.insert(def_id, KernelFact { role, public });
-        }
-        None => {
-            facts.host_functions.insert(def_id);
-        }
+    if function.is_kernel {
+        // `@ publica` on any of the item's annotations makes the kernel
+        // launchable from host code.
+        let public = annotations
+            .iter()
+            .any(|annotation| interner.resolve(annotation.family) == "publica");
+        facts.kernels.insert(def_id, KernelFact { public });
+    } else {
+        facts.host_functions.insert(def_id);
     }
 }
 

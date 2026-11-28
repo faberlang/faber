@@ -486,12 +486,10 @@ fn kernel_metadata_filters_launch_surface_by_public_visibility() {
     );
 
     let k = kernel_item(&metadata, "k");
-    assert_eq!(k.role, crate::hir::NucleumRole::Entry);
     assert_eq!(k.visibility, NucleumVisibility::Public);
     assert!(k.is_launch_entry());
 
     let secret = kernel_item(&metadata, "secret");
-    assert_eq!(secret.role, crate::hir::NucleumRole::Entry);
     assert_eq!(secret.visibility, NucleumVisibility::Private);
     assert!(!secret.is_launch_entry());
 }
@@ -577,40 +575,31 @@ fn signature_only_public_kernel_import_fails_closed() {
     .expect("private bodyless kernel declaration analyzes");
     collect_nucleum_metadata(&private_unit, "private.fab").expect("private kernel is not an import");
 
-    // Metadata-level gate is visibility-only: even a legacy Fragment role is
-    // not importable when private, while a public device record requires a body.
-    let item = |name: &str, role: crate::hir::NucleumRole, visibility: NucleumVisibility| NucleumItemMetadata {
+    // Metadata-level gate is visibility-only: a private device record is never
+    // importable, while a public device record requires a body.
+    let item = |name: &str, visibility: NucleumVisibility| NucleumItemMetadata {
         name: name.to_owned(),
         relative_path: "iface.fab".to_owned(),
         def_id: 1,
-        role,
         visibility,
         has_hir_body: false,
         body: None,
         device_callees: Vec::new(),
     };
     let mut metadata = NucleumProgramMetadata::new();
-    metadata.items = vec![item(
-        "helper",
-        crate::hir::NucleumRole::Fragment,
-        NucleumVisibility::Private,
-    )];
+    metadata.items = vec![item("helper", NucleumVisibility::Private)];
     metadata
         .require_importable_device_bodies()
-        .expect("a private legacy Fragment role is not an export");
+        .expect("a private device record is not an export");
     assert!(metadata.items[0].device_contract().is_none());
 
-    metadata.items = vec![item("open", crate::hir::NucleumRole::Entry, NucleumVisibility::Public)];
+    metadata.items = vec![item("open", NucleumVisibility::Public)];
     let err = metadata
         .require_importable_device_bodies()
         .expect_err("signature-only public entry must fail");
     assert!(matches!(&err, NucleumPackageError::SignatureOnlyImport { name, .. } if name == "open"));
 
-    metadata.items = vec![item(
-        "secret",
-        crate::hir::NucleumRole::Entry,
-        NucleumVisibility::Private,
-    )];
+    metadata.items = vec![item("secret", NucleumVisibility::Private)];
     metadata
         .require_importable_device_bodies()
         .expect("private helpers are not on the import surface");

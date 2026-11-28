@@ -2054,8 +2054,8 @@ impl ReductionBodyState {
         }
     }
 
-    /// Walk a method call: fragment/inlinable roles and approved device
-    /// intrinsics are admitted; entry kernels and host callables are context
+    /// Walk a method call: inlinable kernel methods and approved device
+    /// intrinsics are admitted; other kernels and host callables are context
     /// errors. The receiver and arguments are then walked for effects.
     fn walk_method_call(
         &mut self,
@@ -2065,11 +2065,11 @@ impl ReductionBodyState {
         args: &[HirCallArg],
         span: Span,
     ) {
-        if let Some(role) = resolve_method_role(checker, receiver, method) {
-            match role {
-                NucleumRole::Fragment => {}
-                NucleumRole::Entry if is_inlinable_method(checker, receiver, method) => {}
-                NucleumRole::Entry => context(checker, span, "entry_callee"),
+        if is_kernel_method(checker, receiver, method) {
+            // A kernel the thread pass inlines into its caller is a term
+            // function here; other kernels diagnose as entry callees.
+            if !is_inlinable_method(checker, receiver, method) {
+                context(checker, span, "entry_callee");
             }
         } else if is_allowed_device_method(checker.interner.map_or("", |i| i.resolve(method)))
             && is_device_value_type(receiver.ty.unwrap_or(checker.error_type), checker.types)
@@ -2084,23 +2084,24 @@ impl ReductionBodyState {
         }
     }
 
-    /// Classify a resolved path using the collected device builtin, role, and inlining tables.
+    /// Classify a resolved path using the collected device builtin, kernel, and inlining tables.
     ///
-    /// Device builtins, fragment functions, and kernels in `inlinable_kernels` pass here. Other
-    /// entry kernels diagnose `entry_callee`; a missing role diagnoses `host_callable`. This
-    /// function trusts precomputed inlining eligibility rather than inspecting the callee body.
+    /// Device builtins and kernels in `inlinable_kernels` pass here. Other kernels diagnose
+    /// `entry_callee`; a non-kernel diagnoses `host_callable`. This function trusts precomputed
+    /// inlining eligibility rather than inspecting the callee body.
     fn classify_callee(checker: &mut TypeChecker<'_>, def_id: DefId, span: Span) {
         if checker.resolver.gpu_builtin(def_id).is_some() {
             return;
         }
-        match checker.nucleum_roles.get(&def_id).copied() {
-            Some(NucleumRole::Fragment) => {}
+        if checker.kernel_defs.contains(&def_id) {
             // A kernel the thread pass inlines into its caller (public or
             // private) is a term function here; its body is proved
             // write-free after typecheck (`thread_independence`).
-            Some(NucleumRole::Entry) if checker.inlinable_kernels.contains(&def_id) => {}
-            Some(NucleumRole::Entry) => context(checker, span, "entry_callee"),
-            None => context(checker, span, "host_callable"),
+            if !checker.inlinable_kernels.contains(&def_id) {
+                context(checker, span, "entry_callee");
+            }
+        } else {
+            context(checker, span, "host_callable");
         }
     }
 }
@@ -2125,22 +2126,20 @@ fn context(checker: &mut TypeChecker<'_>, span: Span, reason: &'static str) {
     );
 }
 
-/// Look up a method's device role using the receiver's annotated nominal struct type.
+/// Test whether the statically identified method belongs to a kernel definition.
 ///
-/// Returns `None` for a missing receiver type, non-struct receiver, or absent table entry.
-/// The caller then tests the approved device-intrinsic subset before reporting a host call;
-/// `None` alone is not rejection. This lookup does not perform method typechecking.
-fn resolve_method_role(
-    checker: &TypeChecker<'_>,
-    receiver: &HirExpression,
-    method: Symbol,
-) -> Option<NucleumRole> {
-    let receiver_ty = receiver.ty?;
-    let struct_def = struct_def_from_type(receiver_ty, checker.types)?;
-    checker
-        .method_nucleum_roles
-        .get(&(struct_def, method))
-        .copied()
+/// Requires an annotated nominal receiver and a `(class, method)` set entry; missing
+/// metadata returns false. The caller then tests the approved device-intrinsic subset
+/// before reporting a host call; `false` alone is not rejection. This lookup does not
+/// perform method typechecking.
+fn is_kernel_method(checker: &TypeChecker<'_>, receiver: &HirExpression, method: Symbol) -> bool {
+    let Some(receiver_ty) = receiver.ty else {
+        return false;
+    };
+    let Some(struct_def) = struct_def_from_type(receiver_ty, checker.types) else {
+        return false;
+    };
+    checker.kernel_methods.contains(&(struct_def, method))
 }
 
 /// Test whether the statically identified method belongs to `inlinable_kernels`.

@@ -1312,7 +1312,6 @@ fn itera_campi_template_snapshot_rewrites_all_symbol_fields() {
         is_async: false,
         is_generator: false,
         is_kernel: false,
-        nucleum_fragment: false,
         test: None,
         field_walk_template: true,
         field_walk_instance: false,

@@ -268,10 +268,7 @@ functio helper(f32 x) → f32 {
     let contracts = extract_callable_contracts(&analysis, &["helper".to_owned()], "test.fab")
         .expect("extract fragment contract");
     assert_eq!(contracts.len(), 1);
-    assert_eq!(
-        contracts[0].nucleum_role,
-        Some(radix_module::hir::NucleumRole::Entry)
-    );
+    assert!(contracts[0].is_kernel);
     assert!(contracts[0].has_body);
 }
 

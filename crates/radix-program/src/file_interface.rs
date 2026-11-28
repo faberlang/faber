@@ -39,7 +39,7 @@ use radix_module::file_interface::{
 };
 use radix_module::hir::{
     DefId, HirConst, HirEnum, HirFunction, HirInterface, HirInterfaceMethod, HirItemKind,
-    HirParamMode, HirStruct, HirTypeAlias, HirTypeParam, NucleumRole,
+    HirParamMode, HirStruct, HirTypeAlias, HirTypeParam,
 };
 use radix_module::semantic::passes::visibility_annotation::hir_member_visibility;
 use radix_module::semantic::{FuncSig, ParamType, SemanticParamMode, Type};
@@ -81,8 +81,8 @@ pub struct AnalyzedCallableContract {
     pub callable: radix_module::file_interface::InterfaceCallable,
     /// Whether the source HIR contains a body; `false` is a declaration, not an extraction error.
     pub has_body: bool,
-    /// Kernel role, or `None` for an ordinary function.
-    pub nucleum_role: Option<NucleumRole>,
+    /// Whether the source function is a kernel (`@ nucleum`).
+    pub is_kernel: bool,
 }
 
 /// Extract selected top-level function contracts in HIR item order for binding inspection.
@@ -146,7 +146,7 @@ pub fn extract_callable_contracts(
                     name,
                     callable,
                     has_body: function.body.is_some(),
-                    nucleum_role: function.is_kernel.then_some(NucleumRole::Entry),
+                    is_kernel: function.is_kernel,
                 }),
             )
         })

@@ -45,7 +45,6 @@ use crate::{
 use radix_hir::visit::{HirVisitor, walk_expr, walk_local};
 use radix_hir::{
     DefId, HirBlock, HirCallArg, HirExpression, HirExpressionKind, HirFunction, HirLocal,
-    NucleumRole,
 };
 use radix_lexer::{Span, Symbol};
 use radix_types::MirKernelBuiltin;
@@ -143,19 +142,6 @@ pub(super) fn check_region_body(
     }
     if let Some(tail) = region.tail {
         walk.visit_expr(tail);
-    }
-}
-
-/// Check a `@ nucleum fragment` body for raw lane ids only.
-///
-/// A fragment's device-safety contract (effects, types) is owned by the
-/// fragment-definition check; the one rule enforced here is that a thread-id
-/// builtin is a compiler-internal lowering surface rather than a user value,
-/// illegal in every user-written device body — the parallel pattern is a
-/// `filum` loop.
-pub(super) fn check_fragment_lane_ids(env: &Env<'_>, sink: &mut Sink, function: &HirFunction) {
-    if let Some(body) = &function.body {
-        LaneIdScan { env, sink }.visit_block(body);
     }
 }
 
@@ -676,30 +662,6 @@ impl KernelWalk<'_, '_> {
     }
 }
 
-/// Reports every thread-id builtin call in a body. Used for fragment bodies:
-/// their effect and type contract is owned by the fragment-definition check,
-/// but a raw lane id is illegal in every user-written device body.
-struct LaneIdScan<'a, 'e> {
-    env: &'a Env<'e>,
-    sink: &'a mut Sink,
-}
-
-impl HirVisitor for LaneIdScan<'_, '_> {
-    fn visit_expr(&mut self, expr: &HirExpression) {
-        if let HirExpressionKind::Call(callee, ..) = &expr.kind
-            && let HirExpressionKind::Path(def_id) = &callee.kind
-            && let Some(builtin) = self.env.resolver.gpu_builtin(*def_id)
-        {
-            self.sink.report(
-                ISSUE_RAW_LANE_ID,
-                expr.span,
-                &[("builtin", builtin.spelling())],
-            );
-        }
-        walk_expr(self, expr);
-    }
-}
-
 /// Non-native bit-packed integer width when `ty` (peeling access markers and aliases) is
 /// `tensor<uK|iK, …>`; `None` otherwise.
 pub(super) fn packed_tensor_element_width(
@@ -822,7 +784,7 @@ impl HostWalk<'_, '_> {
         let Some(fact) = self.env.facts.kernels.get(&target) else {
             return;
         };
-        if fact.role == NucleumRole::Entry && !fact.public {
+        if !fact.public {
             let name = callee_name(self.env, target);
             self.sink
                 .report(ISSUE_PRIVATE_HOST_CALL, span, &[("callee", &name)]);

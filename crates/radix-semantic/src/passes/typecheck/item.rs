@@ -145,7 +145,7 @@ impl TypeChecker<'_> {
         let frame = super::BodyFrame {
             current_return: func.ret_ty,
             current_error: func.err_ty.map(ErrorSink::Function),
-            current_device_function: func.is_kernel || func.nucleum_fragment,
+            current_device_function: func.is_kernel,
             current_air_function: self.air_lane_defs.contains(&def_id),
             current_nucleum_entry: func.is_kernel,
             current_generator_function: func.is_generator,

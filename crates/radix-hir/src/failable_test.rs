@@ -43,7 +43,6 @@ fn func(
         body,
         is_generator: false,
         is_kernel: false,
-        nucleum_fragment: false,
         posture: CallablePosture::SyncFinite,
         is_async: false,
         is_free: false,

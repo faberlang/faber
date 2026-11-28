@@ -396,17 +396,12 @@ pub fn device_roles_from_hir(hir: &HirModule) -> FxHashMap<DefId, MirDeviceRole>
     roles_by_def
 }
 
-/// Read a function's composition role without considering visibility.
+/// Read a function's device role without considering visibility.
 ///
-/// `nucleum_fragment` takes precedence over `is_kernel`; `None` means no device role. This helper
-/// emits no diagnostic.
+/// `None` means no device role. This helper emits no diagnostic.
 #[must_use]
 pub fn device_role_for_hir_function(func: &HirFunction) -> Option<MirDeviceRole> {
-    if func.nucleum_fragment {
-        Some(MirDeviceRole::Fragment)
-    } else {
-        func.is_kernel.then_some(MirDeviceRole::Kernel)
-    }
+    func.is_kernel.then_some(MirDeviceRole::Kernel)
 }
 
 /// Whether a device function carries the launch-surface marker `@ publica` (or the reader-locale
@@ -492,9 +487,6 @@ fn device_entry_role_for_hir_function(
     annotations: &[radix_hir::HirAnnotation],
     interner: &Interner,
 ) -> Option<MirDeviceRole> {
-    if func.nucleum_fragment {
-        return None;
-    }
     device_role_for_hir_function(func).and_then(|role| {
         device_entry_role_for_visibility(role, is_public_entry(annotations, interner))
     })

@@ -221,10 +221,9 @@ impl TypeChecker<'_> {
             if visibility != radix_syntax::MemberVisibility::Publica {
                 method_visibility.insert(method.func.name, visibility);
             }
-            if let Some(role) = method.func.nucleum_role() {
-                self.nucleum_roles.insert(method.def_id, role);
-                self.method_nucleum_roles
-                    .insert((def_id, method.func.name), role);
+            if method.func.is_kernel {
+                self.kernel_defs.insert(method.def_id);
+                self.kernel_methods.insert((def_id, method.func.name));
                 if is_inlinable_kernel(&method.func) {
                     self.inlinable_kernels.insert(method.def_id);
                 }
@@ -627,8 +626,8 @@ impl TypeChecker<'_> {
                     self.record_axis_params(item.def_id, func);
                     self.functions.insert(item.def_id, sig);
                     self.record_function_availability(item.def_id, &item.annotations);
-                    if let Some(role) = func.nucleum_role() {
-                        self.nucleum_roles.insert(item.def_id, role);
+                    if func.is_kernel {
+                        self.kernel_defs.insert(item.def_id);
                         if is_inlinable_kernel(func) {
                             self.inlinable_kernels.insert(item.def_id);
                         }

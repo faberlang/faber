@@ -30,10 +30,10 @@ use crate::file_interface::{
 };
 use crate::hir::{
     DefId, HirBlock, HirExpression, HirExpressionKind, HirFunction, HirItemKind, HirStatementKind,
-    HirTypeParamConstraint, NucleumRole,
+    HirTypeParamConstraint,
 };
 use crate::semantic::format_faber_type;
-use handroll::FxHashMap;
+use handroll::{FxHashMap, FxHashSet};
 use radix_hir_fhir::{FhirPackageModule, SCHEMA_VERSION};
 use radix_types::DeviceMode;
 use serde::{Deserialize, Serialize};
@@ -56,7 +56,7 @@ pub const NUCLEUM_COMPILER_VERSION: &str = env!("CARGO_PKG_VERSION");
 ///
 /// Currently matches `crate::mir::HOST_CALL_ABI_VERSION`. This constant keeps the metadata contract
 /// explicit at the package boundary, independently of the envelope schema version.
-pub const NUCLEUM_DEVICE_ABI_VERSION: u32 = 8;
+pub const NUCLEUM_DEVICE_ABI_VERSION: u32 = 9;
 
 /// One analyzed module plus caller-owned portable metadata for package assembly.
 ///
@@ -539,9 +539,7 @@ pub struct NucleumItemMetadata {
     pub relative_path: String,
     /// Raw `DefId` number meaningful only in this module's analyzed/lowered unit.
     pub def_id: u32,
-    /// Kernel role, independent of source visibility.
-    pub role: NucleumRole,
-    /// Source `@ publica` presence; launch queries also require the entry role.
+    /// Source `@ publica` presence; launch queries also require the kernel bit.
     pub visibility: NucleumVisibility,
     /// Whether the original HIR function had a body; does not certify attached MIR.
     pub has_hir_body: bool,
@@ -553,12 +551,12 @@ pub struct NucleumItemMetadata {
 }
 
 impl NucleumItemMetadata {
-    /// Whether role is `Entry` and visibility is public, without checking body readiness.
+    /// Whether the kernel carries `@ publica`, without checking body readiness.
     ///
-    /// Private entries and all fragments are excluded from dispatch/reflection-name queries.
+    /// Private kernels are excluded from dispatch/reflection-name queries.
     #[must_use]
     pub fn is_launch_entry(&self) -> bool {
-        self.role == NucleumRole::Entry && self.visibility == NucleumVisibility::Public
+        self.visibility == NucleumVisibility::Public
     }
 
     /// Clone canonical MIR bytes after checking presence, digest, and exact compiler/ABI identity.
@@ -607,13 +605,9 @@ impl NucleumItemMetadata {
     /// Build the portable kernel import contract for this metadata item.
     ///
     /// Body bytes are copied only after `canonical_template` succeeds; any of its failures becomes
-    /// `InterfaceBodyChannel::Missing`, with its detailed error discarded. Metadata without a
-    /// kernel role has no device contract.
+    /// `InterfaceBodyChannel::Missing`, with its detailed error discarded.
     #[must_use]
     pub fn device_contract(&self) -> Option<InterfaceDeviceContract> {
-        if self.role != NucleumRole::Entry {
-            return None;
-        }
         let role = InterfaceDeviceRole::Kernel;
         let visibility = match self.visibility {
             NucleumVisibility::Public => InterfaceDeviceVisibility::Public,
@@ -1048,7 +1042,6 @@ fn nucleum_item_from_function(
     if !function.is_kernel {
         return None;
     }
-    let role = NucleumRole::Entry;
     let name = analysis.interner.resolve(function.name).to_owned();
     let visibility = nucleum_visibility(annotations, &analysis.interner);
     let has_hir_body = function.body.is_some();
@@ -1062,7 +1055,6 @@ fn nucleum_item_from_function(
         name,
         relative_path: relative_path.to_owned(),
         def_id: def_id.0,
-        role,
         visibility,
         has_hir_body,
         body: Some(body),
@@ -1135,8 +1127,8 @@ fn format_constraint_type(ty: crate::semantic::TypeId, analysis: &AnalyzedModule
 
 /// Per-unit definition lookup used only while collecting device call names.
 struct NucleumIndex {
-    /// Device roles only; membership determines whether a direct call contributes an edge.
-    roles: FxHashMap<DefId, NucleumRole>,
+    /// Kernel definitions only; membership determines whether a direct call contributes an edge.
+    kernels: FxHashSet<DefId>,
     /// Bare names of all indexed callables, interpreted only within this source module.
     names: FxHashMap<DefId, String>,
 }
@@ -1144,7 +1136,7 @@ struct NucleumIndex {
 /// Index free functions and struct methods by local definition ID before examining calls.
 /// Names remain bare, so this does not create globally unique method identities.
 fn collect_nucleum_index(analysis: &AnalyzedModule) -> NucleumIndex {
-    let mut index = NucleumIndex { roles: FxHashMap::default(), names: FxHashMap::default() };
+    let mut index = NucleumIndex { kernels: FxHashSet::default(), names: FxHashMap::default() };
     for item in &analysis.hir.items {
         match &item.kind {
             HirItemKind::Function(function) => {
@@ -1152,7 +1144,7 @@ fn collect_nucleum_index(analysis: &AnalyzedModule) -> NucleumIndex {
                     .names
                     .insert(item.def_id, analysis.interner.resolve(function.name).to_owned());
                 if function.is_kernel {
-                    index.roles.insert(item.def_id, NucleumRole::Entry);
+                    index.kernels.insert(item.def_id);
                 }
             }
             HirItemKind::Struct(strukt) => {
@@ -1161,7 +1153,7 @@ fn collect_nucleum_index(analysis: &AnalyzedModule) -> NucleumIndex {
                         .names
                         .insert(method.def_id, analysis.interner.resolve(method.func.name).to_owned());
                     if method.func.is_kernel {
-                        index.roles.insert(method.def_id, NucleumRole::Entry);
+                        index.kernels.insert(method.def_id);
                     }
                 }
             }
@@ -1224,9 +1216,7 @@ fn walk_expr_callees(expr: &HirExpression, index: &NucleumIndex, names: &mut Vec
     match &expr.kind {
         HirExpressionKind::Call(callee, _, args, _) => {
             if let HirExpressionKind::Path(def_id) = &callee.kind {
-                // Composition applies to both device roles, so edges cannot be restricted to
-                // fragment callees alone.
-                if index.roles.contains_key(def_id)
+                if index.kernels.contains(def_id)
                     && let Some(name) = index.names.get(def_id)
                 {
                     names.push(name.clone());

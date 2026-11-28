@@ -1051,33 +1051,18 @@ impl Lowerer<'_> {
             .any(|annotation| interner.resolve(annotation.family) == family)
     }
 
-    /// Return `(entry, fragment)` presence bits for normalized `nucleum` annotations.
+    /// Return whether any normalized `nucleum` annotation selects the kernel bit.
     ///
-    /// Only a boolean-true `fragment` field selects the fragment role; any other `nucleum`
-    /// record selects entry. No matching annotations yields `(false, false)`. Separate entry
-    /// and fragment records yield both true, preserving the conflict for MIR lowering's
-    /// exclusive-role check instead of silently choosing one role.
-    pub(super) fn nucleum_role_bits(
+    /// Any `nucleum` record marks a kernel; no matching annotations yields `false`. The
+    /// retired `fragment` spellings never reach lowering: the parser refuses them with
+    /// `nucleum_fragment_mode_retired` before an annotation exists.
+    pub(super) fn nucleum_entry_bit(
         annotations: &[HirAnnotation],
         interner: &radix_lexer::Interner,
-    ) -> (bool, bool) {
-        let mut entry = false;
-        let mut fragment = false;
-        for annotation in annotations {
-            if interner.resolve(annotation.family) != "nucleum" {
-                continue;
-            }
-            let is_fragment = annotation.fields.iter().any(|field| {
-                interner.resolve(field.name) == "fragment"
-                    && matches!(field.value, HirAnnotationValue::Bool(true))
-            });
-            if is_fragment {
-                fragment = true;
-            } else {
-                entry = true;
-            }
-        }
-        (entry, fragment)
+    ) -> bool {
+        annotations
+            .iter()
+            .any(|annotation| interner.resolve(annotation.family) == "nucleum")
     }
 
     /// Intern compiler-owned canonical field/family spelling in the program's symbol arena.

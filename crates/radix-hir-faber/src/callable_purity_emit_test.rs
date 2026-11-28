@@ -61,7 +61,6 @@ fn function_declarations_and_interface_methods_emit_both_purity_modifiers() {
         is_free: true,
         is_pure: true,
         is_kernel: false,
-        nucleum_fragment: false,
         field_walk_instance: false,
         field_walk_template: false,
         test: None,

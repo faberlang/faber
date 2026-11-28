@@ -427,24 +427,6 @@ pub enum HirAnnotationValue {
     Nihil,
 }
 
-/// Nucleus device classification for `@ nucleum` items.
-///
-/// Classification only, not a launch authority: launchability is decided by
-/// visibility (`@ nucleum @ publica` is an entry; an unmarked `@ nucleum` is
-/// a module-internal helper), and composition keys on device callers calling
-/// device callees rather than on this role. `Fragment` survives as the
-/// never-launchable composition-sugar marker the fragment-survivor scan
-/// proves standalone symbols against.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum NucleumRole {
-    /// `@ nucleum` — device item; dispatch/reflection/`DeviceProgram`
-    /// eligibility is additionally gated by visibility at the consumer.
-    Entry,
-    /// `@ nucleum fragment` — composition sugar, never a standalone dispatch
-    /// stage.
-    Fragment,
-}
-
 /// Function signature and optional lowered body.
 ///
 /// Function HIR is shared by top-level functions and methods. A missing body
@@ -492,15 +474,9 @@ pub struct HirFunction {
     #[serde(default)]
     pub is_pure: bool,
 
-    /// Device classification (`@ nucleum`), shared by every device lane; the
-    /// [`NucleumRole::Entry`] half. Launch eligibility is the visibility
-    /// gate, not this bit.
+    /// Device classification (`@ nucleum`), shared by every device lane.
+    /// Launch eligibility is the visibility gate, not this bit.
     pub is_kernel: bool,
-
-    /// `@ nucleum fragment` composition sugar; the never-launchable
-    /// [`NucleumRole::Fragment`] half. Mutually exclusive with
-    /// [`Self::is_kernel`].
-    pub nucleum_fragment: bool,
 
     /// Structured metadata for lowered Faber test cases.
     pub test: Option<HirTestMetadata>,
@@ -513,20 +489,6 @@ pub struct HirFunction {
     /// Compiler-synthesized concrete instantiation of a [`Self::field_walk_template`].
     #[serde(default)]
     pub field_walk_instance: bool,
-}
-
-impl HirFunction {
-    /// Exclusive nucleus classification, or `None` when unset or when both
-    /// bits are set. Device classification only — never consult this as a
-    /// launch or composition authority.
-    #[must_use]
-    pub fn nucleum_role(&self) -> Option<NucleumRole> {
-        match (self.is_kernel, self.nucleum_fragment) {
-            (true, false) => Some(NucleumRole::Entry),
-            (false, true) => Some(NucleumRole::Fragment),
-            _ => None,
-        }
-    }
 }
 
 /// Lowered test metadata attached to the generated test function item.

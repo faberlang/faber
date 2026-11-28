@@ -33,7 +33,7 @@ use radix_hir::visit::{HirVisitor, walk_expr, walk_local, walk_stmt};
 use radix_hir::{
     DefId, HirArgMarker, HirArrayElement, HirBinOp, HirExpression, HirExpressionKind, HirFunction,
     HirItemKind, HirIteraMode, HirLiteral, HirLocal, HirModule, HirParamMode, HirStatement,
-    HirStatementKind, HirUnOp, NucleumRole,
+    HirStatementKind, HirUnOp,
 };
 use radix_lexer::{Interner, Span};
 
@@ -272,13 +272,7 @@ pub fn infer(
     // checks. The independent graph below establishes their transitive proof.
     let known: FxHashSet<_> = callables.iter().map(|(id, _, _)| *id).collect();
     for id in &known {
-        facts.kernels.insert(
-            *id,
-            KernelFact {
-                role: NucleumRole::Entry,
-                public: false,
-            },
-        );
+        facts.kernels.insert(*id, KernelFact { public: false });
     }
     let env = Env {
         facts: &facts,
@@ -472,7 +466,7 @@ pub fn scalar_f32_helpers(
     let mut selected: FxHashSet<_> = functions
         .iter()
         .filter_map(|(id, function)| {
-            let signature = function.nucleum_role().is_none()
+            let signature = !function.is_kernel
                 && !function.is_async
                 && !function.is_generator
                 && !function.posture.is_async()

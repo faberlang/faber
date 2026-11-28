@@ -115,7 +115,6 @@ fn function_item(
             is_async: false,
             is_generator: false,
             is_kernel: false,
-            nucleum_fragment: false,
             test: None,
             field_walk_template: false,
             field_walk_instance: false,

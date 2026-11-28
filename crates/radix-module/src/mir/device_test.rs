@@ -1426,7 +1426,7 @@ fn device_safe_reports_rank2_tensor_device_view_layout_gap() {
     );
 }
 
-fn role_func(is_kernel: bool, nucleum_fragment: bool) -> HirFunction {
+fn role_func(is_kernel: bool) -> HirFunction {
     use crate::lexer::Symbol;
     HirFunction {
         name: Symbol(0),
@@ -1440,7 +1440,6 @@ fn role_func(is_kernel: bool, nucleum_fragment: bool) -> HirFunction {
         is_async: false,
         is_generator: false,
         is_kernel,
-        nucleum_fragment,
         test: None,
         field_walk_template: false,
         field_walk_instance: false,
@@ -1453,24 +1452,7 @@ fn role_func(is_kernel: bool, nucleum_fragment: bool) -> HirFunction {
 fn device_role_accepts_kernel_only() {
     // CTO a7c616ed: kernel-only annotation yields MirDeviceRole::Kernel.
     assert_eq!(
-        crate::mir::device::device_role_for_hir_function(&role_func(true, false)),
-        Some(MirDeviceRole::Kernel)
-    );
-}
-
-#[test]
-fn device_role_tracks_fragment_before_kernel() {
-    assert_eq!(
-        crate::mir::device::device_role_for_hir_function(&role_func(false, true)),
-        Some(MirDeviceRole::Fragment)
-    );
-    assert_eq!(
-        crate::mir::device::device_role_for_hir_function(&role_func(true, true)),
-        Some(MirDeviceRole::Fragment),
-        "fragment composition role takes precedence over the kernel flag"
-    );
-    assert_eq!(
-        crate::mir::device::device_role_for_hir_function(&role_func(true, false)),
+        crate::mir::device::device_role_for_hir_function(&role_func(true)),
         Some(MirDeviceRole::Kernel)
     );
 }
@@ -1499,73 +1481,9 @@ functio k(f32 x) → f32 {
     let analysis =
         driver::analyze_source(&session, "device.fab", source, AnalyzeRequest::default()).expect("analyze source");
     let (def_id, func) = first_function_item(&analysis);
-    assert_eq!(func.nucleum_role(), Some(crate::hir::NucleumRole::Entry));
     assert!(func.is_kernel);
-    assert!(!func.nucleum_fragment);
     let roles = device_roles_from_hir(&analysis.hir);
     assert_eq!(roles.get(def_id), Some(&MirDeviceRole::Kernel));
-}
-
-#[test]
-fn legacy_fragment_annotation_has_fragment_composition_role() {
-    let source = r"
-@ nucleum fragment
-functio helper(f32 x) → f32 {
-    redde x
-}
-";
-    let session = Session::new(Config::default().with_latin_locale());
-    let analysis =
-        driver::analyze_source(&session, "device.fab", source, AnalyzeRequest::default()).expect("analyze source");
-    let (def_id, func) = first_function_item(&analysis);
-    assert!(func.nucleum_fragment);
-    assert_eq!(device_roles_from_hir(&analysis.hir).get(def_id), Some(&MirDeviceRole::Fragment));
-    assert!(!crate::mir::device::device_entry_roles_from_hir(&analysis.hir, &analysis.interner).contains_key(def_id));
-}
-
-#[test]
-fn legacy_fragments_are_not_dispatch_entries() {
-    let source = r"
-@ nucleum fragment
-functio private_helper(f32 x) → f32 {
-    redde x
-}
-
-@ nucleum fragment
-@ publica
-functio public_helper(f32 x) → f32 {
-    redde x
-}
-
-@ nucleum
-@ publica
-functio k(f32 x) → f32 {
-    redde x
-}
-";
-    let session = Session::new(Config::default().with_latin_locale());
-    let analysis =
-        driver::analyze_source(&session, "device.fab", source, AnalyzeRequest::default()).expect("analyze source");
-    let roles = device_roles_from_hir(&analysis.hir);
-    let entries = crate::mir::device::device_entry_roles_from_hir(&analysis.hir, &analysis.interner);
-    let mut fragments = 0;
-    let mut public_kernels = 0;
-    for item in &analysis.hir.items {
-        let crate::hir::HirItemKind::Function(func) = &item.kind else {
-            continue;
-        };
-        if func.nucleum_fragment {
-            fragments += 1;
-            assert_eq!(roles.get(&item.def_id), Some(&MirDeviceRole::Fragment));
-            assert!(!entries.contains_key(&item.def_id), "fragments are never dispatch entries");
-        } else if func.is_kernel {
-            public_kernels += 1;
-            assert_eq!(roles.get(&item.def_id), Some(&MirDeviceRole::Kernel));
-            assert_eq!(entries.get(&item.def_id), Some(&MirDeviceRole::Kernel));
-        }
-    }
-    assert_eq!(fragments, 2, "test both private and public HIR fragments");
-    assert_eq!(public_kernels, 1, "the public kernel remains a dispatch entry");
 }
 
 #[test]

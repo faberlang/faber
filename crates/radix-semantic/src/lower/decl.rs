@@ -605,8 +605,7 @@ impl Lowerer<'_> {
         self.pop_scope();
         self.pop_type_params();
         self.parameter_ordinals = previous_parameter_ordinals;
-        let (nucleum_entry, nucleum_fragment) =
-            Self::nucleum_role_bits(&annotations, self.interner);
+        let nucleum_entry = Self::nucleum_entry_bit(&annotations, self.interner);
         let body = body.map(|body| self.prepend_modifier_locals(body, modifier_locals));
         let posture = self.resolve_callable_posture(decl.posture, &annotations, stmt.span);
         let qualifiers = callable_qualifiers_from_modifiers(&decl.modifiers);
@@ -640,7 +639,6 @@ impl Lowerer<'_> {
             is_async: posture.is_async(),
             is_generator: posture.is_stream(),
             is_kernel: nucleum_entry,
-            nucleum_fragment,
             test: None,
             field_walk_template: false,
             field_walk_instance: false,
@@ -914,8 +912,7 @@ impl Lowerer<'_> {
 
         let posture = self.resolve_callable_posture(method.posture, &annotations, member.span);
         let qualifiers = callable_qualifiers_from_modifiers(&method.modifiers);
-        let (nucleum_entry, nucleum_fragment) =
-            Self::nucleum_role_bits(&annotations, self.interner);
+        let nucleum_entry = Self::nucleum_entry_bit(&annotations, self.interner);
 
         let func = HirFunction {
             name: method.name.name,
@@ -929,7 +926,6 @@ impl Lowerer<'_> {
             is_async: posture.is_async(),
             is_generator: posture.is_stream(),
             is_kernel: nucleum_entry,
-            nucleum_fragment,
             test: None,
             field_walk_template: false,
             field_walk_instance: false,

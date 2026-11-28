@@ -1072,33 +1072,9 @@ functio k() → vacuum { redde }
     let HirItemKind::Function(func) = &lowered.hir.items[0].kind else {
         panic!("expected function item");
     };
-    assert_eq!(func.nucleum_role(), Some(crate::hir::NucleumRole::Entry));
     assert!(func.is_kernel);
-    assert!(!func.nucleum_fragment);
     assert_eq!(interner.resolve(lowered.hir.items[0].annotations[0].family), "nucleum");
     assert!(lowered.hir.items[0].annotations[0].fields.is_empty());
-}
-
-#[test]
-fn lowers_kernel_fragment_into_fragment_role() {
-    let source = r"
-@ nucleum fragment
-functio helper() → vacuum { redde }
-";
-    let (lowered, interner, _) = lower_source(source);
-    let HirItemKind::Function(func) = &lowered.hir.items[0].kind else {
-        panic!("expected function item");
-    };
-    assert_eq!(func.nucleum_role(), Some(crate::hir::NucleumRole::Fragment));
-    assert!(!func.is_kernel);
-    assert!(func.nucleum_fragment);
-    assert_eq!(interner.resolve(lowered.hir.items[0].annotations[0].family), "nucleum");
-    assert_eq!(lowered.hir.items[0].annotations[0].fields.len(), 1);
-    assert_eq!(interner.resolve(lowered.hir.items[0].annotations[0].fields[0].name), "fragment");
-    assert!(matches!(
-        lowered.hir.items[0].annotations[0].fields[0].value,
-        HirAnnotationValue::Bool(true)
-    ));
 }
 
 #[test]

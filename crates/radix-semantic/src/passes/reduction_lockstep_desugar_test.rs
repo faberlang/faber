@@ -257,7 +257,6 @@ fn kernel_coordinates_use_i32() {
         is_free: false,
         is_pure: false,
         is_kernel: true,
-        nucleum_fragment: false,
         test: None,
         field_walk_template: false,
         field_walk_instance: false,

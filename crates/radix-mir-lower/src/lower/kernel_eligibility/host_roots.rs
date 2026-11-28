@@ -54,7 +54,7 @@ fn requested_hir(hir: &radix_hir::HirModule) -> FxHashSet<DefId> {
     let mut requested = FxHashSet::default();
     while let Some((id, inherited)) = pending.pop() {
         let Some(function) = functions.get(&id) else { continue };
-        if function.nucleum_role().is_some() {
+        if function.is_kernel {
             continue;
         }
         let active = inherited && !function.is_async && !function.is_generator;

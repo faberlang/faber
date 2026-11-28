@@ -1158,9 +1158,6 @@ impl Emitter<'_> {
         if function.is_async && function.err_ty.is_some() {
             return Err(not_yet("failable async function"));
         }
-        if function.nucleum_fragment {
-            return Err(not_yet("device function"));
-        }
         match crate::grid::classify_kernel(self, function)? {
             crate::grid::KernelPlan::GridReduction
             | crate::grid::KernelPlan::LaneLaunch

@@ -48,7 +48,7 @@ use radix_hir::{
     HirConversioTarget, HirExpression, HirExpressionKind, HirFunction, HirId, HirItem, HirItemKind,
     HirLiteral, HirLocal, HirModule, HirObjectField, HirObjectKey, HirParam, HirParamMode,
     HirPattern, HirPatternFamily, HirPresentation, HirStatement, HirStatementKind, HirStruct,
-    HirTypeForm, HirTypeFormArg, HirTypeParam, NucleumRole,
+    HirTypeForm, HirTypeFormArg, HirTypeParam,
 };
 use radix_lexer::{Interner, Span, Symbol};
 use radix_target::Target;
@@ -510,7 +510,7 @@ pub(crate) struct TypeChecker<'a> {
 
     /// Nucleus roles keyed by function/method `DefId`. Call legality belongs to MIR
     /// instantiation/composition rather than rejection of fragment calls during typecheck.
-    pub nucleum_roles: FxHashMap<DefId, NucleumRole>,
+    pub kernel_defs: FxHashSet<DefId>,
 
     /// Synchronous, infallible `@ nucleum` functions/methods eligible as reduction callees.
     /// This set admits the call signature; the later independence pass checks body effects.
@@ -520,7 +520,7 @@ pub(crate) struct TypeChecker<'a> {
     pub axis_params: FxHashMap<DefId, Vec<bool>>,
 
     /// Method kernel roles keyed by (struct-or-interface def, method name).
-    pub method_nucleum_roles: FxHashMap<(DefId, Symbol), NucleumRole>,
+    pub kernel_methods: FxHashSet<(DefId, Symbol)>,
 
     /// Source method identities keyed by (owning class, method name).
     /// Intrinsic-selected callbacks such as tensor edge policies keep their
@@ -1218,10 +1218,10 @@ impl<'a> TypeChecker<'a> {
             const_locals: FxHashSet::default(),
             read_only_param_roots: FxHashSet::default(),
             functions: FxHashMap::default(),
-            nucleum_roles: FxHashMap::default(),
+            kernel_defs: FxHashSet::default(),
             inlinable_kernels: FxHashSet::default(),
             axis_params: FxHashMap::default(),
-            method_nucleum_roles: FxHashMap::default(),
+            kernel_methods: FxHashSet::default(),
             method_defs: FxHashMap::default(),
             instance_method_defs: FxHashSet::default(),
             instance_field_counts: FxHashMap::default(),

@@ -497,13 +497,13 @@ impl HirVisitor for Reach<'_> {
 
 /// Whether the callable's role and posture permit call-body analysis.
 ///
-/// Requires a `nucleum` role and rejects both legacy async/generator flags and
+/// Requires the kernel bit and rejects both legacy async/generator flags and
 /// async/stream postures. Visibility, body presence, parameter types, and error
 /// channels are not checked here: `add_helper` requires a body, and typechecking
 /// and kernel legality retain their own obligations. This predicate is also
 /// reused by typechecking's callable collection; it is not a device-safety proof.
 pub(crate) fn is_inlinable_kernel(function: &HirFunction) -> bool {
-    function.nucleum_role().is_some()
+    function.is_kernel
         && !function.is_async
         && !function.posture.is_async()
         && !function.is_generator
@@ -514,7 +514,7 @@ pub(crate) fn is_inlinable_kernel(function: &HirFunction) -> bool {
 /// This deliberately admits only host-role functions with the same synchronous posture bounds
 /// as kernel helpers; safety comes from analyzing the complete body at each call.
 fn is_inlinable_ordinary(function: &HirFunction) -> bool {
-    function.nucleum_role().is_none()
+    !function.is_kernel
         && !function.is_async
         && !function.posture.is_async()
         && !function.is_generator

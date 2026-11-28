@@ -57,7 +57,7 @@ pub use nodes::{
     HirSourceAnchorId, HirStatement, HirStatementKind, HirStatic, HirStoreKind, HirStoreSite, HirStruct,
     HirTestMetadata, HirTestModifier, HirTrivia, HirTriviaAttachment, HirTriviaOwner, HirTriviaOwnerKind, HirTypeAlias,
     HirTypeParam, HirTypeParamConstraint, HirUnOp, HirVariant, HirVariantField, LibraryBinding, LibraryIdentity,
-    LibraryItem, LibraryItemKind, LibraryProvider, LibraryRegistry, NucleumRole,
+    LibraryItem, LibraryItemKind, LibraryProvider, LibraryRegistry,
 };
 
 /// HIR and presentation produced together by `radix_semantic::lower`.

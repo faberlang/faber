@@ -101,10 +101,6 @@ pub mod exhaustive;
 pub mod float_literal_fold;
 /// Compute narrow-float host arithmetic in `f64` and round once at the store.
 pub mod float_widen;
-#[cfg(test)]
-mod fragment_definition;
-#[cfg(test)]
-mod fragment_definition_test;
 /// Reject malformed parsed import specifiers using caller-supplied path templates.
 pub mod import_path;
 /// Classify declaration importability across caller-described package boundaries.

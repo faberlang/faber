@@ -447,17 +447,6 @@ fn every_thread_id_builtin_is_rejected_in_a_kernel_body() {
 }
 
 #[test]
-fn every_thread_id_builtin_is_rejected_in_a_fragment_body() {
-    for builtin in radix_types::MirKernelBuiltin::ALL {
-        let source = format!(
-            "@ nucleum fragment\nfunctio helper(f32 x) → f32 {{\n    {}\n    redde x\n}}\n",
-            lane_id_local(builtin)
-        );
-        expect_kernel_error(&source, RAW_LANE_ID, &[("builtin", builtin.spelling())]);
-    }
-}
-
-#[test]
 fn a_thread_id_builtin_is_rejected_inside_a_kernel_loop() {
     expect_kernel_error(
         r"
