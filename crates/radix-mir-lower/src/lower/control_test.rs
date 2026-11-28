@@ -246,6 +246,57 @@ fn reaches(builder: &FunctionBuilder<'_>, start: usize, target: usize) -> bool {
     false
 }
 
+/// The step check must dominate admission and send a nonpositive step to the trap.
+fn assert_step_check_before(builder: &FunctionBuilder<'_>, entry: usize, head: usize, trap: usize, stride: MirLocalId) {
+    let checks: Vec<_> = builder
+        .blocks
+        .iter()
+        .enumerate()
+        .filter_map(|(index, block)| {
+            let MirTerminatorKind::Branch { condition: MirOperand::Temp(test), else_block, .. } =
+                &block.terminator.as_ref()?.kind
+            else {
+                return None;
+            };
+            if else_block.0 as usize != trap {
+                return None;
+            }
+            block
+                .statements
+                .iter()
+                .any(|statement| {
+                    matches!(&statement.kind,
+                        MirStatementKind::Assign {
+                            place: MirPlace { base: MirPlaceBase::Temp(temp), .. },
+                            value: MirValue { kind: MirValueKind::Binary { op: MirBinOp::Gt,
+                                lhs: MirOperand::Place(MirPlace { base: MirPlaceBase::Local(local), .. }),
+                                rhs: MirOperand::Constant(MirConstant::Int(0)), .. }, .. },
+                        } if temp == test && *local == stride
+                    )
+                })
+                .then_some(index)
+        })
+        .collect();
+    let [check] = checks.as_slice() else {
+        panic!("expected one step positivity check: {checks:?}")
+    };
+    assert!(reaches(builder, entry, *check));
+    let mut pending = vec![entry];
+    let mut seen = vec![false; builder.blocks.len()];
+    while let Some(block) = pending.pop() {
+        if block == *check || seen[block] {
+            continue;
+        }
+        seen[block] = true;
+        assert_ne!(block, head, "admission must not bypass step validation");
+        pending.extend(
+            block_successors(&builder.blocks[block])
+                .iter()
+                .map(|id| id.0 as usize),
+        );
+    }
+}
+
 /// One `local + local` addition into a temp, with the stride distinguished
 /// from the counter.
 struct LocalAdd {
@@ -2010,6 +2061,86 @@ fn a_bodyless_implied_reduction_over_a_negative_bound_walks_ascending() {
     assert!(!has_panic(&builder));
 }
 
+#[test]
+fn an_empty_bodyless_implied_reduction_validates_its_step() {
+    let mut types = TypeTable::new();
+    let integer = types.primitive(Primitive::Numerus);
+    let interval = types.intervallum(integer);
+    let source = HirExpression {
+        id: HirId(3),
+        kind: HirExpressionKind::Intervallum {
+            start: Box::new(int_literal(0, integer, HirId(1))),
+            end: Box::new(neg_int_literal(3, integer, HirId(2))),
+            step: Some(Box::new(neg_int_literal(2, integer, HirId(9)))),
+            kind: HirRangeKind::Inclusive,
+            implied_start: true,
+        },
+        ty: Some(interval),
+        span: Span::default(),
+    };
+    let reduction = HirExpression {
+        id: HirId(4),
+        kind: HirExpressionKind::Reduction {
+            op: radix_hir::HirReductionOp::Sum,
+            source: Box::new(source),
+            lockstep: Vec::new(),
+            coordinates: Vec::new(),
+            walk_coordinates: Vec::new(),
+            group: None,
+            filum: false,
+            binding: None,
+            filter: None,
+            body: None,
+            identity: None,
+            mutable: false,
+        },
+        ty: Some(integer),
+        span: Span::default(),
+    };
+    let mut builder = FunctionBuilder::new(&types);
+    let entry = builder.fresh_block(Span::default());
+    builder.switch_to(entry);
+    let lowered = builder
+        .lower_reduction_expr(
+            radix_hir::HirReductionOp::Sum,
+            match &reduction.kind {
+                HirExpressionKind::Reduction { source, .. } => source,
+                _ => unreachable!(),
+            },
+            &[],
+            &[],
+            None,
+            false,
+            None,
+            None,
+            None,
+            None,
+            &reduction,
+        )
+        .expect("bodyless implied range reduction lowers");
+    assert!(builder.errors.is_empty(), "lowering errors: {:?}", builder.errors);
+    assert!(matches!(lowered, MirOperand::Temp(_)));
+    let (advance, counter, stride) = advance_block(&builder);
+    assert_ascending_admission(&builder, counter, HirRangeKind::Inclusive, advance);
+    assert!(!negates_stride(&builder, stride));
+    assert!(has_panic(&builder));
+    let trap = builder
+        .blocks
+        .iter()
+        .position(|block| {
+            block.statements.iter().any(|statement| {
+                matches!(&statement.kind,
+                    MirStatementKind::RuntimeCall { call, .. } if matches!(call.intrinsic, MirIntrinsic::Panic)
+                )
+            })
+        })
+        .expect("step trap");
+    assert!(reaches(&builder, entry.0 as usize, trap));
+    let (head, _) = assert_ascending_admission(&builder, counter, HirRangeKind::Inclusive, advance);
+    assert_step_check_before(&builder, entry.0 as usize, head, trap, stride);
+    assert!(!reaches(&builder, head, trap), "step validation is outside the fold");
+}
+
 /// A range product whose second implied axis is proven empty lowers every
 /// axis as an ascending walk: no trap, no negative default stride, and no
 /// carrier guard on an exclusive unit axis.
@@ -2090,6 +2221,94 @@ fn a_range_product_with_a_proven_empty_implied_axis_stays_ascending() {
                 "advance predecessor {index} must fall through by goto, not a guard branch"
             );
         }
+    }
+}
+
+#[test]
+fn an_empty_implied_product_still_validates_later_axis_step() {
+    let types = TypeTable::new();
+    let numerus = types.primitive(Primitive::Numerus);
+    let vacuum = types.primitive(Primitive::Vacuum);
+    let mut builder = FunctionBuilder::new(&types);
+    let entry = builder.fresh_block(Span::default());
+    builder.switch_to(entry);
+    let ranges = vec![
+        HirExpression {
+            id: HirId(1),
+            kind: HirExpressionKind::Intervallum {
+                start: Box::new(int_literal(0, numerus, HirId(11))),
+                end: Box::new(int_literal(0, numerus, HirId(12))),
+                step: None,
+                kind: HirRangeKind::Exclusive,
+                implied_start: true,
+            },
+            ty: Some(numerus),
+            span: Span::default(),
+        },
+        HirExpression {
+            id: HirId(2),
+            kind: HirExpressionKind::Intervallum {
+                start: Box::new(int_literal(0, numerus, HirId(21))),
+                end: Box::new(neg_int_literal(3, numerus, HirId(22))),
+                step: Some(Box::new(neg_int_literal(2, numerus, HirId(23)))),
+                kind: HirRangeKind::Exclusive,
+                implied_start: true,
+            },
+            ty: Some(numerus),
+            span: Span::default(),
+        },
+    ];
+    let bindings = vec![(BINDER, ITEM), (DefId(32), Symbol(8))];
+    let body = HirBlock::simple(Vec::new(), None, Span::default());
+    let expression = HirExpression {
+        id: HirId(5),
+        kind: HirExpressionKind::IteraRange {
+            ranges: ranges.clone(),
+            bindings: bindings.clone(),
+            body,
+            mutable: false,
+        },
+        ty: Some(vacuum),
+        span: Span::default(),
+    };
+    let HirExpressionKind::IteraRange { ranges, bindings, body, .. } = &expression.kind else {
+        panic!("fixture is a range product");
+    };
+    builder
+        .lower_itera_range_expr(ranges, bindings, false, body, &expression)
+        .expect("implied range product lowers");
+    assert!(builder.errors.is_empty(), "lowering errors: {:?}", builder.errors);
+    let traps: Vec<_> = builder
+        .blocks
+        .iter()
+        .enumerate()
+        .filter_map(|(index, block)| {
+            block
+                .statements
+                .iter()
+                .any(|statement| {
+                    matches!(&statement.kind,
+                        MirStatementKind::RuntimeCall { call, .. } if matches!(call.intrinsic, MirIntrinsic::Panic)
+                    )
+                })
+                .then_some(index)
+        })
+        .collect();
+    assert_eq!(traps.len(), 1, "the later step has a positivity trap");
+    assert!(
+        reaches(&builder, entry.0 as usize, traps[0]),
+        "the trap is reachable before admitting the empty outer axis"
+    );
+    let adds: Vec<_> = (0..builder.blocks.len())
+        .filter_map(|index| advance_block_at(&builder, index).map(|(counter, stride)| (index, counter, stride)))
+        .collect();
+    assert_eq!(adds.len(), 2);
+    let stepped_stride = adds[1].2;
+    for (advance, counter, stride) in adds {
+        let (head, _) = assert_ascending_admission(&builder, counter, HirRangeKind::Exclusive, advance);
+        assert_step_check_before(&builder, entry.0 as usize, head, traps[0], stepped_stride);
+        assert!(!reaches(&builder, head, traps[0]), "step validation is not on a loop back edge");
+        assert!(!negates_stride(&builder, stride));
     }
 }
 

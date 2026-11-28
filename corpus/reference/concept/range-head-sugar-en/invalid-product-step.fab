@@ -1,0 +1,35 @@
++++ toml
+locale = "en"
+term = "range-head-sugar-en"
+kind = "concept"
+category = "loop"
+grammar = ["itera_stmt", "itera_clause", "implied_range"]
+canonical = false
+summary = "A later product axis validates its step even when an earlier implied axis is empty."
+syntax = "for exclusive <end>, inclusive <end> step <step> let <i>, <j> { ... }"
+related = ["for", "exclusive", "inclusive"]
+
+[case.expect]
+exit = 70
+stderr_contains = "range step must be positive"
+
++++ faber
+fn bound() → int {
+    print "bound"
+    return -3
+}
+
+fn stride() → int {
+    print "step"
+    return -2
+}
+
+main {
+    for exclusive 0, inclusive bound() step stride() let i, j {
+        print i, j
+    }
+}
+
++++ text stdout
+bound
+step
