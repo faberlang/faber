@@ -265,3 +265,175 @@ fn presentation_free_first_empty_range_evaluates_and_checks_step() {
         }
     }
 }
+
+// Surface analysis currently refuses range lockstep. Build the same typed HIR
+// from an accepted nested walk without relaxing that frontend refusal.
+fn lockstep_from_nested(source: &str) -> String {
+    use radix_codegen_shared::Codegen;
+    use radix_hir::{HirExpressionKind as E, HirStatementKind as S};
+    use radix_module::driver::{AnalyzeRequest, Config, Session, analyze_source};
+    let source = crate::test_support::inline(source);
+    let session = Session::new(Config::default().with_dev_locale_root());
+    let mut analyzed =
+        analyze_source(&session, "lockstep.fab", &source, AnalyzeRequest::default()).unwrap();
+    let statement = analyzed
+        .hir
+        .entry
+        .as_mut()
+        .unwrap()
+        .statements
+        .iter_mut()
+        .find(|statement| matches!(statement.kind, S::Expr(_)))
+        .unwrap();
+    let S::Expr(outer) = &mut statement.kind else {
+        panic!("outer statement")
+    };
+    let E::Itera {
+        binding,
+        binding_name,
+        iter,
+        body,
+        ..
+    } = &outer.kind
+    else {
+        panic!("outer loop")
+    };
+    let S::Expr(inner) = &body.statements[0].kind else {
+        panic!("inner statement")
+    };
+    let E::Itera {
+        binding: b,
+        binding_name: n,
+        iter: inner_iter,
+        body: inner_body,
+        ..
+    } = &inner.kind
+    else {
+        panic!("inner loop")
+    };
+    outer.kind = E::IteraLockstep {
+        sources: vec![(**iter).clone(), (**inner_iter).clone()],
+        bindings: vec![(*binding, *binding_name), (*b, *n)],
+        coordinates: vec![],
+        body: inner_body.clone(),
+        mutable: false,
+    };
+    crate::CCodegen::new(&analyzed.hir, &analyzed.interner)
+        .generate(&analyzed.hir, &analyzed.types, &analyzed.interner)
+        .unwrap()
+        .code
+}
+
+#[test]
+fn lockstep_implied_ranges_hold_sources_and_walk_in_order() {
+    let source = "fn bound() → int { print 10\n return 3 }\nfn stride() → int { print 20\n return 1 }\nfn other() → int { print 30\n return 2 }\nmain {\n for exclusive bound() step stride(), inclusive other() let i, j { print i, j }\n}";
+    assert_eq!(
+        crate::test_support::run_c_code(&lockstep_from_nested(source)),
+        "10\n20\n30\n0 0\n1 1\n2 2\n"
+    );
+}
+
+#[test]
+fn lockstep_implied_empty_and_invalid_step() {
+    let source = "fn bound() → int { return -1 }\nmain {\n for exclusive bound(), inclusive bound() let i, j { print i, j }\n print 7\n}";
+    assert_eq!(
+        crate::test_support::run_c_code(&lockstep_from_nested(source)),
+        "7\n"
+    );
+    let invalid = "fn bound() → int { return -1 }\nfn stride() → int { return 0 }\nmain {\n for exclusive bound() step stride(), inclusive bound() let i, j { print i, j }\n}";
+    let run = crate::test_support::run_c_output(&lockstep_from_nested(invalid));
+    assert!(!run.status.success());
+    assert!(String::from_utf8_lossy(&run.stderr).contains("range step must be positive"));
+}
+
+#[test]
+fn lockstep_implied_mismatch_traps_before_body() {
+    let source = "fn bound() → int { return -1 }\nmain {\n for exclusive bound(), inclusive 0 let i, j { print i, j }\n}";
+    let run = crate::test_support::run_c_output(&lockstep_from_nested(source));
+    assert!(!run.status.success());
+    assert!(
+        String::from_utf8_lossy(&run.stderr)
+            .contains("itera lockstep sources must have equal length")
+    );
+}
+
+#[test]
+fn lockstep_descending_range_and_list() {
+    let source = "main {\n for range 3 … 0 step 2, from [10, 20] let i, j { print i, j }\n}";
+    assert_eq!(
+        crate::test_support::run_c_code(&lockstep_from_nested(source)),
+        "3 10\n1 20\n"
+    );
+    let reversed = "main {\n for from [10, 20], range 3 … 0 step 2 let i, j { print i, j }\n}";
+    assert_eq!(
+        crate::test_support::run_c_code(&lockstep_from_nested(reversed)),
+        "10 3\n20 1\n"
+    );
+}
+
+#[test]
+fn lockstep_checks_later_step_before_length_mismatch() {
+    let source = "fn bad() → int { print 42\n return -1 }\nmain {\n for exclusive 0, range 0 … 3 step bad() let i, j { print i, j }\n}";
+    let run = crate::test_support::run_c_output(&lockstep_from_nested(source));
+    assert!(!run.status.success());
+    assert!(String::from_utf8_lossy(&run.stderr).contains("range step must be positive"));
+}
+
+#[test]
+fn lockstep_inclusive_limit_does_not_overflow() {
+    let source = "main {\n for range 9223372036854775806 … 9223372036854775807, inclusive 1 let i, j { print i, j }\n}";
+    assert_eq!(
+        crate::test_support::run_c_code(&lockstep_from_nested(source)),
+        "9223372036854775806 0\n9223372036854775807 1\n"
+    );
+}
+
+#[test]
+fn lockstep_lists_still_walk_and_keep_coordinate() {
+    let source = "main {\n for from [10, 20] and [30, 40] at [p] let i and j { print p, i, j }\n}";
+    assert_eq!(run_c(source), "0 10 30\n1 20 40\n");
+}
+
+#[test]
+fn lockstep_inclusive_zero_and_empty_exclusive_zero() {
+    let singleton = "main {\n for inclusive 0, inclusive 0 let i, j { print i, j }\n}";
+    assert_eq!(
+        crate::test_support::run_c_code(&lockstep_from_nested(singleton)),
+        "0 0\n"
+    );
+    let empty = "main {\n for exclusive 0, exclusive 0 let i, j { print i, j }\n print 7\n}";
+    assert_eq!(
+        crate::test_support::run_c_code(&lockstep_from_nested(empty)),
+        "7\n"
+    );
+}
+
+#[test]
+fn lockstep_compares_lengths_beyond_signed_integer_limit() {
+    let source = "main {\n for range -9223372036854775808 … 9223372036854775807, exclusive 0 let i, j { print i, j }\n}";
+    let run = crate::test_support::run_c_output(&lockstep_from_nested(source));
+    assert!(!run.status.success());
+    assert!(
+        String::from_utf8_lossy(&run.stderr)
+            .contains("itera lockstep sources must have equal length")
+    );
+}
+
+#[test]
+fn lockstep_stored_range_retains_direction_and_endpoint() {
+    let source =
+        "main {\n let range<int> r ← 3 … 1\n for range r, inclusive 2 let i, j { print i, j }\n}";
+    assert_eq!(
+        crate::test_support::run_c_code(&lockstep_from_nested(source)),
+        "3 0\n2 1\n1 2\n"
+    );
+}
+
+#[test]
+fn lockstep_range_continue_and_break_target_the_walk() {
+    let source = "main {\n for exclusive 4, range 4 ‥ 0 let i, j {\n if i ≡ 1 { continue }\n if i ≡ 3 { break }\n print i, j\n }\n print 9\n}";
+    assert_eq!(
+        crate::test_support::run_c_code(&lockstep_from_nested(source)),
+        "0 4\n2 2\n9\n"
+    );
+}

@@ -69,7 +69,7 @@ enum Carrier {
 
 /// One prepared loop axis, referring to bound/stride temporaries emitted before the nest.
 /// A missing narrow proof selects checked exact arithmetic rather than assuming a safe C step.
-struct Axis {
+pub(crate) struct Axis {
     /// Private induction-variable expression, distinct from the user-visible binder.
     counter: String,
     /// Declaration in ordinary mode or frame-cell expression in a generator.
@@ -106,6 +106,42 @@ struct Axis {
 }
 
 impl Axis {
+    /// Length and indexed members use exact arithmetic over the held, capped bounds.
+    /// Magnus axes cannot use the fixed-width lockstep index.
+    pub(crate) fn lockstep_length(&self) -> Result<String, CodegenError> {
+        if self.carrier == Carrier::Magnus {
+            return Err(not_yet("magnus range lockstep"));
+        }
+        let up = self
+            .narrow
+            .map_or_else(|| self.up.clone(), |up| up.to_string());
+        let inclusive = self
+            .inclusive_expr
+            .clone()
+            .unwrap_or_else(|| u8::from(self.boundary.inclusive()).to_string());
+        let distance = format!(
+            "({up} ? (faber_i128){end} - (faber_i128){start} : (faber_i128){start} - (faber_i128){end})",
+            start = self.start,
+            end = self.end
+        );
+        Ok(format!(
+            "(({up} ? {start} <= {end} : {start} >= {end}) && ({inclusive} || {start} != {end}) ? ({distance} - !({inclusive})) / ({step}) + 1 : 0)",
+            start = self.start,
+            end = self.end,
+            step = self.step
+        ))
+    }
+
+    pub(crate) fn lockstep_counter(&self, index: &str) -> String {
+        let up = self
+            .narrow
+            .map_or_else(|| self.up.clone(), |up| up.to_string());
+        format!(
+            "{} = ({up} ? {} + {index} * ({}) : {} - {index} * ({}));",
+            self.counter_init, self.start, self.step, self.start, self.step
+        )
+    }
+
     /// Form an opening C `for` header using only this axis's already-held inputs.
     /// `narrow` permits an ordinary signed update. `native` uses the checked 64-bit advance;
     /// otherwise the update stays exact. The caller emits the body/brace.
@@ -377,7 +413,7 @@ impl Emitter<'_> {
     /// positivity check even when known constants; omitted strides use literal one. Reserves
     /// one temporary-number group before lowering bounds, which may themselves allocate more names.
     /// Returned names refer to declarations already in `out`; folding never skips their evaluation.
-    fn range_axis(
+    pub(crate) fn range_axis(
         &mut self,
         out: &mut String,
         range: &HirExpression,
@@ -705,7 +741,7 @@ impl Emitter<'_> {
     /// a direct read/cast; otherwise `faber_store_i64` checks the value at runtime. The returned
     /// local has no constant fact, even when the range bounds were constant. Declaration or
     /// metadata failures return `CodegenError`; `mutable` only controls binder assignability.
-    fn range_binder(
+    pub(crate) fn range_binder(
         &mut self,
         out: &mut String,
         axis: &Axis,

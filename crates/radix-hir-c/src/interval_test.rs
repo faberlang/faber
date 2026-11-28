@@ -131,3 +131,9 @@ fn a_range_value_outside_the_stored_subset_still_refuses() {
         "set of ranges"
     );
 }
+
+#[test]
+fn stored_range_evaluates_bounds_in_source_order_once() {
+    let source = "fn first() → int { print 10\n return 3 }\nfn last() → int { print 20\n return 0 }\nmain {\n let range<int> r ← first() ‥ last()\n for range r let i { print i }\n}";
+    assert_eq!(run_c(source), "10\n20\n3\n2\n1\n");
+}

@@ -55,11 +55,16 @@ impl Emitter<'_> {
             }
         };
         let inclusive = matches!(kind, HirRangeKind::Inclusive);
-        let effect = start.effect || end.effect;
+        let mut parts = [start, end, step];
+        let effect = parts.iter().any(|part| part.effect);
+        let prelude = self.sequence(&mut parts)?;
         Ok(Operand::new(
-            format!(
-                "(faber_range){{ {}, {}, {}, {} }}",
-                start.text, end.text, step.text, inclusive
+            wrap(
+                &prelude,
+                &format!(
+                    "(faber_range){{ {}, {}, {}, {} }}",
+                    parts[0].text, parts[1].text, parts[2].text, inclusive
+                ),
             ),
             Value::Range,
         )
