@@ -3860,6 +3860,18 @@ impl GenericPolicyArg {
             _ => self,
         }
     }
+
+    /// Apply a binding vector simultaneously, without rewriting a forwarded argument
+    /// using another binding from the same call. The first matching binding wins.
+    pub fn substitute_bindings(self, bindings: &[(LexSymbol, Self)]) -> Self {
+        match self {
+            Self::Param(name) => bindings
+                .iter()
+                .find_map(|(parameter, argument)| (*parameter == name).then_some(*argument))
+                .unwrap_or(self),
+            Self::Policy(_) => self,
+        }
+    }
 }
 
 /// Declared sort of one generic parameter.

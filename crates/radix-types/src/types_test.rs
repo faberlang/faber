@@ -109,6 +109,26 @@ fn generic_policy_forwarding_substitutes_only_matching_parameters() {
 }
 
 #[test]
+fn generic_policy_bindings_substitute_simultaneously() {
+    use crate::GenericPolicyArg::{Param, Policy};
+    use radix_lexer::Symbol;
+
+    let a = Symbol(1);
+    let b = Symbol(2);
+    let sum = Symbol(3);
+    let bindings = [(a, Param(b)), (b, Policy(sum))];
+    assert_eq!(Param(a).substitute_bindings(&bindings), Param(b));
+    assert_eq!(Param(b).substitute_bindings(&bindings), Policy(sum));
+    assert_eq!(Policy(a).substitute_bindings(&bindings), Policy(a));
+    assert_eq!(Param(sum).substitute_bindings(&bindings), Param(sum));
+    assert_eq!(Param(a).substitute_bindings(&[]), Param(a));
+    assert_eq!(
+        Param(a).substitute_bindings(&[(a, Param(b)), (a, Policy(sum))]),
+        Param(b)
+    );
+}
+
+#[test]
 fn generic_applied_arg_preserves_index_kind() {
     let mut types = TypeTable::new();
     let base = types.intern(Type::Param(radix_lexer::Symbol(1)));
