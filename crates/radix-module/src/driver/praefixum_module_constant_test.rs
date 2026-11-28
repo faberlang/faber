@@ -88,6 +88,39 @@ fn folded_module_constant_retains_implied_range_for_authored_body_and_loads_in_f
 }
 
 #[test]
+fn folded_ranges_preserve_implied_and_explicit_zero_origins() {
+    let unit = analyze_english_ok(
+        "const int TOTAL = comptime {\n    mut int total ← 0\n    for exclusive -3 let i {\n        total ← total + 100\n    }\n    for range 0 ‥ -3 let i {\n        total ← total + 1\n    }\n    return total\n}\nmain {\n    print TOTAL\n}\n",
+    );
+    assert_eq!(int_of(&unit, "TOTAL"), 3);
+    let authored = unit
+        .hir
+        .items
+        .iter()
+        .find_map(|item| match &item.kind {
+            HirItemKind::Constant(constant) if unit.interner.resolve(constant.name) == "TOTAL" => {
+                constant.statica.as_ref()?.authored.as_deref()
+            }
+            _ => None,
+        })
+        .expect("retained authored body");
+    #[derive(Default)]
+    struct Ranges(Vec<bool>);
+    impl HirVisitor for Ranges {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            if let HirExpressionKind::Intervallum { implied_start, .. } = &expr.kind {
+                self.0.push(*implied_start);
+            }
+            radix_hir::visit::walk_expr(self, expr);
+        }
+    }
+    let mut ranges = Ranges::default();
+    ranges.visit_expr(authored);
+    assert_eq!(ranges.0, [true, false]);
+    assert_fhir_loads(&unit);
+}
+
+#[test]
 fn const_comptime_evaluates_at_build_time() {
     let unit = analyze_ok(&format!(
         "{HELPER}fixum numerus Z = praefixum {{\n    redde septem() + 1\n}}\nincipit {{\n    nota Z\n}}\n"
