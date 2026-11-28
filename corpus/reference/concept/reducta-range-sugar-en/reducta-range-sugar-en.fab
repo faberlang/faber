@@ -83,6 +83,9 @@ main {
     print reduce via first from 3 … 0 let k {
         return k < 2
     }
+    print reduce via first inclusive 6 let k if k > 1 { return k > 3 }
+    print reduce via first inclusive 3 let k if k > 3 { return true }
+    print reduce via first from 5 … 0 let k if k < 4 { return k < 2 }
     print reduce via first inclusive first_bound() step first_step() let k {
         return k > 0
     }
@@ -153,6 +156,9 @@ none
 2
 none
 3
+1
+4
+none
 1
 first bound
 first step

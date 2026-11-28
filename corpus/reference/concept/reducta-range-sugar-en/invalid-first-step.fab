@@ -1,0 +1,33 @@
++++ toml
+locale = "en"
+term = "reducta-range-sugar-en"
+kind = "concept"
+category = "reduction"
+grammar = ["reducta_expr", "implied_range"]
+canonical = false
+summary = "A bodyless first reduction validates its step even on an empty walk."
+syntax = "reduce via first exclusive <end> step <step>"
+related = ["reduce", "exclusive"]
+
+[case.expect]
+exit = 70
+stderr_contains = "range step must be positive"
+
++++ faber
+fn bound() → int {
+    print "bound"
+    return -3
+}
+
+fn stride() → int {
+    print "step"
+    return -2
+}
+
+main {
+    print reduce via first exclusive bound() step stride()
+}
+
++++ text stdout
+bound
+step
