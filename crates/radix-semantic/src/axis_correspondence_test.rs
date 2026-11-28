@@ -159,3 +159,60 @@ fn axis_correspondence_tensor_static_and_invalid_shapes() {
         Err(Error::InvalidPermutation)
     );
 }
+
+#[test]
+fn axis_correspondence_resolved_generic_parameters() {
+    use crate::axis_correspondence::resolve_tensor_axis_correspondence as resolve;
+    use crate::locale::LocalePack;
+    use crate::test_support::analyze_source_with_config;
+    use crate::{IndexExpr, PassConfig};
+    use radix_hir::HirItemKind;
+
+    let mut config = PassConfig::base();
+    config.locale_pack = Some(
+        LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .expect("load English locale pack"),
+    );
+    let fixture = analyze_source_with_config(
+        "fn first<size N, size M>(tf32[N, M] a, tf32[M, N] b) {}\nfn second<size N, size M>(tf32[N, M] a) {}\n",
+        config,
+    );
+    assert!(fixture.success(), "diagnostics: {:?}", fixture.diagnostics);
+    let hir = fixture.hir.as_ref().unwrap();
+    let HirItemKind::Function(first) = &hir.items[0].kind else {
+        panic!("expected function")
+    };
+    let HirItemKind::Function(second) = &hir.items[1].kind else {
+        panic!("expected function")
+    };
+    let types = &fixture.types;
+    let lookup = |id, function: &radix_hir::HirFunction| {
+        let IndexExpr::Param(name) = types.get_index(id) else {
+            return None;
+        };
+        function
+            .type_params
+            .iter()
+            .find(|p| p.name == *name)
+            .map(|p| p.def_id)
+    };
+    let map = resolve(
+        first.params[0].ty,
+        first.params[1].ty,
+        types,
+        |id| lookup(id, first),
+        |id| lookup(id, first),
+    )
+    .unwrap();
+    assert_eq!(map.as_slice(), &[1, 0]);
+    assert_eq!(
+        resolve(
+            first.params[0].ty,
+            second.params[0].ty,
+            types,
+            |id| lookup(id, first),
+            |id| lookup(id, second)
+        ),
+        Err(Error::Unmatched)
+    );
+}
