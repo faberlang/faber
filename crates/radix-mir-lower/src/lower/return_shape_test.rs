@@ -128,3 +128,23 @@ fn stored_failable_async_future_validates_at_return() {
     lower_source(corpus_body(source), &["store"])
         .unwrap_or_else(|errors| panic!("async future return MIR failed: {errors:?}"));
 }
+
+#[test]
+fn nested_default_alias_return_validates() {
+    let source = r#"
+typus Words<T = textus> = lista<T>
+functio use_words(Words value) → lista<textus> {
+    redde value
+}
+functio make_words(lista<textus> value) → Words {
+    redde value
+}
+typus Counts<T = numerus> = tabula<textus, T>
+functio make_counts(tabula<textus, numerus> value) → Counts {
+    redde value
+}
+incipit {}
+"#;
+    lower_source(source, &["use_words", "make_words", "make_counts"])
+        .unwrap_or_else(|errors| panic!("nested default alias return MIR failed: {errors:?}"));
+}

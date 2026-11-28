@@ -421,6 +421,12 @@ impl FunctionBuilder<'_> {
         {
             return self.applied_alias_body_matches(*base, expected_id, *arg);
         }
+        if let Type::Applied(base, args) = self.normalized_type(expected_id)
+            && let [AppliedArg::Type(arg)] = args.as_slice()
+            && self.applied_alias_body_matches(*base, value_id, *arg)
+        {
+            return true;
+        }
         // A bare nominal and its checked application on the same definition share one runtime
         // representation; analysis proved the application at the store this value flows from.
         if let Type::Struct(def) | Type::Enum(def) = self.normalized_type(value_id)
