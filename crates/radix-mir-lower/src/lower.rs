@@ -3950,3 +3950,7 @@ mod aggregate_tests;
 #[cfg(test)]
 #[path = "lower/not_yet_issue_test.rs"]
 mod not_yet_issue_test;
+
+#[cfg(test)]
+#[path = "lower/return_shape_test.rs"]
+mod return_shape_test;

@@ -1362,6 +1362,7 @@ dependencies = [
  "radix-lexer",
  "radix-mir",
  "radix-mir-interpreter",
+ "radix-parser",
  "radix-runtime-contract",
  "radix-semantic",
  "radix-syntax",
