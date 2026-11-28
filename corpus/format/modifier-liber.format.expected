@@ -1,0 +1,34 @@
++++ toml
+term = "liber"
+explains = ["liber"]
+kind = "modifier"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "func_modifier", "callable_purity", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "function_type", "clausura_expr", "compact_clausura_expr", "clausura_signature", "clausura_joint", "incipit_stmt", "expression", "literal", "nota_stmt"]
+category = "function"
+canonical = true
+summary = "Marks a closure or function type as capture-free."
+syntax = "(<params>) liber → <type>"
+related = ["purus", "clausura"]
+locale = "la"
+
++++ faber
+# =============================================================================
+# liber — Marks a closure or function type as capture-free.
+# =============================================================================
+
+functio adde_unum(numerus x) purus → numerus {
+    redde x + 1
+}
+
+functio applica((numerus) → numerus f, numerus v) → numerus {
+    redde f(v)
+}
+
+incipit {
+    sit (numerus) liber → numerus f ← (numerus x) liber → numerus ∴ adde_unum(x)
+    scribe f(41)
+    scribe applica(f, 9)
+}
+
++++ text stdout
+42
+10

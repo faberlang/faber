@@ -116,6 +116,9 @@ pub use surface::{FrameFamily, KeywordSurface, TypeBindingKind};
 pub use wrap::wrap_faber_source;
 
 #[cfg(test)]
+mod callable_purity_emit_test;
+
+#[cfg(test)]
 mod instance_spacing_test;
 
 #[cfg(test)]

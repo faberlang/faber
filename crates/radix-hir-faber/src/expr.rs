@@ -1360,6 +1360,13 @@ impl super::FaberCodegen<'_> {
                 if parenthesized {
                     writer.write(")");
                 }
+                let (is_free, is_pure) =
+                    expr.ty
+                        .map_or((false, false), |ty| match self.types.get(ty) {
+                            Type::Func(sig) => (sig.is_free, sig.is_pure),
+                            _ => (false, false),
+                        });
+                self.write_callable_purity_modifiers(is_free, is_pure, surface, writer);
                 if let Some(ret) = ret {
                     writer.write(" → ");
                     let site = HirTypeSite {

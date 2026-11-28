@@ -364,11 +364,20 @@ impl super::FaberCodegen<'_> {
                     })
                     .collect();
                 let ret = self.type_to_faber(sig.ret, names, surface);
+                let mut signature = format!("({})", params.join(", "));
+                if sig.is_free {
+                    signature.push(' ');
+                    signature.push_str(surface.keyword(TokenKind::Liber));
+                }
+                if sig.is_pure {
+                    signature.push(' ');
+                    signature.push_str(surface.keyword(TokenKind::Purus));
+                }
                 if let Some(err) = sig.err {
                     let err = self.type_to_faber(err, names, surface);
-                    format!("({}) → {} ⇥ {}", params.join(", "), ret, err)
+                    format!("{} → {} ⇥ {}", signature, ret, err)
                 } else {
-                    format!("({}) → {}", params.join(", "), ret)
+                    format!("{} → {}", signature, ret)
                 }
             }
 

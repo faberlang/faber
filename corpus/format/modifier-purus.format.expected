@@ -1,0 +1,36 @@
++++ toml
+term = "purus"
+explains = ["purus"]
+kind = "modifier"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "func_modifier", "callable_purity", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "function_type", "clausura_expr", "compact_clausura_expr", "clausura_signature", "clausura_joint", "incipit_stmt", "expression", "literal", "nota_stmt"]
+category = "function"
+canonical = true
+summary = "Marks a function, closure, or function type as effect-free."
+syntax = "functio <name>(...) purus → <type>"
+related = ["liber", "immutata"]
+locale = "la"
+
++++ faber
+# =============================================================================
+# purus — Marks a function, closure, or function type as effect-free.
+# =============================================================================
+
+functio accumula(varia numerus acc, numerus delta) purus → numerus {
+    varia numerus res ← acc + delta
+    acc ← res
+    redde res
+}
+
+incipit {
+    varia numerus x ← 10
+    sit (numerus) purus → numerus inc ← (numerus n) purus → numerus ∴ n + 1
+    sit (numerus) → numerus nuda ← inc
+    scribe accumula(varia x, 5)
+    scribe x
+    scribe nuda(7)
+}
+
++++ text stdout
+15
+15
+8

@@ -1,0 +1,34 @@
++++ toml
+term = "free"
+kind = "modifier"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "func_modifier", "callable_purity", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "function_type", "clausura_expr", "compact_clausura_expr", "clausura_signature", "clausura_joint", "incipit_stmt", "expression", "literal", "nota_stmt"]
+category = "function"
+canonical = false
+summary = "Demonstrates free and pure postfix modifiers in English."
+syntax = "fn <name>(...) pure → <type>"
+related = ["liber", "purus"]
+locale = "en"
+
++++ faber
+# =============================================================================
+# free / pure — Capture-free and effect-free callable modifiers.
+# =============================================================================
+
+fn magic(int x) pure → int {
+    mut int y ← x * 2
+    return y + 1
+}
+
+fn apply((int) → int f, int x) → int {
+    return f(x)
+}
+
+main {
+    let (int) free pure → int f ← (int x) free pure → int ∴ magic(x)
+    print f(5)
+    print apply(f, 10)
+}
+
++++ text stdout
+11
+21
