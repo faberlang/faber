@@ -188,3 +188,20 @@ exemplars = ["salve-munde.en.fab"]
             if surface == "sum"
     )));
 }
+
+#[test]
+fn pack_load_error_reports_validation_details() {
+    let err = LocalePackLoadError::Validation(vec![LocalePackIssue::MissingLlmExemplar {
+        path: "missing.fab".to_string(),
+    }]);
+    let details = format_locale_pack_load_error(&err);
+    assert!(details.contains("MissingLlmExemplar"));
+    assert!(details.contains("missing.fab"));
+}
+
+#[test]
+fn bundled_reader_packs_validate() {
+    for id in ["ar", "en", "hi", "la", "th-TH", "vi", "zh-Hans", "zh-Hant"] {
+        reader_pack(id);
+    }
+}

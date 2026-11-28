@@ -361,7 +361,8 @@ fn compile_pack(locale_root: &Path, artifact_dir: &Path, locale: &str) {
     // exemplar files referenced relative to the pack.
     println!("cargo:rerun-if-changed={}", pack_dir.display());
     let pack = radix_semantic::locale::LocalePack::from_toml_path(&src).unwrap_or_else(|err| {
-        panic!("reader pack {} failed validation: {err}", src.display());
+        let details = radix_semantic::locale::format_locale_pack_load_error(&err);
+        panic!("reader pack {} failed validation: {details}", src.display());
     });
     let bytes = postcard::to_allocvec(&pack.to_image()).unwrap_or_else(|err| {
         panic!("serialize pack image {locale}: {err}");
