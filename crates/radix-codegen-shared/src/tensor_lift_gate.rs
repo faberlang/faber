@@ -435,6 +435,17 @@ fn lifted_form(
     expr: &HirExpression,
 ) -> Option<(Family, String)> {
     match &expr.kind {
+        // C has no tensor/scalar extrema lowering; other emitters own their scalar methods.
+        HirExpressionKind::MethodCall(receiver, name, _, args, _)
+            if target == Target::HirC
+                && matches!(interner.resolve(*name), "maximus" | "minimus")
+                && tensor_element(types, receiver.ty).is_some()
+                && args.len() == 1
+                && tensor_element(types, args[0].expr.ty).is_none()
+                && register_family(types, args[0].expr.ty).is_none() =>
+        {
+            Some((Family::Tensor, "⤒ ⤓".to_owned()))
+        }
         // The Rust runtime carries `vel` over a nullable-element tensor (a
         // shifted edge view) with a scalar fallback as `Tensor::coalesce`.
         HirExpressionKind::Binary(HirBinOp::Coalesce, lhs, rhs)

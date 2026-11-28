@@ -558,6 +558,21 @@ fn integer_tensor_extrema_keep_the_shared_lift_refusal() {
 }
 
 #[test]
+fn integer_tensor_scalar_extrema_keep_the_shared_lift_refusal() {
+    for method in ["maximus", "minimus"] {
+        let source = format!(
+            "+++ toml\nlocale = \"la\"\n+++ faber\nincipit {{\n    sit tensor<u8, [2]> a ← [200, 100] ↦ tensor<u8, [2]>\n    sit tensor<u8, [2]> m ← a.{method}(3)\n    nota m.flatten()\n}}\n"
+        );
+        let op = rejected_shaped_lift(
+            "tensor_int_scalar_extremum.corpus.fab",
+            &source,
+            &radix_codegen_shared::not_yet_issue(radix_codegen_shared::tensor_lift_gate::ISSUE),
+        );
+        assert_eq!(op, "⤒ ⤓");
+    }
+}
+
+#[test]
 fn tensor_element_lists_construct_read_store_and_survive_a_source_rebind() {
     let body = "main {\n    let list<f32> flat ← [1.0, 2.0, 3.0, 4.0]\n    let list<f32> other ← [4.0, 3.0, 2.0, 1.0]\n    let list<f32> nines ← [9.0, 9.0, 9.0, 9.0]\n    mut tf32[2, 2] g ← flat ↦ tensor<f32, [2, 2]>\n    let tf32[2, 2] fresh ← other ↦ tensor<f32, [2, 2]>\n    mut list<tf32[2, 2]> xs ← [g, fresh]\n    print xs.length()\n    print xs[0][[0, 0]], xs[0][[1, 1]]\n    xs[1] ← g\n    print xs[1][[0, 0]], xs[1][[1, 1]]\n    xs ← [fresh]\n    print xs.length()\n    print xs[0][[0, 0]], xs[0][[1, 1]]\n    g ← nines ↦ tensor<f32, [2, 2]>\n    print xs[0][[0, 0]], xs[0][[1, 1]]\n    print g[[0, 0]], g[[1, 1]]\n}";
     let code = crate::test_support::program(
