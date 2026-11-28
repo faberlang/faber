@@ -659,7 +659,6 @@ fn generate_rust_from_analyzed(analysis: &dyn CodegenAnalysis, hir: &HirModule) 
     }
     let mut r#gen = rust::RustCodegen::new_with_types(hir, analysis.interner(), analysis.types());
     r#gen.set_display_tokens(display_tokens_for_module(analysis));
-    r#gen.set_implied_range_starts(&analysis.presentation().implied_range_starts);
     r#gen.set_shape_obligations(rust::rust_shape_obligations(analysis.shape_obligations()));
     r#gen.set_tensor_edge_policy_table(Some(analysis.tensor_edge_policies()));
     r#gen.set_tensor_edge_policy_callback_identities(callback_identities.iter().cloned());
