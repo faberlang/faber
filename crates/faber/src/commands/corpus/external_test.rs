@@ -1806,3 +1806,50 @@ fn source_policy_child_override_precedes_program_arguments() {
     super::super::append_library_home_args(&mut without_home, None);
     assert_eq!(without_home, ["run", "--", "argument"]);
 }
+
+#[cfg(unix)]
+#[test]
+fn source_policy_corpus_mir_forwards_only_explicit_home() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("calls");
+    let faber = dir.path().join("fake-faber");
+    fs::write(
+        &faber,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nprintf mir\n",
+            log.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&faber, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut test_case = case(Outcome::Pass, None);
+    test_case.dir = dir.path().to_path_buf();
+    test_case.input = dir.path().join("main.fab");
+    let recipe = external_recipe();
+    let home = dir.path().join("home");
+    for override_home in [Some(home.as_path()), None] {
+        let mut build_ms = 0.0;
+        super::run_case(
+            &test_case,
+            0,
+            "custom",
+            "mir",
+            &recipe,
+            &faber,
+            dir.path(),
+            &dir.path().join("workspace"),
+            std::time::Instant::now(),
+            &mut build_ms,
+            override_home,
+        );
+    }
+    let calls = probe_invocations(&log);
+    let mir: Vec<_> = calls
+        .iter()
+        .filter(|line| line.starts_with("mir "))
+        .collect();
+    assert_eq!(mir.len(), 2, "{calls:?}");
+    assert!(mir[0].contains(&format!("--library-home {}", home.display())));
+    assert!(!mir[1].contains("--library-home"));
+}

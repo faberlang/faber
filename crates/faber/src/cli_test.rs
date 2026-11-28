@@ -296,7 +296,7 @@ fn cli_parses_mir_subcommand() {
     let Some(crate::cli::Command::Mir(args)) = mir.command else {
         panic!("expected mir subcommand");
     };
-    assert_eq!(args.input, vec!["main.fab"]);
+    assert_eq!(args.input.input, vec!["main.fab"]);
 }
 
 #[test]

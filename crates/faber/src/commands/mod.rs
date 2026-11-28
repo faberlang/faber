@@ -398,7 +398,9 @@ fn dispatch_debug_command(command: crate::cli::DebugCommand) {
         DebugCommand::Parse(args) => cmd_inspect_parse(&args.input),
         DebugCommand::Hir(args) => cmd_inspect_hir(&args.input, args.load),
         #[cfg(feature = "run")]
-        DebugCommand::Mir(args) => cmd_inspect_mir(&args.input),
+        DebugCommand::Mir(args) => {
+            cmd_inspect_mir(&args.input.input, args.library.library_home.as_deref())
+        }
         #[cfg(not(feature = "run"))]
         DebugCommand::Mir(_) => exit_runner_feature_unavailable("debug mir"),
         DebugCommand::CliIr(args) => cmd_inspect_cli_ir(&args.input),
@@ -552,7 +554,9 @@ fn dispatch(command: Command) {
         Command::Parse(args) => cmd_inspect_parse(&args.input),
         Command::Hir(args) => cmd_inspect_hir(&args.input, args.load),
         #[cfg(feature = "run")]
-        Command::Mir(args) => cmd_inspect_mir(&args.input),
+        Command::Mir(args) => {
+            cmd_inspect_mir(&args.input.input, args.library.library_home.as_deref())
+        }
         #[cfg(not(feature = "run"))]
         Command::Mir(_) => exit_runner_feature_unavailable("mir"),
         Command::CliIr(args) => cmd_inspect_cli_ir(&args.input),
@@ -1155,10 +1159,13 @@ fn cmd_inspect_hir_load_fhir(path: &std::path::Path) {
 /// Analyze source and print a MIR dump without executing it or writing a portable image.
 /// Preparation/lowering errors are printed as service messages and exit with `DATA_ERROR`.
 #[cfg(feature = "run")]
-fn cmd_inspect_mir(input: &[String]) {
+fn cmd_inspect_mir(input: &[String], library_home: Option<&std::path::Path>) {
     let (name, source) = read_source(input);
-    match radix::services::mir_output_for_source_with_config(&name, &source, mir_dump_config(input))
-    {
+    match radix::services::mir_output_for_source_with_config(
+        &name,
+        &source,
+        mir_dump_config(input, library_home),
+    ) {
         Ok(output) => print!("{output}"),
         Err(messages) => {
             for message in messages {
@@ -1173,8 +1180,15 @@ fn cmd_inspect_mir(input: &[String]) {
 /// The owning manifest supplies a fallback reader; source frontmatter can still override it.
 /// Configuration failures are diagnosed and terminate the process in the shared helper.
 #[cfg(feature = "run")]
-fn mir_dump_config(input: &[String]) -> radix::module::Config {
-    single_file_locale_config(input)
+fn mir_dump_config(
+    input: &[String],
+    library_home: Option<&std::path::Path>,
+) -> radix::module::Config {
+    let config = single_file_locale_config(input);
+    match library_home {
+        Some(home) => config.with_library_home(package::absolutize_path(home)),
+        None => config,
+    }
 }
 
 /// Print normalized CLI-annotation IR JSON using the inspection service, without running the CLI.

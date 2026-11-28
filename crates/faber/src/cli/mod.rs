@@ -324,7 +324,7 @@ pub enum Command {
 
     /// Lower checked HIR to MIR and output a deterministic text dump (one-release hidden compatibility alias for `debug mir`)
     #[command(hide = true)]
-    Mir(InputArgs),
+    Mir(MirInputArgs),
 
     /// Validate and output normalized CLI IR as JSON (one-release hidden compatibility alias for `debug cli-ir`)
     #[command(hide = true)]
@@ -404,6 +404,13 @@ impl Command {
             Self::Cost(args) => (
                 args.library.library_home.clone(),
                 args.input.first().map(PathBuf::from),
+            ),
+            Self::Mir(args)
+            | Self::Debug(DebugArgs {
+                command: DebugCommand::Mir(args),
+            }) => (
+                args.library.library_home.clone(),
+                args.input.input.first().map(PathBuf::from),
             ),
             Self::Corpus(args) => (args.library.library_home.clone(), Some(args.input.clone())),
             Self::Convert(args) => (
@@ -494,7 +501,7 @@ pub enum DebugCommand {
     /// Lower AST to HIR and output as JSON
     Hir(InputArgs),
     /// Lower checked HIR to MIR and output a deterministic text dump
-    Mir(InputArgs),
+    Mir(MirInputArgs),
     /// Validate and output normalized CLI IR as JSON
     #[command(name = "cli-ir")]
     CliIr(InputArgs),
@@ -987,6 +994,15 @@ pub struct InputArgs {
 
     /// Input file path, or '-' / omitted for stdin
     pub input: Vec<String>,
+}
+
+/// Source inspection inputs and library lookup override for MIR dumps.
+#[derive(clap::Args, Debug)]
+pub struct MirInputArgs {
+    #[command(flatten)]
+    pub input: InputArgs,
+    #[command(flatten)]
+    pub library: LibraryHomeArgs,
 }
 
 /// Named-provider interface-graph check, distinct from application package checking.

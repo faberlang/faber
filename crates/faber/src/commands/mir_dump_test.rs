@@ -80,3 +80,19 @@ fn mir_reads_plain_english_source_on_stdin() {
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+#[cfg(feature = "run")]
+#[test]
+fn source_policy_mir_config_preserves_default_and_explicit_home() {
+    let default = super::mir_dump_config(&[], None);
+    let explicit = std::path::Path::new("relative-home");
+    let overridden = super::mir_dump_config(&[], Some(explicit));
+    assert_eq!(
+        overridden.library_home,
+        Some(faber_cli::package::absolutize_path(explicit))
+    );
+    assert_eq!(
+        default.library_home,
+        super::single_file_locale_config(&[]).library_home
+    );
+}

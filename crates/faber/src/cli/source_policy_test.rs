@@ -264,3 +264,40 @@ fn source_policy_convert_preserves_from_locale() {
     };
     assert_eq!(args.from.as_deref(), Some("la"));
 }
+
+#[test]
+fn source_policy_mir_inspection_accepts_home_in_both_routes() {
+    for argv in [
+        vec!["faber", "mir", "main.fab", "--library-home", "/explicit"],
+        vec![
+            "faber",
+            "debug",
+            "mir",
+            "main.fab",
+            "--library-home",
+            "/explicit",
+        ],
+    ] {
+        let command = parsed_command(&argv);
+        let args = match &command {
+            Command::Mir(args) => args,
+            Command::Debug(args) => match &args.command {
+                crate::cli::DebugCommand::Mir(args) => args,
+                other => panic!("unexpected debug command {other:?}"),
+            },
+            other => panic!("unexpected command {other:?}"),
+        };
+        assert_eq!(
+            args.library.library_home.as_deref(),
+            Some(Path::new("/explicit"))
+        );
+        assert_eq!(args.input.input, ["main.fab"]);
+        assert_eq!(
+            command.library_home_inputs(),
+            (
+                Some(PathBuf::from("/explicit")),
+                Some(PathBuf::from("main.fab"))
+            )
+        );
+    }
+}

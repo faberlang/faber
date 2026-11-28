@@ -139,9 +139,6 @@ pub(super) fn execute(
         super::fail_usage("target name must contain only letters, digits, '-' or '_'");
     }
     let mode = recipe.mode.as_deref().unwrap_or("external");
-    if mode == "mir" && library_home.is_some() {
-        super::fail_usage("--library-home is not supported by corpus MIR inspection");
-    }
     if !matches!(
         mode,
         "external" | "build" | "emit" | "roundtrip" | "mir" | "none"
@@ -862,9 +859,7 @@ fn run_case(
                 case.input.display().to_string(),
             ],
         };
-        if mode != "mir" {
-            super::append_library_home_args(&mut emit_args, library_home);
-        }
+        super::append_library_home_args(&mut emit_args, library_home);
         let emitted = run_bounded(
             Command::new(faber)
                 .args(&emit_args[1..])
