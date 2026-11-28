@@ -387,6 +387,25 @@ fn witness_ranged_integer_store_checks_match_admitted_execution_targets() {
 }
 
 #[test]
+fn ranged_float_lowering_admits_faber_rust_and_clif_and_refuses_interpreter() {
+    for target in [Target::HirFaber, Target::HirRust, Target::MirClif] {
+        assert!(target.lowers_ranged_float(), "{target:?}");
+    }
+    for target in [
+        Target::MirStepper,
+        Target::MirMetal,
+        Target::MirLlvm,
+        Target::MirWasm,
+        Target::HirTypeScript,
+        Target::HirGo,
+        Target::HirPython,
+        Target::HirC,
+    ] {
+        assert!(!target.lowers_ranged_float(), "{target:?}");
+    }
+}
+
+#[test]
 fn evm_is_an_opt_in_emit_only_target() {
     assert_eq!(Target::from_spelling("evm"), Some(Target::MirEvm));
     assert_eq!(Target::MirEvm.required_feature(), Some("mir-evm"));

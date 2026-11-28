@@ -507,12 +507,13 @@ impl Target {
 
     /// Whether shared emission gates admit ranged float policy cells for this target.
     ///
-    /// True for Faber re-emission and Cranelift JIT: Faber preserves the refinement in
-    /// source, and Cranelift enforces range/NaN traps and saturating clamps at stores and
-    /// conversions. Other targets remain refused until their lowering lands.
+    /// True for Faber re-emission, Rust, and Cranelift JIT: Faber preserves the refinement in
+    /// source, while Rust and Cranelift enforce range/NaN traps and saturating clamps at stores
+    /// and conversions. `MirStepper` stays out of this set so the interpreter refuses ranged
+    /// floats by name; other targets remain refused until their lowering lands.
     #[must_use]
     pub fn lowers_ranged_float(self) -> bool {
-        matches!(self, Self::HirFaber | Self::MirClif)
+        matches!(self, Self::HirFaber | Self::HirRust | Self::MirClif)
     }
 
     /// Whether the target applies a run-time store check to a witness-ended ranged integer.
