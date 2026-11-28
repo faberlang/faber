@@ -3,9 +3,10 @@
 //! The carrier owns a flat, shape-carrying heap buffer. Empty construction, element count,
 //! rank and shape queries, full-coordinate reads and writes, checked `accipe`/`ponde`,
 //! `reple`, flatten, iteration, whole-tensor binary64 `sum`, float-family elementwise
-//! arithmetic and rank-two matmul, and materialized rank-two transpose use that carrier;
-//! `norm`, `forma`, slices, axis reductions, integer-element arithmetic, and other tensor
-//! methods remain named refusals.
+//! arithmetic and rank-two matmul, integer-element arithmetic under the store-time range
+//! rule, elementwise extrema, and materialized rank-two transpose use that carrier;
+//! `norm`, `forma`, slices, axis reductions, and other tensor methods remain named
+//! refusals.
 
 use crate::Emitter;
 use crate::Local;
@@ -1858,6 +1859,181 @@ impl Emitter<'_> {
         Ok(Operand::new(text, Value::Tensor(out_elem)).with_effect(effect))
     }
 
+    /// Lower tensor `maximus`/`minimus` against a same-shape tensor or a scalar, one
+    /// element at a time under the store-time range rule.
+    ///
+    /// Integer cells compare through the scalar comparison lowering, so mixed widths
+    /// join in the exact carrier and a narrowing store traps; float cells take the
+    /// scalar IEEE extremum helper of the matching width. A scalar broadcasts over
+    /// the receiver's shape; two tensors must agree in shape or the loop faults.
+    ///
+    /// # Errors
+    /// Rejects element classes outside the integer and float families, a float peer
+    /// of another width, non-tensor result types, and unsupported scalar classes.
+    pub(crate) fn tensor_extremum(
+        &mut self,
+        expr: &HirExpression,
+        receiver: &HirExpression,
+        method: Symbol,
+        args: &[HirCallArg],
+        elem: TensorElem,
+    ) -> Result<Operand, CodegenError> {
+        let minimum = match self.names.resolve_symbol(method) {
+            "minimus" => true,
+            "maximus" => false,
+            _ => return Err(not_yet("tensor method outside the C carrier subset")),
+        };
+        let [arg] = args else {
+            return Err(unsupported("tensor extremum method arity"));
+        };
+        let Some(result_ty) = expr.ty else {
+            return Err(unsupported("tensor extremum without a result type"));
+        };
+        let Ty::Tensor(out_elem) = classify(self.types, result_ty)? else {
+            return Err(unsupported("tensor extremum result is not a tensor"));
+        };
+        let float_family =
+            |elem: TensorElem| matches!(elem, TensorElem::Float | TensorElem::Float32);
+        if !integer_tensor_elem(elem) && !float_family(elem) {
+            return Err(not_yet(
+                "tensor extremum outside the numeric element families",
+            ));
+        }
+        if integer_tensor_elem(elem) && !integer_tensor_elem(out_elem) {
+            return Err(not_yet("tensor extremum to a non-integer element"));
+        }
+        if float_family(elem) && out_elem != elem {
+            return Err(not_yet("tensor extremum to a different float element"));
+        }
+        let mut l = self.expr(receiver)?;
+        if l.value != Value::Tensor(elem) {
+            return Err(unsupported(
+                "tensor extremum receiver element family mismatch",
+            ));
+        }
+        let mut r = self.expr(&arg.expr)?;
+        let right_elem = match r.value {
+            Value::Tensor(peer) => Some(peer),
+            _ => None,
+        };
+        let peer_ok = right_elem.is_some_and(|peer| {
+            if integer_tensor_elem(elem) {
+                integer_tensor_elem(peer)
+            } else {
+                peer == elem
+            }
+        });
+        let scalar_ok = if float_family(elem) {
+            matches!(
+                (elem, r.value),
+                (TensorElem::Float, Value::Float) | (TensorElem::Float32, Value::Float32)
+            )
+        } else {
+            matches!(r.value, Value::Int | Value::Exact)
+        };
+        if !peer_ok && !scalar_ok {
+            return Err(not_yet("tensor extremum with an unsupported peer operand"));
+        }
+        let right_elem = if peer_ok { right_elem } else { None };
+        let effect = l.effect || r.effect;
+        let mut prelude = self.bind(&mut l)?;
+        prelude.push_str(&self.bind(&mut r)?);
+        let ltext = l.text.clone();
+        let rtext = r.text.clone();
+        let index = format!("faber_i{}", self.temps);
+        let out = format!("faber_o{}", self.temps + 1);
+        self.temps += 2;
+        let cell = |elem: TensorElem, text: String| match elem {
+            TensorElem::Float => (format!("((double)({text}))"), Value::Float),
+            TensorElem::Float32 => (format!("((float)({text}))"), Value::Float32),
+            other => (tensor_cell_operand(other, &text), tensor_value_class(other)),
+        };
+        let (left_read, left_value) = cell(
+            elem,
+            format!("faber_tensor_{}_flat_at({ltext}, {index})", elem.marker()),
+        );
+        let (right_read, right_value) = match right_elem {
+            Some(peer) => cell(
+                peer,
+                format!("faber_tensor_{}_flat_at({rtext}, {index})", peer.marker()),
+            ),
+            None => (rtext.clone(), r.value),
+        };
+        let combined = if float_family(elem) {
+            self.support.need(Helper::Float);
+            let suffix = if elem == TensorElem::Float32 {
+                "f32"
+            } else {
+                "f64"
+            };
+            let helper = if minimum {
+                "faber_minimum"
+            } else {
+                "faber_maximum"
+            };
+            Operand::new(
+                format!("{helper}_{suffix}({left_read}, {right_read})"),
+                left_value,
+            )
+        } else {
+            let comparison = self.comparison(
+                if minimum { HirBinOp::Lt } else { HirBinOp::Gt },
+                Operand::new(left_read.clone(), left_value),
+                Operand::new(right_read.clone(), right_value),
+            )?;
+            let value = if left_value == Value::Exact || right_value == Value::Exact {
+                Value::Exact
+            } else {
+                Value::Int
+            };
+            Operand::new(
+                format!("({} ? {} : {})", comparison.text, left_read, right_read),
+                value,
+            )
+        };
+        let stored = self.settle(combined, out_elem.ty())?;
+        if stored.value != Value::from(out_elem.ty()) {
+            return Err(unsupported(
+                "tensor extremum cell stored without range check",
+            ));
+        }
+        self.support.need(Helper::Tensor(elem.family()));
+        if let Some(peer) = right_elem {
+            self.support.need(Helper::Tensor(peer.family()));
+        }
+        self.support.need(Helper::Tensor(out_elem.family()));
+        self.need_class(Ty::Tensor(out_elem));
+        let payload = self.text_literal("tensor extremum shape mismatch")?;
+        let route = self.fault_route(&payload);
+        let shape_guard = if right_elem.is_some() {
+            format!(
+                "{ltext}.storage == NULL || {rtext}.storage == NULL || {ltext}.storage->rank != {rtext}.storage->rank || ({ltext}.storage->rank > 0 && memcmp({ltext}.storage->shape, {rtext}.storage->shape, (size_t){ltext}.storage->rank * sizeof(int64_t)) != 0)"
+            )
+        } else {
+            format!("{ltext}.storage == NULL")
+        };
+        let left_release = u8::from(is_fresh_tensor(receiver, self.names, self.types));
+        let right_release = u8::from(is_fresh_tensor(&arg.expr, self.names, self.types));
+        let tensor_release = match right_elem {
+            Some(peer) => format!(
+                "if ({left_release}u) faber_tensor_{}_release(&{ltext}); if ({right_release}u) faber_tensor_{}_release(&{rtext});",
+                elem.marker(),
+                peer.marker()
+            ),
+            None => format!(
+                "if ({left_release}u) faber_tensor_{}_release(&{ltext});",
+                elem.marker()
+            ),
+        };
+        let out_marker = out_elem.marker();
+        let text = format!(
+            "(__extension__ ({{ {prelude} if ({shape_guard}) {{ {route} }} faber_tensor_{out_marker} {out} = faber_tensor_{out_marker}_filled_shape({ltext}.storage->rank, {ltext}.storage->shape, ({out_c_type})0); for (size_t {index} = 0; {index} < {ltext}.storage->data_length; ++{index}) {{ {out}.storage->data[{index}] = {stored_text}; }} {tensor_release} {out}; }}))",
+            out_c_type = out_elem.c_type(),
+            stored_text = stored.text,
+        );
+        Ok(Operand::new(text, Value::Tensor(out_elem)).with_effect(effect))
+    }
+
     /// Lower tensor bracket read. This form traps, as the runner's index operator does.
     pub(crate) fn tensor_index_read(
         &mut self,
@@ -2467,10 +2643,21 @@ pub(crate) fn is_fresh_tensor(
                     args.len(),
                 )
                 .is_some_and(|entry| {
-                    matches!(
+                    if matches!(
                         entry.mir_kind,
                         IntrinsicMirKind::Collection(MirCollectionOp::TensorTranspose)
-                    )
+                    ) {
+                        return true;
+                    }
+                    // Elementwise extrema over a tensor receiver allocates its own
+                    // result carrier, so a chained call is a releasable temporary.
+                    matches!(
+                        entry.mir_kind,
+                        IntrinsicMirKind::Collection(
+                            MirCollectionOp::Maximum | MirCollectionOp::Minimum
+                        )
+                    ) && classify(types, receiver_ty)
+                        .is_ok_and(|class| matches!(class, Ty::Tensor(_)))
                 })
             })
         }

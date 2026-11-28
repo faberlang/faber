@@ -548,28 +548,54 @@ fn integer_tensor_chained_temporaries_are_released() {
 }
 
 #[test]
-fn integer_tensor_extrema_keep_the_shared_lift_refusal() {
-    let op = rejected_shaped_lift(
-        "tensor_int_maximus.corpus.fab",
-        "+++ toml\nlocale = \"la\"\n+++ faber\nincipit {\n    sit lista<u8> adata ← [200, 100]\n    sit tensor<u8, [2]> a ← adata ↦ tensor<u8, [2]>\n    sit lista<u16> bdata ← [1000, 2]\n    sit tensor<u16, [2]> b ← bdata ↦ tensor<u16, [2]>\n    sit tensor<u16, [2]> m ← a.maximus(b)\n    nota m.flatten()\n}\n",
-        &radix_codegen_shared::not_yet_issue(radix_codegen_shared::tensor_lift_gate::ISSUE),
-    );
-    assert_eq!(op, "⤒ ⤓");
+fn integer_tensor_extrema_lift_mixed_widths_under_the_range_rule() {
+    let body = "main {\n    let list<u8> a_data ← [200, 100]\n    let tensor<u8, [2]> a ← a_data ↦ tensor<u8, [2]>\n    let list<u16> b_data ← [1000, 2]\n    let tensor<u16, [2]> b ← b_data ↦ tensor<u16, [2]>\n    let tensor<u16, [2]> m ← a.maximum(b)\n    print m.flatten()\n    let tensor<u16, [2]> n ← a.minimum(b)\n    print n.flatten()\n}";
+    assert_eq!(crate::test_support::run_c(body), "[1000, 100]\n[200, 2]\n");
 }
 
 #[test]
-fn integer_tensor_scalar_extrema_keep_the_shared_lift_refusal() {
-    for method in ["maximus", "minimus"] {
-        let source = format!(
-            "+++ toml\nlocale = \"la\"\n+++ faber\nincipit {{\n    sit tensor<u8, [2]> a ← [200, 100] ↦ tensor<u8, [2]>\n    sit tensor<u8, [2]> m ← a.{method}(3)\n    nota m.flatten()\n}}\n"
+fn integer_tensor_scalar_extrema_lift_per_element() {
+    for (method, expected) in [("maximum", "[200, 100]\n"), ("minimum", "[3, 3]\n")] {
+        let body = format!(
+            "main {{\n    let tensor<u8, [2]> a ← [200, 100] ↦ tensor<u8, [2]>\n    let tensor<u8, [2]> m ← a.{method}(3)\n    print m.flatten()\n}}"
         );
-        let op = rejected_shaped_lift(
-            "tensor_int_scalar_extremum.corpus.fab",
-            &source,
-            &radix_codegen_shared::not_yet_issue(radix_codegen_shared::tensor_lift_gate::ISSUE),
-        );
-        assert_eq!(op, "⤒ ⤓");
+        assert_eq!(crate::test_support::run_c(&body), expected);
     }
+}
+
+#[test]
+fn float_tensor_extrema_lift_tensor_and_scalar_peers() {
+    let body = "main {\n    let tensor<f32, [2, 2]> a ← [[1.0, 2.0], [3.0, 4.0]] ↦ tensor<f32, [2, 2]>\n    let tensor<f32, [2, 2]> b ← [[4.0, 3.0], [2.0, 1.0]] ↦ tensor<f32, [2, 2]>\n    let tensor<f32, [2, 2]> r1 ← a.maximum(b)\n    print r1.flatten()\n    let tensor<f32, [2, 2]> r2 ← a.minimum(b)\n    print r2.flatten()\n    let tensor<f32, [2, 2]> r3 ← a.maximum(2.5)\n    print r3.flatten()\n}";
+    assert_eq!(
+        crate::test_support::run_c(body),
+        "[4.0, 3.0, 3.0, 4.0]\n[1.0, 2.0, 2.0, 1.0]\n[2.5, 2.5, 3.0, 4.0]\n"
+    );
+}
+
+#[test]
+fn chained_extrema_temporaries_are_released() {
+    let code = crate::test_support::program(
+        "tensor_extrema_fresh.fab",
+        &crate::test_support::inline(
+            "main {\n    let tensor<int, [2]> a ← [-2, 4] ↦ tensor<int, [2]>\n    let tensor<int, [2]> b ← [3, 5] ↦ tensor<int, [2]>\n    let list<int> x ← a.maximum(b).minimum(3).flatten()\n    print x\n}",
+        ),
+    );
+    assert_eq!(
+        code.matches("if (1u) faber_tensor_i64_release(&").count(),
+        1,
+        "a chained extrema temporary must be released:\n{code}"
+    );
+    assert_eq!(run_c_code(&code), "[3, 3]\n");
+}
+
+#[test]
+fn integer_tensor_comparisons_keep_the_shared_lift_refusal() {
+    let op = rejected_shaped_lift(
+        "tensor_int_compare.corpus.fab",
+        "+++ toml\nlocale = \"la\"\n+++ faber\nincipit {\n    sit tensor<numerus, [2]> a ← [2, 4] ↦ tensor<numerus, [2]>\n    sit tensor<numerus, [2]> b ← [3, 1] ↦ tensor<numerus, [2]>\n    sit tensor<bivalens, [2]> m ← a ≻ b\n    nota m.flatten()\n}\n",
+        &radix_codegen_shared::not_yet_issue(radix_codegen_shared::tensor_lift_gate::ISSUE),
+    );
+    assert_eq!(op, ">");
 }
 
 #[test]

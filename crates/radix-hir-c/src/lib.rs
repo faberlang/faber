@@ -508,9 +508,10 @@ impl Codegen for CCodegen<'_> {
 }
 
 /// Whether the C leaf has a lowering for one form recognized by the shared
-/// shaped-lift policy. Float tensor arithmetic, fixed-vector operators and whole matrix equality
-/// fit the current C carrier operations; every other classified shape remains a shared-issue
-/// refusal at the emitter boundary.
+/// shaped-lift policy. Float tensor arithmetic, integer-element lifts under the
+/// store-time range rule, elementwise extrema, fixed-vector operators and whole matrix
+/// equality fit the current C carrier operations; every other classified shape remains
+/// a shared-issue refusal at the emitter boundary.
 fn c_supports_shaped_lift(types: &TypeTable, interner: &Interner, expr: &HirExpression) -> bool {
     let class = |expr: &HirExpression| expr.ty.and_then(|ty| classify(types, ty).ok());
     let is_float_tensor = |element: crate::ty::TensorElem| {
@@ -642,9 +643,41 @@ fn c_supports_shaped_lift(types: &TypeTable, interner: &Interner, expr: &HirExpr
                 && else_block.expr.is_some()
         }
         HirExpressionKind::MethodCall(receiver, method, _, args, _) => {
-            matches!(class(receiver), Some(Ty::Vector(..)))
-                && matches!(interner.resolve(*method), "maximus" | "minimus")
+            matches!(interner.resolve(*method), "maximus" | "minimus")
                 && args.len() == 1
+                && (matches!(class(receiver), Some(Ty::Vector(..))) || {
+                    // Elementwise tensor extrema: an integer tensor against an integer
+                    // tensor of any width or an integer scalar, or a float tensor
+                    // against its own element or a scalar of that width; the result
+                    // stays a tensor of the same family.
+                    match (class(receiver), class(expr), class(&args[0].expr)) {
+                        (
+                            Some(Ty::Tensor(element)),
+                            Some(Ty::Tensor(result)),
+                            Some(Ty::Tensor(peer)),
+                        ) => {
+                            (is_integer_tensor(element)
+                                && is_integer_tensor(result)
+                                && is_integer_tensor(peer))
+                                || (is_float_tensor(element)
+                                    && element == result
+                                    && peer == element)
+                        }
+                        (Some(Ty::Tensor(element)), Some(Ty::Tensor(result)), Some(scalar)) => {
+                            (is_integer_tensor(element)
+                                && is_integer_tensor(result)
+                                && is_integer_scalar(scalar))
+                                || (is_float_tensor(element)
+                                    && element == result
+                                    && matches!(
+                                        (element, scalar),
+                                        (crate::ty::TensorElem::Float, Ty::Float)
+                                            | (crate::ty::TensorElem::Float32, Ty::Float32)
+                                    ))
+                        }
+                        _ => false,
+                    }
+                })
         }
         _ => false,
     }

@@ -23,7 +23,7 @@ use radix_hir::visit::{HirVisitor, walk_expr, walk_program};
 use radix_hir::{HirBinOp, HirExpression, HirExpressionKind, HirModule, HirUnOp};
 use radix_lexer::Interner;
 use radix_target::Target;
-use radix_types::{Type, TypeId, TypeTable};
+use radix_types::{NumericWidth, Primitive, Type, TypeId, TypeTable};
 
 /// Diagnostic identity for unsupported tensor elementwise lifts.
 /// Emitters that own this policy must refuse under this exact string.
@@ -424,6 +424,74 @@ fn is_nullable_tensor(types: &TypeTable, ty: Option<TypeId>) -> bool {
         .is_some_and(|element| matches!(types.get(peel_aliases(types, element)), Type::Option(_)))
 }
 
+/// Whether a scalar or tensor-element type is a plain, sized or modular integer word of
+/// the native C widths. Unbounded, decimal and non-native widths stay outside the C
+/// element carrier and keep the shared refusal.
+fn is_c_integer_word(types: &TypeTable, ty: TypeId) -> bool {
+    matches!(
+        types.get(peel_aliases(types, ty)),
+        Type::Primitive(Primitive::Numerus)
+            | Type::SizedNumeric(
+                Primitive::Numerus,
+                NumericWidth::I8
+                    | NumericWidth::I16
+                    | NumericWidth::I32
+                    | NumericWidth::I64
+                    | NumericWidth::U8
+                    | NumericWidth::U16
+                    | NumericWidth::U32
+                    | NumericWidth::U64
+            )
+            | Type::ModularWord(
+                NumericWidth::I8
+                    | NumericWidth::I16
+                    | NumericWidth::I32
+                    | NumericWidth::I64
+                    | NumericWidth::U8
+                    | NumericWidth::U16
+                    | NumericWidth::U32
+                    | NumericWidth::U64
+            )
+    )
+}
+
+/// Whether a scalar or tensor-element type is the C binary64 float word.
+fn is_c_f64_word(types: &TypeTable, ty: TypeId) -> bool {
+    matches!(
+        types.get(peel_aliases(types, ty)),
+        Type::Primitive(Primitive::Fractus)
+            | Type::SizedNumeric(Primitive::Fractus, NumericWidth::F64)
+    )
+}
+
+/// Whether a scalar or tensor-element type is the C binary32 float word.
+fn is_c_f32_word(types: &TypeTable, ty: TypeId) -> bool {
+    matches!(
+        types.get(peel_aliases(types, ty)),
+        Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32)
+    )
+}
+
+/// Whether the C emitter lowers one tensor/scalar extrema form: an integer receiver
+/// element with an integer scalar of any native width, or a float receiver element with
+/// a scalar of exactly that width.
+fn c_lifts_tensor_scalar_extremum(
+    types: &TypeTable,
+    receiver: Option<TypeId>,
+    scalar: Option<TypeId>,
+) -> bool {
+    let (Some(element), Some(scalar)) = (tensor_element(types, receiver), scalar) else {
+        return false;
+    };
+    if is_c_integer_word(types, element) {
+        return is_c_integer_word(types, scalar);
+    }
+    if is_c_f32_word(types, element) {
+        return is_c_f32_word(types, scalar);
+    }
+    is_c_f64_word(types, element) && is_c_f64_word(types, scalar)
+}
+
 /// Apply Rust's coalesce exemption, then classify remaining lifts.
 ///
 /// `None` means no local rejection, including explicit exemptions. The caller separately filters
@@ -435,14 +503,17 @@ fn lifted_form(
     expr: &HirExpression,
 ) -> Option<(Family, String)> {
     match &expr.kind {
-        // C has no tensor/scalar extrema lowering; other emitters own their scalar methods.
+        // C lowers tensor/scalar extrema only over its numeric element families with a
+        // matching scalar; every other scalar peer keeps the shared refusal. Other
+        // emitters own their scalar methods.
         HirExpressionKind::MethodCall(receiver, name, _, args, _)
             if target == Target::HirC
                 && matches!(interner.resolve(*name), "maximus" | "minimus")
                 && tensor_element(types, receiver.ty).is_some()
                 && args.len() == 1
                 && tensor_element(types, args[0].expr.ty).is_none()
-                && register_family(types, args[0].expr.ty).is_none() =>
+                && register_family(types, args[0].expr.ty).is_none()
+                && !c_lifts_tensor_scalar_extremum(types, receiver.ty, args[0].expr.ty) =>
         {
             Some((Family::Tensor, "⤒ ⤓".to_owned()))
         }

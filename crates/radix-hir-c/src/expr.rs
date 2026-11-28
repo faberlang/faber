@@ -958,6 +958,17 @@ impl Emitter<'_> {
             return self.matrix_method(expr, receiver, method, args);
         }
         if let Some(Ty::Tensor(elem)) = class {
+            // Elementwise extrema lowers through its own element loop; every other
+            // tensor method keeps the carrier-method dispatch. Named, spread or
+            // marked arguments fall through so their refusal stays the canonical one.
+            if args.len() == 1
+                && matches!(self.names.resolve_symbol(method), "maximus" | "minimus")
+                && !args
+                    .iter()
+                    .any(|arg| arg.name.is_some() || arg.spread || arg.marker.is_some())
+            {
+                return self.tensor_extremum(expr, receiver, method, args, elem);
+            }
             return self.tensor_method(receiver, method, args, elem, false);
         }
         if let Some(Ty::Vector(elem, width)) = class {
@@ -4204,7 +4215,7 @@ impl Emitter<'_> {
     /// C widens integer operands to `faber_i128` when needed; text uses `strcmp` and
     /// booleans admit only equality. Enumeration equality delegates to its own module.
     /// Unsupported class pairs and operators reject rather than compare pointer identities.
-    fn comparison(
+    pub(crate) fn comparison(
         &mut self,
         op: HirBinOp,
         l: Operand,
