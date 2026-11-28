@@ -3840,6 +3840,28 @@ pub struct FuncSig {
     pub is_pure: bool,
 }
 
+/// A compile-time policy argument, either a policy name or a forwarded parameter.
+///
+/// This representation is independent of value and type arguments. Name resolution
+/// determines which variant applies before specialization.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum GenericPolicyArg {
+    /// A resolved policy name.
+    Policy(LexSymbol),
+    /// A reference to an enclosing generic policy parameter.
+    Param(LexSymbol),
+}
+
+impl GenericPolicyArg {
+    /// Substitute one parameter without changing concrete or unrelated policies.
+    pub fn substitute(self, parameter: LexSymbol, argument: Self) -> Self {
+        match self {
+            Self::Param(name) if name == parameter => argument,
+            _ => self,
+        }
+    }
+}
+
 /// Declared sort of one generic parameter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum GenericParamSort {

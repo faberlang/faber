@@ -90,6 +90,25 @@ fn type_param(symbol: radix_lexer::Symbol) -> GenericParamDescriptor {
 }
 
 #[test]
+fn generic_policy_forwarding_substitutes_only_matching_parameters() {
+    use crate::GenericPolicyArg::{Param, Policy};
+    use radix_lexer::Symbol;
+
+    let outer = Symbol(1);
+    let inner = Symbol(2);
+    let sum = Symbol(3);
+    let forwarded = Param(inner).substitute(inner, Param(outer));
+    assert_eq!(forwarded.substitute(outer, Policy(sum)), Policy(sum));
+    assert_eq!(Param(inner).substitute(outer, Policy(sum)), Param(inner));
+    assert_eq!(Policy(outer).substitute(outer, Policy(sum)), Policy(outer));
+    let encoded = serde_json::to_string(&forwarded).unwrap();
+    assert_eq!(
+        serde_json::from_str::<crate::GenericPolicyArg>(&encoded).unwrap(),
+        forwarded
+    );
+}
+
+#[test]
 fn generic_applied_arg_preserves_index_kind() {
     let mut types = TypeTable::new();
     let base = types.intern(Type::Param(radix_lexer::Symbol(1)));
