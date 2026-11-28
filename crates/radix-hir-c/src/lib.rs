@@ -519,12 +519,34 @@ fn c_supports_shaped_lift(types: &TypeTable, interner: &Interner, expr: &HirExpr
             crate::ty::TensorElem::Float | crate::ty::TensorElem::Float32
         )
     };
+    let is_integer_tensor = |element: crate::ty::TensorElem| {
+        matches!(
+            element,
+            crate::ty::TensorElem::Int
+                | crate::ty::TensorElem::Sized(_)
+                | crate::ty::TensorElem::Modular(_)
+        )
+    };
+    let is_integer_scalar = |scalar: Ty| matches!(scalar, Ty::Int | Ty::Sized(_) | Ty::Modular(_));
+    let is_lift_arithmetic = |op: &HirBinOp| {
+        matches!(
+            op,
+            HirBinOp::Add
+                | HirBinOp::Sub
+                | HirBinOp::Mul
+                | HirBinOp::Div
+                | HirBinOp::Mod
+                | HirBinOp::TrueDiv
+                | HirBinOp::Hadamard
+                | HirBinOp::HadamardDiv
+        )
+    };
     match &expr.kind {
         HirExpressionKind::Binary(op, lhs, rhs) => {
             let (left, right) = (class(lhs), class(rhs));
             match (left, right) {
                 (Some(Ty::Tensor(a)), Some(Ty::Tensor(b))) => {
-                    a == b
+                    (a == b
                         && is_float_tensor(a)
                         && matches!(
                             op,
@@ -532,11 +554,12 @@ fn c_supports_shaped_lift(types: &TypeTable, interner: &Interner, expr: &HirExpr
                                 | HirBinOp::Sub
                                 | HirBinOp::Hadamard
                                 | HirBinOp::HadamardDiv
-                        )
+                        ))
+                        || (is_integer_tensor(a) && is_integer_tensor(b) && is_lift_arithmetic(op))
                 }
                 (Some(Ty::Tensor(element)), Some(scalar))
                 | (Some(scalar), Some(Ty::Tensor(element))) => {
-                    is_float_tensor(element)
+                    (is_float_tensor(element)
                         && matches!(
                             (element, scalar),
                             (crate::ty::TensorElem::Float, Ty::Float)
@@ -549,7 +572,10 @@ fn c_supports_shaped_lift(types: &TypeTable, interner: &Interner, expr: &HirExpr
                                 | HirBinOp::Mul
                                 | HirBinOp::Div
                                 | HirBinOp::TrueDiv
-                        )
+                        ))
+                        || (is_integer_tensor(element)
+                            && is_integer_scalar(scalar)
+                            && is_lift_arithmetic(op))
                 }
                 (
                     Some(Ty::Matrix(a, rows, columns)),
@@ -589,6 +615,7 @@ fn c_supports_shaped_lift(types: &TypeTable, interner: &Interner, expr: &HirExpr
             }
         }
         HirExpressionKind::Unary(op, operand) => match class(operand) {
+            Some(Ty::Tensor(element)) => *op == HirUnOp::Neg && is_integer_tensor(element),
             Some(Ty::Vector(element, _)) => match op {
                 HirUnOp::Neg => true,
                 HirUnOp::Not => element == crate::ty::TensorElem::Bool,

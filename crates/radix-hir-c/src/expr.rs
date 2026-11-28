@@ -366,7 +366,7 @@ impl Emitter<'_> {
             HirExpressionKind::Binary(op, left, right) => {
                 self.binary(expr.id, *op, left, right, expr.ty)
             }
-            HirExpressionKind::Unary(op, operand) => self.unary(*op, operand),
+            HirExpressionKind::Unary(op, operand) => self.unary(*op, operand, expr.ty),
             HirExpressionKind::Conversio {
                 source,
                 target: HirConversioTarget::Type(slot),
@@ -3241,7 +3241,12 @@ impl Emitter<'_> {
     /// delegate to their carrier helpers. Logical negation requires a truth carrier. All
     /// successful runtime forms preserve the operand effect; bad carriers and unsupported bits
     /// operations reject.
-    fn unary(&mut self, op: HirUnOp, operand: &HirExpression) -> Result<Operand, CodegenError> {
+    fn unary(
+        &mut self,
+        op: HirUnOp,
+        operand: &HirExpression,
+        result_ty: Option<radix_types::TypeId>,
+    ) -> Result<Operand, CodegenError> {
         let bits_width = operand
             .ty
             .and_then(|ty| match classify(self.type_view(), ty).ok()? {
@@ -3264,6 +3269,9 @@ impl Emitter<'_> {
                 && matches!(classify(self.type_view(), ty), Ok(Ty::Modular(_)))
         });
         let inner = self.expr(operand)?;
+        if matches!(inner.value, Value::Tensor(_)) {
+            return self.tensor_unary(op, operand, inner, result_ty);
+        }
         if matches!(inner.value, Value::Vector(..)) {
             return self.vector_unary(op, operand, inner);
         }
@@ -3433,7 +3441,7 @@ impl Emitter<'_> {
             return self.matrix_binary(op, ty, l, r);
         }
         if matches!(l.value, Value::Tensor(_)) || matches!(r.value, Value::Tensor(_)) {
-            return self.tensor_binary(op, left, right, l, r);
+            return self.tensor_binary(op, left, right, l, r, ty);
         }
         if matches!(l.value, Value::Vector(..)) || matches!(r.value, Value::Vector(..)) {
             return self.vector_binary(op, left, right, ty, l, r);
@@ -3541,7 +3549,7 @@ impl Emitter<'_> {
     /// operand still originates from a wrapping word; stores must retain the wide path
     /// through those parent operators as well. Calls, conversions, and unrelated compound
     /// forms are boundaries unless their own result type is modular.
-    fn has_modular_origin(&self, expr: &HirExpression) -> bool {
+    pub(crate) fn has_modular_origin(&self, expr: &HirExpression) -> bool {
         if expr
             .ty
             .is_some_and(|ty| matches!(classify(self.type_view(), ty), Ok(Ty::Modular(_))))
@@ -3736,7 +3744,7 @@ impl Emitter<'_> {
     /// numerus); a zero divisor also reaches its runner-matching helper. Both operands must
     /// be integer carriers; earlier dispatch owns text concatenation, decimal operations,
     /// and float arithmetic.
-    fn arithmetic(
+    pub(crate) fn arithmetic(
         &mut self,
         op: HirBinOp,
         l: Operand,

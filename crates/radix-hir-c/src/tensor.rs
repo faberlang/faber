@@ -1539,15 +1539,10 @@ impl Emitter<'_> {
     }
 
     /// Lower `+ - ⊙ ⊘` between tensors, `· ` matrix product, and a scalar lifted over a
-    /// tensor with `+ - * /`. Only float element families are admitted: their element math
-    /// is plain IEEE with no per-element check, while an integer element would need the
-    /// store-time range rule applied to every cell. Each result is a fresh tensor; an
-    /// operand that is itself the fresh result of tensor arithmetic is released by the
-    /// operation that consumes it, so a chained expression keeps no intermediate alive.
+    /// tensor with `+ - * /`. Integer tensors use the scalar range-rule per element.
     ///
     /// # Errors
-    /// Rejects non-float elements, a scalar that is not the tensor's element family, and
-    /// operators outside the subset above.
+    /// Rejects unsupported element classes, scalar operands, and operators.
     pub(crate) fn tensor_binary(
         &mut self,
         op: HirBinOp,
@@ -1555,7 +1550,24 @@ impl Emitter<'_> {
         right: &HirExpression,
         l: Operand,
         r: Operand,
+        result_ty: Option<TypeId>,
     ) -> Result<Operand, CodegenError> {
+        if (matches!(l.value, Value::Tensor(elem) if integer_tensor_elem(elem))
+            || matches!(r.value, Value::Tensor(elem) if integer_tensor_elem(elem)))
+            && matches!(
+                op,
+                HirBinOp::Add
+                    | HirBinOp::Sub
+                    | HirBinOp::Mul
+                    | HirBinOp::Div
+                    | HirBinOp::Mod
+                    | HirBinOp::TrueDiv
+                    | HirBinOp::Hadamard
+                    | HirBinOp::HadamardDiv
+            )
+        {
+            return self.tensor_integer_binary(op, left, right, l, r, result_ty);
+        }
         let effect = l.effect || r.effect;
         let float_family =
             |elem: TensorElem| matches!(elem, TensorElem::Float | TensorElem::Float32);
@@ -1640,6 +1652,210 @@ impl Emitter<'_> {
         };
         let text = wrap(&prelude, &format!("{call}({first}, {second}, {release}u)"));
         Ok(Operand::new(text, Value::Tensor(elem)).with_effect(effect))
+    }
+
+    fn tensor_integer_binary(
+        &mut self,
+        op: HirBinOp,
+        left: &HirExpression,
+        right: &HirExpression,
+        mut l: Operand,
+        mut r: Operand,
+        result_ty: Option<TypeId>,
+    ) -> Result<Operand, CodegenError> {
+        let tensor_elem = |value: Value| match value {
+            Value::Tensor(elem) if integer_tensor_elem(elem) => Some(elem),
+            _ => None,
+        };
+        let (Some(_), Some(result_ty)) = (
+            tensor_elem(l.value).or_else(|| tensor_elem(r.value)),
+            result_ty,
+        ) else {
+            return Err(not_yet(
+                "integer tensor lift without an integer result type",
+            ));
+        };
+        let Ty::Tensor(out_elem) = classify(self.types, result_ty)? else {
+            return Err(unsupported("integer tensor lift result is not a tensor"));
+        };
+        if !integer_tensor_elem(out_elem)
+            && !(op == HirBinOp::TrueDiv
+                && matches!(out_elem, TensorElem::Float | TensorElem::Float32))
+        {
+            return Err(not_yet("integer tensor lift to an unsupported element"));
+        }
+        if !matches!(l.value, Value::Tensor(_) | Value::Int | Value::Exact)
+            || !matches!(r.value, Value::Tensor(_) | Value::Int | Value::Exact)
+        {
+            return Err(not_yet("integer tensor lift with a non-integer scalar"));
+        }
+        let tensor_left = matches!(l.value, Value::Tensor(_));
+        let tensor_right = matches!(r.value, Value::Tensor(_));
+        let left_elem = tensor_elem(l.value);
+        let right_elem = tensor_elem(r.value);
+        if tensor_left && left_elem.is_none() || tensor_right && right_elem.is_none() {
+            return Err(not_yet("integer tensor lift outside integer elements"));
+        }
+        let left_release = u8::from(is_fresh_tensor(left, self.names, self.types));
+        let right_release = u8::from(is_fresh_tensor(right, self.names, self.types));
+        let effect = l.effect || r.effect;
+        let mut prelude = self.bind(&mut l)?;
+        prelude.push_str(&self.bind(&mut r)?);
+        let ltext = l.text.clone();
+        let rtext = r.text.clone();
+        let index = format!("faber_i{}", self.temps);
+        let out = format!("faber_o{}", self.temps + 1);
+        self.temps += 2;
+        let src_name = if tensor_left { &ltext } else { &rtext };
+        let left_read = left_elem.map_or_else(
+            || ltext.clone(),
+            |elem| {
+                tensor_cell_operand(
+                    elem,
+                    &format!("faber_tensor_{}_flat_at({ltext}, {index})", elem.marker()),
+                )
+            },
+        );
+        let right_read = right_elem.map_or_else(
+            || rtext.clone(),
+            |elem| {
+                tensor_cell_operand(
+                    elem,
+                    &format!("faber_tensor_{}_flat_at({rtext}, {index})", elem.marker()),
+                )
+            },
+        );
+        let left_value = left_elem.map_or(l.value, tensor_value_class);
+        let right_value = right_elem.map_or(r.value, tensor_value_class);
+        let left_operand = Operand::new(left_read, left_value);
+        let right_operand = Operand::new(right_read, right_value);
+        let scalar_op = match op {
+            HirBinOp::Hadamard => HirBinOp::Mul,
+            HirBinOp::HadamardDiv => HirBinOp::Div,
+            other => other,
+        };
+        let value = if scalar_op == HirBinOp::TrueDiv {
+            self.float_binary(scalar_op, left_operand, right_operand)?
+        } else {
+            let modular_origin = matches!(left_elem, Some(TensorElem::Modular(_)))
+                || matches!(right_elem, Some(TensorElem::Modular(_)))
+                || matches!(out_elem, TensorElem::Modular(_))
+                || (left_elem.is_none() && self.has_modular_origin(left))
+                || (right_elem.is_none() && self.has_modular_origin(right));
+            let wide = modular_origin
+                && (matches!(scalar_op, HirBinOp::Div | HirBinOp::Mod)
+                    || self.modular_mode == crate::expr::ModularMode::PreserveWide);
+            self.arithmetic(scalar_op, left_operand, right_operand, wide)?
+        };
+        let stored = self.settle(value, out_elem.ty())?;
+        if stored.value != Value::from(out_elem.ty()) {
+            return Err(unsupported(
+                "integer tensor lift cell stored without range check",
+            ));
+        }
+        if let Some(elem) = left_elem {
+            self.support.need(Helper::Tensor(elem.family()));
+        }
+        if let Some(elem) = right_elem {
+            self.support.need(Helper::Tensor(elem.family()));
+        }
+        self.support.need(Helper::Tensor(out_elem.family()));
+        self.need_class(Ty::Tensor(out_elem));
+        let payload = self.text_literal("tensor arithmetic shape mismatch")?;
+        let route = self.fault_route(&payload);
+        let shape_guard = if tensor_left && tensor_right {
+            format!(
+                "{ltext}.storage == NULL || {rtext}.storage == NULL || {ltext}.storage->rank != {rtext}.storage->rank || ({ltext}.storage->rank > 0 && memcmp({ltext}.storage->shape, {rtext}.storage->shape, (size_t){ltext}.storage->rank * sizeof(int64_t)) != 0)"
+            )
+        } else {
+            let tensor_name = if tensor_left { &ltext } else { &rtext };
+            format!("{tensor_name}.storage == NULL")
+        };
+        let tensor_release = match (left_elem, right_elem) {
+            (Some(left_elem), Some(right_elem)) if tensor_left && tensor_right => format!(
+                "if ({left_release}u) faber_tensor_{}_release(&{ltext}); if ({right_release}u) faber_tensor_{}_release(&{rtext});",
+                left_elem.marker(),
+                right_elem.marker()
+            ),
+            (Some(left_elem), _) if tensor_left => format!(
+                "if ({left_release}u) faber_tensor_{}_release(&{ltext});",
+                left_elem.marker()
+            ),
+            (_, Some(right_elem)) if tensor_right => format!(
+                "if ({right_release}u) faber_tensor_{}_release(&{rtext});",
+                right_elem.marker()
+            ),
+            _ => return Err(unsupported("integer tensor lift release carrier mismatch")),
+        };
+        let out_marker = out_elem.marker();
+        let text = format!(
+            "(__extension__ ({{ {prelude} if ({shape_guard}) {{ {route} }} faber_tensor_{out_marker} {out} = faber_tensor_{out_marker}_filled_shape({src_name}.storage->rank, {src_name}.storage->shape, ({out_c_type})0); for (size_t {index} = 0; {index} < {src_name}.storage->data_length; ++{index}) {{ {out}.storage->data[{index}] = {stored_text}; }} {tensor_release} {out}; }}))",
+            out_c_type = out_elem.c_type(),
+            stored_text = stored.text,
+        );
+        Ok(Operand::new(text, Value::Tensor(out_elem)).with_effect(effect))
+    }
+
+    pub(crate) fn tensor_unary(
+        &mut self,
+        op: radix_hir::HirUnOp,
+        source: &HirExpression,
+        mut value: Operand,
+        result_ty: Option<TypeId>,
+    ) -> Result<Operand, CodegenError> {
+        let Value::Tensor(source_elem) = value.value else {
+            return Err(unsupported("unary tensor lift on a non-tensor"));
+        };
+        if op != radix_hir::HirUnOp::Neg || !integer_tensor_elem(source_elem) {
+            return Err(not_yet("unary tensor operator outside integer negation"));
+        }
+        let Some(result_ty) = result_ty else {
+            return Err(unsupported("unary tensor lift without a result type"));
+        };
+        let Ty::Tensor(out_elem) = classify(self.types, result_ty)? else {
+            return Err(unsupported("unary tensor lift result is not a tensor"));
+        };
+        if !integer_tensor_elem(out_elem) {
+            return Err(not_yet(
+                "unary integer tensor lift to a non-integer element",
+            ));
+        }
+        let effect = value.effect;
+        let prelude = self.bind(&mut value)?;
+        let tensor = value.text.clone();
+        let index = format!("faber_i{}", self.temps);
+        let out = format!("faber_o{}", self.temps + 1);
+        self.temps += 2;
+        let cell_text = tensor_cell_operand(
+            source_elem,
+            &format!(
+                "faber_tensor_{}_flat_at({tensor}, {index})",
+                source_elem.marker()
+            ),
+        );
+        let cell = Operand::new(cell_text, tensor_value_class(source_elem));
+        let zero = self.int(0)?;
+        let wide = matches!(source_elem, TensorElem::Modular(_))
+            && self.modular_mode == crate::expr::ModularMode::PreserveWide;
+        let negated = self.arithmetic(HirBinOp::Sub, zero, cell, wide)?;
+        let stored = self.settle(negated, out_elem.ty())?;
+        if stored.value != Value::from(out_elem.ty()) {
+            return Err(unsupported("unary tensor cell stored without range check"));
+        }
+        self.support.need(Helper::Tensor(source_elem.family()));
+        self.support.need(Helper::Tensor(out_elem.family()));
+        self.need_class(Ty::Tensor(out_elem));
+        let payload = self.text_literal("tensor unary arithmetic on invalid storage")?;
+        let route = self.fault_route(&payload);
+        let release = u8::from(is_fresh_tensor(source, self.names, self.types));
+        let text = format!(
+            "(__extension__ ({{ {prelude} if ({tensor}.storage == NULL) {{ {route} }} faber_tensor_{out_marker} {out} = faber_tensor_{out_marker}_filled_shape({tensor}.storage->rank, {tensor}.storage->shape, ({out_c_type})0); for (size_t {index} = 0; {index} < {tensor}.storage->data_length; ++{index}) {{ {out}.storage->data[{index}] = {stored_text}; }} if ({release}u) faber_tensor_{source_marker}_release(&{tensor}); {out}; }}))",
+            out_marker = out_elem.marker(),
+            out_c_type = out_elem.c_type(),
+            stored_text = stored.text,
+            source_marker = source_elem.marker(),
+        );
+        Ok(Operand::new(text, Value::Tensor(out_elem)).with_effect(effect))
     }
 
     /// Lower tensor bracket read. This form traps, as the runner's index operator does.
@@ -2193,6 +2409,27 @@ fn cell_offset(
     text
 }
 
+fn integer_tensor_elem(elem: TensorElem) -> bool {
+    matches!(
+        elem,
+        TensorElem::Int | TensorElem::Sized(_) | TensorElem::Modular(_)
+    )
+}
+
+fn tensor_value_class(elem: TensorElem) -> Value {
+    match elem {
+        TensorElem::Sized(IntWidth::U64) | TensorElem::Modular(IntWidth::U64) => Value::Exact,
+        _ => Value::Int,
+    }
+}
+
+fn tensor_cell_operand(elem: TensorElem, text: &str) -> String {
+    match tensor_value_class(elem) {
+        Value::Exact => format!("((faber_i128)({text}))"),
+        _ => format!("((int64_t)({text}))"),
+    }
+}
+
 /// Whether an expression yields a tensor nobody else holds: arithmetic and grouped reductions
 /// allocate their own storage, as does the rank-2 tensor transpose. A path, ordinary call, or
 /// field read may alias a stored tensor, so those are never released by the operation that reads them.
@@ -2208,16 +2445,18 @@ pub(crate) fn is_fresh_tensor(
                 | HirBinOp::Sub
                 | HirBinOp::Mul
                 | HirBinOp::Div
+                | HirBinOp::Mod
                 | HirBinOp::TrueDiv
                 | HirBinOp::Hadamard
                 | HirBinOp::HadamardDiv
                 | HirBinOp::Dot,
             ..
-        ) | HirExpressionKind::Reduction {
-            group: Some(_),
-            filum: false,
-            ..
-        }
+        ) | HirExpressionKind::Unary(radix_hir::HirUnOp::Neg, ..)
+            | HirExpressionKind::Reduction {
+                group: Some(_),
+                filum: false,
+                ..
+            }
     ) || match &expr.kind {
         HirExpressionKind::MethodCall(receiver, method, _, args, _) => {
             receiver.ty.is_some_and(|receiver_ty| {

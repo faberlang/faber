@@ -6,30 +6,7 @@
 //! expected outputs are the MIR runner's oracle texts, so a C run proves the
 //! same behavior the reference route prints.
 
-use crate::test_support::{compile_c, inline, rejected_shaped_lift, run_c};
-
-fn assert_c_gap(body: &str) {
-    let result = compile_c("case.fab", &inline(body));
-    assert!(result.output.is_none());
-    let diagnostic = result
-        .diagnostics
-        .iter()
-        .find(|diagnostic| diagnostic.code == Some("CODEGEN001"))
-        .expect("C emitter rejection");
-    let arg = |name: &str| {
-        diagnostic
-            .args
-            .iter()
-            .find(|arg| arg.name == name)
-            .map(|arg| arg.value.as_str())
-            .expect("diagnostic argument")
-    };
-    assert_eq!(
-        arg("issue"),
-        radix_codegen_shared::not_yet_issue("c_target_unsupported")
-    );
-    assert_eq!(arg("target"), "c");
-}
+use crate::test_support::run_c;
 
 #[test]
 fn f32_axis_sum_reduces_rows_and_columns() {
@@ -103,14 +80,11 @@ fn rank_three_axis_reductions_print_the_flat_row_major_list() {
 }
 
 #[test]
-fn integer_tensor_hadamard_stays_refused_next_to_the_lowered_reductions() {
-    assert_c_gap(
-        "main {\n    let tensor<int, [2]> a ← empty\n    let tensor<int, [2]> b ← empty\n    let tensor<int, [2]> c ← a ⊙ b\n    print c.length()\n}",
+fn integer_tensor_hadamard_and_scalar_times_use_elementwise_lowering() {
+    assert_eq!(
+        run_c(
+            "main {\n    let tensor<int, [2]> a ← [2, 3] ↦ tensor<int, [2]>\n    let tensor<int, [2]> b ← [4, 5] ↦ tensor<int, [2]>\n    let tensor<int, [2]> c ← a ⊙ b\n    print c\n    let tensor<int, [2]> d ← a * 2\n    print d\n}"
+        ),
+        "[8, 15]\n[4, 6]\n"
     );
-    let op = rejected_shaped_lift(
-        "tensor_int_scalar_lift.corpus.fab",
-        "main {\n    let tensor<int, [2]> a ← empty\n    let tensor<int, [2]> c ← a * 2\n    print c.length()\n}",
-        &radix_codegen_shared::not_yet_issue(radix_codegen_shared::tensor_lift_gate::ISSUE),
-    );
-    assert_eq!(op, "*");
 }

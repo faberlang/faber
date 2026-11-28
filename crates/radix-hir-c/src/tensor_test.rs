@@ -395,25 +395,166 @@ fn unsupported_tensor_element_types_fail_closed_by_name() {
 }
 
 #[test]
-fn integer_tensor_arithmetic_stays_refused_by_name() {
-    let issue = rejected_construct(
+fn integer_tensor_addition_uses_the_range_rule_per_cell() {
+    let code = crate::test_support::program(
         "tensor_int_add.corpus.fab",
-        "main {\n    let tensor<int, [2]> a ← empty\n    let tensor<int, [2]> b ← empty\n    let tensor<int, [2]> c ← a + b\n    print c.length()\n}",
+        &crate::test_support::inline(
+            "main {\n    let tensor<u8, [3]> a ← [200, 1, 100] ↦ tensor<u8, [3]>\n    let tensor<u16, [3]> r ← a + 50\n    print r.flatten()\n}",
+        ),
     );
-    assert!(
-        issue.contains("tensor arithmetic outside float elements"),
-        "{issue}"
-    );
+    assert_eq!(run_c_code(&code), "[250, 51, 150]\n");
 }
 
 #[test]
-fn integer_tensor_scalar_arithmetic_uses_the_shared_lift_refusal() {
+fn integer_tensor_scalar_subtraction_preserves_operand_order() {
+    let code = crate::test_support::program(
+        "tensor_int_reverse_sub.corpus.fab",
+        &crate::test_support::inline(
+            "main {\n    let tensor<u8, [2]> a ← [1, 2] ↦ tensor<u8, [2]>\n    let tensor<i16, [2]> r ← 10 - a\n    print r.flatten()\n}",
+        ),
+    );
+    assert_eq!(run_c_code(&code), "[9, 8]\n");
+}
+
+#[test]
+fn integer_tensor_modular_scalar_division_and_remainder_use_wide_helpers() {
+    use radix_codegen_shared::Codegen;
+    use radix_hir::{HirExpressionKind, HirStatementKind};
+    use radix_module::codegen::Target;
+    use radix_module::driver::{AnalyzeRequest, Config, Session, analyze_source};
+    use radix_types::{NumericWidth, Type};
+
+    // Mixed modular/integer operands are refused by the frontend, so test this
+    // emitter boundary with synthetic operand and result type facts.
+    let emit = |first: u8, word: u8, origin: &str| {
+        let session = Session::new(
+            Config::default()
+                .with_target(Target::HirC)
+                .with_dev_locale_root(),
+        );
+        let prints = if origin == "result" {
+            ""
+        } else {
+            "    print d.flatten()\n    print r.flatten()\n"
+        };
+        let scalar = if origin == "nested" { "(w + 1)" } else { "w" };
+        let body = format!(
+            "main {{\n    let tensor<u8, [2]> a ← [{first}, 3] ↦ tensor<u8, [2]>\n    let u8 w ← {word}\n    let tensor<u8, [2]> d ← a / {scalar}\n    let tensor<u8, [2]> r ← {scalar} % a\n{prints}}}"
+        );
+        let mut analyzed = analyze_source(
+            &session,
+            "tensor_modular_scalar.fab",
+            &crate::test_support::inline(&body),
+            AnalyzeRequest::default(),
+        )
+        .expect("analysis");
+        let modular = analyzed.types.intern(Type::ModularWord(NumericWidth::U8));
+        let statements = &mut analyzed.hir.entry.as_mut().unwrap().statements;
+        for (index, scalar_on_left) in [(2, false), (3, true)] {
+            let HirStatementKind::Local(local) = &mut statements[index].kind else {
+                panic!("local")
+            };
+            let expr = local.init.as_mut().unwrap();
+            if origin == "result" {
+                let Type::Tensor(_, shape) = *analyzed.types.get(expr.ty.unwrap()) else {
+                    panic!("tensor")
+                };
+                expr.ty = Some(analyzed.types.tensor_with_shape(modular, shape));
+                local.ty = expr.ty;
+            } else if origin == "scalar" || origin == "nested" {
+                let HirExpressionKind::Binary(_, left, right) = &mut expr.kind else {
+                    panic!("binary")
+                };
+                let scalar = if scalar_on_left { left } else { right };
+                if origin == "nested" {
+                    let HirExpressionKind::Binary(_, left, _) = &mut scalar.kind else {
+                        panic!("nested scalar binary")
+                    };
+                    left.ty = Some(modular);
+                } else {
+                    scalar.ty = Some(modular);
+                }
+            }
+        }
+        crate::CCodegen::new(&analyzed.hir, &analyzed.interner)
+            .generate(&analyzed.hir, &analyzed.types, &analyzed.interner)
+            .expect("C emission")
+            .code
+    };
+    let ordinary = emit(2, 6, "ordinary");
+    assert!(!ordinary.contains("faber_div_wide("), "{ordinary}");
+    assert!(!ordinary.contains("faber_rem_wide("), "{ordinary}");
+    for origin in ["scalar", "nested", "result"] {
+        let code = emit(2, 6, origin);
+        assert!(code.contains("faber_div_wide("), "{code}");
+        assert!(code.contains("faber_rem_wide("), "{code}");
+        let output = match origin {
+            "result" => "",
+            "nested" => "[0, 0]\n[1, 1]\n",
+            _ => "[0, 0]\n[0, 0]\n",
+        };
+        assert_eq!(run_c_code(&code), output);
+    }
+    for (first, word) in [(2, 0), (0, 6)] {
+        let run = crate::test_support::run_c_output(&emit(first, word, "scalar"));
+        assert!(!run.status.success());
+        assert_eq!(
+            String::from_utf8_lossy(&run.stderr),
+            "error: modulus division failed\n"
+        );
+    }
+}
+
+#[test]
+fn integer_tensor_negation_lifts_and_checks_the_element_store() {
+    let code = crate::test_support::program(
+        "tensor_i16_neg.corpus.fab",
+        &crate::test_support::inline(
+            "main {\n    let tensor<i16, [2]> a ← [-2, 4] ↦ tensor<i16, [2]>\n    let tensor<i16, [2]> r ← -a\n    print r.flatten()\n}",
+        ),
+    );
+    assert_eq!(run_c_code(&code), "[2, -4]\n");
+
+    let stderr = run_c_failure(
+        "main {\n    let tensor<u8, [3]> a ← [200, 1, 100] ↦ tensor<u8, [3]>\n    let tensor<u8, [3]> r ← -a\n    print r.flatten()\n}",
+    );
+    assert!(stderr.contains("integer overflow"), "{stderr}");
+}
+
+#[test]
+fn integer_tensor_chained_temporaries_are_released() {
+    let code = crate::test_support::program(
+        "tensor_integer_fresh.fab",
+        &crate::test_support::inline(
+            "main {\n    let tensor<int, [2]> a ← [-2, 4] ↦ tensor<int, [2]>\n    let tensor<int, [2]> b ← [3, 5] ↦ tensor<int, [2]>\n    let list<int> x ← ((-a) + b).flatten()\n    let list<u8> y ← (a % 3).flatten()\n    let list<int> z ← (-(-a)).flatten()\n    let list<int> w ← (a + b).flatten()\n    print x\n    print y\n    print z\n    print w\n}",
+        ),
+    );
+    assert_eq!(
+        code.matches("if (1u) faber_tensor_i64_release(&").count(),
+        2,
+        "nested unary temporaries must be released:\n{code}"
+    );
+    assert_eq!(
+        code.matches("if ((1u) != 0u) { faber_tensor_i64_release(&")
+            .count(),
+        3,
+        "fresh integer receivers must be released:\n{code}"
+    );
+    assert!(
+        code.contains("if ((1u) != 0u) { faber_tensor_u8_release(&"),
+        "fresh remainder receiver must be released:\n{code}"
+    );
+    assert_eq!(run_c_code(&code), "[5, 1]\n[1, 1]\n[-2, 4]\n[1, 9]\n");
+}
+
+#[test]
+fn integer_tensor_extrema_keep_the_shared_lift_refusal() {
     let op = rejected_shaped_lift(
-        "tensor_int_mul.corpus.fab",
-        "main {\n    let tensor<int, [2]> a ← empty\n    let tensor<int, [2]> c ← a * 2\n    print c.length()\n}",
+        "tensor_int_maximus.corpus.fab",
+        "+++ toml\nlocale = \"la\"\n+++ faber\nincipit {\n    sit lista<u8> adata ← [200, 100]\n    sit tensor<u8, [2]> a ← adata ↦ tensor<u8, [2]>\n    sit lista<u16> bdata ← [1000, 2]\n    sit tensor<u16, [2]> b ← bdata ↦ tensor<u16, [2]>\n    sit tensor<u16, [2]> m ← a.maximus(b)\n    nota m.flatten()\n}\n",
         &radix_codegen_shared::not_yet_issue(radix_codegen_shared::tensor_lift_gate::ISSUE),
     );
-    assert_eq!(op, "*");
+    assert_eq!(op, "⤒ ⤓");
 }
 
 #[test]
