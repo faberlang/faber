@@ -433,3 +433,72 @@ fn const_tensor_conversion_from_constant_list_is_admitted() {
     );
     assert!(fixture.is_ok(), "diagnostics: {:?}", fixture.diagnostics);
 }
+
+#[test]
+fn const_set_conversion_from_constant_list_is_admitted() {
+    let (konst, _) = static_const(
+        "fixum copia<textus> NOMINA = [\"Anna\", \"Roma\"] ↦ copia<textus>\n",
+        "NOMINA",
+    );
+    assert!(matches!(
+        konst.value.kind,
+        HirExpressionKind::Conversio { .. }
+    ));
+}
+
+#[test]
+fn const_set_direct_destination_typed_list_is_admitted() {
+    let (konst, _) = static_const(
+        "fixum copia<textus> NOMINA = [\"Anna\", \"Roma\"]\n",
+        "NOMINA",
+    );
+    assert!(matches!(
+        konst.value.kind,
+        HirExpressionKind::Conversio { .. }
+    ));
+}
+
+#[test]
+fn const_set_folds_constant_elements_and_keeps_authored() {
+    let (konst, interner) = static_const(
+        "fixum textus PRAE = \"ab\"\nfixum copia<textus> NOMINA = [PRAE + \"cd\", \"ef\"] ↦ copia<textus>\n",
+        "NOMINA",
+    );
+    let HirExpressionKind::Conversio { source, .. } = &konst.value.kind else {
+        panic!("expected conversion, got {:?}", konst.value.kind);
+    };
+    let HirExpressionKind::Array(elements) = &source.kind else {
+        panic!("expected array source, got {:?}", source.kind);
+    };
+    let radix_hir::HirArrayElement::Expr(first) = &elements[0] else {
+        panic!("expected expression element");
+    };
+    let HirExpressionKind::Literal(HirLiteral::String(sym)) = first.kind else {
+        panic!("expected folded string literal, got {:?}", first.kind);
+    };
+    assert_eq!(interner.resolve(sym), "abcd");
+    assert!(
+        konst.statica.as_ref().is_some_and(|s| s.authored.is_some()),
+        "folding inside const set preserves authored initializer for re-emission"
+    );
+}
+
+#[test]
+fn const_set_from_const_list_ref_is_admitted() {
+    let fixture = analyze_source_la(
+        "fixum lista<textus> FONTES = [\"a\", \"b\"]\nfixum copia<textus> NOMINA = FONTES ↦ copia<textus>\n",
+    );
+    assert!(fixture.is_ok(), "diagnostics: {:?}", fixture.diagnostics);
+}
+
+#[test]
+fn const_set_with_non_constant_element_is_rejected() {
+    assert_rejects_with_issue_la(
+        "functio f() → textus { redde \"a\" }\nfixum copia<textus> NOMINA = [f()] ↦ copia<textus>\n",
+        "constant_initializer_not_constant",
+    );
+    assert_rejects_with_issue_la(
+        "functio f() → textus { redde \"a\" }\nfixum copia<textus> NOMINA = [f()]\n",
+        "constant_initializer_not_constant",
+    );
+}

@@ -487,6 +487,17 @@ impl Evaluator<'_> {
         }
     }
 
+    /// Whether `ty` (peeling aliases) is a set type (`Type::Set`).
+    fn is_set_target(&self, mut ty: TypeId) -> bool {
+        loop {
+            match self.types.get(ty) {
+                Type::Alias(_, inner) => ty = *inner,
+                Type::Set(_) => return true,
+                _ => return false,
+            }
+        }
+    }
+
     /// Whether `ty` (peeling aliases) is a list type (`Array`, `BoundedArray`,
     /// or `RangedArray`).
     fn is_list_type(&self, ty: Option<TypeId>) -> bool {
@@ -539,8 +550,10 @@ impl Evaluator<'_> {
                 .ok_or(Fault::at(ISSUE_NOT_CONSTANT, expr.span))?,
             HirExpressionKind::Praefixum(_) => return Err(Fault::at(ISSUE_DEFERRED, expr.span)),
             // An implicit store node (a narrowing into the static's slot), or
-            // an explicit list-to-static-tensor conversion (`[...] ↦ tensor<T, [N]>`):
-            // the exact source value must evaluate as a constant and fit the target slot.
+            // an explicit/desugared list-to-static-tensor (`[...] ↦ tensor<T, [N]>`)
+            // or list-to-set (`[...] ↦ set<T>` / destination-typed `[...]`)
+            // conversion: the exact source value must evaluate as a constant and
+            // fit the target slot.
             HirExpressionKind::Conversio {
                 source,
                 target: radix_hir::HirConversioTarget::Type(target),
@@ -549,7 +562,8 @@ impl Evaluator<'_> {
                 implicit,
                 ..
             } if implicit.is_some()
-                || (self.is_static_tensor_target(*target) && self.is_list_type(source.ty)) =>
+                || ((self.is_static_tensor_target(*target) || self.is_set_target(*target))
+                    && self.is_list_type(source.ty)) =>
             {
                 let value = self.eval(source, interner)?;
                 self.fit_slot(value, Some(*target), expr.span)?

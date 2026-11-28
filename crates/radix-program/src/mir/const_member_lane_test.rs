@@ -280,6 +280,72 @@ test "module const set conversion membership" {
     );
 }
 
+/// Module-level `const set<string>` (both explicit `↦ set<string>` and
+/// destination-typed `[...]`) must transplant across sibling units and run
+/// membership queries on the package-MIR test lane.
+#[test]
+fn package_test_module_const_set_conversion_membership_runs() {
+    let dir = crate::test_support::test_temp_dir("module-const-set-runs");
+    let src = write_const_member_package(
+        dir.as_ref(),
+        "setconst",
+        r#"+++
+locale = "en"
++++
+
+@ public
+const set<string> KEYS = ["a", "b", "a"] ↦ set<string>
+
+@ public
+const set<string> DIRECT = ["x", "y"]
+
+@ public
+fn admits(string k) → bool {
+    return k ∈ KEYS
+}
+"#,
+        Some(
+            r#"+++
+locale = "en"
++++
+import from "setconst:keys" keys
+
+@ public
+fn admits_via_module(string k) → bool {
+    return k ∈ keys.KEYS or k ∈ keys.DIRECT
+}
+"#,
+        ),
+    );
+    fs::write(
+        src.join("main.proba"),
+        r#"+++
+locale = "en"
++++
+import from "setconst:keys" keys
+import from "setconst:reader" reader
+
+test "module const set membership" {
+    assert keys.admits("a") ≡ true
+    assert keys.admits("z") ≡ false
+    assert reader.admits_via_module("b") ≡ true
+    assert reader.admits_via_module("y") ≡ true
+    assert reader.admits_via_module("z") ≡ false
+    print keys.admits("a")
+    print reader.admits_via_module("y")
+    print reader.admits_via_module("z")
+}
+"#,
+    )
+    .expect("write main.proba");
+    let output = run_const_member_package_tests(&src);
+    assert_eq!(
+        output,
+        vec!["true".to_owned(), "true".to_owned(), "false".to_owned()],
+        "module const set must lower and transplant cleanly across package units"
+    );
+}
+
 /// A library reader is outside the application's local-node closure. Its
 /// namespace const reads need bindings in the cached library analysis, not
 /// just in the application entry or sibling analyses.
