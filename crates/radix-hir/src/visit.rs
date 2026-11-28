@@ -352,7 +352,11 @@ pub fn walk_stmt<V: HirVisitor>(visitor: &mut V, stmt: &HirStatement) {
                 visitor.visit_expr(expr);
             }
         }
-        HirStatementKind::Rumpe | HirStatementKind::Perge | HirStatementKind::Tacet => {}
+        HirStatementKind::ReduceNext(expr) => visitor.visit_expr(expr),
+        HirStatementKind::Rumpe
+        | HirStatementKind::Perge
+        | HirStatementKind::Tacet
+        | HirStatementKind::ReduceStop => {}
         HirStatementKind::IncDec(inc_dec) => visitor.visit_expr(&inc_dec.target),
         HirStatementKind::Custodi(custodi) => {
             for clause in &custodi.clauses {
@@ -610,6 +614,13 @@ pub fn walk_expr<V: HirVisitor>(visitor: &mut V, expr: &HirExpression) {
             if let Some(identity) = identity {
                 visitor.visit_expr(identity);
             }
+        }
+        HirExpressionKind::CarriedReduce {
+            init, carry, nest, ..
+        } => {
+            visitor.visit_expr(init);
+            visitor.visit_def(carry.0, carry.1);
+            visitor.visit_expr(nest);
         }
         HirExpressionKind::Scan {
             source,
@@ -1131,7 +1142,11 @@ pub fn walk_stmt_mut<V: HirVisitorMut>(visitor: &mut V, stmt: &mut HirStatement)
                 visitor.visit_expr_mut(expr);
             }
         }
-        HirStatementKind::Rumpe | HirStatementKind::Perge | HirStatementKind::Tacet => {}
+        HirStatementKind::ReduceNext(expr) => visitor.visit_expr_mut(expr),
+        HirStatementKind::Rumpe
+        | HirStatementKind::Perge
+        | HirStatementKind::Tacet
+        | HirStatementKind::ReduceStop => {}
         HirStatementKind::IncDec(inc_dec) => visitor.visit_expr_mut(&mut inc_dec.target),
         HirStatementKind::Custodi(custodi) => {
             for clause in &mut custodi.clauses {
@@ -1377,6 +1392,13 @@ pub fn walk_expr_mut<V: HirVisitorMut>(visitor: &mut V, expr: &mut HirExpression
             if let Some(identity) = identity {
                 visitor.visit_expr_mut(identity);
             }
+        }
+        HirExpressionKind::CarriedReduce {
+            init, carry, nest, ..
+        } => {
+            visitor.visit_expr_mut(init);
+            visitor.visit_def(carry.0, carry.1);
+            visitor.visit_expr_mut(nest);
         }
         HirExpressionKind::Scan {
             source,

@@ -520,7 +520,27 @@ fn resolve_stmt(
         }
         StmtKind::Import(_decl) => {}
         StmtKind::Block(block) => resolve_block(resolver, interner, block, errors),
-        StmtKind::Expr(expr) => resolve_expr(resolver, interner, &expr.expr, errors),
+        StmtKind::Expr(expr) => {
+            // Outside a carried reduction body, a bare statement matching the
+            // locale's `siste`/`stop` spelling is refused by name when it does
+            // not resolve to a live binding or variant; an in-scope variable
+            // named `stop` stays an ordinary identifier.
+            if let ExprKind::Ident(ident) = &expr.expr.kind
+                && resolver.is_siste_word(ident.name)
+                && resolver.lookup(ident.name).is_none()
+                && matches!(
+                    resolver.lookup_variant_bare(ident.name),
+                    BareVariantLookup::None
+                )
+            {
+                errors.push(
+                    SemanticError::structured(SemanticErrorKind::TypeMismatch, ident.span)
+                        .with_arg("issue", "reducta_stop_outside_carried"),
+                );
+            } else {
+                resolve_expr(resolver, interner, &expr.expr, errors);
+            }
+        }
         StmtKind::IncDec(stmt) => resolve_expr(resolver, interner, &stmt.target, errors),
         StmtKind::Si(stmt) => resolve_si_stmt(resolver, interner, stmt, errors),
         StmtKind::Dum(stmt) => {
@@ -912,6 +932,65 @@ fn resolve_probandum(
 }
 
 /// Resolve one clause per lexical loop scope, so inner sources see outer binders.
+fn resolve_carried_reducta_clauses(
+    resolver: &mut Resolver,
+    interner: &Interner,
+    expr: &radix_syntax::CarriedReductaExpr,
+    index: usize,
+    errors: &mut Vec<SemanticError>,
+) {
+    let Some(clause) = expr.clauses.get(index) else {
+        resolver.enter_scope(ScopeKind::CarriedReduce);
+        // The carry binding is always read-only, independent of binder mutability.
+        define_symbol(
+            resolver,
+            expr.carry.name,
+            expr.carry.span,
+            SymbolKind::Local,
+            false,
+            errors,
+        );
+        for filter in &expr.filters {
+            resolve_expr(resolver, interner, filter, errors);
+        }
+        resolve_block(resolver, interner, &expr.body, errors);
+        resolver.exit_scope();
+        return;
+    };
+    let enum_source = !matches!(clause.mode, radix_syntax::IteraMode::Ab);
+    for source in &clause.sources {
+        if enum_source && is_enum_iteration_source(resolver, source) {
+            continue;
+        }
+        resolve_expr(resolver, interner, source, errors);
+    }
+    resolver.enter_scope(ScopeKind::Block);
+    if let Some(coordinates) = expr.apud.get(index) {
+        for ident in coordinates {
+            define_symbol(
+                resolver,
+                ident.name,
+                ident.span,
+                SymbolKind::Local,
+                false,
+                errors,
+            );
+        }
+    }
+    if let Some(bindings) = expr.bindings.get(index) {
+        for binding in bindings {
+            define_binding_pattern(
+                resolver,
+                binding,
+                expr.mutability == radix_syntax::AstMutability::Mutable,
+                errors,
+            );
+        }
+    }
+    resolve_carried_reducta_clauses(resolver, interner, expr, index + 1, errors);
+    resolver.exit_scope();
+}
+
 fn resolve_itera_clauses(
     resolver: &mut Resolver,
     interner: &Interner,
@@ -1878,44 +1957,8 @@ fn resolve_expr(
             resolver.exit_scope();
         }
         ExprKind::CarriedReducta(expr) => {
-            for clause in &expr.clauses {
-                for source in &clause.sources {
-                    resolve_expr(resolver, interner, source, errors);
-                }
-            }
             resolve_expr(resolver, interner, &expr.init, errors);
-            resolver.enter_scope(ScopeKind::Block);
-            for coordinate in expr.apud.iter().flatten() {
-                define_symbol(
-                    resolver,
-                    coordinate.name,
-                    coordinate.span,
-                    SymbolKind::Local,
-                    false,
-                    errors,
-                );
-            }
-            define_symbol(
-                resolver,
-                expr.carry.name,
-                expr.carry.span,
-                SymbolKind::Local,
-                expr.mutability == radix_syntax::AstMutability::Mutable,
-                errors,
-            );
-            for binding in expr.bindings.iter().flatten() {
-                define_binding_pattern(
-                    resolver,
-                    binding,
-                    expr.mutability == radix_syntax::AstMutability::Mutable,
-                    errors,
-                );
-            }
-            for filter in &expr.filters {
-                resolve_expr(resolver, interner, filter, errors);
-            }
-            resolve_block(resolver, interner, &expr.body, errors);
-            resolver.exit_scope();
+            resolve_carried_reducta_clauses(resolver, interner, expr, 0, errors);
         }
         ExprKind::Scan(expr) => {
             resolve_expr(resolver, interner, &expr.source, errors);

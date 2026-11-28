@@ -40,10 +40,33 @@
 //! file access, launches no processes, and executes none of the represented
 //! printing, throwing, awaiting, or compile-time operations.
 
-use super::{HirBlock, HirExpression, HirStatement, HirStatementKind, Lowerer, pattern};
+use super::{BodyFrame, HirBlock, HirExpression, HirStatement, HirStatementKind, Lowerer, pattern};
+use crate::SemanticErrorKind;
+use radix_diagnostics::DiagnosticArg;
 use radix_hir::{HirCasuArm, HirExpressionKind, HirLiteral, HirPattern, HirScribeKind};
 use radix_lexer::Span;
 use radix_syntax::{Stmt, StmtKind};
+
+/// Borrowed iteration head and body shared by `itera` statements and carried reductions.
+pub(super) struct IteraLowerInput<'a> {
+    pub clauses: &'a [radix_syntax::IteraClause],
+    pub bindings: &'a [Vec<radix_syntax::BindingPattern>],
+    pub conversions: &'a [Vec<Option<radix_syntax::ConversioTail>>],
+    pub apud: &'a [Vec<radix_syntax::Ident>],
+    pub filum: Option<&'a radix_syntax::Ident>,
+    pub mutability: radix_syntax::AstMutability,
+    pub filters: &'a [radix_syntax::Expr],
+    pub body: IteraBodyRef<'a>,
+    pub catch: Option<&'a radix_syntax::CapeClause>,
+    /// Present only when lowering a carried reduction head: `(carry_def_id, carry_name)`.
+    pub carried: Option<(radix_hir::DefId, radix_lexer::Symbol)>,
+}
+
+/// Borrowed body surface for [`IteraLowerInput`].
+pub(super) enum IteraBodyRef<'a> {
+    IfBody(&'a radix_syntax::IfBody),
+    Block(&'a radix_syntax::BlockStmt),
+}
 
 /// Allocate an untyped `Error` expression at `span` without emitting a diagnostic.
 ///
@@ -201,15 +224,12 @@ pub fn lower_stmt(lowerer: &mut Lowerer, stmt: &Stmt) -> HirStatement {
             let value = ret.value.as_deref().map(|value| lowerer.lower_expr(value));
             HirStatementKind::ReddeFilum(value)
         }
-        StmtKind::Rumpe(_) => HirStatementKind::Rumpe,
-        StmtKind::Perge(_) => HirStatementKind::Perge,
+        StmtKind::Rumpe(rumpe) => lowerer.lower_rumpe(rumpe.span),
+        StmtKind::Perge(perge) => lowerer.lower_perge(perge.span),
         StmtKind::Iace(iace_stmt) => lowerer.lower_iace(iace_stmt),
         StmtKind::Mori(mori_stmt) => lowerer.lower_mori(mori_stmt),
         StmtKind::Tacet(_) => HirStatementKind::Tacet,
-        StmtKind::Siste => {
-            lowerer.error("reducta_carry_not_lowered");
-            HirStatementKind::Tacet
-        }
+        StmtKind::Siste => lowerer.lower_siste(span),
         // `reddet f` returns the awaited future; `tacebit f` awaits it to
         // completion and discards the value, so it stays a plain expression.
         StmtKind::Reddet(stmt) => {
@@ -1213,7 +1233,9 @@ impl Lowerer<'_> {
     /// Lower `dum` as loop-like expression HIR, preserving any `cape` handler.
     fn lower_dum(&mut self, while_stmt: &radix_syntax::DumStmt) -> HirStatementKind {
         let cond = self.lower_expr(&while_stmt.cond);
+        self.body_frames.push(BodyFrame::Loop);
         let body = self.lower_ergo_body(&while_stmt.body);
+        self.body_frames.pop();
         let dum = HirExpression {
             id: self.next_hir_id(),
             kind: HirExpressionKind::Dum(Box::new(cond), body),
@@ -1363,14 +1385,67 @@ impl Lowerer<'_> {
         Some(combined)
     }
 
-    /// Lower an `itera` body and wrap it in `si <filters>` when filter guards are present.
-    fn lower_itera_body_with_filters(
-        &mut self,
-        body: &radix_syntax::IfBody,
-        filters: &[radix_syntax::Expr],
-    ) -> HirBlock {
-        let cond = self.lower_filter_chain(filters);
-        let lowered = self.lower_ergo_body(body);
+    /// Lower an `itera` or carried-reduction leaf body, wrapping it in `si <filters>`
+    /// when filter guards are present and pushing the appropriate control-flow frame.
+    fn lower_itera_body_with_filters(&mut self, input: &IteraLowerInput<'_>) -> HirBlock {
+        if let Some((carry_def, carry_name)) = input.carried {
+            self.push_scope();
+            self.bind_local(carry_name, carry_def);
+            self.body_frames.push(BodyFrame::Carried);
+            let cond = self.lower_filter_chain(input.filters);
+            let lowered = match input.body {
+                IteraBodyRef::IfBody(body) => self.lower_ergo_body(body),
+                IteraBodyRef::Block(block) => self.lower_block(block),
+            };
+            self.body_frames.pop();
+            self.pop_scope();
+            let Some(cond) = cond else {
+                return lowered;
+            };
+            let span = lowered.span;
+            // A false filter element keeps the incoming carried state and
+            // advances to the next iteration without running the authored body.
+            let skip_stmt = HirStatement {
+                id: self.next_hir_id(),
+                kind: HirStatementKind::ReduceNext(HirExpression {
+                    id: self.next_hir_id(),
+                    kind: HirExpressionKind::Path(carry_def),
+                    ty: None,
+                    span,
+                }),
+                span,
+            };
+            let if_expr = HirExpression {
+                id: self.next_hir_id(),
+                kind: HirExpressionKind::Si {
+                    cond: Box::new(cond),
+                    then_block: lowered,
+                    then_catch: None,
+                    else_block: Some(HirBlock::simple(vec![skip_stmt], None, span)),
+                },
+                ty: None,
+                span,
+            };
+            let stmt = HirStatement {
+                id: self.next_hir_id(),
+                kind: HirStatementKind::Expr(if_expr),
+                span,
+            };
+            return HirBlock::simple(vec![stmt], None, span);
+        }
+
+        let frame = if input.filum.is_some() {
+            BodyFrame::Filum
+        } else {
+            BodyFrame::Loop
+        };
+        let cond = self.lower_filter_chain(input.filters);
+        self.body_frames.push(frame);
+        let lowered = match input.body {
+            IteraBodyRef::IfBody(body) => self.lower_ergo_body(body),
+            IteraBodyRef::Block(block) => self.lower_block(block),
+        };
+        self.body_frames.pop();
         let Some(cond) = cond else {
             return lowered;
         };
@@ -1395,12 +1470,41 @@ impl Lowerer<'_> {
     }
 
     fn lower_itera(&mut self, iter_stmt: &radix_syntax::IteraStmt) -> HirStatementKind {
-        let conversions_match = iter_stmt.conversions.len() == iter_stmt.bindings.len()
-            && iter_stmt
-                .conversions
-                .iter()
-                .zip(&iter_stmt.bindings)
-                .all(|(tails, group)| tails.len() == group.len());
+        let input = IteraLowerInput {
+            clauses: &iter_stmt.clauses,
+            bindings: &iter_stmt.bindings,
+            conversions: &iter_stmt.conversions,
+            apud: &iter_stmt.apud,
+            filum: iter_stmt.filum.as_ref(),
+            mutability: iter_stmt.mutability,
+            filters: &iter_stmt.filters,
+            body: IteraBodyRef::IfBody(&iter_stmt.body),
+            catch: iter_stmt.catch.as_ref(),
+            carried: None,
+        };
+        HirStatementKind::Expr(self.lower_itera_input_expr(&input, self.current_span))
+    }
+
+    pub(super) fn lower_itera_input_expr(
+        &mut self,
+        iter_stmt: &IteraLowerInput<'_>,
+        span: Span,
+    ) -> HirExpression {
+        let prev_span = self.current_span;
+        self.current_span = span;
+        let result = self.lower_itera_input_inner(iter_stmt);
+        self.current_span = prev_span;
+        result
+    }
+
+    fn lower_itera_input_inner(&mut self, iter_stmt: &IteraLowerInput<'_>) -> HirExpression {
+        let conversions_match = iter_stmt.carried.is_some()
+            || (iter_stmt.conversions.len() == iter_stmt.bindings.len()
+                && iter_stmt
+                    .conversions
+                    .iter()
+                    .zip(iter_stmt.bindings)
+                    .all(|(tails, group)| tails.len() == group.len()));
         if iter_stmt.clauses.is_empty()
             || iter_stmt.bindings.len() != iter_stmt.clauses.len()
             || !conversions_match
@@ -1412,17 +1516,16 @@ impl Lowerer<'_> {
                 )],
                 self.current_span,
             );
-            return HirStatementKind::Expr(error_expr(self, self.current_span));
+            return error_expr(self, self.current_span);
         }
         if iter_stmt.clauses.len() > 1 {
             // A head with commas is a nest, not a product: recursively lower its
             // clauses from outermost to innermost while keeping each outer
             // binder scope open for inner sources and the final body.
-            let lane = iter_stmt.filum.as_ref().map(|_| self.next_lane_domain());
+            let lane = iter_stmt.filum.map(|_| self.next_lane_domain());
             let span = self.current_span;
             let expr = self.lower_nested_itera_clause(iter_stmt, 0, span, lane);
-            let expr = self.with_optional_catch(iter_stmt.catch.as_ref(), expr);
-            return HirStatementKind::Expr(expr);
+            return self.with_optional_catch(iter_stmt.catch, expr);
         }
         let clause = &iter_stmt.clauses[0];
         let bindings = &iter_stmt.bindings[0];
@@ -1440,7 +1543,7 @@ impl Lowerer<'_> {
                 )],
                 source.span,
             );
-            return HirStatementKind::Expr(error_expr(self, source.span));
+            return error_expr(self, source.span);
         }
         if matches!(clause.mode, radix_syntax::IteraMode::Ab) && clause.sources.len() > 1 {
             self.error_with_args_at(
@@ -1450,7 +1553,7 @@ impl Lowerer<'_> {
                 )],
                 clause.sources[1].span,
             );
-            return HirStatementKind::Expr(error_expr(self, self.current_span));
+            return error_expr(self, self.current_span);
         }
         // Ex series use the lockstep typecheck node; range clauses are unary.
         if clause.sources.len() > 1 || bindings.len() > 1 {
@@ -1475,7 +1578,7 @@ impl Lowerer<'_> {
                 )],
                 iter.span,
             );
-            return HirStatementKind::Expr(error_expr(self, iter.span));
+            return error_expr(self, iter.span);
         };
         let binding_span = binding_pattern_span(first_binding);
         // A named binder's conversion tail hides the element under a synthetic
@@ -1508,7 +1611,7 @@ impl Lowerer<'_> {
                     )],
                     binding_span,
                 );
-                return HirStatementKind::Expr(error_expr(self, binding_span));
+                return error_expr(self, binding_span);
             }
         };
         // Synthesized identifier node for the element binding; the parser id
@@ -1539,7 +1642,7 @@ impl Lowerer<'_> {
             kind: HirExpressionKind::Itera {
                 mode,
                 coordinates: coordinate_bindings,
-                filum: iter_stmt.filum.as_ref().map(|_| self.next_lane_domain()),
+                filum: iter_stmt.filum.map(|_| self.next_lane_domain()),
                 binding,
                 binding_name,
                 binding_ty: None,
@@ -1551,9 +1654,7 @@ impl Lowerer<'_> {
             span: self.current_span,
         };
 
-        let expr = self.with_optional_catch(iter_stmt.catch.as_ref(), expr);
-
-        HirStatementKind::Expr(expr)
+        self.with_optional_catch(iter_stmt.catch, expr)
     }
 
     /// Lower one clause of a comma-separated head, retaining its scope while
@@ -1564,7 +1665,7 @@ impl Lowerer<'_> {
     /// clause because they cannot carry per-loop lane metadata.
     fn lower_nested_itera_clause(
         &mut self,
-        iter_stmt: &radix_syntax::IteraStmt,
+        iter_stmt: &IteraLowerInput<'_>,
         index: usize,
         span: Span,
         lane: Option<u32>,
@@ -1636,7 +1737,7 @@ impl Lowerer<'_> {
         let coordinates = iter_stmt.apud.get(index).cloned().unwrap_or_default();
         let next_body = |lowerer: &mut Lowerer<'_>| {
             if index + 1 == iter_stmt.clauses.len() {
-                lowerer.lower_itera_body_with_filters(&iter_stmt.body, &iter_stmt.filters)
+                lowerer.lower_itera_body_with_filters(iter_stmt)
             } else {
                 let nested = lowerer.lower_nested_itera_clause(iter_stmt, index + 1, span, lane);
                 HirBlock::simple(
@@ -1887,7 +1988,7 @@ impl Lowerer<'_> {
     /// scope that also contains the body. The scope is popped before an optional
     /// catch wraps the whole loop. Count equality and coordinate cardinality are
     /// left to typecheck; this helper neither truncates nor pads mismatched lists.
-    fn lower_lockstep_itera(&mut self, iter_stmt: &radix_syntax::IteraStmt) -> HirStatementKind {
+    fn lower_lockstep_itera(&mut self, iter_stmt: &IteraLowerInput<'_>) -> HirExpression {
         // Series shapes cannot lower a head conversion yet; refuse by name
         // instead of silently dropping the tail.
         if let Some(tail) = iter_stmt
@@ -1902,11 +2003,11 @@ impl Lowerer<'_> {
                 )],
                 tail.span,
             );
-            return HirStatementKind::Expr(error_expr(self, self.current_span));
+            return error_expr(self, self.current_span);
         }
         // The series node carries no lane-binder metadata; a declared `filum`
         // clause declines whole instead of silently dropping the binder.
-        if let Some(lane) = iter_stmt.filum.as_ref() {
+        if let Some(lane) = iter_stmt.filum {
             self.error_with_args_at(
                 vec![radix_diagnostics::DiagnosticArg::new(
                     "issue",
@@ -1914,14 +2015,14 @@ impl Lowerer<'_> {
                 )],
                 lane.span,
             );
-            return HirStatementKind::Expr(error_expr(self, self.current_span));
+            return error_expr(self, self.current_span);
         }
         let clause = &iter_stmt.clauses[0];
         let Some(bindings) = self.lower_itera_name_bindings(
             &iter_stmt.bindings[0],
             "itera_lockstep_binder_pattern_unsupported",
         ) else {
-            return HirStatementKind::Expr(error_expr(self, self.current_span));
+            return error_expr(self, self.current_span);
         };
 
         self.push_scope();
@@ -1946,7 +2047,7 @@ impl Lowerer<'_> {
             .iter()
             .map(|source| self.lower_expr(source))
             .collect();
-        let body = self.lower_itera_body_with_filters(&iter_stmt.body, &iter_stmt.filters);
+        let body = self.lower_itera_body_with_filters(iter_stmt);
         self.pop_scope();
         let expr = HirExpression {
             id: self.next_hir_id(),
@@ -1961,9 +2062,7 @@ impl Lowerer<'_> {
             span: self.current_span,
         };
 
-        let expr = self.with_optional_catch(iter_stmt.catch.as_ref(), expr);
-
-        HirStatementKind::Expr(expr)
+        self.with_optional_catch(iter_stmt.catch, expr)
     }
 
     /// Allocate, but do not scope-bind, an ordered name-only binder series.
@@ -2007,10 +2106,7 @@ impl Lowerer<'_> {
     /// `itera_thread_requires_single_source`, and non-name binders also diagnose;
     /// each of these paths returns an error expression without lowering the body.
     /// After the body scope is popped, an optional catch wraps the complete loop.
-    fn lower_range_product_itera(
-        &mut self,
-        iter_stmt: &radix_syntax::IteraStmt,
-    ) -> HirStatementKind {
+    fn lower_range_product_itera(&mut self, iter_stmt: &IteraLowerInput<'_>) -> HirExpression {
         // Series shapes cannot lower a head conversion yet; refuse by name
         // instead of silently dropping the tail.
         if let Some(tail) = iter_stmt
@@ -2025,7 +2121,7 @@ impl Lowerer<'_> {
                 )],
                 tail.span,
             );
-            return HirStatementKind::Expr(error_expr(self, self.current_span));
+            return error_expr(self, self.current_span);
         }
         if let Some(coordinate) = iter_stmt.apud.iter().flatten().next() {
             self.error_with_args_at(
@@ -2035,11 +2131,11 @@ impl Lowerer<'_> {
                 )],
                 coordinate.span,
             );
-            return HirStatementKind::Expr(error_expr(self, self.current_span));
+            return error_expr(self, self.current_span);
         }
         // The range-product node carries no lane-binder metadata; a declared
         // `filum` clause declines whole instead of silently dropping it.
-        if let Some(lane) = iter_stmt.filum.as_ref() {
+        if let Some(lane) = iter_stmt.filum {
             self.error_with_args_at(
                 vec![radix_diagnostics::DiagnosticArg::new(
                     "issue",
@@ -2047,13 +2143,13 @@ impl Lowerer<'_> {
                 )],
                 lane.span,
             );
-            return HirStatementKind::Expr(error_expr(self, self.current_span));
+            return error_expr(self, self.current_span);
         }
         let source_bindings = &iter_stmt.bindings[0];
         let Some(bindings) =
             self.lower_itera_name_bindings(source_bindings, "itera_binder_pattern_unsupported")
         else {
-            return HirStatementKind::Expr(error_expr(self, self.current_span));
+            return error_expr(self, self.current_span);
         };
 
         let ranges = iter_stmt.clauses[0]
@@ -2068,7 +2164,7 @@ impl Lowerer<'_> {
                 self.bind_local(*name, *def_id);
             }
         }
-        let body = self.lower_itera_body_with_filters(&iter_stmt.body, &iter_stmt.filters);
+        let body = self.lower_itera_body_with_filters(iter_stmt);
         self.pop_scope();
         let expr = HirExpression {
             id: self.next_hir_id(),
@@ -2082,16 +2178,112 @@ impl Lowerer<'_> {
             span: self.current_span,
         };
 
-        let expr = self.with_optional_catch(iter_stmt.catch.as_ref(), expr);
-
-        HirStatementKind::Expr(expr)
+        self.with_optional_catch(iter_stmt.catch, expr)
     }
 
-    /// Preserve a normal return, with `None` meaning the source supplied no value.
-    /// Return-position legality and result compatibility are not checked here.
+    /// Lower `redde` against the innermost control-flow frame.
+    ///
+    /// Inside a carried reduction body, a valued `redde v` becomes `ReduceNext(v)`
+    /// and a bare `redde` is refused as `reducta_carry_bare_return`. Nested
+    /// closures, term bodies, and thread loops retain ordinary `Redde`.
     fn lower_redde(&mut self, ret: &radix_syntax::ReddeStmt) -> HirStatementKind {
+        for frame in self.body_frames.iter().rev() {
+            match frame {
+                BodyFrame::Loop | BodyFrame::Breakable => {}
+                BodyFrame::Carried => {
+                    return match &ret.value {
+                        Some(expr) => HirStatementKind::ReduceNext(self.lower_expr(expr)),
+                        None => {
+                            self.push_error(
+                                SemanticErrorKind::TypeMismatch,
+                                vec![DiagnosticArg::new("issue", "reducta_carry_bare_return")],
+                                self.current_span,
+                            );
+                            HirStatementKind::Tacet
+                        }
+                    };
+                }
+                BodyFrame::Closure | BodyFrame::TermBody | BodyFrame::Filum => break,
+            }
+        }
         let value = ret.value.as_ref().map(|e| self.lower_expr(e));
         HirStatementKind::Redde(value)
+    }
+
+    /// Lower `siste` (`stop`) against the active control-flow frames.
+    fn lower_siste(&mut self, span: Span) -> HirStatementKind {
+        for frame in self.body_frames.iter().rev() {
+            match frame {
+                BodyFrame::Loop | BodyFrame::Breakable => {}
+                BodyFrame::Carried => return HirStatementKind::ReduceStop,
+                BodyFrame::Closure | BodyFrame::TermBody => {
+                    self.push_error(
+                        SemanticErrorKind::TypeMismatch,
+                        vec![DiagnosticArg::new("issue", "reducta_stop_in_closure")],
+                        span,
+                    );
+                    return HirStatementKind::Tacet;
+                }
+                BodyFrame::Filum => {
+                    self.push_error(
+                        SemanticErrorKind::TypeMismatch,
+                        vec![DiagnosticArg::new("issue", "reducta_stop_in_filum")],
+                        span,
+                    );
+                    return HirStatementKind::Tacet;
+                }
+            }
+        }
+        self.push_error(
+            SemanticErrorKind::TypeMismatch,
+            vec![DiagnosticArg::new("issue", "reducta_stop_outside_carried")],
+            span,
+        );
+        HirStatementKind::Tacet
+    }
+
+    /// Lower `rumpe` (`break`), refusing breaks that target a carried reduction.
+    fn lower_rumpe(&mut self, span: Span) -> HirStatementKind {
+        for frame in self.body_frames.iter().rev() {
+            match frame {
+                BodyFrame::Loop | BodyFrame::Breakable | BodyFrame::Filum => {
+                    return HirStatementKind::Rumpe;
+                }
+                BodyFrame::Carried => {
+                    self.push_error(
+                        SemanticErrorKind::TypeMismatch,
+                        vec![DiagnosticArg::new("issue", "reducta_carry_break_refused")],
+                        span,
+                    );
+                    return HirStatementKind::Tacet;
+                }
+                BodyFrame::Closure | BodyFrame::TermBody => break,
+            }
+        }
+        HirStatementKind::Rumpe
+    }
+
+    /// Lower `perge` (`continue`), refusing continues that target a carried reduction.
+    fn lower_perge(&mut self, span: Span) -> HirStatementKind {
+        for frame in self.body_frames.iter().rev() {
+            match frame {
+                BodyFrame::Breakable => {}
+                BodyFrame::Loop | BodyFrame::Filum => return HirStatementKind::Perge,
+                BodyFrame::Carried => {
+                    self.push_error(
+                        SemanticErrorKind::TypeMismatch,
+                        vec![DiagnosticArg::new(
+                            "issue",
+                            "reducta_carry_continue_refused",
+                        )],
+                        span,
+                    );
+                    return HirStatementKind::Tacet;
+                }
+                BodyFrame::Closure | BodyFrame::TermBody => break,
+            }
+        }
+        HirStatementKind::Perge
     }
 
     /// Lower recoverable `iace` as a throw expression statement.
@@ -2841,7 +3033,14 @@ impl Lowerer<'_> {
     /// rollback. This helper does not check modifier legality or loop transfers;
     /// nested statements retain `lower_stmt`'s parser-structure assumptions.
     pub(super) fn lower_fac_expr(&mut self, stmt: &radix_syntax::FacStmt) -> HirExpression {
+        let frame = if stmt.while_.is_some() {
+            BodyFrame::Loop
+        } else {
+            BodyFrame::Breakable
+        };
+        self.body_frames.push(frame);
         let mut block = self.lower_block(&stmt.body);
+        self.body_frames.pop();
         block.breakable = Some(match stmt.modifier {
             radix_syntax::FacModifier::Omnia => radix_hir::HirBreakableKind::FacOmnia,
             radix_syntax::FacModifier::Batch => radix_hir::HirBreakableKind::FacBatch,
@@ -2969,7 +3168,7 @@ struct IteraElement<'a> {
 /// is removed on return, while IDs, label rows, and presentation records remain.
 fn enter_itera_scope(
     lowerer: &mut Lowerer,
-    iter_stmt: &radix_syntax::IteraStmt,
+    iter_stmt: &IteraLowerInput<'_>,
     clause: &radix_syntax::IteraClause,
     element: IteraElement<'_>,
 ) -> IteraScopeResult {
@@ -3024,7 +3223,7 @@ fn enter_itera_scope(
         }
         _ => None,
     };
-    let mut body = lowerer.lower_itera_body_with_filters(&iter_stmt.body, &iter_stmt.filters);
+    let mut body = lowerer.lower_itera_body_with_filters(iter_stmt);
     let mut head_locals = pattern_locals;
     head_locals.extend(tail_local);
     body.statements.splice(0..0, head_locals);

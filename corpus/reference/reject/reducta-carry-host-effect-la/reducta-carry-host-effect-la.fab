@@ -1,0 +1,22 @@
++++ toml
+term = "reducta-carry-host-effect-la"
+kind = "reject"
+category = "reduction"
+grammar = ["carried_reducta_expr"]
+canonical = false
+summary = "Corpus reductionis translatae effectus hospitis ut nota vetat."
+syntax = "reducta ex xs cum 0 ut acc sit x { nota x; redde acc + x }"
+no_expected = "rejects"
+diagnostics = ["SEM010:reducta_body_effect"]
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio plica(lista<numerus> xs) → numerus {
+    redde reducta ex xs cum 0 ut acc sit x {
+        nota x
+        redde acc + x
+    }
+}

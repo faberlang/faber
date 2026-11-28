@@ -3884,6 +3884,7 @@ fn unsupported_expr_kind_name(kind: &HirExpressionKind) -> &'static str {
             "field-walk itera before concrete-field MIR lowering"
         }
         HirExpressionKind::Reduction { .. } => "reducta_not_lowered",
+        HirExpressionKind::CarriedReduce { .. } => "reducta_carry_not_lowered",
         HirExpressionKind::Scan { .. } => "scan_not_lowered",
         HirExpressionKind::Sort { .. } => "sort_expression_not_lowered",
         HirExpressionKind::Intervallum { .. } => "range expressions before range MIR lowering",

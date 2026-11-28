@@ -1078,7 +1078,11 @@ impl<'a> BorrowChecker<'a> {
                     self.check_expr(expr);
                 }
             }
-            HirStatementKind::Rumpe | HirStatementKind::Perge | HirStatementKind::Tacet => {}
+            HirStatementKind::ReduceNext(expr) => self.check_expr(expr),
+            HirStatementKind::ReduceStop
+            | HirStatementKind::Rumpe
+            | HirStatementKind::Perge
+            | HirStatementKind::Tacet => {}
             HirStatementKind::IncDec(inc_dec) => self.check_lvalue(&inc_dec.target),
             HirStatementKind::Custodi(custodi) => {
                 for clause in &custodi.clauses {

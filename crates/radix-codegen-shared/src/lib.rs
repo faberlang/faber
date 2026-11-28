@@ -26,6 +26,8 @@
 pub mod bits_gate;
 /// Breakable scope frames and pass-through continue bookkeeping.
 pub mod breakable;
+/// Carried-state reduction admission for HIR source emitters.
+pub mod carried_reduce_gate;
 /// The single renderer and request rule for a program's generated `--help` text.
 pub mod cli_help;
 /// Target-neutral CLI metadata copied from analysis for leaf emitters.
@@ -460,6 +462,11 @@ pub trait Codegen {
 pub use bits_gate::{
     is_byte_text_conversion, list_text_conversion, list_width_change, reject_bits_type,
     reject_list_text_conversion, reject_list_width_decode,
+};
+/// Carried-state reduction admission, owned by [`carried_reduce_gate`].
+pub use carried_reduce_gate::{
+    carried_reduce_target_unsupported, carried_reduce_target_unsupported_named,
+    reject_carried_reduce, reject_carried_reduce_named,
 };
 /// Identifier and bounded-name policies, owned by [`ident`].
 pub use ident::{

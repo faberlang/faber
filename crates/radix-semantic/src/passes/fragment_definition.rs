@@ -289,6 +289,7 @@ impl FragmentDefinitionChecker<'_> {
             HirStatementKind::Local(local) => self.check_local(local),
             HirStatementKind::Redde(Some(expr))
             | HirStatementKind::ReddeFilum(Some(expr))
+            | HirStatementKind::ReduceNext(expr)
             | HirStatementKind::Expr(expr) => {
                 self.check_expr(expr);
             }
@@ -297,6 +298,7 @@ impl FragmentDefinitionChecker<'_> {
             // caller that lowers them.
             HirStatementKind::Redde(None)
             | HirStatementKind::ReddeFilum(None)
+            | HirStatementKind::ReduceStop
             | HirStatementKind::Rumpe
             | HirStatementKind::Perge
             | HirStatementKind::Tacet => {}
@@ -468,6 +470,11 @@ impl FragmentDefinitionChecker<'_> {
                 if let Some(identity) = identity {
                     self.check_expr(identity);
                 }
+            }
+            HirExpressionKind::CarriedReduce { init, nest, .. } => {
+                self.effect(expr.span, "unapproved_effect");
+                self.check_expr(init);
+                self.check_expr(nest);
             }
             HirExpressionKind::Scan {
                 source,

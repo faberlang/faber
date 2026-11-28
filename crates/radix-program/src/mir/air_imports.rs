@@ -825,6 +825,9 @@ impl HirVisitorMut for RehomeAirVisitor<'_> {
                     *sym = self.sym(*sym);
                 }
             }
+            HirExpressionKind::CarriedReduce { carry, .. } => {
+                *carry = (self.alloc_local_def(carry.0), self.sym(carry.1));
+            }
             HirExpressionKind::Scan {
                 coordinates,
                 binding,

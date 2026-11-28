@@ -1,0 +1,25 @@
++++ toml
+term = "reducta-carry-stop-in-filum-la"
+kind = "reject"
+category = "reduction"
+grammar = ["carried_reducta_expr", "siste_stmt"]
+canonical = false
+summary = "Sententia siste intra ciclum filum reductionem translatam claudere non potest."
+syntax = "reducta ex xs cum 0 ut acc sit x { itera ex xs apud [i] filum lane sit y { siste }; redde acc + x }"
+no_expected = "rejects"
+diagnostics = ["SEM010:reducta_stop_in_filum"]
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio plica(tensor<numerus, [4]> xs) → numerus {
+    redde reducta ex xs cum 0 ut acc sit x {
+        itera ex xs apud [i] filum lane sit y {
+            siste
+        }
+
+        redde acc + x
+    }
+}

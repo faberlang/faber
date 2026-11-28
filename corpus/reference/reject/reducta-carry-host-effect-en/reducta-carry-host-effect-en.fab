@@ -1,0 +1,22 @@
++++ toml
+term = "reducta-carry-host-effect-en"
+kind = "reject"
+category = "reduction"
+grammar = ["carried_reducta_expr"]
+canonical = false
+summary = "A carried reduction body forbids host effects such as print."
+syntax = "reduce from xs with 0 as acc let x { print x; return acc + x }"
+no_expected = "rejects"
+diagnostics = ["SEM010:reducta_body_effect"]
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn fold(list<int> xs) → int {
+    return reduce from xs with 0 as acc let x {
+        print x
+        return acc + x
+    }
+}

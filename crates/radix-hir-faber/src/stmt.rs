@@ -892,6 +892,11 @@ impl super::FaberCodegen<'_> {
                 }
                 writer.newline();
             }
+            HirStatementKind::ReduceNext(_) | HirStatementKind::ReduceStop => {
+                self.record_type_emission_error(
+                    radix_codegen_shared::carried_reduce_target_unsupported_named("HirFaber"),
+                );
+            }
             HirStatementKind::Rumpe => {
                 writer.writeln(surface.contextual_keyword("rumpe"));
             }

@@ -1828,7 +1828,8 @@ pub(super) fn rewrite_stmt(
         }
         HirStatementKind::Expr(expr)
         | HirStatementKind::Redde(Some(expr))
-        | HirStatementKind::ReddeFilum(Some(expr)) => {
+        | HirStatementKind::ReddeFilum(Some(expr))
+        | HirStatementKind::ReduceNext(expr) => {
             rewrite_expr(
                 unit_path,
                 expr,
@@ -1872,6 +1873,7 @@ pub(super) fn rewrite_stmt(
         }
         HirStatementKind::Redde(None)
         | HirStatementKind::ReddeFilum(None)
+        | HirStatementKind::ReduceStop
         | HirStatementKind::Rumpe
         | HirStatementKind::Perge
         | HirStatementKind::Tacet => {}
@@ -2448,6 +2450,26 @@ pub(super) fn rewrite_expr(
                     diagnostics,
                 );
             }
+        }
+        HirExpressionKind::CarriedReduce { init, nest, .. } => {
+            rewrite_expr(
+                unit_path,
+                init,
+                interner,
+                targets,
+                data_member_targets,
+                namespaces,
+                diagnostics,
+            );
+            rewrite_expr(
+                unit_path,
+                nest,
+                interner,
+                targets,
+                data_member_targets,
+                namespaces,
+                diagnostics,
+            );
         }
         HirExpressionKind::Scan {
             source,

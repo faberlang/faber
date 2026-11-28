@@ -465,7 +465,8 @@ fn collect_stmt_expr_defs(
         }
         HirStatementKind::Expr(expr)
         | HirStatementKind::Redde(Some(expr))
-        | HirStatementKind::ReddeFilum(Some(expr)) => {
+        | HirStatementKind::ReddeFilum(Some(expr))
+        | HirStatementKind::ReduceNext(expr) => {
             collect_expr_defs(expr, registry);
         }
         HirStatementKind::IncDec(inc) => {
@@ -481,7 +482,8 @@ fn collect_stmt_expr_defs(
         | HirStatementKind::Perge
         | HirStatementKind::Tacet
         | HirStatementKind::Redde(None)
-        | HirStatementKind::ReddeFilum(None) => {}
+        | HirStatementKind::ReddeFilum(None)
+        | HirStatementKind::ReduceStop => {}
     }
 }
 
@@ -550,6 +552,13 @@ fn collect_expr_defs(
             if let Some(identity) = identity {
                 collect_expr_defs(identity, registry);
             }
+        }
+        HirExpressionKind::CarriedReduce {
+            init, carry, nest, ..
+        } => {
+            collect_expr_defs(init, registry);
+            registry.insert(carry.0);
+            collect_expr_defs(nest, registry);
         }
         HirExpressionKind::Scan {
             source,
@@ -948,7 +957,8 @@ fn collect_hir_registry_for_hir<'a>(
             match &stmt.kind {
                 HirStatementKind::Expr(expr)
                 | HirStatementKind::Redde(Some(expr))
-                | HirStatementKind::ReddeFilum(Some(expr)) => {
+                | HirStatementKind::ReddeFilum(Some(expr))
+                | HirStatementKind::ReduceNext(expr) => {
                     collect_expr(expr, registry);
                 }
                 HirStatementKind::IncDec(inc) => collect_expr(&inc.target, registry),
@@ -967,7 +977,8 @@ fn collect_hir_registry_for_hir<'a>(
                 | HirStatementKind::Perge
                 | HirStatementKind::Tacet
                 | HirStatementKind::Redde(None)
-                | HirStatementKind::ReddeFilum(None) => {}
+                | HirStatementKind::ReddeFilum(None)
+                | HirStatementKind::ReduceStop => {}
             }
         }
         if let Some(ref expr) = block.expr {
@@ -1000,6 +1011,10 @@ fn collect_hir_registry_for_hir<'a>(
                 if let Some(identity) = identity {
                     collect_expr(identity, registry);
                 }
+            }
+            HirExpressionKind::CarriedReduce { init, nest, .. } => {
+                collect_expr(init, registry);
+                collect_expr(nest, registry);
             }
             HirExpressionKind::Scan {
                 source,
@@ -2206,7 +2221,8 @@ pub(crate) fn validate_referential_integrity(
                 }
                 HirStatementKind::Expr(expr)
                 | HirStatementKind::Redde(Some(expr))
-                | HirStatementKind::ReddeFilum(Some(expr)) => {
+                | HirStatementKind::ReddeFilum(Some(expr))
+                | HirStatementKind::ReduceNext(expr) => {
                     validate_expr(expr, checks)?;
                 }
                 HirStatementKind::IncDec(inc) => {
@@ -2222,7 +2238,8 @@ pub(crate) fn validate_referential_integrity(
                 | HirStatementKind::Perge
                 | HirStatementKind::Tacet
                 | HirStatementKind::Redde(None)
-                | HirStatementKind::ReddeFilum(None) => {}
+                | HirStatementKind::ReddeFilum(None)
+                | HirStatementKind::ReduceStop => {}
             }
         }
         if let Some(ref expr) = block.expr {
@@ -2281,6 +2298,21 @@ pub(crate) fn validate_referential_integrity(
                 if let Some(identity) = identity {
                     validate_expr(identity, checks)?;
                 }
+            }
+            HirExpressionKind::CarriedReduce {
+                init,
+                carry,
+                state_ty,
+                nest,
+                ..
+            } => {
+                validate_expr(init, checks)?;
+                checks.check_def(carry.0)?;
+                checks.check_symbol(carry.1)?;
+                if let Some(ty) = state_ty {
+                    checks.check_type(*ty)?;
+                }
+                validate_expr(nest, checks)?;
             }
             HirExpressionKind::Scan {
                 source,

@@ -124,6 +124,8 @@ impl HirVisitor for StatementSites {
             HirStatementKind::Expr(_) => "expr",
             HirStatementKind::Redde(_) => "redde",
             HirStatementKind::ReddeFilum(_) => "redde-filum",
+            HirStatementKind::ReduceNext(_) => "reduce-next",
+            HirStatementKind::ReduceStop => "reduce-stop",
             HirStatementKind::Rumpe => "rumpe",
             HirStatementKind::Perge => "perge",
             HirStatementKind::Tacet => "tacet",

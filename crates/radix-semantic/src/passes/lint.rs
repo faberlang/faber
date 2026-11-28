@@ -514,7 +514,11 @@ impl<'a> LintContext<'a> {
                     self.check_expr(expr, in_loop);
                 }
             }
-            HirStatementKind::Rumpe | HirStatementKind::Perge | HirStatementKind::Tacet => {}
+            HirStatementKind::ReduceNext(expr) => self.check_expr(expr, in_loop),
+            HirStatementKind::ReduceStop
+            | HirStatementKind::Rumpe
+            | HirStatementKind::Perge
+            | HirStatementKind::Tacet => {}
             HirStatementKind::IncDec(inc_dec) => {
                 self.mark_place_mutated(&inc_dec.target);
                 self.check_expr(&inc_dec.target, in_loop);

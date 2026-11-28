@@ -794,6 +794,9 @@ pub(crate) struct TypeChecker<'a> {
     /// Inferred-return contexts additionally use `allow_inferred_return` and `inferred_return`.
     pub current_return: Option<TypeId>,
 
+    /// Expected carried state types for active enclosing `CarriedReduce` expressions (innermost last).
+    pub(super) carried_reduce_stack: Vec<TypeId>,
+
     /// Active alternate-exit target while checking `iace` or failable calls.
     /// `None` means no declared or locally handled error channel in the current frame.
     pub current_error: Option<ErrorSink>,
@@ -1270,6 +1273,7 @@ impl<'a> TypeChecker<'a> {
             current_size_param_by_name: FxHashMap::default(),
             lane_positive_size_params: FxHashSet::default(),
             current_return: None,
+            carried_reduce_stack: Vec::new(),
             current_error: None,
             in_main_frame: false,
             failable_calls_checked: 0,

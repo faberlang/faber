@@ -203,6 +203,9 @@ fn collect_bound_defs(function: &HirFunction) -> FxHashSet<DefId> {
                         self.defs.insert(extra.binding.0);
                     }
                 }
+                HirExpressionKind::CarriedReduce { carry, .. } => {
+                    self.defs.insert(carry.0);
+                }
                 HirExpressionKind::Scan {
                     coordinates,
                     binding,
@@ -362,6 +365,8 @@ fn rewrite_template(
                 | HirStatementKind::Expr(_)
                 | HirStatementKind::Redde(_)
                 | HirStatementKind::ReddeFilum(_)
+                | HirStatementKind::ReduceNext(_)
+                | HirStatementKind::ReduceStop
                 | HirStatementKind::Rumpe
                 | HirStatementKind::Perge
                 | HirStatementKind::Tacet
@@ -637,6 +642,14 @@ fn rewrite_template(
                     }
                     for extra in lockstep {
                         self.try_text(&mut extra.binding.1);
+                    }
+                }
+                HirExpressionKind::CarriedReduce {
+                    carry, state_ty, ..
+                } => {
+                    self.try_text(&mut carry.1);
+                    if let Some(ty) = state_ty {
+                        self.try_ty(ty);
                     }
                 }
                 HirExpressionKind::Scan {

@@ -67,10 +67,14 @@
 # conversio_refused and SEM008.issues.itera_binder_conversio_series_pending,
 # message + help each); en/la carry them, translated packs budget the absent
 # translation.
+# 2026-11-28: +18 each for the carried-reduce Part 2 semantic and target-refusal
+# rows (7 SEM010 issues, SEM033.reducta_carry_fallthrough, and CODEGEN001.
+# reducta_carry_target_unsupported_not_yet, message + help each); en/la carry
+# them, translated packs budget the absent translation.
 [budget]
-ar = 891
-hi = 892
-"th-TH" = 892
-vi = 893
-"zh-Hans" = 898
-"zh-Hant" = 900
+ar = 909
+hi = 910
+"th-TH" = 910
+vi = 911
+"zh-Hans" = 916
+"zh-Hant" = 918

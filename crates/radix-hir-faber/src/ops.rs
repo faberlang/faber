@@ -73,6 +73,7 @@ impl super::FaberCodegen<'_> {
             | HirExpressionKind::Conversio { .. }
             | HirExpressionKind::CallDefault { .. }
             | HirExpressionKind::CopyInto { .. }
+            | HirExpressionKind::CarriedReduce { .. }
             | HirExpressionKind::Scan { .. }
             | HirExpressionKind::Sort { .. } => 2,
             // A reduction's source is one operand or a written range, and a braced

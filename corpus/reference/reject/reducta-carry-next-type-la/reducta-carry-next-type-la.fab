@@ -1,0 +1,21 @@
++++ toml
+term = "reducta-carry-next-type-la"
+kind = "reject"
+category = "reduction"
+grammar = ["carried_reducta_expr"]
+canonical = false
+summary = "Valor gradus reductionis translatae generi status translati congruere debet."
+syntax = "reducta ex xs cum 0 ut acc sit x { redde \"malum\" }"
+no_expected = "rejects"
+diagnostics = ["SEM010:reducta_carry_next_type"]
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio plica(lista<numerus> xs) → numerus {
+    redde reducta ex xs cum 0 ut acc sit x {
+        redde "malum"
+    }
+}

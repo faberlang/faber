@@ -1106,7 +1106,13 @@ impl TypeChecker<'_> {
                     self.check_expr(value);
                 }
             }
-            HirStatementKind::Rumpe | HirStatementKind::Perge | HirStatementKind::Tacet => {}
+            HirStatementKind::ReduceNext(value) => {
+                super::reduction::check_reduce_next(self, value, stmt.span);
+            }
+            HirStatementKind::ReduceStop
+            | HirStatementKind::Rumpe
+            | HirStatementKind::Perge
+            | HirStatementKind::Tacet => {}
             HirStatementKind::IncDec(inc_dec) => {
                 self.check_inc_dec(inc_dec.op, &mut inc_dec.target, stmt.span);
                 self.invalidate_assignments_in_expr(&inc_dec.target);

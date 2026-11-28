@@ -302,6 +302,7 @@ impl HirVisitor for ExitScan<'_> {
             }
             HirExpressionKind::Clausura(..)
             | HirExpressionKind::Reduction { .. }
+            | HirExpressionKind::CarriedReduce { .. }
             | HirExpressionKind::Scan { .. }
             | HirExpressionKind::Sort { .. } => {
                 self.closures += 1;
@@ -349,11 +350,13 @@ impl HirVisitor for ShapeScan<'_> {
                 expr.span,
                 &[("construct", "filum")],
             ),
-            HirExpressionKind::Reduction { .. } => self.sink.report(
-                ISSUE_LANE_LOOP_NOT_BUILT,
-                expr.span,
-                &[("construct", "reducta")],
-            ),
+            HirExpressionKind::Reduction { .. } | HirExpressionKind::CarriedReduce { .. } => {
+                self.sink.report(
+                    ISSUE_LANE_LOOP_NOT_BUILT,
+                    expr.span,
+                    &[("construct", "reducta")],
+                )
+            }
             HirExpressionKind::Scan { .. } => self.sink.report(
                 ISSUE_LANE_LOOP_NOT_BUILT,
                 expr.span,

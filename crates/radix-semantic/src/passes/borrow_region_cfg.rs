@@ -537,6 +537,26 @@ impl Builder {
                 fragment.normal = Vec::new();
                 Ok(fragment)
             }
+            HirStatementKind::ReduceNext(value) => {
+                let mut fragment = self.build_expression(value)?;
+                let node = self.cfg.add_node(
+                    CfgNodeKind::Statement,
+                    location(Some(statement.id), None, statement.span),
+                );
+                self.connect_normals(&fragment, node, CfgEdgeKind::Next);
+                fragment.entry.get_or_insert(node);
+                fragment.normal = Vec::new();
+                Ok(fragment)
+            }
+            HirStatementKind::ReduceStop => {
+                let node = self.cfg.add_node(
+                    CfgNodeKind::Statement,
+                    location(Some(statement.id), None, statement.span),
+                );
+                let mut fragment = Fragment::empty();
+                fragment.entry = Some(node);
+                Ok(fragment)
+            }
             HirStatementKind::Rumpe => {
                 let node = self.cfg.add_node(
                     CfgNodeKind::Statement,
@@ -1260,6 +1280,11 @@ pub(super) fn value_children(kind: &HirExpressionKind) -> Vec<&HirExpression> {
         | K::SinkInto {
             sink: left,
             item: right,
+        }
+        | K::CarriedReduce {
+            init: left,
+            nest: right,
+            ..
         } => {
             children.extend([left.as_ref(), right.as_ref()]);
         }

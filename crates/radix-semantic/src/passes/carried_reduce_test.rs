@@ -1,0 +1,487 @@
+//! Semantic lowering, typing, return-path, and purity tests for carried-state reductions.
+
+use crate::catalog_semantic::semantic_spec;
+use crate::locale::LocalePack;
+use crate::test_support::{AnalyzedFixture, analyze_source_la, analyze_source_with_config};
+use crate::{PassConfig, SemanticError};
+use radix_hir::visit::{HirVisitor, walk_expr, walk_stmt};
+use radix_hir::{HirExpression, HirExpressionKind, HirStatement, HirStatementKind};
+use radix_target::Target;
+
+fn analyze_source_en(source: &str) -> AnalyzedFixture {
+    let pack = LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+        .expect("load English locale pack");
+    let mut config = PassConfig::for_target(Target::HirRust);
+    config.locale_pack = Some(pack);
+    analyze_source_with_config(source, config)
+}
+
+fn assert_ok_en(source: &str) {
+    let result = analyze_source_en(source);
+    let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
+    assert!(errors.is_empty(), "expected no errors, got: {errors:?}");
+}
+
+fn has_code_and_issue(diag: &SemanticError, code: &str, issue: &str) -> bool {
+    semantic_spec(diag.kind).code == code && diag.issue() == Some(issue)
+}
+
+fn assert_code_issue_la(source: &str, code: &str, issue: &str) {
+    let result = analyze_source_la(source);
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .filter(|d| d.is_error())
+            .any(|d| has_code_and_issue(d, code, issue)),
+        "expected {code}:{issue}, got: {:?}",
+        result.diagnostics
+    );
+}
+
+fn assert_code_issue_en(source: &str, code: &str, issue: &str) {
+    let result = analyze_source_en(source);
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .filter(|d| d.is_error())
+            .any(|d| has_code_and_issue(d, code, issue)),
+        "expected {code}:{issue}, got: {:?}",
+        result.diagnostics
+    );
+}
+
+fn assert_effect_reason_la(source: &str, reason: &str) {
+    let result = analyze_source_la(source);
+    assert!(
+        result.diagnostics.iter().filter(|d| d.is_error()).any(|d| {
+            has_code_and_issue(d, "SEM010", "reducta_body_effect")
+                && d.args
+                    .iter()
+                    .any(|a| a.name == "reason" && a.value == reason)
+        }),
+        "expected SEM010:reducta_body_effect reason={reason}, got: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn carried_reduce_builds_hir_node_with_levels_state_ty_next_and_stop() {
+    let fixture = analyze_source_la(
+        r"
+functio plica(lista<lista<numerus>> grid) → numerus {
+    redde reducta ex grid, ex row cum 0 ut totum sit row, cell {
+        si cell ≡ 0 ergo siste
+        redde totum + cell
+    }
+}
+",
+    );
+    let errors: Vec<_> = fixture
+        .diagnostics
+        .iter()
+        .filter(|d| d.is_error())
+        .collect();
+    assert!(errors.is_empty(), "unexpected errors: {errors:?}");
+
+    #[derive(Default)]
+    struct ShapeProbe {
+        levels: Option<usize>,
+        has_state_ty: bool,
+        next_count: usize,
+        stop_count: usize,
+    }
+    impl HirVisitor for ShapeProbe {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            if let HirExpressionKind::CarriedReduce {
+                levels, state_ty, ..
+            } = &expr.kind
+            {
+                self.levels = Some(*levels);
+                self.has_state_ty = state_ty.is_some();
+            }
+            walk_expr(self, expr);
+        }
+        fn visit_stmt(&mut self, stmt: &HirStatement) {
+            match &stmt.kind {
+                HirStatementKind::ReduceNext(_) => self.next_count += 1,
+                HirStatementKind::ReduceStop => self.stop_count += 1,
+                _ => {}
+            }
+            walk_stmt(self, stmt);
+        }
+    }
+
+    let mut probe = ShapeProbe::default();
+    let hir = fixture.hir.as_ref().expect("lowered HIR");
+    radix_hir::visit::walk_program(&mut probe, hir);
+    assert_eq!(probe.levels, Some(2));
+    assert!(probe.has_state_ty);
+    assert_eq!(probe.next_count, 1);
+    assert_eq!(probe.stop_count, 1);
+}
+
+#[test]
+fn carried_reduce_admits_destination_nullable_state_and_return_null() {
+    assert_ok_en(
+        r"
+fn find_or_clear(list<int> xs) → int ∪ none {
+    let int ∪ none result ← reduce from xs with 0 as acc let x {
+        if x ≡ 0 {
+            return null
+        }
+        if x ≺ 0 {
+            stop
+        }
+        return x
+    }
+    return result
+}
+",
+    );
+}
+
+#[test]
+fn carried_reduce_infers_state_from_initializer_when_no_destination() {
+    assert_ok_en(
+        r"
+fn sum_all(list<int> xs) → int {
+    let _ result ← reduce from xs with 0 as total let x {
+        return total + x
+    }
+    return result
+}
+",
+    );
+}
+
+#[test]
+fn carried_reduce_allows_nested_closure_return_inner_for_stop_and_break() {
+    assert_ok_en(
+        r"
+fn nested(list<int> xs) → int {
+    return reduce from xs with 0 as acc let x {
+        let (int) → int bump ← lambda int v → int {
+            return v + 1
+        }
+        for from [1, 2, 3] let step {
+            if step ≡ 2 {
+                break
+            }
+            if x ≺ 0 {
+                stop
+            }
+        }
+        return bump(acc) + x
+    }
+}
+",
+    );
+}
+
+#[test]
+fn carried_reduce_allows_pure_local_and_recursive_helpers_and_local_mutation() {
+    assert_ok_en(
+        r"
+fn fact(int n) → int {
+    if n ≤ 1 {
+        return 1
+    }
+    return n * fact(n - 1)
+}
+
+fn fold_pure(list<int> xs) → int {
+    return reduce from xs with 0 as acc let x {
+        mut list<int> local_buf ← [x]
+        local_buf.append(fact(x))
+        return acc + local_buf.length()
+    }
+}
+",
+    );
+}
+
+#[test]
+fn carried_reduce_propagates_faults_and_failable_calls_like_for_body() {
+    assert_ok_en(
+        r#"
+fn step(int x) → int ⇥ string {
+    if x ≺ 0 {
+        throw "neg"
+    }
+    return x + 1
+}
+
+fn fold_failable(list<int> xs) → int ⇥ string {
+    return reduce from xs with 0 as acc let x {
+        if x ≡ 99 {
+            throw "boom"
+        }
+        let int y ← step(x)
+        return acc + y
+    }
+}
+"#,
+    );
+    assert_code_issue_en(
+        r#"
+fn step(int x) → int ⇥ string {
+    throw "neg"
+}
+
+fn fold_unhandled(list<int> xs) → int {
+    return reduce from xs with 0 as acc let x {
+        let int y ← step(x)
+        return acc + y
+    }
+}
+"#,
+        "SEM011",
+        "failable_call_requires_handler",
+    );
+}
+
+#[test]
+fn carried_reduce_refuses_carry_mutation_as_immutable() {
+    assert_code_issue_en(
+        r"
+fn bad(list<int> xs) → int {
+    return reduce from xs with 0 as acc mut x {
+        acc ← x
+        return acc
+    }
+}
+",
+        "SEM020",
+        "immutable_second_assignment",
+    );
+}
+
+#[test]
+fn carried_reduce_refuses_fallthrough() {
+    assert_code_issue_en(
+        r"
+fn bad(list<int> xs) → int {
+    return reduce from xs with 0 as acc let x {
+        if x ≻ 0 {
+            return acc + x
+        }
+    }
+}
+",
+        "SEM033",
+        "reducta_carry_fallthrough",
+    );
+    assert_code_issue_la(
+        r"
+functio mala(lista<numerus> xs) → numerus {
+    redde reducta ex xs cum 0 ut acc sit x {
+        si x ≻ 0 {
+            redde acc + x
+        }
+    }
+}
+",
+        "SEM033",
+        "reducta_carry_fallthrough",
+    );
+}
+
+#[test]
+fn carried_reduce_refuses_bare_return() {
+    assert_code_issue_en(
+        r"
+fn bad(list<int> xs) → int {
+    return reduce from xs with 0 as acc let x {
+        if x ≡ 0 {
+            return
+        }
+        return acc + x
+    }
+}
+",
+        "SEM010",
+        "reducta_carry_bare_return",
+    );
+}
+
+#[test]
+fn carried_reduce_refuses_wrong_next_state_type() {
+    assert_code_issue_en(
+        r#"
+fn bad(list<int> xs) → int {
+    return reduce from xs with 0 as acc let x {
+        return "wrong"
+    }
+}
+"#,
+        "SEM010",
+        "reducta_carry_next_type",
+    );
+}
+
+#[test]
+fn carried_reduce_refuses_direct_and_transitive_host_effects_and_outer_writes() {
+    assert_effect_reason_la(
+        r"
+functio mala(lista<numerus> xs) → numerus {
+    redde reducta ex xs cum 0 ut acc sit x {
+        nota x
+        redde acc + x
+    }
+}
+",
+        "host_io",
+    );
+    assert_effect_reason_la(
+        r"
+functio clama(numerus v) → numerus {
+    nota v
+    redde v
+}
+
+functio mala(lista<numerus> xs) → numerus {
+    redde reducta ex xs cum 0 ut acc sit x {
+        redde acc + clama(x)
+    }
+}
+",
+        "host_io",
+    );
+    assert_effect_reason_la(
+        r"
+functio mala(lista<numerus> xs) → numerus {
+    varia numerus extra ← 0
+    redde reducta ex xs cum 0 ut acc sit x {
+        extra ← x
+        redde acc + x
+    }
+}
+",
+        "outer_write",
+    );
+    assert_effect_reason_la(
+        r"
+functio mala(lista<numerus> xs) → numerus {
+    varia lista<numerus> extra ← []
+    redde reducta ex xs cum 0 ut acc sit x {
+        extra.appende(x)
+        redde acc + x
+    }
+}
+",
+        "outer_write",
+    );
+}
+
+#[test]
+fn carried_reduce_refuses_stop_in_closure_in_filum_and_outside_carried() {
+    assert_code_issue_en(
+        r"
+fn bad(list<int> xs) → int {
+    return reduce from xs with 0 as acc let x {
+        let (int) → int f ← lambda int v → int {
+            stop
+            return v
+        }
+        return f(acc) + x
+    }
+}
+",
+        "SEM010",
+        "reducta_stop_in_closure",
+    );
+    assert_code_issue_en(
+        r"
+fn bad(tensor<int, [4]> xs) → int {
+    return reduce from xs with 0 as acc let x {
+        for from xs at [i] thread lane let y {
+            stop
+        }
+        return acc + x
+    }
+}
+",
+        "SEM010",
+        "reducta_stop_in_filum",
+    );
+    assert_code_issue_en(
+        r"
+fn bad() → void {
+    stop
+}
+",
+        "SEM010",
+        "reducta_stop_outside_carried",
+    );
+    assert_code_issue_la(
+        r"
+functio mala() → vacuum {
+    siste
+}
+",
+        "SEM010",
+        "reducta_stop_outside_carried",
+    );
+    // An in-scope local named `stop` stays an ordinary identifier outside carried bodies.
+    assert_ok_en(
+        r"
+fn ok() → int {
+    let int stop ← 7
+    return stop
+}
+",
+    );
+}
+
+#[test]
+fn carried_reduce_refuses_break_and_continue_targeting_reduction() {
+    assert_code_issue_en(
+        r"
+fn bad(list<int> xs) → int {
+    return reduce from xs with 0 as acc let x {
+        if x ≡ 0 {
+            break
+        }
+        return acc + x
+    }
+}
+",
+        "SEM010",
+        "reducta_carry_break_refused",
+    );
+    // Even inside an outer `for` loop, `break` in a carried body still targets the reduction.
+    assert_code_issue_en(
+        r"
+fn bad_nested(list<int> outer, list<int> xs) → int {
+    mut int sum ← 0
+    for from outer let o {
+        sum ← sum + reduce from xs with o as acc let x {
+            if x ≡ 0 {
+                break
+            }
+            return acc + x
+        }
+    }
+    return sum
+}
+",
+        "SEM010",
+        "reducta_carry_break_refused",
+    );
+    assert_code_issue_en(
+        r"
+fn bad_continue(list<int> xs) → int {
+    return reduce from xs with 0 as acc let x {
+        if x ≡ 0 {
+            continue
+        }
+        return acc + x
+    }
+}
+",
+        "SEM010",
+        "reducta_carry_continue_refused",
+    );
+}

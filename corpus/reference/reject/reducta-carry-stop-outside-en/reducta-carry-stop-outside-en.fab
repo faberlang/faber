@@ -1,0 +1,19 @@
++++ toml
+term = "reducta-carry-stop-outside-en"
+kind = "reject"
+category = "reduction"
+grammar = ["siste_stmt"]
+canonical = false
+summary = "An unresolved stop statement outside a carried reduction is refused by name."
+syntax = "stop"
+no_expected = "rejects"
+diagnostics = ["SEM010:reducta_stop_outside_carried"]
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn run() → void {
+    stop
+}

@@ -2255,7 +2255,7 @@ help = "Unum fontem nunc reduc; caput quod fontes `{et}` iungit demissionem nond
 
 [diagnostics.SEM008.issues.reducta_carry_not_lowered]
 message = "demissio reductionis cum statu translato nondum effecta est"
-help = "Reductio translata parse potest, sed in HIR demitti nondum potest; utere reductionis forma iam sustenta."
+help = "Reductio translata in HIR probari potest, sed in MIR demitti nondum potest."
 
 [diagnostics.SEM008.issues.unknown_type_name]
 message = "unknown type name"
@@ -4593,6 +4593,10 @@ help = "add a return statement or make the return type '{vacuum}'"
 message = "{keyword} requires an explicit normal return type"
 help = "add a return statement or make the return type '{vacuum}'"
 
+[diagnostics.SEM033.issues.reducta_carry_fallthrough]
+message = "non omnes viae per corpus reductionis translatae in `{redde} <valor>` aut `{siste}` desinunt"
+help = "omnem viam in corpore reductionis translatae per `{redde} <status>` aut `{siste}` claude"
+
 [diagnostics.SEM040]
 message = "non-exhaustive match"
 help = "add missing cases or a '{ceterum}' arm"
@@ -5607,6 +5611,34 @@ help = "voca extra reductionem, aut voca adiutorem nuclei privatum"
 message = "corpus reductionis nihil scribere nec effectus extra valores proprios vocare debet: {reason}"
 help = "serva terminum purum: scribe tantum locales a corpore declaratos, et voca tantum adiutores qui nihil scribunt"
 
+[diagnostics.SEM010.issues.reducta_carry_bare_return]
+message = "`{redde}` nudum in corpore reductionis translatae non licet"
+help = "proximum statum per `{redde} <valor>` redde, aut reductionem per `{siste}` claude"
+
+[diagnostics.SEM010.issues.reducta_carry_next_type]
+message = "valor gradus reductionis translatae generi status translati non congruit"
+help = "valorem generi status reductionis translatae congruentem redde"
+
+[diagnostics.SEM010.issues.reducta_stop_in_closure]
+message = "`{siste}` reductionem translatam intra clausuram vel corpus termini interius claudere non potest"
+help = "`{siste}` in ipsum corpus reductionis translatae extra clausuram move"
+
+[diagnostics.SEM010.issues.reducta_stop_in_filum]
+message = "`{siste}` reductionem translatam intra ciclum `{filum}` claudere non potest"
+help = "`{siste}` extra ciclum `{filum}` in corpus reductionis translatae move"
+
+[diagnostics.SEM010.issues.reducta_stop_outside_carried]
+message = "`{siste}` tantum intra corpus `{reducta}` translatae valet"
+help = "`{siste}` tantum intra corpus `{reducta} ... {cum} ...` utere"
+
+[diagnostics.SEM010.issues.reducta_carry_break_refused]
+message = "`{rumpe}` reductionem translatam petere non potest"
+help = "`{siste}` ad reductionem translatam claudendam utere, aut `{rumpe}` tantum intra ciclum interiorem"
+
+[diagnostics.SEM010.issues.reducta_carry_continue_refused]
+message = "`{perge}` reductionem translatam petere non potest"
+help = "`{redde} <status>` ad gradum proximum utere, aut `{perge}` tantum intra ciclum interiorem"
+
 [diagnostics.PARSE001.issues.type_arguments_end]
 message = "expected '>' after type arguments"
 help = "Post argumenta generis adde `>` clausorium."
@@ -6311,6 +6343,10 @@ help = "ligamina religare vitare quorum classem clausura capit"
 [diagnostics.CODEGEN001.issues.rust_rebound_alias_shared_borrow_unsupported_not_yet]
 message = "Rust ligamen religatum `{local}` reponere non potest quia una sententia etiam `{other}` nominat"
 help = "sententiam divide ut membrum classis utrumque separatim nominetur"
+
+[diagnostics.CODEGEN001.issues.reducta_carry_target_unsupported_not_yet]
+message = "`{reducta}` cum statu translato in scopo {target} non sustinetur"
+help = "hic scopus emissorem reductionis cum statu translato nondum habet"
 
 [diagnostics.SEM011.issues.sermo_resource_target_unsupported]
 message = "native resource leases are not implemented for this target"

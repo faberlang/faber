@@ -143,7 +143,7 @@ impl ReturnPathChecker<'_> {
             return;
         }
         let Some(body) = &func.body else { return };
-        if !block_terminates(body, self.types, self.enum_variants) {
+        if !block_terminates(body, self.types, self.enum_variants, ExitMode::Return) {
             push_missing_return(&mut self.errors, span);
         }
     }
@@ -160,23 +160,71 @@ struct ClosureReturnPathVisitor<'a> {
 }
 
 impl HirVisitor for ClosureReturnPathVisitor<'_> {
-    /// Check only explicitly typed block-like bodies, but descend in every case.
-    /// The stored closure result annotation is distinct from `expr.ty`, which
-    /// describes the closure value rather than its normal result.
+    /// Check explicitly typed block-like closures and carried-state reductions,
+    /// descending in every case so nested bodies are checked independently.
     fn visit_expr(&mut self, expr: &HirExpression) {
-        if let HirExpressionKind::Clausura(_, ret, _, body) = &expr.kind {
-            let Some(ret_ty) = ret else {
-                walk_expr(self, expr);
-                return;
-            };
-            if !is_unit_return(*ret_ty, self.types)
-                && is_statement_bodied_closure(body)
-                && !expr_terminates(body, self.types, self.enum_variants)
-            {
-                push_missing_return(self.errors, expr.span);
+        match &expr.kind {
+            HirExpressionKind::Clausura(_, ret, _, body) => {
+                if let Some(ret_ty) = ret
+                    && !is_unit_return(*ret_ty, self.types)
+                    && is_statement_bodied_closure(body)
+                    && !expr_terminates(body, self.types, self.enum_variants, ExitMode::Return)
+                {
+                    push_missing_return(self.errors, expr.span);
+                }
             }
+            HirExpressionKind::CarriedReduce { levels, nest, .. } => {
+                if let Some(body) = carried_reduce_body(nest, *levels)
+                    && !block_terminates(body, self.types, self.enum_variants, ExitMode::Carried)
+                {
+                    self.errors.push(
+                        SemanticError::structured(SemanticErrorKind::ReturnAbsent, expr.span)
+                            .with_arg("issue", "reducta_carry_fallthrough"),
+                    );
+                }
+            }
+            _ => {}
         }
         walk_expr(self, expr);
+    }
+}
+
+/// Which terminating statement closes a path in the current body check.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ExitMode {
+    /// Ordinary function, method, or statement-bodied closure: `Redde`.
+    Return,
+    /// Carried-state reduction body: `ReduceNext` or `ReduceStop`.
+    Carried,
+}
+
+/// Descend `levels` nested loop expressions inside a `CarriedReduce` to its leaf body block.
+fn carried_reduce_body(mut expr: &HirExpression, levels: usize) -> Option<&HirBlock> {
+    if levels == 0 {
+        return None;
+    }
+    let mut remaining = levels;
+    loop {
+        let block = match &expr.kind {
+            HirExpressionKind::Itera { body, .. }
+            | HirExpressionKind::IteraLockstep { body, .. }
+            | HirExpressionKind::IteraRange { body, .. } => body,
+            HirExpressionKind::IteraCampi { authored_body, .. } => authored_body,
+            _ => return None,
+        };
+        remaining -= 1;
+        if remaining == 0 {
+            return Some(block);
+        }
+        let next = block
+            .statements
+            .iter()
+            .rev()
+            .find_map(|stmt| match &stmt.kind {
+                HirStatementKind::Expr(inner) => Some(inner),
+                _ => None,
+            })?;
+        expr = next;
     }
 }
 
@@ -207,19 +255,20 @@ fn block_terminates(
     block: &HirBlock,
     types: &TypeTable,
     enum_variants: &FxHashMap<radix_hir::DefId, Vec<radix_hir::DefId>>,
+    mode: ExitMode,
 ) -> bool {
     // Lowering places control-flow expressions in block tails, so inspect both.
     if block
         .statements
         .iter()
-        .any(|stmt| stmt_terminates(stmt, types, enum_variants))
+        .any(|stmt| stmt_terminates(stmt, types, enum_variants, mode))
     {
         return true;
     }
     block
         .expr
         .as_ref()
-        .is_some_and(|expr| expr_terminates(expr, types, enum_variants))
+        .is_some_and(|expr| expr_terminates(expr, types, enum_variants, mode))
 }
 
 /// Only a return or an expression with a recognized terminating form suffices.
@@ -228,13 +277,15 @@ fn stmt_terminates(
     stmt: &HirStatement,
     types: &TypeTable,
     enum_variants: &FxHashMap<radix_hir::DefId, Vec<radix_hir::DefId>>,
+    mode: ExitMode,
 ) -> bool {
     match &stmt.kind {
-        // `redde` is the only statement that satisfies the normal channel.
-        HirStatementKind::Redde(_) => true,
+        // `redde` satisfies ordinary functions/closures; `ReduceNext`/`ReduceStop` satisfy carried bodies.
+        HirStatementKind::Redde(_) => mode == ExitMode::Return,
+        HirStatementKind::ReduceNext(_) | HirStatementKind::ReduceStop => mode == ExitMode::Carried,
         // Control-flow expressions embedded as statements may terminate; other
         // expression statements (calls, assignments, projections) fall through.
-        HirStatementKind::Expr(expr) => expr_terminates(expr, types, enum_variants),
+        HirStatementKind::Expr(expr) => expr_terminates(expr, types, enum_variants, mode),
         // A loop jump does not supply a function result. Other statement forms,
         // including local initializers, are not analyzed for divergence here.
         _ => false,
@@ -249,6 +300,7 @@ fn expr_terminates(
     expr: &HirExpression,
     types: &TypeTable,
     enum_variants: &FxHashMap<radix_hir::DefId, Vec<radix_hir::DefId>>,
+    mode: ExitMode,
 ) -> bool {
     match &expr.kind {
         // Recoverable throw and unrecoverable panic diverge the current path.
@@ -260,8 +312,8 @@ fn expr_terminates(
             else_block,
             ..
         } => else_block.as_ref().is_some_and(|els| {
-            block_terminates(then_block, types, enum_variants)
-                && block_terminates(els, types, enum_variants)
+            block_terminates(then_block, types, enum_variants, mode)
+                && block_terminates(els, types, enum_variants, mode)
         }),
         // Coverage alone does not establish termination. The separate arm scan
         // must also succeed; its catchall cutoff is described at the helper.
@@ -269,7 +321,7 @@ fn expr_terminates(
             scrutinees, arms, ..
         } => {
             discerne_definitely_covered(scrutinees, arms, types, enum_variants)
-                && reachable_arms_all_terminate(arms, types, enum_variants)
+                && reachable_arms_all_terminate(arms, types, enum_variants, mode)
         }
         // A lowered do-while has a synthetic conditional break. Excluding that
         // tail is justified only by a literal-true test; all user statements
@@ -291,11 +343,11 @@ fn expr_terminates(
         // does not prove catch reachability or infer a return from a catch's
         // tail value, so a fallthrough catch prevents this classification.
         HirExpressionKind::Handled { body, catch } => {
-            block_terminates(body, types, enum_variants)
-                && block_terminates(&catch.body, types, enum_variants)
+            block_terminates(body, types, enum_variants, mode)
+                && block_terminates(&catch.body, types, enum_variants, mode)
         }
         // A nested block expression terminates iff its inner block does.
-        HirExpressionKind::Block(inner) => block_terminates(inner, types, enum_variants),
+        HirExpressionKind::Block(inner) => block_terminates(inner, types, enum_variants, mode),
         _ => false,
     }
 }
@@ -309,9 +361,10 @@ fn reachable_arms_all_terminate(
     arms: &[radix_hir::HirCasuArm],
     types: &TypeTable,
     enum_variants: &FxHashMap<radix_hir::DefId, Vec<radix_hir::DefId>>,
+    mode: ExitMode,
 ) -> bool {
     for arm in arms {
-        if !expr_terminates(&arm.body, types, enum_variants) {
+        if !expr_terminates(&arm.body, types, enum_variants, mode) {
             return false;
         }
         // A single-subject catchall shadows later arms. This cutoff also applies
@@ -358,7 +411,9 @@ fn contains_rumpe_stmt(stmt: &HirStatement) -> bool {
         HirStatementKind::Perge
         | HirStatementKind::Tacet
         | HirStatementKind::Redde(_)
-        | HirStatementKind::ReddeFilum(_) => false,
+        | HirStatementKind::ReddeFilum(_)
+        | HirStatementKind::ReduceNext(_)
+        | HirStatementKind::ReduceStop => false,
         HirStatementKind::Expr(expr) => contains_rumpe_expr(expr),
         HirStatementKind::Local(local) => local.init.as_ref().is_some_and(contains_rumpe_expr),
         HirStatementKind::IncDec(inc) => contains_rumpe_expr(&inc.target),

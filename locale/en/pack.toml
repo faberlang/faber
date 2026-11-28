@@ -747,6 +747,10 @@ help = "avoid rebinding aliases whose class a closure captures"
 message = "Rust cannot re-point rebound alias `{local}` because one statement also names `{other}`"
 help = "split the statement so each class member is named separately"
 
+[diagnostics.CODEGEN001.issues.reducta_carry_target_unsupported_not_yet]
+message = "carried-state `{reducta}` is not supported on the {target} target"
+help = "this target has no carried-state reduction emitter yet"
+
 [diagnostics.PARSE000]
 message = "lexer error while parsing"
 help = "fix the lexer error first; parsing continues from clean tokens"
@@ -2635,7 +2639,7 @@ help = "Reduce one source for now; a head that joins sources with `{et}` has no 
 
 [diagnostics.SEM008.issues.reducta_carry_not_lowered]
 message = "carried-state reduction lowering is not implemented"
-help = "The carried reduction parses but cannot yet lower to HIR; use a supported reduction form."
+help = "The carried reduction checks to HIR but cannot yet lower to MIR; wait for MIR lowering support."
 
 [diagnostics.SEM008.issues.unknown_type_name]
 message = "unknown type name"
@@ -5131,6 +5135,10 @@ help = "add a return statement or make the return type '{vacuum}'"
 message = "{keyword} requires an explicit normal return type"
 help = "add an explicit `→ T` return type to the function signature, or remove the `{redde}` statement"
 
+[diagnostics.SEM033.issues.reducta_carry_fallthrough]
+message = "not all control-flow paths through a carried-state reduction end in `{redde} <value>` or `{siste}`"
+help = "end every path in the carried reduction body with `{redde} <next_state>` or `{siste}`"
+
 [diagnostics.SEM040]
 message = "non-exhaustive match"
 help = "add missing cases or a '{ceterum}' arm"
@@ -6138,6 +6146,34 @@ help = "move the work before the reduction, or make the helper a private `@ {nuc
 [diagnostics.SEM010.issues.reducta_body_effect]
 message = "a reduction body must not write or call effects outside its own values: {reason}"
 help = "keep the term pure: write only locals the body declares, and call only helpers that write nothing"
+
+[diagnostics.SEM010.issues.reducta_carry_bare_return]
+message = "a bare `{redde}` is not allowed inside a carried-state reduction body"
+help = "return the next carried state with `{redde} <value>`, or end the reduction with `{siste}`"
+
+[diagnostics.SEM010.issues.reducta_carry_next_type]
+message = "carried-state reduction step value does not match the carried state type"
+help = "return a value compatible with the reduction's carried state type"
+
+[diagnostics.SEM010.issues.reducta_stop_in_closure]
+message = "`{siste}` cannot end a carried-state reduction from inside a nested closure or term body"
+help = "move `{siste}` into the carried reduction body itself, outside the nested closure"
+
+[diagnostics.SEM010.issues.reducta_stop_in_filum]
+message = "`{siste}` cannot end a carried-state reduction from inside a `{filum}` loop"
+help = "move `{siste}` outside the `{filum}` loop into the sequential carried reduction body"
+
+[diagnostics.SEM010.issues.reducta_stop_outside_carried]
+message = "`{siste}` is valid only inside a carried-state `{reducta}` body"
+help = "use `{siste}` only inside a carried-state `{reducta} ... {cum} ...` body"
+
+[diagnostics.SEM010.issues.reducta_carry_break_refused]
+message = "`{rumpe}` cannot target a carried-state reduction"
+help = "use `{siste}` to end the carried reduction, or `{rumpe}` only inside an inner loop"
+
+[diagnostics.SEM010.issues.reducta_carry_continue_refused]
+message = "`{perge}` cannot target a carried-state reduction"
+help = "use `{redde} <carry>` to advance the carried reduction, or `{perge}` only inside an inner loop"
 
 [diagnostics.SEM010.issues.await_bind_requires_async_context]
 message = "await binding outside an async context"

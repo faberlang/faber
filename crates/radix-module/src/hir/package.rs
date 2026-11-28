@@ -1259,6 +1259,7 @@ fn walk_block_callees(block: &HirBlock, index: &NucleumIndex, names: &mut Vec<St
             }
             HirStatementKind::Redde(Some(expr))
             | HirStatementKind::ReddeFilum(Some(expr))
+            | HirStatementKind::ReduceNext(expr)
             | HirStatementKind::Expr(expr) => {
                 walk_expr_callees(expr, index, names);
             }
@@ -1271,6 +1272,7 @@ fn walk_block_callees(block: &HirBlock, index: &NucleumIndex, names: &mut Vec<St
             HirStatementKind::IncDec(inc) => walk_expr_callees(&inc.target, index, names),
             HirStatementKind::Redde(None)
             | HirStatementKind::ReddeFilum(None)
+            | HirStatementKind::ReduceStop
             | HirStatementKind::Rumpe
             | HirStatementKind::Perge
             | HirStatementKind::Tacet => {}

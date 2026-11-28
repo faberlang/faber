@@ -2165,6 +2165,9 @@ impl HirVisitor for BodyProof<'_> {
                 }
                 self.visit_block(body);
             }
+            HirExpressionKind::CarriedReduce { .. } => {
+                self.decline(expr.span, "unproved_body_form");
+            }
             // The range product walks counted ranges sequentially inside the
             // iteration, like nested `while` loops: bounds are read once, the
             // binders are iteration-local, and the body meets the same rules.
@@ -2676,6 +2679,7 @@ impl HirVisitor for NeedsProof {
             expr.kind,
             HirExpressionKind::Itera { filum: Some(_), .. }
                 | HirExpressionKind::Reduction { body: Some(_), .. }
+                | HirExpressionKind::CarriedReduce { .. }
                 | HirExpressionKind::Scan { .. }
         ) {
             self.0 = true;
@@ -2851,6 +2855,12 @@ impl HirVisitor for ThreadReturns {
                 }
                 self.nested_body_depth += 1;
                 self.visit_block(body);
+                self.nested_body_depth -= 1;
+            }
+            HirExpressionKind::CarriedReduce { init, nest, .. } => {
+                self.visit_expr(init);
+                self.nested_body_depth += 1;
+                self.visit_expr(nest);
                 self.nested_body_depth -= 1;
             }
             HirExpressionKind::Sort { source, body, .. } => {

@@ -250,6 +250,7 @@ fn perge_sites(statements: &[HirStatement], tail: Option<&HirExpression>) -> Vec
                     | HirExpressionKind::IteraCampi { .. }
                     | HirExpressionKind::IteraRange { .. }
                     | HirExpressionKind::Reduction { .. }
+                    | HirExpressionKind::CarriedReduce { .. }
                     | HirExpressionKind::Scan { .. }
                     | HirExpressionKind::Ad { .. }
                     | HirExpressionKind::Clausura(..)

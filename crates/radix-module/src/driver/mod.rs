@@ -975,6 +975,7 @@ fn generate_output(
     // A list window `xs[lo‥hi]` is rejected here unless its target has an
     // explicit lowering or emission path.
     radix_codegen_shared::reject_list_window(&analysis.hir, &analysis.types, target)?;
+    radix_codegen_shared::reject_carried_reduce(&analysis.hir, target)?;
     match target {
         #[cfg(feature = "mir-evm")]
         Target::MirEvm => generate_evm_output(analysis, no_fuse, device_mode),
@@ -4132,3 +4133,7 @@ mod codegen_analysis_tests;
 #[cfg(test)]
 #[path = "driver_behavior_test.rs"]
 mod driver_behavior_tests;
+
+#[cfg(test)]
+#[path = "carried_reduce_refusal_test.rs"]
+mod carried_reduce_refusal_tests;

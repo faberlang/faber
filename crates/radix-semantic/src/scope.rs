@@ -222,6 +222,9 @@ pub enum ScopeKind {
 
     /// Pattern-match context or isolated alternative-pattern frame; arms may use child blocks.
     Match,
+
+    /// Carried-state reduction body; `redde`/`rumpe`/`perge` legality is resolved in HIR lowering.
+    CarriedReduce,
 }
 
 /// One name binding inside a lexical frame.
@@ -1100,6 +1103,9 @@ pub struct Resolver {
     /// Runtime-only rule input; excluded from snapshots.
     math_word_by_key: FxHashMap<&'static str, LexSymbol>,
     math_word_by_symbol: FxHashMap<LexSymbol, &'static str>,
+    /// Reader spellings of the contextual `siste` (`stop`) carried-reduction word.
+    /// Runtime-only rule input; excluded from snapshots.
+    siste_word_symbols: FxHashSet<LexSymbol>,
     /// Checker-side `iuncta` element labels keyed by binding `DefId`.
     ///
     /// Labels never enter `Type::Tuple`. Runtime-only; excluded from snapshots.
@@ -1198,6 +1204,7 @@ impl Resolver {
             output_word_by_symbol: FxHashMap::default(),
             math_word_by_key: FxHashMap::default(),
             math_word_by_symbol: FxHashMap::default(),
+            siste_word_symbols: FxHashSet::default(),
             tuple_element_labels: FxHashMap::default(),
             subject_member_sets: FxHashMap::default(),
             selective_type_imports: FxHashMap::default(),
@@ -1333,6 +1340,33 @@ impl Resolver {
     #[must_use]
     pub(crate) fn math_word_symbol(&self, key: &str) -> Option<LexSymbol> {
         self.math_word_by_key.get(key).copied()
+    }
+
+    /// Record the reader spelling(s) of the contextual `siste` (`stop`) keyword.
+    ///
+    /// With no pack, or when the pack lacks a `siste` row, falls back to the
+    /// canonical Latin spelling `siste`. Replaces any previous set.
+    pub fn load_siste_word_spelling(
+        &mut self,
+        pack: Option<&LocalePack>,
+        interner: &mut radix_lexer::Interner,
+    ) {
+        self.siste_word_symbols.clear();
+        if let Some(binding) = pack.and_then(|p| p.keywords.get("siste")) {
+            self.siste_word_symbols
+                .insert(interner.intern(&binding.canonical));
+            for alias in &binding.aliases {
+                self.siste_word_symbols.insert(interner.intern(alias));
+            }
+        } else {
+            self.siste_word_symbols.insert(interner.intern("siste"));
+        }
+    }
+
+    /// Whether `sym` matches the active reader pack's contextual `siste` (`stop`) word.
+    #[must_use]
+    pub(crate) fn is_siste_word(&self, sym: LexSymbol) -> bool {
+        self.siste_word_symbols.contains(&sym)
     }
 
     /// Record `@ commune` fields for a union definition.
@@ -2795,7 +2829,7 @@ impl Resolver {
 
         while let Some(id) = scope_id {
             let scope = &self.scopes[id.0 as usize];
-            if scope.kind == ScopeKind::Loop {
+            if matches!(scope.kind, ScopeKind::Loop | ScopeKind::CarriedReduce) {
                 return true;
             }
             if scope.kind == ScopeKind::Function {
@@ -2818,7 +2852,10 @@ impl Resolver {
 
         while let Some(id) = scope_id {
             let scope = &self.scopes[id.0 as usize];
-            if matches!(scope.kind, ScopeKind::Loop | ScopeKind::Breakable) {
+            if matches!(
+                scope.kind,
+                ScopeKind::Loop | ScopeKind::Breakable | ScopeKind::CarriedReduce
+            ) {
                 return true;
             }
             if scope.kind == ScopeKind::Function {
@@ -2840,7 +2877,7 @@ impl Resolver {
 
         while let Some(id) = scope_id {
             let scope = &self.scopes[id.0 as usize];
-            if scope.kind == ScopeKind::Function {
+            if matches!(scope.kind, ScopeKind::Function | ScopeKind::CarriedReduce) {
                 return true;
             }
             scope_id = scope.parent;

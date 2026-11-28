@@ -364,6 +364,7 @@ impl FaberCodegen<'_> {
         surface: &impl KeywordSurface,
     ) -> Result<FaberOutput, CodegenError> {
         radix_codegen_shared::reject_hir_errors(hir)?;
+        radix_codegen_shared::reject_carried_reduce_named(hir, "HirFaber")?;
         reject_unsupported_legacy_hir(hir)?;
         self.install_presentation(presentation);
 

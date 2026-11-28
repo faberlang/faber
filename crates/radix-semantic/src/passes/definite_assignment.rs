@@ -232,7 +232,11 @@ impl<'a> DefiniteAssignmentChecker<'a> {
                     self.visit_expr(expr);
                 }
             }
-            HirStatementKind::Rumpe | HirStatementKind::Perge | HirStatementKind::Tacet => {}
+            HirStatementKind::ReduceNext(expr) => self.visit_expr(expr),
+            HirStatementKind::ReduceStop
+            | HirStatementKind::Rumpe
+            | HirStatementKind::Perge
+            | HirStatementKind::Tacet => {}
             HirStatementKind::IncDec(inc_dec) => self.op_assign(&inc_dec.target),
             // Each guard body is optional for this analysis, even if it terminates at runtime.
             // Later clauses inherit the join rather than only the paths that reached them.
@@ -734,6 +738,15 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
                 if let Some(body) = body {
                     self.visit_block(body);
                 }
+            }
+            HirExpressionKind::CarriedReduce {
+                init, carry, nest, ..
+            } => {
+                self.visit_expr(init);
+                self.track_binding(carry.0);
+                self.write_once.insert(carry.0);
+                self.mark_assigned(carry.0);
+                self.visit_expr(nest);
             }
             HirExpressionKind::Scan {
                 source,

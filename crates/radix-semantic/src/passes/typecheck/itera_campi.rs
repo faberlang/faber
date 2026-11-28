@@ -521,6 +521,9 @@ impl HirVisitorMut for DefRewriter<'_> {
                     self.def(&mut extra.binding.0);
                 }
             }
+            HirExpressionKind::CarriedReduce { carry, .. } => {
+                self.def(&mut carry.0);
+            }
             HirExpressionKind::Scan {
                 coordinates,
                 binding,

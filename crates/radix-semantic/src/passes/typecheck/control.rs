@@ -1884,6 +1884,8 @@ impl TypeChecker<'_> {
             // does not compute a separate state for the loop's exit edges.
             HirStatementKind::Redde(_)
             | HirStatementKind::ReddeFilum(_)
+            | HirStatementKind::ReduceNext(_)
+            | HirStatementKind::ReduceStop
             | HirStatementKind::Rumpe
             | HirStatementKind::Perge => true,
             HirStatementKind::Expr(expr) => self.expression_diverges(expr),

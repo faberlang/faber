@@ -172,6 +172,14 @@ impl HirVisitor for FunctionBuilder<'_> {
                 span: stmt.span,
                 definition_span: None,
             }),
+            HirStatementKind::ReduceNext(_) | HirStatementKind::ReduceStop => {
+                self.errors.push(MirError {
+                    message: "carried-state reduction lowering is not implemented".to_owned(),
+                    issue: "reducta_carry_not_lowered".to_owned(),
+                    span: stmt.span,
+                    definition_span: None,
+                });
+            }
             HirStatementKind::Rumpe => self.lower_rumpe(stmt.span),
             HirStatementKind::Perge => self.lower_perge(stmt.span),
             HirStatementKind::Tacet => {}

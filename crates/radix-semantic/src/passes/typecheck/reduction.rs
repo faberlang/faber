@@ -27,12 +27,13 @@
 //! can reach source emission or HIR-to-MIR lowering.
 
 use super::expr::{ApudArity, ISSUE_ITERA_APUD_ARITY_MISMATCH, apud_arity};
+use super::store::StoreSite;
 #[allow(clippy::wildcard_imports)]
 use super::*;
 use crate::passes::fragment_definition::{
     is_allowed_device_method, is_device_value_type, struct_def_from_type,
 };
-use radix_hir::{HirAxisMethod, HirAxisSugar, HirCallArg, HirReductionOp};
+use radix_hir::{HirAxisMethod, HirAxisSugar, HirCallArg, HirReductionOp, HirStoreKind};
 use radix_lexer::Span;
 
 /// The source is not a shaped tensor or matrix.
@@ -65,6 +66,8 @@ const ISSUE_REDUCTA_GROUP_KEYS_NOT_LITERAL: &str = "reducta_group_keys_not_liter
 const ISSUE_REDUCTA_GROUP_RANK_MISMATCH: &str = "reducta_group_rank_mismatch";
 /// `first` selects the first source element admitted by a predicate, so it requires a body.
 const ISSUE_REDUCTA_FIRST_REQUIRES_BODY: &str = "reducta_first_requires_body";
+/// A `return <value>` step in a carried reduction does not match the carried state type.
+const ISSUE_REDUCTA_CARRY_NEXT_TYPE: &str = "reducta_carry_next_type";
 
 /// Synthetic coordinate spellings shared by axis expansion and the interning pre-pass.
 ///
@@ -1465,6 +1468,62 @@ struct ReductionBodyState {
     valued_redde: usize,
 }
 
+/// Typecheck a carried-state reduction `reduce <head> with <init> as <carry> { ... }`.
+///
+/// The carried state type comes from a concrete expected destination type when
+/// one is supplied, otherwise from the initializer. The carry binding is
+/// installed as immutable while checking the lowered loop nest so `return v`
+/// (`ReduceNext`) checks against the state type and `throw`/failable calls
+/// inherit the enclosing error channel exactly as in an ordinary `for` body.
+pub(super) fn check_carried_reduce_expr(
+    checker: &mut TypeChecker<'_>,
+    init: &mut HirExpression,
+    carry: (DefId, Symbol),
+    state_ty: &mut Option<TypeId>,
+    nest: &mut HirExpression,
+    expected: Option<TypeId>,
+    _span: Span,
+) -> TypeId {
+    let dest = expected.filter(|ty| !checker.is_infer(checker.resolve_inferred_type(*ty)));
+    let state = if let Some(dest_ty) = dest {
+        let init_ty =
+            checker.check_store_expr(init, dest_ty, StoreSite::new(HirStoreKind::Declaration));
+        checker.unify_carrier_assign(
+            init_ty,
+            dest_ty,
+            init.span,
+            "initializer_annotation_mismatch",
+        );
+        dest_ty
+    } else {
+        checker.check_expr(init)
+    };
+    *state_ty = Some(state);
+
+    checker.push_scope();
+    checker.insert_binding_with_scalar(carry.0, state, false, false);
+    checker.carried_reduce_stack.push(state);
+    checker.check_expr(nest);
+    checker.carried_reduce_stack.pop();
+    checker.pop_scope();
+    state
+}
+
+/// Typecheck `ReduceNext(value)` against the innermost active carried state type.
+pub(super) fn check_reduce_next(
+    checker: &mut TypeChecker<'_>,
+    value: &mut HirExpression,
+    span: Span,
+) {
+    if let Some(&expected) = checker.carried_reduce_stack.last() {
+        let value_ty =
+            checker.check_store_expr(value, expected, StoreSite::new(HirStoreKind::Return));
+        checker.unify_carrier_assign(value_ty, expected, span, ISSUE_REDUCTA_CARRY_NEXT_TYPE);
+    } else {
+        checker.check_expr(value);
+    }
+}
+
 /// Check structural term-body laws shared by reductions and scans.
 ///
 /// Call only after ordinary body checking has annotated expressions and resolved call roles;
@@ -1536,6 +1595,8 @@ impl ReductionBodyState {
                     self.walk_expr(checker, value);
                 }
             }
+            HirStatementKind::ReduceNext(value) => self.walk_expr(checker, value),
+            HirStatementKind::ReduceStop => {}
             HirStatementKind::Expr(expr) => self.walk_expr(checker, expr),
             HirStatementKind::Rumpe => checker.error_issue(
                 SemanticErrorKind::TypeMismatch,
@@ -1700,6 +1761,7 @@ impl ReductionBodyState {
             // treats the nested node as an unapproved effect, so the outer
             // body walk does not descend into it.
             HirExpressionKind::Reduction { .. }
+            | HirExpressionKind::CarriedReduce { .. }
             | HirExpressionKind::Scan { .. }
             | HirExpressionKind::Sort { .. } => {
                 effect(checker, expr.span, "unapproved_effect");

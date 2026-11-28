@@ -225,10 +225,7 @@ pub fn lower_expr(lowerer: &mut Lowerer, expr: &Expr) -> HirExpression {
         ExprKind::Iuncta(iuncta) => lowerer.lower_iuncta(iuncta, id),
         ExprKind::Construct(ty) => lowerer.lower_construct(ty, id, expr.span),
         ExprKind::Reducta(reduction) => lower_reducta(lowerer, reduction),
-        ExprKind::CarriedReducta(_) => {
-            lowerer.error("reducta_carry_not_lowered");
-            HirExpressionKind::Error
-        }
+        ExprKind::CarriedReducta(reduction) => lower_carried_reducta(lowerer, reduction, span),
         ExprKind::Scan(scan_expr) => lower_scan(lowerer, scan_expr),
         ExprKind::Sort(sort) => lower_sort(lowerer, sort),
         // `⇇` copy-into lowers to the typed HIR node; typecheck owns the
@@ -319,10 +316,12 @@ fn lower_reducta(
         })
         .collect();
     let filter = lowerer.lower_filter_chain(&reduction.filters).map(Box::new);
-    let body = reduction
-        .body
-        .as_ref()
-        .map(|body| lowerer.lower_block(body));
+    let body = reduction.body.as_ref().map(|body| {
+        lowerer.body_frames.push(super::BodyFrame::TermBody);
+        let lowered = lowerer.lower_block(body);
+        lowerer.body_frames.pop();
+        lowered
+    });
     lowerer.pop_scope();
     let op = match reduction.op {
         radix_syntax::ReductaOp::Sum => radix_hir::HirReductionOp::Sum,
@@ -349,6 +348,44 @@ fn lower_reducta(
         body,
         identity,
         mutable: reduction.mutability == radix_syntax::AstMutability::Mutable,
+    }
+}
+
+/// Lower `reducta <head> cum <init> ut <carry> [sit ...] { ... }` to `CarriedReduce`.
+///
+/// The initializer lowers in the enclosing scope before any head binder or carry
+/// enters scope. The head lowers through the shared `itera` lowering path so
+/// comma-separated nests, lockstep `et`, ranges, `de`, `apud`, `?` holes, and
+/// filters keep identical structure and diagnostics. The carry binding is bound
+/// only for the leaf filters and body inside `BodyFrame::Carried`.
+fn lower_carried_reducta(
+    lowerer: &mut Lowerer,
+    reduction: &radix_syntax::CarriedReductaExpr,
+    span: radix_lexer::Span,
+) -> HirExpressionKind {
+    let init = Box::new(lower_expr(lowerer, &reduction.init));
+    let carry_def = lowerer.next_def_id();
+    let carry = (carry_def, reduction.carry.name);
+    let levels = reduction.clauses.len();
+    let input = super::stmt::IteraLowerInput {
+        clauses: &reduction.clauses,
+        bindings: &reduction.bindings,
+        conversions: &[],
+        apud: &reduction.apud,
+        filum: None,
+        mutability: reduction.mutability,
+        filters: &reduction.filters,
+        body: super::stmt::IteraBodyRef::Block(&reduction.body),
+        catch: None,
+        carried: Some(carry),
+    };
+    let nest = Box::new(lowerer.lower_itera_input_expr(&input, span));
+    HirExpressionKind::CarriedReduce {
+        init,
+        carry,
+        state_ty: None,
+        levels,
+        nest,
     }
 }
 
@@ -384,7 +421,9 @@ fn lower_scan(lowerer: &mut Lowerer, scan: &radix_syntax::ScanExpr) -> HirExpres
     // The `filum` word is a directive, not a binding (see lower_reduction).
     let binding_id = lowerer.next_def_id();
     lowerer.bind_local(scan.binding.name, binding_id);
+    lowerer.body_frames.push(super::BodyFrame::TermBody);
     let body = lowerer.lower_block(&scan.body);
+    lowerer.body_frames.pop();
     lowerer.pop_scope();
 
     let op = match scan.op {
@@ -438,7 +477,12 @@ fn lower_sort(lowerer: &mut Lowerer, sort: &radix_syntax::SortExpr) -> HirExpres
         lowerer.bind_local(ident.name, id);
         (id, ident.name)
     });
-    let body = sort.body.as_ref().map(|body| lowerer.lower_block(body));
+    let body = sort.body.as_ref().map(|body| {
+        lowerer.body_frames.push(super::BodyFrame::TermBody);
+        let lowered = lowerer.lower_block(body);
+        lowerer.body_frames.pop();
+        lowered
+    });
     lowerer.pop_scope();
     HirExpressionKind::Sort {
         direction: match sort.direction {
@@ -2310,6 +2354,7 @@ impl Lowerer<'_> {
             }
         }
 
+        self.body_frames.push(super::BodyFrame::Closure);
         let body = match &closure.body {
             radix_syntax::ClausuraBody::Expr(expr) => lower_expr(self, expr),
             radix_syntax::ClausuraBody::Block(block) => HirExpression {
@@ -2320,6 +2365,7 @@ impl Lowerer<'_> {
             },
             radix_syntax::ClausuraBody::Fac(stmt) => self.lower_fac_expr(stmt),
         };
+        self.body_frames.pop();
         self.pop_scope();
 
         let ret = closure.ret.as_ref().map(|ret| {

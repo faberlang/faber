@@ -197,6 +197,7 @@ pub trait HirExpressionLoweringVisitor {
                 identity.as_deref(),
                 expr,
             ),
+            HirExpressionKind::CarriedReduce { .. } => self.visit_carried_reduce_expr(expr),
             HirExpressionKind::Scan { .. } => self.visit_scan_expr(expr),
             HirExpressionKind::Sort { direction, source_mode, source, binding, body, .. } => {
                 self.visit_sort_expr(*direction, *source_mode, source, binding.as_ref(), body.as_ref(), expr)
@@ -751,6 +752,9 @@ pub trait HirExpressionLoweringVisitor {
     /// The builder appends an unsupported `MirError` naming `kind` at `expr.span`, returns
     /// `None`, and never substitutes a placeholder operand.
     fn visit_unsupported_expr(&mut self, kind: &HirExpressionKind, expr: &HirExpression) -> Option<MirOperand>;
+
+    /// Refuse carried-state reduction lowering by name until Part 4 (#2125) lands.
+    fn visit_carried_reduce_expr(&mut self, expr: &HirExpression) -> Option<MirOperand>;
 }
 
 impl HirExpressionLoweringVisitor for FunctionBuilder<'_> {
@@ -1282,6 +1286,16 @@ impl HirExpressionLoweringVisitor for FunctionBuilder<'_> {
     fn visit_unsupported_expr(&mut self, kind: &HirExpressionKind, expr: &HirExpression) -> Option<MirOperand> {
         self.errors
             .push(MirError::not_yet(expr.span, unsupported_expr_kind_name(kind)));
+        None
+    }
+
+    fn visit_carried_reduce_expr(&mut self, expr: &HirExpression) -> Option<MirOperand> {
+        self.errors.push(MirError {
+            message: "carried-state reduction lowering is not implemented".to_owned(),
+            issue: "reducta_carry_not_lowered".to_owned(),
+            span: expr.span,
+            definition_span: None,
+        });
         None
     }
 }

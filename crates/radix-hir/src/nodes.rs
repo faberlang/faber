@@ -1398,6 +1398,12 @@ pub enum HirStatementKind {
     /// End the current lane iteration, without returning from the function.
     ReddeFilum(Option<HirExpression>),
 
+    /// Advance the innermost carried reduction with the next state value (`return v`).
+    ReduceNext(HirExpression),
+
+    /// End the innermost carried reduction and yield its incoming state (`stop`).
+    ReduceStop,
+
     /// Loop break.
     Rumpe,
 
@@ -2485,6 +2491,28 @@ pub enum HirExpressionKind {
 
         /// Whether the source declared the element binder `varia`.
         mutable: bool,
+    },
+    /// Carried-state reduction `reduce <head> with <init> as <carry> [let …] { … }`.
+    ///
+    /// Wraps the ordinary lowered `for` loop nest (`nest`, with `levels` comma-separated
+    /// clause layers) while keeping the carried-state fold, its `ReduceNext`/`ReduceStop`
+    /// step boundary, and its state type explicit through typecheck, FHIR, and lowering.
+    CarriedReduce {
+        /// Initial carried state, evaluated once before the nest begins.
+        init: Box<HirExpression>,
+
+        /// Read-only carry binding visible inside the carried body and its filters.
+        carry: (DefId, Symbol),
+
+        /// Resolved state type (from destination or initializer), filled during typecheck.
+        #[serde(default)]
+        state_ty: Option<TypeId>,
+
+        /// Number of comma-separated head clauses nested in `nest` (always >= 1).
+        levels: usize,
+
+        /// Lowered `Itera` / `IteraLockstep` / `IteraRange` / `IteraCampi` loop nest.
+        nest: Box<HirExpression>,
     },
     /// Source-shaped ordered prefix scan. `group_domain` is populated only
     /// after typecheck proves each grouping key lies in a finite integer range.

@@ -109,6 +109,7 @@ impl HirVisitor for Ends {
             // node here rather than applying the enclosing lane's return rule.
             HirExpressionKind::Clausura(..)
             | HirExpressionKind::Reduction { .. }
+            | HirExpressionKind::CarriedReduce { .. }
             | HirExpressionKind::Scan { .. }
             | HirExpressionKind::Sort { .. } => {}
             HirExpressionKind::Itera {

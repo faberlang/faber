@@ -1268,6 +1268,15 @@ impl TypeChecker<'_> {
                     expr.span,
                 )
             }
+            HirExpressionKind::CarriedReduce {
+                init,
+                carry,
+                state_ty,
+                nest,
+                ..
+            } => super::reduction::check_carried_reduce_expr(
+                self, init, *carry, state_ty, nest, expected, expr.span,
+            ),
             HirExpressionKind::Scan {
                 op,
                 total,

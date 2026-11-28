@@ -75,6 +75,8 @@ pub mod borrow_region_cfg;
 pub mod callable_purity;
 #[cfg(test)]
 mod callable_purity_test;
+#[cfg(test)]
+mod carried_reduce_test;
 /// Register top-level AST declarations in the resolver before body resolution.
 pub mod collect;
 /// Reserve generated backward-companion names and identities before resolution.

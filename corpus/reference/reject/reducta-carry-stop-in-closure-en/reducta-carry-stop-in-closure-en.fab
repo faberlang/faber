@@ -1,0 +1,25 @@
++++ toml
+term = "reducta-carry-stop-in-closure-en"
+kind = "reject"
+category = "reduction"
+grammar = ["carried_reducta_expr", "siste_stmt"]
+canonical = false
+summary = "A stop statement inside a nested closure cannot end the enclosing carried reduction."
+syntax = "reduce from xs with 0 as acc let x { let (int) → int f ← lambda int v → int { stop; return v }; return f(acc) }"
+no_expected = "rejects"
+diagnostics = ["SEM010:reducta_stop_in_closure"]
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn fold(list<int> xs) → int {
+    return reduce from xs with 0 as acc let x {
+        let (int) → int f ← lambda int v → int {
+            stop
+            return v
+        }
+        return f(acc) + x
+    }
+}

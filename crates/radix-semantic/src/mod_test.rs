@@ -293,10 +293,14 @@ fn locale_pack_type_spellings_skip_edge_policy_rows() {
 }
 
 #[test]
-fn carried_reduction_is_refused_at_lowering_by_name() {
-    let issues =
-        lowering_issues("incipit { redde reducta ex [1, 2] cum 0 ut total sit item { siste } }");
-    assert_eq!(issues, vec![("reducta_carry_not_lowered".to_string(), 1)]);
+fn carried_reduction_lowers_and_checks_cleanly() {
+    let issues = lowering_issues(
+        "incipit { sit numerus r ← reducta ex [1, 2] cum 0 ut total sit item { siste } }",
+    );
+    assert!(
+        issues.is_empty(),
+        "expected clean lowering/check, got {issues:?}"
+    );
 }
 
 #[test]

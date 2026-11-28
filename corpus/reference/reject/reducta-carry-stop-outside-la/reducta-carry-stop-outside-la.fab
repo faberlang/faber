@@ -1,0 +1,19 @@
++++ toml
+term = "reducta-carry-stop-outside-la"
+kind = "reject"
+category = "reduction"
+grammar = ["siste_stmt"]
+canonical = false
+summary = "Sententia siste non resoluta extra reductionem translatam nomine recusatur."
+syntax = "siste"
+no_expected = "rejects"
+diagnostics = ["SEM010:reducta_stop_outside_carried"]
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio curre() → vacuum {
+    siste
+}

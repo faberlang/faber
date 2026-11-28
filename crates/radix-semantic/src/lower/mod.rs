@@ -95,6 +95,27 @@ pub(super) struct TypeFormFrame {
     imported_alias: Option<Vec<Symbol>>,
 }
 
+/// Enclosing control-flow frame tracked while lowering statement bodies.
+///
+/// Decides how `redde`, `siste`, `rumpe`, and `perge` lower inside carried-state
+/// reductions without letting nested closures, term bodies, or loops steal or
+/// hide each other's control boundaries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum BodyFrame {
+    /// Inner body of a carried-state `reduce ... with ... as ... { ... }`.
+    Carried,
+    /// Closure body: owns its own `redde` and forbids `siste`.
+    Closure,
+    /// `for ... thread` lane loop: forbids `siste` and owns loop exits.
+    Filum,
+    /// Ordinary loop (`for`, `while`, `do ... while`): owns `rumpe`/`perge`, transparent to `siste`/`redde`.
+    Loop,
+    /// Plain breakable `do { ... }` block: owns `rumpe`, transparent to `perge`/`siste`/`redde`.
+    Breakable,
+    /// Term/key body of `reduce via`, `scan via`, or `sort via`: owns its own `redde` and forbids `siste`.
+    TermBody,
+}
+
 /// Nominal fields used while synthesizing a destructured remainder.
 ///
 /// Names and types belong to this lowering run. The parameter row preserves
@@ -317,6 +338,9 @@ pub struct Lowerer<'a> {
     /// legal only while this is non-zero; a `praefixum` body inherits the
     /// depth of the initializer that owns it.
     compile_time_depth: u32,
+
+    /// Active control-flow frames for lowering `redde`, `siste`, `rumpe`, and `perge`.
+    body_frames: Vec<BodyFrame>,
 }
 
 /// A diagnostic recorded during AST-to-HIR construction, without rendered prose.
@@ -433,6 +457,7 @@ impl<'a> Lowerer<'a> {
             annotation_contracts,
             list_element_labels: FxHashMap::default(),
             compile_time_depth: 0,
+            body_frames: Vec::new(),
         }
     }
 

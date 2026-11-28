@@ -93,6 +93,12 @@ pub(super) struct Module<'a> {
     /// Instance methods by (class, name): the static resolution of a method
     /// call, whether or not the method is a kernel.
     methods: FxHashMap<(DefId, Symbol), DefId>,
+    /// Every top-level function in this module, for transitive host-callable purity checks.
+    all_functions: FxHashMap<DefId, &'a HirFunction>,
+    /// Every struct instance method in this module with its owning struct DefId.
+    all_struct_methods: FxHashMap<DefId, (&'a HirFunction, DefId)>,
+    /// Optional resolver from the same analysis, used to classify imports and builtins.
+    resolver: Option<&'a crate::scope::Resolver>,
     /// Module-level `const` definitions (immutable read-only storage).
     pub(super) constants: FxHashSet<DefId>,
     /// Non-static tensor fields per struct definition (local and imported).
@@ -120,10 +126,12 @@ impl<'a> Module<'a> {
         hir: &'a HirModule,
         types: &TypeTable,
         interner: &Interner,
-        resolver: Option<&crate::scope::Resolver>,
+        resolver: Option<&'a crate::scope::Resolver>,
     ) -> Self {
         let mut helpers = FxHashMap::default();
         let mut methods = FxHashMap::default();
+        let mut all_functions = FxHashMap::default();
+        let mut all_struct_methods = FxHashMap::default();
         let constants: FxHashSet<DefId> = hir
             .items
             .iter()
@@ -174,6 +182,7 @@ impl<'a> Module<'a> {
         for item in &hir.items {
             match &item.kind {
                 HirItemKind::Function(function) => {
+                    all_functions.insert(item.def_id, function.as_ref());
                     add_helper(
                         &mut helpers,
                         item.def_id,
@@ -192,6 +201,7 @@ impl<'a> Module<'a> {
                         // for every method): every genus method is an instance
                         // method, reached through its receiver.
                         methods.insert((item.def_id, method.func.name), method.def_id);
+                        all_struct_methods.insert(method.def_id, (&method.func, item.def_id));
                         let receiver = Receiver {
                             ego: item.def_id,
                             fields: strukt
@@ -226,6 +236,9 @@ impl<'a> Module<'a> {
         Self {
             helpers,
             methods,
+            all_functions,
+            all_struct_methods,
+            resolver,
             constants,
             struct_tensor_fields,
         }
@@ -1014,6 +1027,16 @@ impl HirVisitor for ReductionTerms<'_> {
                 owned.defs.extend([binding.0]);
                 self.term(body, owned.defs);
             }
+            HirExpressionKind::CarriedReduce {
+                init,
+                carry,
+                levels,
+                nest,
+                ..
+            } => {
+                self.visit_expr(init);
+                self.check_carried_reduce(nest, *levels, carry.0);
+            }
             _ => walk_expr(self, expr),
         }
     }
@@ -1063,6 +1086,630 @@ impl ReductionTerms<'_> {
         }
         self.errors.extend(proof.errors);
     }
+
+    /// Check purity of a carried-state reduction body: no host effects (directly
+    /// or transitively through called functions/methods) and no writes outside
+    /// the body's own locals (`outer_write`).
+    fn check_carried_reduce(&mut self, nest: &HirExpression, levels: usize, carry_def: DefId) {
+        if levels == 0 {
+            return;
+        }
+        let mut head_owned = FxHashSet::default();
+        head_owned.insert(carry_def);
+        let mut current = nest;
+        let mut remaining = levels;
+        let body = loop {
+            let block = match &current.kind {
+                HirExpressionKind::Itera {
+                    coordinates,
+                    binding,
+                    iter,
+                    body,
+                    ..
+                } => {
+                    self.visit_expr(iter);
+                    head_owned.extend(coordinates.iter().map(|(d, _)| *d));
+                    head_owned.insert(*binding);
+                    body
+                }
+                HirExpressionKind::IteraLockstep {
+                    sources,
+                    coordinates,
+                    bindings,
+                    body,
+                    ..
+                } => {
+                    for source in sources {
+                        self.visit_expr(source);
+                    }
+                    head_owned.extend(coordinates.iter().map(|(d, _)| *d));
+                    head_owned.extend(bindings.iter().map(|(d, _)| *d));
+                    body
+                }
+                HirExpressionKind::IteraRange {
+                    ranges,
+                    bindings,
+                    body,
+                    ..
+                } => {
+                    for range in ranges {
+                        self.visit_expr(range);
+                    }
+                    head_owned.extend(bindings.iter().map(|(d, _)| *d));
+                    body
+                }
+                HirExpressionKind::IteraCampi {
+                    source,
+                    name_binding,
+                    value_binding,
+                    authored_body,
+                    ..
+                } => {
+                    self.visit_expr(source);
+                    head_owned.insert(*name_binding);
+                    head_owned.insert(*value_binding);
+                    authored_body
+                }
+                _ => return,
+            };
+            remaining -= 1;
+            if remaining == 0 {
+                break block;
+            }
+            let Some(next) = block
+                .statements
+                .iter()
+                .rev()
+                .find_map(|stmt| match &stmt.kind {
+                    HirStatementKind::Expr(inner) => Some(inner),
+                    _ => None,
+                })
+            else {
+                return;
+            };
+            current = next;
+        };
+
+        // Visit any nested reductions/carried-reduces inside the body independently.
+        self.visit_block(body);
+
+        let mut owned = Owned::default();
+        owned.visit_block(body);
+        owned.defs.extend(head_owned);
+
+        let mut purity = CarriedPurity {
+            module: self.module,
+            types: self.types,
+            interner: self.interner,
+            owned: owned.defs,
+            errors: &mut self.errors,
+        };
+        purity.visit_block(body);
+    }
+}
+
+/// Purity checker for carried-state reduction bodies, reusing `Module`'s callable
+/// tables to check host callables transitively without forbidding ordinary pure calls.
+struct CarriedPurity<'a, 'e> {
+    module: &'a Module<'a>,
+    types: &'a TypeTable,
+    interner: &'a Interner,
+    owned: FxHashSet<DefId>,
+    errors: &'e mut Vec<SemanticError>,
+}
+
+impl CarriedPurity<'_, '_> {
+    fn report(&mut self, span: radix_lexer::Span, reason: &'static str) {
+        self.errors.push(
+            SemanticError::structured(SemanticErrorKind::TypeMismatch, span)
+                .with_arg("issue", REDUCTION_EFFECT_ISSUE)
+                .with_arg("reason", reason),
+        );
+    }
+
+    fn place_root(expr: &HirExpression) -> Option<DefId> {
+        let mut cur = expr;
+        loop {
+            match &cur.kind {
+                HirExpressionKind::Path(def_id) => return Some(*def_id),
+                HirExpressionKind::Field(inner, _)
+                | HirExpressionKind::Index(inner, _)
+                | HirExpressionKind::Deref(inner)
+                | HirExpressionKind::Marked { expr: inner, .. }
+                | HirExpressionKind::OptionalChain(inner, _)
+                | HirExpressionKind::NonNull(inner, _) => cur = inner,
+                _ => return None,
+            }
+        }
+    }
+
+    fn is_owned_place(&self, expr: &HirExpression) -> bool {
+        Self::place_root(expr).is_some_and(|root| self.owned.contains(&root))
+    }
+
+    fn check_write_target(&mut self, target: &HirExpression, span: radix_lexer::Span) {
+        if !self.is_owned_place(target) {
+            self.report(span, "outer_write");
+        }
+    }
+
+    fn func_sig_of(&self, mut ty: TypeId) -> Option<&crate::FuncSig> {
+        loop {
+            match self.types.get(ty) {
+                Type::Alias(_, inner) | Type::Ref(_, inner) | Type::Option(inner) => ty = *inner,
+                Type::Func(sig) => return Some(sig),
+                _ => return None,
+            }
+        }
+    }
+
+    fn check_local_callable(
+        &mut self,
+        def_id: DefId,
+        func: &HirFunction,
+        receiver_struct: Option<(DefId, &HirExpression)>,
+        args: &[HirCallArg],
+        span: radix_lexer::Span,
+    ) {
+        if func.is_async || func.posture.is_async() {
+            self.report(span, "async_posture");
+            return;
+        }
+        if func.is_generator || func.posture.is_stream() {
+            self.report(span, "generator_effect");
+            return;
+        }
+        let mut visited = FxHashSet::default();
+        let summary = analyze_callable_effects(
+            def_id,
+            func,
+            receiver_struct.map(|(struct_def, _)| struct_def),
+            self.module,
+            self.types,
+            self.interner,
+            &mut visited,
+        );
+        if let Some(reason) = summary.host_effect {
+            self.report(span, reason);
+        }
+        if let Some((_, receiver)) = receiver_struct
+            && summary.mutates_ego
+            && !self.is_owned_place(receiver)
+        {
+            self.report(span, "outer_write");
+        }
+        for idx in 0..func.params.len() {
+            if summary.mutated_params.contains(&idx)
+                && let Some(arg) = args.get(idx)
+                && !self.is_owned_place(&arg.expr)
+            {
+                self.report(span, "outer_write");
+            }
+        }
+    }
+
+    fn check_call(&mut self, callee: &HirExpression, args: &[HirCallArg], span: radix_lexer::Span) {
+        if is_foreign_callee(callee.ty, self.types) {
+            self.report(span, "foreign_call_effect");
+            return;
+        }
+        if let HirExpressionKind::Path(def_id) = &callee.kind {
+            if let Some(func) = self.module.all_functions.get(def_id) {
+                self.check_local_callable(*def_id, func, None, args, span);
+                return;
+            }
+            if self.owned.contains(def_id) {
+                // Local closure/function variable bound inside the carried body:
+                // its literal body is checked directly during the body walk.
+                return;
+            }
+            if let Some(resolver) = self.module.resolver {
+                if resolver.gpu_builtin(*def_id).is_some() {
+                    return;
+                }
+                if let Some(sym) = resolver.get_symbol(*def_id)
+                    && matches!(sym.kind, crate::SymbolKind::Variant)
+                {
+                    return;
+                }
+            }
+            if let Some(ty) = callee.ty
+                && let Some(sig) = self.func_sig_of(ty).cloned()
+                && sig.is_pure
+            {
+                for (param, arg) in sig.params.iter().zip(args) {
+                    if matches!(param.mode, crate::SemanticParamMode::MutRef)
+                        && !self.is_owned_place(&arg.expr)
+                    {
+                        self.report(span, "outer_write");
+                    }
+                }
+                return;
+            }
+            self.report(span, "host_effect");
+            return;
+        }
+        if let Some(ty) = callee.ty
+            && let Some(sig) = self.func_sig_of(ty)
+            && sig.is_pure
+        {
+            return;
+        }
+        self.report(span, "unproved_call_effect");
+    }
+
+    fn check_method_call(
+        &mut self,
+        receiver: &HirExpression,
+        method: Symbol,
+        args: &[HirCallArg],
+        span: radix_lexer::Span,
+    ) {
+        if is_foreign_callee(receiver.ty, self.types) {
+            self.report(span, "foreign_call_effect");
+            return;
+        }
+        if super::is_construct_call(receiver, method, args.len(), self.interner) {
+            return;
+        }
+        // Namespace-qualified call (`norma:console.print(...)`, imported pure fn, etc.).
+        if let HirExpressionKind::Path(def_id) = &receiver.kind
+            && let Some(resolver) = self.module.resolver
+            && let Some(sym) = resolver.get_symbol(*def_id)
+            && sym.kind == crate::SymbolKind::Module
+        {
+            if resolver.namespace_export_is_pure(sym.name, method) == Some(true) {
+                return;
+            }
+            self.report(span, "host_effect");
+            return;
+        }
+        // Local struct method call.
+        if let Some(ty) = receiver.ty
+            && let Some(struct_def) = struct_def_from_type(ty, self.types)
+            && let Some(&method_def) = self.module.methods.get(&(struct_def, method))
+            && let Some((func, owner_struct)) = self.module.all_struct_methods.get(&method_def)
+        {
+            self.check_local_callable(
+                method_def,
+                func,
+                Some((*owner_struct, receiver)),
+                args,
+                span,
+            );
+            return;
+        }
+        // Compiler-owned builtin intrinsic method (read-only vs mutating receiver).
+        if let Some(ty) = receiver.ty {
+            let resolved = self.types.peel_access_marker(ty).1;
+            let spelling = self.interner.resolve(method);
+            let spelling = spelling
+                .strip_prefix("__faber_glyph_round:")
+                .unwrap_or(spelling);
+            if spelling == "__faber_glyph_transpose" {
+                return;
+            }
+            for family in radix_intrinsics::receivers_for_type_id(resolved, self.types) {
+                if let Some(entry) = radix_intrinsics::lookup_method(*family, spelling, args.len())
+                {
+                    if radix_intrinsics::is_mutating_receiver(entry)
+                        && !self.is_owned_place(receiver)
+                    {
+                        self.report(span, "outer_write");
+                    }
+                    return;
+                }
+            }
+        }
+        if receiver
+            .ty
+            .is_some_and(|ty| is_dispatched_at_run_time(self.types, ty))
+        {
+            self.report(span, "dynamic_dispatch");
+            return;
+        }
+        self.report(span, "host_effect");
+    }
+}
+
+impl HirVisitor for CarriedPurity<'_, '_> {
+    fn visit_stmt(&mut self, stmt: &HirStatement) {
+        if let HirStatementKind::IncDec(inc) = &stmt.kind {
+            self.check_write_target(&inc.target, stmt.span);
+        }
+        walk_stmt(self, stmt);
+    }
+
+    fn visit_expr(&mut self, expr: &HirExpression) {
+        match &expr.kind {
+            HirExpressionKind::Assign(target, _)
+            | HirExpressionKind::ConversioAssign { target, .. }
+            | HirExpressionKind::CopyInto { target, .. } => {
+                self.check_write_target(target, expr.span);
+            }
+            HirExpressionKind::Scribe(..)
+            | HirExpressionKind::ReadLine(_)
+            | HirExpressionKind::SinkInto { .. } => {
+                self.report(expr.span, "host_io");
+            }
+            HirExpressionKind::Ad { .. } => {
+                self.report(expr.span, "host_runtime");
+            }
+            HirExpressionKind::Await(_) | HirExpressionKind::ReturnAwait(_) => {
+                self.report(expr.span, "async_posture");
+            }
+            HirExpressionKind::Cede(_) | HirExpressionKind::Yield(_) => {
+                self.report(expr.span, "generator_effect");
+            }
+            HirExpressionKind::Call(callee, _, args, _) => {
+                self.check_call(callee, args, expr.span);
+            }
+            HirExpressionKind::MethodCall(receiver, method, _, args, _) => {
+                self.check_method_call(receiver, *method, args, expr.span);
+            }
+            _ => {}
+        }
+        walk_expr(self, expr);
+    }
+}
+
+/// Transitive effect summary for a local function or struct method called from a carried body.
+#[derive(Default)]
+struct CallableEffectSummary {
+    host_effect: Option<&'static str>,
+    mutates_ego: bool,
+    mutated_params: FxHashSet<usize>,
+}
+
+/// Transitively inspect a local function or method body for host effects and mutations
+/// of its parameters or `ego` receiver. Cycles (recursion) terminate cleanly via `visited`.
+fn analyze_callable_effects(
+    def_id: DefId,
+    func: &HirFunction,
+    ego_struct: Option<DefId>,
+    module: &Module<'_>,
+    types: &TypeTable,
+    interner: &Interner,
+    visited: &mut FxHashSet<DefId>,
+) -> CallableEffectSummary {
+    let mut summary = CallableEffectSummary::default();
+    if !visited.insert(def_id) {
+        return summary;
+    }
+    if func.is_async || func.posture.is_async() {
+        summary.host_effect = Some("async_posture");
+        return summary;
+    }
+    if func.is_generator || func.posture.is_stream() {
+        summary.host_effect = Some("generator_effect");
+        return summary;
+    }
+    let Some(body) = &func.body else {
+        summary.host_effect = Some("host_effect");
+        return summary;
+    };
+    let param_index: FxHashMap<DefId, usize> = func
+        .params
+        .iter()
+        .enumerate()
+        .map(|(i, p)| (p.def_id, i))
+        .collect();
+    let mut owned = Owned::default();
+    owned.visit_block(body);
+
+    struct CalleeScan<'a> {
+        module: &'a Module<'a>,
+        types: &'a TypeTable,
+        interner: &'a Interner,
+        ego_struct: Option<DefId>,
+        param_index: FxHashMap<DefId, usize>,
+        owned: FxHashSet<DefId>,
+        visited: &'a mut FxHashSet<DefId>,
+        summary: CallableEffectSummary,
+    }
+
+    impl CalleeScan<'_> {
+        fn record_write(&mut self, target: &HirExpression) {
+            let Some(root) = CarriedPurity::place_root(target) else {
+                return;
+            };
+            if self.ego_struct == Some(root) {
+                self.summary.mutates_ego = true;
+            } else if let Some(&idx) = self.param_index.get(&root) {
+                // Rebinding a bare parameter name does not mutate caller storage,
+                // unless it is a projected write (field/index/deref) or mut-ref/aggregate store.
+                if !matches!(target.kind, HirExpressionKind::Path(_)) {
+                    self.summary.mutated_params.insert(idx);
+                }
+            } else if !self.owned.contains(&root) && self.summary.host_effect.is_none() {
+                self.summary.host_effect = Some("outer_write");
+            }
+        }
+
+        fn record_mutating_arg(&mut self, expr: &HirExpression) {
+            let Some(root) = CarriedPurity::place_root(expr) else {
+                return;
+            };
+            if self.ego_struct == Some(root) {
+                self.summary.mutates_ego = true;
+            } else if let Some(&idx) = self.param_index.get(&root) {
+                self.summary.mutated_params.insert(idx);
+            }
+        }
+
+        fn set_effect(&mut self, reason: &'static str) {
+            if self.summary.host_effect.is_none() {
+                self.summary.host_effect = Some(reason);
+            }
+        }
+    }
+
+    impl HirVisitor for CalleeScan<'_> {
+        fn visit_stmt(&mut self, stmt: &HirStatement) {
+            if let HirStatementKind::IncDec(inc) = &stmt.kind {
+                self.record_write(&inc.target);
+            }
+            walk_stmt(self, stmt);
+        }
+
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            match &expr.kind {
+                HirExpressionKind::Assign(target, _)
+                | HirExpressionKind::ConversioAssign { target, .. }
+                | HirExpressionKind::CopyInto { target, .. } => {
+                    self.record_write(target);
+                }
+                HirExpressionKind::Scribe(..)
+                | HirExpressionKind::ReadLine(_)
+                | HirExpressionKind::SinkInto { .. } => self.set_effect("host_io"),
+                HirExpressionKind::Ad { .. } => self.set_effect("host_runtime"),
+                HirExpressionKind::Await(_) | HirExpressionKind::ReturnAwait(_) => {
+                    self.set_effect("async_posture");
+                }
+                HirExpressionKind::Cede(_) | HirExpressionKind::Yield(_) => {
+                    self.set_effect("generator_effect");
+                }
+                HirExpressionKind::Call(callee, _, args, _) => {
+                    if is_foreign_callee(callee.ty, self.types) {
+                        self.set_effect("foreign_call_effect");
+                    } else if let HirExpressionKind::Path(callee_def) = &callee.kind {
+                        if let Some(nested_func) = self.module.all_functions.get(callee_def) {
+                            let nested = analyze_callable_effects(
+                                *callee_def,
+                                nested_func,
+                                None,
+                                self.module,
+                                self.types,
+                                self.interner,
+                                self.visited,
+                            );
+                            if let Some(reason) = nested.host_effect {
+                                self.set_effect(reason);
+                            }
+                            for idx in nested.mutated_params {
+                                if let Some(arg) = args.get(idx) {
+                                    self.record_mutating_arg(&arg.expr);
+                                }
+                            }
+                        } else if self.owned.contains(callee_def)
+                            || self
+                                .module
+                                .resolver
+                                .is_some_and(|r| r.gpu_builtin(*callee_def).is_some())
+                            || self
+                                .module
+                                .resolver
+                                .and_then(|r| r.get_symbol(*callee_def))
+                                .is_some_and(|s| matches!(s.kind, crate::SymbolKind::Variant))
+                        {
+                            // Local closure / builtin / variant constructor.
+                        } else if callee.ty.is_some_and(|ty| {
+                            let mut t = ty;
+                            loop {
+                                match self.types.get(t) {
+                                    Type::Alias(_, inner)
+                                    | Type::Ref(_, inner)
+                                    | Type::Option(inner) => t = *inner,
+                                    Type::Func(sig) => break sig.is_pure,
+                                    _ => break false,
+                                }
+                            }
+                        }) {
+                            // Explicitly pure callable.
+                        } else {
+                            self.set_effect("host_effect");
+                        }
+                    } else {
+                        self.set_effect("unproved_call_effect");
+                    }
+                }
+                HirExpressionKind::MethodCall(receiver, method, _, args, _) => {
+                    if is_foreign_callee(receiver.ty, self.types) {
+                        self.set_effect("foreign_call_effect");
+                    } else if super::is_construct_call(receiver, *method, args.len(), self.interner)
+                    {
+                        // Type constructor.
+                    } else if let HirExpressionKind::Path(rec_def) = &receiver.kind
+                        && let Some(resolver) = self.module.resolver
+                        && let Some(sym) = resolver.get_symbol(*rec_def)
+                        && sym.kind == crate::SymbolKind::Module
+                    {
+                        if resolver.namespace_export_is_pure(sym.name, *method) != Some(true) {
+                            self.set_effect("host_effect");
+                        }
+                    } else if let Some(ty) = receiver.ty
+                        && let Some(struct_def) = struct_def_from_type(ty, self.types)
+                        && let Some(&method_def) = self.module.methods.get(&(struct_def, *method))
+                        && let Some((nested_func, owner_struct)) =
+                            self.module.all_struct_methods.get(&method_def)
+                    {
+                        let nested = analyze_callable_effects(
+                            method_def,
+                            nested_func,
+                            Some(*owner_struct),
+                            self.module,
+                            self.types,
+                            self.interner,
+                            self.visited,
+                        );
+                        if let Some(reason) = nested.host_effect {
+                            self.set_effect(reason);
+                        }
+                        if nested.mutates_ego {
+                            self.record_mutating_arg(receiver);
+                        }
+                        for idx in nested.mutated_params {
+                            if let Some(arg) = args.get(idx) {
+                                self.record_mutating_arg(&arg.expr);
+                            }
+                        }
+                    } else if let Some(ty) = receiver.ty {
+                        let resolved = self.types.peel_access_marker(ty).1;
+                        let spelling = self.interner.resolve(*method);
+                        let spelling = spelling
+                            .strip_prefix("__faber_glyph_round:")
+                            .unwrap_or(spelling);
+                        let mut matched_intrinsic = spelling == "__faber_glyph_transpose";
+                        if !matched_intrinsic {
+                            for family in
+                                radix_intrinsics::receivers_for_type_id(resolved, self.types)
+                            {
+                                if let Some(entry) =
+                                    radix_intrinsics::lookup_method(*family, spelling, args.len())
+                                {
+                                    if radix_intrinsics::is_mutating_receiver(entry) {
+                                        self.record_mutating_arg(receiver);
+                                    }
+                                    matched_intrinsic = true;
+                                    break;
+                                }
+                            }
+                        }
+                        if !matched_intrinsic {
+                            self.set_effect("host_effect");
+                        }
+                    } else {
+                        self.set_effect("host_effect");
+                    }
+                }
+                _ => {}
+            }
+            walk_expr(self, expr);
+        }
+    }
+
+    let mut scan = CalleeScan {
+        module,
+        types,
+        interner,
+        ego_struct,
+        param_index,
+        owned: owned.defs,
+        visited,
+        summary,
+    };
+    scan.visit_block(body);
+    scan.summary
 }
 
 /// Runs the inlined analysis on each helper call of a term, and nothing else:

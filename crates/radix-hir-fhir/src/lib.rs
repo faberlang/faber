@@ -73,6 +73,8 @@ mod ordo_order_test;
 mod ranged_int_test;
 
 #[cfg(test)]
+mod carried_reduce_test;
+#[cfg(test)]
 mod ranged_list_test;
 #[cfg(test)]
 mod test_support;
