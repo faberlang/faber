@@ -700,6 +700,17 @@ impl ConversionTrap {
         }
     }
 
+    /// Reconstruct a conversion trap from a declared fault identity and site types.
+    /// Unknown families and variants are not conversion faults.
+    #[must_use]
+    pub fn from_fault_identity(family: &str, variant: &str, from: &str, to: &str) -> Option<Self> {
+        match (family, variant) {
+            ("ConversioFault", "Failed") => Some(Self::failed(from, to)),
+            ("ConversioFault", "OutOfRange") => Some(Self::out_of_range(from, to)),
+            _ => None,
+        }
+    }
+
     /// The stable text of the failed conversion.
     #[must_use]
     pub fn text(&self) -> String {

@@ -508,6 +508,33 @@ fn conversion_fault_display_uses_registry_codes_and_site_types() {
 }
 
 #[test]
+fn conversion_fault_identity_round_trips_and_rejects_other_faults() {
+    for fault in [
+        ConversionTrap::failed("textus", "numerus"),
+        ConversionTrap::out_of_range("numerus", "naturalis"),
+    ] {
+        let (family, variant) = fault.fault_identity();
+        let (from, to) = match &fault {
+            ConversionTrap::Failed { from, to } | ConversionTrap::OutOfRange { from, to } => {
+                (from, to)
+            }
+        };
+        assert_eq!(
+            ConversionTrap::from_fault_identity(family, variant, from, to),
+            Some(fault.clone())
+        );
+    }
+    assert_eq!(
+        ConversionTrap::from_fault_identity("IndexFault", "Failed", "a", "b"),
+        None
+    );
+    assert_eq!(
+        ConversionTrap::from_fault_identity("ConversioFault", "Unknown", "a", "b"),
+        None
+    );
+}
+
+#[test]
 fn conversion_traps_render_the_shared_conversion_texts() {
     let cases = [
         (
