@@ -22,6 +22,12 @@ fn assert_ok_en(source: &str) {
     assert!(errors.is_empty(), "expected no errors, got: {errors:?}");
 }
 
+fn assert_ok_la(source: &str) {
+    let result = analyze_source_la(source);
+    let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
+    assert!(errors.is_empty(), "expected no errors, got: {errors:?}");
+}
+
 fn has_code_and_issue(diag: &SemanticError, code: &str, issue: &str) -> bool {
     semantic_spec(diag.kind).code == code && diag.issue() == Some(issue)
 }
@@ -63,6 +69,115 @@ fn assert_effect_reason_la(source: &str, reason: &str) {
         }),
         "expected SEM010:reducta_body_effect reason={reason}, got: {:?}",
         result.diagnostics
+    );
+}
+
+#[test]
+fn carried_reduce_lockstep_sources_lower_through_the_lockstep_node() {
+    let fixture = analyze_source_la(
+        r"
+functio plica(lista<numerus> xs, lista<numerus> ys) → numerus {
+    redde reducta ex [1, 2, 3] et [10, 20, 30] cum 0 ut acc sit x et y {
+        si x ≡ 3 {
+            siste
+        }
+        redde acc + x * y
+    }
+}
+",
+    );
+    let errors: Vec<_> = fixture
+        .diagnostics
+        .iter()
+        .filter(|d| d.is_error())
+        .collect();
+    assert!(errors.is_empty(), "unexpected errors: {errors:?}");
+
+    #[derive(Default)]
+    struct NestProbe {
+        carried: usize,
+        lockstep_sources: Option<usize>,
+        lockstep_in_carried: bool,
+    }
+    impl HirVisitor for NestProbe {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            if let HirExpressionKind::CarriedReduce { nest, .. } = &expr.kind {
+                self.carried += 1;
+                if let HirExpressionKind::IteraLockstep { sources, .. } = &nest.kind {
+                    self.lockstep_in_carried = true;
+                    self.lockstep_sources = Some(sources.len());
+                }
+            }
+            walk_expr(self, expr);
+        }
+    }
+
+    let mut probe = NestProbe::default();
+    let hir = fixture.hir.as_ref().expect("lowered HIR");
+    radix_hir::visit::walk_program(&mut probe, hir);
+    assert_eq!(probe.carried, 1);
+    assert!(
+        probe.lockstep_in_carried,
+        "lockstep head must keep its node"
+    );
+    assert_eq!(probe.lockstep_sources, Some(2));
+}
+
+#[test]
+fn carried_reduce_lockstep_mismatch_is_refused_at_check_time() {
+    assert_code_issue_la(
+        r"
+functio plica() → numerus {
+    redde reducta ex [1, 2] et [10, 20, 30] cum 0 ut acc sit x et y {
+        redde acc + x * y
+    }
+}
+",
+        "SEM010",
+        "itera_lockstep_length_mismatch",
+    );
+}
+
+#[test]
+fn carried_reduce_lockstep_unproven_lengths_are_refused_at_check_time() {
+    assert_code_issue_la(
+        r"
+functio plica(lista<numerus> xs, lista<numerus> ys) → numerus {
+    redde reducta ex xs et ys cum 0 ut acc sit x et y {
+        redde acc + x * y
+    }
+}
+",
+        "SEM010",
+        "itera_lockstep_length_unproven",
+    );
+}
+
+#[test]
+fn carried_reduce_lockstep_tensor_alias_is_refused_as_storage_unproven() {
+    assert_code_issue_la(
+        r"
+functio plica(tensor<numerus, [3]> xs) → numerus {
+    redde reducta ex xs et xs cum 0 ut acc sit x et y {
+        redde acc + x * y
+    }
+}
+",
+        "SEM010",
+        "filum_independence_unproven",
+    );
+}
+
+#[test]
+fn carried_reduce_lockstep_equal_shape_distinct_tensors_are_admitted() {
+    assert_ok_la(
+        r"
+functio plica(tensor<numerus, [3]> xs, tensor<numerus, [3]> ys) → numerus {
+    redde reducta ex xs et ys cum 0 ut acc sit x et y {
+        redde acc + x * y
+    }
+}
+",
     );
 }
 
