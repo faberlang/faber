@@ -2954,7 +2954,7 @@ fn run_cpu_device_keeps_kernel_free_source_on_the_interpreted_route() {
 #[cfg(feature = "device-runtime")]
 #[test]
 fn run_cpu_device_a2_stencil_refuses_host_jit_declines() {
-    let path = repo_root().join("corpus/acceptance/a2-flood-stencil");
+    let path = repo_root().join("corpus/device/a2-flood-stencil");
     let path = path.display().to_string();
     let (reference, stderr, ok) = run_faber(&["run", "--device", "interpreter", &path]);
     assert!(ok, "reference run failed:\n{stderr}");
@@ -2979,7 +2979,7 @@ fn run_cpu_device_a2_stencil_refuses_host_jit_declines() {
 #[cfg(feature = "device-runtime")]
 #[test]
 fn run_cpu_device_a2_stencil_refuses_host_jit_declines_with_partitions() {
-    let path = repo_root().join("corpus/acceptance/a2-flood-stencil");
+    let path = repo_root().join("corpus/device/a2-flood-stencil");
     let path = path.display().to_string();
     let (reference, stderr, ok) = run_faber(&["run", "--device", "interpreter", &path]);
     assert!(ok, "reference run failed:\n{stderr}");
@@ -3048,7 +3048,7 @@ fn run_metal_with_partition_memory(
 #[cfg(all(target_os = "macos", feature = "device-runtime"))]
 #[test]
 fn run_metal_device_a2_stencil_refuses_host_jit_decline() {
-    let package = repo_root().join("corpus/acceptance/a2-flood-stencil");
+    let package = repo_root().join("corpus/device/a2-flood-stencil");
     let path = package.display().to_string();
     let (reference, stderr, ok) = run_faber(&["run", "--device", "interpreter", &path]);
     assert!(ok, "reference run failed:\n{stderr}");
@@ -3069,7 +3069,7 @@ fn run_metal_device_a2_stencil_refuses_host_jit_decline() {
 #[cfg(all(target_os = "macos", feature = "device-runtime"))]
 #[test]
 fn run_metal_device_a2_stencil_spans_two_partitions_without_binary64() {
-    let path = repo_root().join("corpus/acceptance/a2-flood-stencil");
+    let path = repo_root().join("corpus/device/a2-flood-stencil");
     let path = path.display().to_string();
     let verdict =
         "a2-flood-stencil depth_outside_budget 0\na2-flood-stencil clock_outside_budget 0\n";
@@ -3102,7 +3102,7 @@ fn run_metal_device_a2_stencil_spans_two_partitions_without_binary64() {
 #[cfg(all(target_os = "macos", feature = "device-runtime"))]
 #[test]
 fn run_metal_device_grid_reduce_matches_plain_metal_over_partitions() {
-    let package = repo_root().join("corpus/acceptance/c4-grid-reduce");
+    let package = repo_root().join("corpus/device/c4-grid-reduce");
     let path = package.display().to_string();
     for shape in [["600", "500"], ["3", "5"]] {
         let mut plain_args = vec!["run", "--device", "metal", &path, "--"];
@@ -3181,7 +3181,7 @@ fn run_metal_device_grid_reduce_matches_plain_metal_over_partitions() {
 /// closed before launch instead of ignoring the flag.
 #[test]
 fn run_partitions_outside_the_cpu_device_fails_closed() {
-    let path = repo_root().join("corpus/acceptance/a2-flood-stencil");
+    let path = repo_root().join("corpus/device/a2-flood-stencil");
     let path = path.display().to_string();
     let (_, stderr, ok) =
         run_faber(&["run", "--device", "interpreter", "--partitions", "2", &path]);
@@ -3199,8 +3199,8 @@ fn run_partitions_outside_the_cpu_device_fails_closed() {
 #[test]
 fn run_cpu_device_grid_reductions_match_the_reference() {
     for (package, args) in [
-        ("corpus/acceptance/c4-grid-reduce", &["130", "3"][..]),
-        ("corpus/acceptance/c4-reduce-int", &["4096"][..]),
+        ("corpus/device/c4-grid-reduce", &["130", "3"][..]),
+        ("corpus/device/c4-reduce-int", &["4096"][..]),
     ] {
         let path = repo_root().join(package).display().to_string();
         let mut reference_args = vec!["run", "--device", "interpreter", &path, "--"];
@@ -3225,7 +3225,7 @@ fn run_cpu_device_grid_reductions_match_the_reference() {
 /// its manifest sets `[device] threads = 2`.
 fn cpu_test_kernel_package() -> String {
     repo_root()
-        .join("corpus/acceptance/cpu-proba-kernels")
+        .join("corpus/device/cpu-proba-kernels")
         .display()
         .to_string()
 }
@@ -3234,7 +3234,7 @@ fn cpu_test_kernel_package() -> String {
 /// `threads_line`.
 #[cfg(feature = "device-runtime")]
 fn cpu_test_kernel_package_copy(label: &str, threads_line: &str) -> TempDir {
-    let source = repo_root().join("corpus/acceptance/cpu-proba-kernels");
+    let source = repo_root().join("corpus/device/cpu-proba-kernels");
     let package = temp_dir(label);
     fs::create_dir_all(package.join("src")).expect("create src");
     for file in ["src/main.fab", "src/main_test.fab"] {
@@ -3412,7 +3412,7 @@ fn assert_cpu_device_matches_reference(package: &str, args: &[&str]) {
 #[test]
 fn run_cpu_device_runtime_size_transpose_matches_the_oracle() {
     let package = repo_root()
-        .join("corpus/acceptance/runtime-transpose")
+        .join("corpus/device/runtime-transpose")
         .display()
         .to_string();
     let (stdout, stderr, status) =
@@ -3434,7 +3434,7 @@ fn run_cpu_device_runtime_size_transpose_matches_the_oracle() {
 #[cfg(feature = "device-runtime")]
 #[test]
 fn run_cpu_device_matmul_kernels_match_the_reference() {
-    assert_cpu_device_matches_reference("corpus/acceptance/a1-rungs", &[]);
+    assert_cpu_device_matches_reference("corpus/device/a1-rungs", &[]);
 }
 
 /// A kernel error the program catches is delivered as a device fault: the
@@ -3448,14 +3448,11 @@ fn run_cpu_device_matmul_kernels_match_the_reference() {
 #[test]
 fn run_cpu_device_caught_kernel_errors_match_the_reference() {
     for mode in ["1", "2"] {
-        assert_cpu_device_matches_reference("corpus/acceptance/c4-kernel-throw", &["9", "6", mode]);
-        assert_cpu_device_matches_reference(
-            "corpus/acceptance/c4-kernel-get-set",
-            &["7", "5", mode],
-        );
+        assert_cpu_device_matches_reference("corpus/device/c4-kernel-throw", &["9", "6", mode]);
+        assert_cpu_device_matches_reference("corpus/device/c4-kernel-get-set", &["7", "5", mode]);
     }
     for mode in ["5", "6"] {
-        assert_cpu_device_matches_reference("corpus/acceptance/c4-kernel-throw", &["9", "6", mode]);
+        assert_cpu_device_matches_reference("corpus/device/c4-kernel-throw", &["9", "6", mode]);
     }
 }
 
@@ -3503,7 +3500,7 @@ fn error_headers_include_plain_and_packaged_diagnostics() {
 #[test]
 fn run_cpu_device_kernel_fault_prints_one_coded_error() {
     let path = repo_root()
-        .join("corpus/acceptance/c4-single-lane-index-fault")
+        .join("corpus/device/c4-single-lane-index-fault")
         .display()
         .to_string();
     let (_stdout, stderr, status) = run_faber_status(&[
@@ -3536,7 +3533,7 @@ fn run_cpu_device_kernel_fault_prints_one_coded_error() {
 #[test]
 fn run_cpu_device_region_fault_ends_the_run_once() {
     let path = repo_root()
-        .join("corpus/acceptance/c4-single-lane-index-fault")
+        .join("corpus/device/c4-single-lane-index-fault")
         .display()
         .to_string();
     let (_stdout, stderr, status) = run_faber_status(&[
@@ -3576,7 +3573,7 @@ fn run_cpu_device_region_fault_ends_the_run_once() {
     assert!(stdout.ends_with("done\n"), "{stdout}");
 }
 
-const SINGLE_LANE_INDEX_FAULT: &str = "corpus/acceptance/c4-single-lane-index-fault";
+const SINGLE_LANE_INDEX_FAULT: &str = "corpus/device/c4-single-lane-index-fault";
 /// Fault cases from the studio report, including read and all three write modes.
 const SINGLE_LANE_KERNEL_FAULT_CASES: [(&str, &str, &str); 4] = [
     ("1", "0", "0"),

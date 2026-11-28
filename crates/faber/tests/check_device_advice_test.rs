@@ -16,7 +16,7 @@ use temp::TempDir;
 
 fn acceptance(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../corpus/acceptance")
+        .join("../../corpus/device")
         .join(name)
 }
 

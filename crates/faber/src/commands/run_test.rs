@@ -1545,7 +1545,7 @@ fn device_mode_command_probe() {
 #[test]
 fn device_mode_source_commands_reject_required_helpers_before_execution() {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../corpus/acceptance/kernel-eligibility-spike/src/main.fab");
+        .join("../../corpus/device/kernel-eligibility-spike/src/main.fab");
     let root = temp_dir("device-mode-source");
     let input = root.join("main.fab");
     let source = std::fs::read_to_string(&fixture).expect("fixture");
@@ -1609,8 +1609,8 @@ fn device_mode_source_commands_reject_required_helpers_before_execution() {
 #[cfg(feature = "device")]
 #[test]
 fn device_mode_source_run_config_retains_selected_policy() {
-    let package = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../corpus/acceptance/kernel-eligibility-spike");
+    let package =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/device/kernel-eligibility-spike");
     for input in [
         &package,
         &package.join("faber.toml"),

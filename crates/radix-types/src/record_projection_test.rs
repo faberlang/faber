@@ -441,7 +441,7 @@ fn record_projection_alias_cycles_are_typed_refusals() {
 
 /// Paths, whether the gradient leaf is still a tensor, and whether it forwards the
 /// source type, for the `Model` record of
-/// `corpus/acceptance/training-static-facts/model.fab`.
+/// `corpus/device/training-static-facts/model.fab`.
 fn model_gradient_leaves(f: &mut Fixture, subtree: Option<FieldPath>) -> Vec<(String, bool, bool)> {
     let schema = f.schema().expect("model schema");
     let selection = match subtree {

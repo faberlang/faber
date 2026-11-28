@@ -69,7 +69,7 @@ fn metal_device_present() -> bool {
 }
 
 const RUNTIME_TRANSPOSE_SOURCE: &str =
-    include_str!("../../../corpus/acceptance/runtime-transpose/src/main.fab");
+    include_str!("../../../corpus/device/runtime-transpose/src/main.fab");
 
 #[test]
 fn runtime_size_transpose_launches_through_kir_on_metal() {

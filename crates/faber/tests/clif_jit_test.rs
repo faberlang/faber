@@ -204,7 +204,7 @@ fn clif_jit_kernel_free_program_keeps_compiling_with_reference_selection() {
 fn clif_jit_kernel_route_refuses_reference_without_a_device_session() {
     let package = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
-        .join("corpus/acceptance/cpu-proba-kernels");
+        .join("corpus/device/cpu-proba-kernels");
     let result = outcome(
         faber()
             .args(["run", "--target", "clif-jit", "--device", "interpreter"])

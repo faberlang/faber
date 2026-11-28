@@ -185,7 +185,7 @@ fn vector_parameter_acceptance_cases_execute_on_the_jit_and_cpu() {
         ("c4-vector-param", "40.0\n", 1),
         ("c4-byte-vector-param", "12\n14\n33\n77\n", 4),
     ] {
-        let package = root().join("corpus/acceptance").join(name);
+        let package = root().join("corpus/device").join(name);
         let stats_path = temporary.path().join(format!("{name}.json"));
         let jit = outcome(
             faber()
@@ -841,7 +841,7 @@ main {
 #[cfg(feature = "device-runtime")]
 #[test]
 fn explicit_clif_jit_kernel_route_honors_cpu_workers_and_partitions() {
-    let package = root().join("corpus/acceptance/cpu-proba-kernels");
+    let package = root().join("corpus/device/cpu-proba-kernels");
     let oracle = outcome(
         faber()
             .args(["run", "--device", "interpreter"])
@@ -879,7 +879,7 @@ fn explicit_clif_jit_kernel_route_honors_cpu_workers_and_partitions() {
 #[cfg(feature = "device-runtime")]
 #[test]
 fn explicit_clif_jit_refuses_reference_for_kernel_packages() {
-    let package = root().join("corpus/acceptance/cpu-proba-kernels");
+    let package = root().join("corpus/device/cpu-proba-kernels");
     let result = outcome(
         faber()
             .args(["run", "--target", "clif-jit", "--device", "interpreter"])
@@ -905,7 +905,7 @@ fn explicit_clif_jit_refuses_reference_for_kernel_packages() {
 #[cfg(feature = "device-runtime")]
 #[test]
 fn kernel_package_default_route_runs_its_host_on_the_jit() {
-    let package = root().join("corpus/acceptance/cpu-proba-kernels");
+    let package = root().join("corpus/device/cpu-proba-kernels");
     let oracle = outcome(
         faber()
             .args(["run", "--device", "interpreter"])

@@ -13,7 +13,7 @@
 //! a failure.
 //!
 //! Despite the name, any package runs here (the data-parallel training probe
-//! `corpus/acceptance/span-train-probe` does): `FABER_SPAN_STDOUT_FILE`, when set,
+//! `corpus/device/span-train-probe` does): `FABER_SPAN_STDOUT_FILE`, when set,
 //! receives every line the program printed, so two runs can be compared byte
 //! for byte.
 

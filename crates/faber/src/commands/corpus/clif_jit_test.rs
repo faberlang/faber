@@ -397,7 +397,7 @@ fn a_case_that_runs_but_differs_fails() {
 /// refusal is tested separately by the refusal tests above; it cannot replace execution here.
 #[test]
 fn vector_acceptance_cases_keep_their_pass_and_numerical_oracles() {
-    let suite = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/acceptance");
+    let suite = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/device");
     for (name, stdout, kernel) in [
         ("c4-vector-param", "40.0\n", "kdot"),
         ("c4-byte-vector-param", "12\n14\n33\n77\n", "byte_pair_u8"),

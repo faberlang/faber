@@ -51,7 +51,7 @@ main args args {
 #[test]
 fn cpu_device_runtime_size_transpose_matches_the_oracle() {
     let package = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../corpus/acceptance/runtime-transpose");
+        .join("../../corpus/device/runtime-transpose");
     let output = Command::new(env!("CARGO_BIN_EXE_faber"))
         .args(["run", "--device", "cpu"])
         .arg(&package)
@@ -391,7 +391,7 @@ main args args {
 #[test]
 fn a_record_local_in_a_lane_kernel_launches_through_kir() {
     let case = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../corpus/acceptance/kir-lane-records");
+        .join("../../corpus/device/kir-lane-records");
     let directory = tempfile::tempdir().expect("create stats directory");
     let stats = directory.path().join("stats.json");
     let output = Command::new(env!("CARGO_BIN_EXE_faber"))
@@ -426,7 +426,7 @@ fn a_record_local_in_a_lane_kernel_launches_through_kir() {
 #[test]
 fn a_kernel_the_native_abi_cannot_bind_launches_through_kir() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus");
-    let case = root.join("acceptance/air-lane-vjp");
+    let case = root.join("device/air-lane-vjp");
     let directory = tempfile::tempdir().expect("create stats directory");
     let stats = directory.path().join("stats.json");
     let output = Command::new(env!("CARGO_BIN_EXE_faber"))
