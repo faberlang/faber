@@ -147,6 +147,7 @@ impl FunctionBuilder<'_> {
             | Type::SaturatingWord(_)
             | Type::RangedInt { .. }
             | Type::PolicyFloat(_, _)
+            | Type::RangedFloat { .. }
             | Type::SizedInstans(_) => true,
             Type::Option(inner) => {
                 let inner_ty = MirType::semantic(*inner);
@@ -181,6 +182,7 @@ impl FunctionBuilder<'_> {
             | Type::SaturatingWord(_)
             | Type::RangedInt { .. }
             | Type::PolicyFloat(_, _)
+            | Type::RangedFloat { .. }
             | Type::SizedInstans(_)
             | Type::Array(_)
             | Type::BoundedArray { .. }

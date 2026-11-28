@@ -505,10 +505,14 @@ impl Target {
         self.is_faber_execution_target() || self == Self::MirClif
     }
 
-    /// Whether the Faber source emitter preserves ranged float policy cells.
+    /// Whether shared emission gates admit ranged float policy cells for this target.
+    ///
+    /// True for Faber re-emission and Cranelift JIT: Faber preserves the refinement in
+    /// source, and Cranelift enforces range/NaN traps and saturating clamps at stores and
+    /// conversions. Other targets remain refused until their lowering lands.
     #[must_use]
     pub fn lowers_ranged_float(self) -> bool {
-        self == Self::HirFaber
+        matches!(self, Self::HirFaber | Self::MirClif)
     }
 
     /// Whether the target applies a run-time store check to a witness-ended ranged integer.

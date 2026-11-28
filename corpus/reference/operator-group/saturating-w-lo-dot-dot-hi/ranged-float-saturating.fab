@@ -1,0 +1,67 @@
++++ toml
+term = "saturating<W, lo ‥ hi>"
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "range_argument", "range_glyph", "range_bound", "width_type_sugar", "conversio_expr", "unary_expr", "additive_expr", "multiplicative_expr", "expression", "literal", "nota_stmt"]
+category = "arithmetic"
+canonical = false
+summary = "Saturating ranged float cells clamp out-of-range values once at the store or conversion while preserving `-0.0` in range and honoring half-open upper bounds."
+syntax = "let saturating<f64, 0.0 … 1.0> c ← x * 2.0"
+related = ["saturating<W, lo ‥ hi>", "trapping<W, lo ‥ hi>", "saturating"]
+locale = "en"
+
++++ faber
+# =============================================================================
+# saturating<f32|f64, lo … hi> — clamp at the store, preserve -0.0
+# =============================================================================
+# What this teaches:
+#   • Out-of-range stores clamp into `[lo, hi]` for `…` and into `[lo, next_down(hi)]`
+#     at the cell's width for `‥` (so `‥ ∞` clamps `+∞` to `f32::MAX` or `f64::MAX`).
+#   • `0.0 … ∞` includes `+∞`, so storing `+∞` keeps `inf`.
+#   • IEEE `-0.0` equals `0.0` and lies inside `0.0 … 1.0`, so clamping preserves
+#     `-0.0` (`1.0 ÷ -0.0` stays `-inf`).
+
+main {
+    let saturating<f64, 0.0 … 1.0> a ← 0.75
+    # Arithmetic is unclamped; only the store clamps.
+    print a * 2.0
+    let saturating<f64, 0.0 … 1.0> hi_clamped ← a * 2.0
+    let saturating<f64, 0.0 … 1.0> lo_clamped ← a - 2.0
+    print hi_clamped
+    print lo_clamped
+
+    # Preserving `-0.0` inside `0.0 … 1.0` (both store and explicit conversion).
+    let saturating<f64, 0.0 … 1.0> neg_zero ← -0.0
+    print neg_zero
+    print 1.0 ÷ (neg_zero ↦ f64)
+    let f64 raw_neg_zero ← -0.0
+    let saturating<f32, 0.0 … 1.0> conv_neg_zero ← raw_neg_zero ↦ saturating<f32, 0.0 … 1.0>
+    print 1.0 ÷ (conv_neg_zero ↦ f64)
+
+    # Inclusive `0.0 … ∞` keeps +∞; half-open `0.0 ‥ ∞` clamps +∞ to MAX.
+    let saturating<f64, 0.0 … ∞> keep_inf ← ∞
+    let saturating<f64, 0.0 ‥ ∞> clamp_inf ← ∞
+    print keep_inf
+    print clamp_inf
+
+    # Half-open `0.0 ‥ 1.0` clamps to the next float below 1.0 at the cell width.
+    let saturating<f64, 0.0 ‥ 1.0> half_f64 ← 2.0
+    let saturating<f32, 0.0 ‥ 1.0> half_f32 ← 2.0
+    print half_f64 ≺ 1.0
+    print half_f32 ≺ 1.0
+    print half_f64
+    print half_f32
+}
+
++++ text stdout
+1.5
+1.0
+0.0
+-0.0
+-inf
+-inf
+inf
+179769313486231570814527423731704356798070567525844996598917476803157260780028538760589558632766878171540458953514382464234321326889464182768467546703537516986049910576551282076245490090389328944075868508455133942304583236903222948165808559332123348274797826204144723168738177180919299881250404026184124858368.0
+true
+true
+0.9999999999999999
+0.99999994

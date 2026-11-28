@@ -390,6 +390,7 @@ impl FunctionBuilder<'_> {
             self.normalized_type(ty.semantic_id()),
             Type::SizedNumeric(Primitive::Fractus, NumericWidth::F16 | NumericWidth::BF16 | NumericWidth::F32)
                 | Type::PolicyFloat(_, NumericWidth::F16 | NumericWidth::BF16 | NumericWidth::F32)
+                | Type::RangedFloat { width: NumericWidth::F16 | NumericWidth::BF16 | NumericWidth::F32, .. }
         )
     }
 

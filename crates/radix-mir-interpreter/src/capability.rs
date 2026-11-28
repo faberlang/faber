@@ -27,6 +27,7 @@ use radix_mir::{
     MirRuntimeAbi, MirRuntimeAbiFamily, MirRuntimeCall, MirStatementKind, MirTerminatorKind,
     MirValueKind, ValidatedMir,
 };
+use radix_types::{Type, TypeId, TypeTable};
 
 /// Stable category slug for a missing interpreter shape, independent of its descriptive text.
 pub(crate) const SLUG_UNSUPPORTED: &str = "unsupported-mir-shape";
@@ -150,10 +151,11 @@ pub fn classify_runner_lowerability(validated: &ValidatedMir<'_>) -> Lowerabilit
         }
     }
 
+    let types = validation.types.as_table();
     for function in &program.functions {
         for block in &function.blocks {
             for statement in &block.statements {
-                classify_statement(&statement.kind, &mut gaps, &mut seen);
+                classify_statement(&statement.kind, types, &mut gaps, &mut seen);
             }
             classify_terminator(&block.terminator.kind, &mut gaps, &mut seen);
         }
@@ -169,6 +171,7 @@ pub fn classify_runner_lowerability(validated: &ValidatedMir<'_>) -> Lowerabilit
 /// Inspect computed inputs and writable destinations without simulating assignment or calls.
 fn classify_statement(
     kind: &MirStatementKind,
+    types: &TypeTable,
     gaps: &mut Vec<CapabilityGap>,
     seen: &mut FxHashSet<String>,
 ) {
@@ -191,7 +194,7 @@ fn classify_statement(
             }
         }
         MirStatementKind::RuntimeCall { destination, call } => {
-            classify_runtime_call(call, gaps, seen);
+            classify_runtime_call(call, types, gaps, seen);
             classify_operands(&call.args, gaps, seen);
             if let Some(place) = destination {
                 classify_place_write(place, gaps, seen);
@@ -214,10 +217,11 @@ fn classify_statement(
 /// dynamic conversion checks still belong to `conversio.rs`.
 fn classify_runtime_call(
     call: &MirRuntimeCall,
+    types: &TypeTable,
     gaps: &mut Vec<CapabilityGap>,
     seen: &mut FxHashSet<String>,
 ) {
-    classify_intrinsic(&call.intrinsic, gaps, seen);
+    classify_intrinsic(&call.intrinsic, types, gaps, seen);
 }
 
 /// Inspect branch inputs and both call destinations, and record refused terminal shapes.
@@ -267,9 +271,16 @@ fn classify_terminator(
 /// families receive unsupported-shape gaps; this distinction is separate from the status enum.
 fn classify_intrinsic(
     intrinsic: &MirIntrinsic,
+    types: &TypeTable,
     gaps: &mut Vec<CapabilityGap>,
     seen: &mut FxHashSet<String>,
 ) {
+    if let MirIntrinsic::Convert(conversion) = intrinsic
+        && is_ranged_float_type(types, conversion.target_ty.semantic_id())
+    {
+        push_gap(gaps, seen, not_yet_shape("ranged float policy"));
+        return;
+    }
     if let MirIntrinsic::Provider(provider) = intrinsic
         && provider.kind == MirProviderKind::Package
     {
@@ -464,6 +475,18 @@ fn classify_place_write(
             _ => continue,
         };
         push_gap(gaps, seen, not_yet_shape(shape));
+    }
+}
+
+/// Whether a semantic type resolves through aliases and access markers to a ranged float policy.
+fn is_ranged_float_type(types: &TypeTable, mut ty: TypeId) -> bool {
+    loop {
+        ty = types.peel_access_marker(ty).1;
+        match types.get(ty) {
+            Type::Alias(_, inner) => ty = *inner,
+            Type::RangedFloat { .. } => return true,
+            _ => return false,
+        }
     }
 }
 

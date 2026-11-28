@@ -728,9 +728,13 @@ impl<'a> ClifCapability<'a> {
             | Type::Enum(_)
             | Type::Interface(_) => None,
             Type::SizedNumeric(Primitive::Fractus, width) if width.is_float() => None,
-            Type::PolicyFloat(_, width) if width.is_float() => None,
+            Type::PolicyFloat(_, width) | Type::RangedFloat { width, .. } if width.is_float() => {
+                None
+            }
             Type::SizedNumeric(..) => Some(gap_not_yet!("sized_numeric", "sized numeric value")),
-            Type::PolicyFloat(..) => Some(gap_not_yet!("policy_float", "policy float value")),
+            Type::PolicyFloat(..) | Type::RangedFloat { .. } => {
+                Some(gap_not_yet!("policy_float", "policy float value"))
+            }
             Type::BoundedOcteti { .. } | Type::Primitive(Primitive::Octeti) => {
                 // Lowering needs an already interned b8 identity for its list carrier;
                 // classification cannot extend the borrowed semantic arena to create one.

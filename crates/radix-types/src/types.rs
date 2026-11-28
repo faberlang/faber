@@ -1694,6 +1694,9 @@ impl TypeTable {
             };
             if value == 0.0 { 0.0 } else { value }
         };
+        // Always intern the plain policy-float form beside a ranged cell so a
+        // read-only checker can find it again (`ranged_float_base_existing`).
+        self.intern(Type::PolicyFloat(policy, width));
         self.intern(Type::RangedFloat {
             policy,
             width,
@@ -1728,6 +1731,18 @@ impl TypeTable {
             Some((policy, width, ..)) => self.intern(Type::PolicyFloat(policy, width)),
             None => ty,
         }
+    }
+
+    /// [`Self::ranged_float_base`] for a read-only caller. Every ranged float cell is
+    /// interned together with the plain policy float it refines, so the lookup finds it;
+    /// a type that is not a ranged float cell is itself.
+    #[must_use]
+    pub fn ranged_float_base_existing(&self, ty: TypeId) -> TypeId {
+        let Some((policy, width, ..)) = self.ranged_float_parts(ty) else {
+            return ty;
+        };
+        self.find_equal(&Type::PolicyFloat(policy, width))
+            .unwrap_or(ty)
     }
 
     /// Allocate `instans<N>` with an explicit precision marker.

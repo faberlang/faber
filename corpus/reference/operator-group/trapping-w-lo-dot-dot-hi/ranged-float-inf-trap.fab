@@ -1,0 +1,29 @@
++++ toml
+term = "trapping<W, lo ‥ hi>"
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "range_argument", "range_glyph", "range_bound", "width_type_sugar", "expression", "literal", "nota_stmt"]
+category = "arithmetic"
+canonical = false
+summary = "Half-open `0.0 ‥ ∞` excludes `+∞`, so storing `+∞` into `trapping<f64, 0.0 ‥ ∞>` traps."
+syntax = "let trapping<f64, 0.0 ‥ ∞> boom ← ∞ — traps on +∞"
+related = ["trapping<W, lo ‥ hi>", "trapping"]
+locale = "en"
+
+[case.expect]
+exit = 70
+stderr_contains = "inf does not fit in `trapping<f64, 0‥∞>`"
+
++++ faber
+# =============================================================================
+# trapping<f64, 0.0 ‥ ∞> — half-open infinity excludes +∞ and traps
+# =============================================================================
+
+main {
+    let trapping<f64, 0.0 ‥ ∞> finite ← 42.0
+    print finite
+    let trapping<f64, 0.0 ‥ ∞> boom ← ∞
+    print boom
+}
+
++++ text stdout
+42.0

@@ -294,7 +294,8 @@ impl FunctionBuilder<'_> {
             | Type::SizedNumeric(Primitive::Fractus, _)
             // A policy float cell reads as an ordinary float of its width; the
             // power loop computes at the result carrier like any other math.
-            | Type::PolicyFloat(_, _) => self.lower_fractus_potentia(receiver, args, expr),
+            | Type::PolicyFloat(_, _)
+            | Type::RangedFloat { .. } => self.lower_fractus_potentia(receiver, args, expr),
             _ => None,
         }
     }
@@ -889,7 +890,8 @@ impl FunctionBuilder<'_> {
         let (zero_const, div_err_sym) = match &normalized {
             Type::Primitive(Primitive::Fractus)
             | Type::SizedNumeric(Primitive::Fractus, _)
-            | Type::PolicyFloat(_, _) => (
+            | Type::PolicyFloat(_, _)
+            | Type::RangedFloat { .. } => (
                 MirOperand::Constant(MirConstant::Float(0.0)),
                 self.context.diagnostic_numerus_division_failed,
             ),

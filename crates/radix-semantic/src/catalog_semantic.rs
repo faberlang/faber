@@ -870,9 +870,6 @@ fn semantic_invalid_operand_types_help(args: &[DiagnosticArg]) -> Option<String>
         "policy_float_family_mismatch" => Some(
             "convert the other operand to the same float cell with `↦`; a trapping or saturating float never mixes with a bare float, another cell, or another width implicitly".to_owned(),
         ),
-        "ranged_policy_float_store_not_built" => Some(
-            "use an unranged trapping or saturating float cell until ranged-float store lowering is available".to_owned(),
-        ),
         "saturating_word_family_mismatch" => Some(
             "convert the other operand to the same saturatus width with `↦`; saturating, wrapping, and trapping integers never mix implicitly".to_owned(),
         ),

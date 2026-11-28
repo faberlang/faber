@@ -1,0 +1,59 @@
++++ toml
+term = "trapping<W, lo ‥ hi>"
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "range_argument", "range_glyph", "range_bound", "width_type_sugar", "conversio_expr", "unary_expr", "additive_expr", "multiplicative_expr", "expression", "literal", "nota_stmt"]
+category = "arithmetic"
+canonical = false
+summary = "Ranged trapping float cells accept in-range values (including `-0.0` in `0.0…1.0` and `f64::MAX` in `0.0‥∞`) while checking once at the store or conversion."
+syntax = "let trapping<f32, 0.0 … 1.0> p ← 0.5"
+related = ["trapping<W, lo ‥ hi>", "saturating<W, lo ‥ hi>", "trapping"]
+locale = "en"
+
++++ faber
+# =============================================================================
+# trapping<f32|f64, lo … hi> — ranged float cells accept values inside the range
+# =============================================================================
+# What this teaches:
+#   • A float range sets two limits checked at the store or explicit conversion
+#     (`↦`). Arithmetic over the cell computes as the bare float width and only
+#     checks when a result lands in a ranged cell.
+#   • Comparisons follow IEEE: `-0.0` equals `0.0`, lies inside `0.0 … 1.0`,
+#     and keeps its negative zero sign bit (`1.0 ÷ -0.0` is `-inf`).
+#   • `∞` bounds are IEEE infinities: `0.0 ‥ ∞` excludes `+∞`, so finite
+#     non-negative values up to `f64::MAX` fit while `+∞` traps.
+
+main {
+    let trapping<f32, 0.0 … 1.0> low ← 0.0
+    let trapping<f32, 0.0 … 1.0> mid ← 0.5
+    let trapping<f32, 0.0 … 1.0> high ← 1.0
+    print low
+    print mid
+    print high
+
+    # Unstored arithmetic may leave the range without trapping.
+    print mid + high
+
+    # IEEE `-0.0` equals `0.0` and is inside `0.0 … 1.0`, keeping its sign.
+    let trapping<f64, 0.0 … 1.0> neg_zero ← -0.0
+    print neg_zero
+    print 1.0 ÷ (neg_zero ↦ f64)
+
+    # `0.0 ‥ ∞` accepts the largest finite f64.
+    let trapping<f64, 0.0 ‥ ∞> max_finite ← 1.7976931348623157e308
+    print max_finite
+
+    # Explicit conversion into a ranged trapping float accepts in-range values.
+    let f64 raw ← 0.25
+    let trapping<f32, 0.0 … 1.0> converted ← raw ↦ trapping<f32, 0.0 … 1.0>
+    print converted
+}
+
++++ text stdout
+0.0
+0.5
+1.0
+1.5
+-0.0
+-inf
+179769313486231570814527423731704356798070567525844996598917476803157260780028538760589558632766878171540458953514382464234321326889464182768467546703537516986049910576551282076245490090389328944075868508455133942304583236903222948165808559332123348274797826204144723168738177180919299881250404026184124858368.0
+0.25

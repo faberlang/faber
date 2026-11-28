@@ -476,3 +476,58 @@ main {
         "a saturating store never gets a node"
     );
 }
+
+#[test]
+fn ranged_float_store_saturating_and_trapping_slots_emit_store_nodes() {
+    let source = r"
+main {
+    let saturating<f64, 0.0 … 1.0> x ← 0.75
+    let saturating<f64, 0.0 … 1.0> y ← x * 2.0
+    let saturating<f64, 0.0 … 1.0> same ← y
+    let trapping<f32, 0.0 … 1.0> a ← 0.5
+    let trapping<f32, 0.0 … 1.0> b ← a + 0.25
+    let trapping<f32, 0.0 … 1.0> neg ← -a
+    print same
+    print b
+    print neg
+}
+";
+    let (diagnostics, collected) = analyze(english_config(), source);
+    assert!(!has_error(&diagnostics), "diagnostics: {diagnostics:?}");
+    let collected = collected.expect("analyzed");
+    let stores = &collected.collector.stores;
+    let saturating_ranged: Vec<&Store> = stores
+        .iter()
+        .filter(|store| {
+            matches!(
+                collected.types.get(store.target),
+                Type::RangedFloat { policy: FloatPolicy::Saturating, width: NumericWidth::F64, .. }
+            )
+        })
+        .collect();
+    // `x ← 0.75` (literal), `y ← x * 2.0` (arithmetic), and `same ← y` (same-range store)
+    // all carry store nodes into the ranged float slot.
+    assert_eq!(saturating_ranged.len(), 3);
+    assert!(
+        saturating_ranged
+            .iter()
+            .all(|s| s.site.kind == HirStoreKind::Declaration)
+    );
+
+    let trapping_ranged: Vec<&Store> = stores
+        .iter()
+        .filter(|store| {
+            matches!(
+                collected.types.get(store.target),
+                Type::RangedFloat { policy: FloatPolicy::Trapping, width: NumericWidth::F32, .. }
+            )
+        })
+        .collect();
+    // `a ← 0.5`, `b ← a + 0.25`, and `neg ← -a` all carry store nodes.
+    assert_eq!(trapping_ranged.len(), 3);
+    assert!(
+        trapping_ranged
+            .iter()
+            .all(|s| s.site.kind == HirStoreKind::Declaration)
+    );
+}

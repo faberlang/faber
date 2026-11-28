@@ -119,7 +119,7 @@ impl FunctionBuilder<'_> {
         loop {
             match self.types.get(ty) {
                 Type::Alias(_, inner) => ty = *inner,
-                Type::SizedNumeric(Primitive::Fractus, _) | Type::PolicyFloat(_, _) => {
+                Type::SizedNumeric(Primitive::Fractus, _) | Type::PolicyFloat(_, _) | Type::RangedFloat { .. } => {
                     return Some(MirType::semantic(ty));
                 }
                 _ => return None,

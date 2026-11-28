@@ -2476,10 +2476,6 @@ help = "typum tantum declara; tabula ({tabula}) utere donec operationes tabulae 
 message = "typus tabulae in hoc proposito nondum adhibetur"
 help = "exsecutore MIR aut emissore fontis Faber utere, aut tabula ({tabula}), donec hoc propositum tabulas ferat"
 
-[diagnostics.SEM010.issues.ranged_policy_float_store_not_built]
-message = "condendi in cellam fractus cum ambitu nondum aedificati sunt"
-help = "cellam fractus sine ambitu exactus aut saturatus utere, donec condendi ambitus in cellam aedificentur"
-
 [diagnostics.SEM010.issues.ranged_policy_target_unsupported]
 message = "modus condendi cum ambitu in hoc proposito nondum sustinetur"
 help = "exsecutore MIR, proposito Rust aut emissore fontis Faber utere, donec hoc propositum ambitus applicet"

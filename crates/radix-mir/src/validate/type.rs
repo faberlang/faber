@@ -1128,7 +1128,10 @@ impl Validator<'_, '_> {
     /// representability in the destination width are not checked here.
     fn policy_float_constant_fits(&self, operand: &MirOperand, expected: MirType) -> bool {
         matches!(operand, MirOperand::Constant(MirConstant::Float(_)))
-            && matches!(self.type_kind(expected), Type::PolicyFloat(_, _))
+            && matches!(
+                self.type_kind(expected),
+                Type::PolicyFloat(_, _) | Type::RangedFloat { .. }
+            )
     }
 
     /// Check a literal against an integer, modular, saturating, ranged, or bits slot.

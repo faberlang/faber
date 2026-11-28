@@ -2921,10 +2921,6 @@ help = "use a map ({tabula}) for the operation if insertion order does not matte
 message = "the ledger type is not supported on this target yet"
 help = "use the MIR runner or Faber source emitter for ledgers; use a map ({tabula}) only when insertion order is not needed"
 
-[diagnostics.SEM010.issues.ranged_policy_float_store_not_built]
-message = "stores into ranged float cells are not built yet"
-help = "use an unranged trapping or saturating float cell until ranged-float store lowering is available"
-
 [diagnostics.SEM010.issues.ranged_policy_target_unsupported]
 message = "the ranged store policy is not supported on this target yet"
 help = "use the MIR runner, the Rust target or the Faber source emitter until this target applies ranges"

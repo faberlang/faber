@@ -2100,6 +2100,27 @@ functio f() → numerus {
 }
 
 #[test]
+fn refuses_ranged_float_mut_zero_init() {
+    let unit = analyze(
+        r"
+functio f() → numerus {
+    varia exactus<f64, 1.0…2.0> x
+    redde 1
+}
+",
+    );
+    let Err(errors) = dump_analyzed_unit(unit.application_view()) else {
+        panic!("uninitialized ranged float must not silently zero-init 0.0");
+    };
+    assert!(
+        errors.iter().any(|error| {
+            error.issue == "unsupported_mir_lowering_type_zero_init_before_mir_lowering_completed_not_yet"
+        }),
+        "expected zero-init refusal for ranged float, got: {errors:?}"
+    );
+}
+
+#[test]
 fn lowers_enum_switch_statement_continues_after_match() {
     let dump = dump_source(
         r#"

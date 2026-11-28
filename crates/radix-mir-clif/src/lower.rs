@@ -432,7 +432,9 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
             Ok(Rep::Int)
         }
         Type::SizedNumeric(Primitive::Fractus, width) if width.is_float() => Ok(Rep::Float),
-        Type::PolicyFloat(_, width) if width.is_float() => Ok(Rep::Float),
+        Type::PolicyFloat(_, width) | Type::RangedFloat { width, .. } if width.is_float() => {
+            Ok(Rep::Float)
+        }
         Type::SizedNumeric(Primitive::Fractus, _) => Err(crate::lower::decline_not_yet!(
             "narrow_float_value",
             "narrow float value"
@@ -579,7 +581,9 @@ pub(crate) fn dense_kind_code(table: &TypeTable, element: TypeId) -> Option<i64>
 fn rounds_f32(table: &TypeTable, ty: MirType) -> bool {
     matches!(
         resolve(table, ty.semantic_id()),
-        Type::SizedNumeric(Primitive::Fractus, width) | Type::PolicyFloat(_, width)
+        Type::SizedNumeric(Primitive::Fractus, width)
+            | Type::PolicyFloat(_, width)
+            | Type::RangedFloat { width, .. }
             if *width != NumericWidth::F64
     )
 }

@@ -5502,3 +5502,63 @@ fn a_witness_ended_range_uses_its_integer_carrier() {
         "the store applies the run-time witness check on top of the width carrier"
     );
 }
+
+#[test]
+fn text_to_ranged_float_conversion_imports_both_conversion_and_float_store_traps() {
+    let mut types = TypeTable::new();
+    let text = MirType::semantic(types.primitive(Primitive::Textus));
+    let ranged = MirType::semantic(types.ranged_float(
+        radix_types::FloatPolicy::Trapping,
+        NumericWidth::F32,
+        0.0,
+        1.0,
+        true,
+    ));
+    let mut interner = Interner::new();
+    let raw = interner.intern("1.5");
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(0, ranged)],
+        temps: Vec::new(),
+        statements: vec![runtime_call(
+            MirIntrinsic::Convert(MirConversion {
+                store: None,
+                flavor: MirConversionFlavor::Runtime,
+                source_ty: text,
+                target_ty: ranged,
+                params: Vec::new(),
+                recovery: None,
+                recovery_block: None,
+                struct_defaults: Vec::new(),
+            }),
+            vec![MirOperand::Constant(MirConstant::String(raw))],
+            Some(MirPlace::local(MirLocalId(0))),
+            ranged,
+        )],
+        terminator: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+            MirLocalId(0),
+        )))),
+        return_ty: ranged,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let object = emit_program(
+        &program,
+        &types,
+        &interner,
+        Some(MirFunctionId(0)),
+        ["true", "false", "none", "tuple"].map(str::to_owned),
+        &StructMeta::default(),
+    )
+    .expect("text-to-ranged-float conversion lowers");
+
+    assert!(
+        names(&object.bytes, crate::abi::TRAP_CONVERSION.name),
+        "parse failures must keep the conversion trap"
+    );
+    assert!(
+        names(&object.bytes, crate::abi::TRAP_FLOAT_STORE.name),
+        "valid parsed out-of-range values must take the exit-70 float-store trap"
+    );
+}

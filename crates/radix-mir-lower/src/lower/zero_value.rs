@@ -107,7 +107,9 @@ impl FunctionBuilder<'_> {
             Type::SizedNumeric(Primitive::Numerus, _) => {
                 Some(self.assign_temp(MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(0))), mir_ty, span))
             }
-            // A policy-float cell zero-inits as the bare float of its width.
+            // An unranged policy-float cell zero-inits as the bare float of its width.
+            // Ranged floats refuse zero-init (matching `Type::RangedInt`) so an out-of-range
+            // `0.0` is never silently materialized without a store check.
             Type::SizedNumeric(Primitive::Fractus, _) | Type::PolicyFloat(_, _) => Some(self.assign_temp(
                 MirValueKind::Operand(MirOperand::Constant(MirConstant::Float(0.0))),
                 mir_ty,

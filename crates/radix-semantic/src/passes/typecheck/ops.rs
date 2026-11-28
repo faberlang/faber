@@ -987,6 +987,8 @@ impl TypeChecker<'_> {
         let rhs = self.equality_value_marker_carrier(rhs);
         let lhs = self.types.ranged_int_base_existing(lhs);
         let rhs = self.types.ranged_int_base_existing(rhs);
+        let lhs = self.types.ranged_float_base_existing(lhs);
+        let rhs = self.types.ranged_float_base_existing(rhs);
         self.exact_equality_types(lhs, rhs, span);
     }
 
@@ -1535,6 +1537,9 @@ impl TypeChecker<'_> {
                 if self.is_unsigned_param_type(operand_ty) {
                     self.invalid_operand_types(UNSIGNED_PARAM_NEGATION_REFUSED, operand.span);
                     return self.error_type;
+                }
+                if let Some((_, width, ..)) = self.types.ranged_float_parts(operand_ty) {
+                    return self.bare_float_type(width);
                 }
                 self.unary_range_type(op, operand, operand_ty)
                     .unwrap_or(operand_ty)

@@ -16,7 +16,7 @@ fn clif_admits_the_range_carrier_for_ranged_lists() {
 }
 
 #[test]
-fn ranged_float_policy_is_preserved_only_for_the_faber_emitter() {
+fn ranged_float_policy_is_admitted_for_faber_and_clif() {
     let mut types = TypeTable::new();
     types.ranged_float(
         radix_types::FloatPolicy::Trapping,
@@ -26,10 +26,15 @@ fn ranged_float_policy_is_preserved_only_for_the_faber_emitter() {
         false,
     );
 
-    assert!(reject_ranged_float_type(&types, Target::HirFaber).is_ok());
+    for target in [Target::HirFaber, Target::MirClif] {
+        assert!(
+            reject_ranged_float_type(&types, target).is_ok(),
+            "{target:?} admits ranged floats"
+        );
+    }
     for target in [Target::HirRust, Target::MirLlvm, Target::MirStepper] {
         let error = reject_ranged_float_type(&types, target)
-            .expect_err("only the Faber source emitter preserves ranged floats");
+            .expect_err("targets without ranged float lowering must refuse ranged floats");
         assert_eq!(
             radix_diagnostics::parse_arg_value(&error.args, "issue").as_deref(),
             Some("ranged_policy_target_unsupported_not_yet"),

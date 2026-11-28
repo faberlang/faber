@@ -209,6 +209,71 @@ fn policy_float_classification_preserves_conversion_policy() {
 }
 
 #[test]
+fn ranged_float_classification_and_half_open_clamp_upper_bound() {
+    let mut types = TypeTable::new();
+    let float = types.primitive(Primitive::Fractus);
+    let trapping = types.ranged_float(FloatPolicy::Trapping, NumericWidth::F32, 0.0, 1.0, true);
+    let saturating = types.ranged_float(
+        FloatPolicy::Saturating,
+        NumericWidth::F64,
+        0.0,
+        f64::INFINITY,
+        false,
+    );
+
+    assert_eq!(
+        super::num_of(&types, trapping),
+        Some(Num::RangedFloat(
+            FloatPolicy::Trapping,
+            NumericWidth::F32,
+            0.0_f64.to_bits(),
+            1.0_f64.to_bits(),
+            true,
+        ))
+    );
+    assert_eq!(
+        numeric_conversion(&types, float, saturating).map(super::Plan::target),
+        Some(Num::RangedFloat(
+            FloatPolicy::Saturating,
+            NumericWidth::F64,
+            0.0_f64.to_bits(),
+            f64::INFINITY.to_bits(),
+            false,
+        ))
+    );
+    assert!(numeric_conversion(&types, trapping, float).is_some());
+
+    assert_eq!(
+        crate::lower::store::ranged_float_clamp_upper(NumericWidth::F32, 1.0_f64.to_bits(), false,),
+        f64::from(1.0_f32.next_down())
+    );
+    assert_eq!(
+        crate::lower::store::ranged_float_clamp_upper(
+            NumericWidth::F32,
+            f64::INFINITY.to_bits(),
+            false,
+        ),
+        f64::from(f32::MAX)
+    );
+    assert_eq!(
+        crate::lower::store::ranged_float_clamp_upper(
+            NumericWidth::F64,
+            f64::INFINITY.to_bits(),
+            false,
+        ),
+        f64::MAX
+    );
+    assert_eq!(
+        crate::lower::store::ranged_float_clamp_upper(
+            NumericWidth::F64,
+            f64::INFINITY.to_bits(),
+            true,
+        ),
+        f64::INFINITY
+    );
+}
+
+#[test]
 fn saturating_policy_f16_arithmetic_rounds_before_its_store() {
     let mut types = TypeTable::new();
     let policy = MirType::semantic(types.intern(Type::PolicyFloat(

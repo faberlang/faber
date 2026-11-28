@@ -897,7 +897,8 @@ impl FunctionLower<'_, '_> {
                     };
                     self.builder.ins().fcvt_from_sint(types::F64, integer)
                 };
-                self.round_float_cell(float, conversion.target_ty)?
+                let stored = self.round_float_cell(float, conversion.target_ty)?;
+                self.apply_float_store_policy(stored, stored, site, conversion.target_ty)?
             }
             (Rep::Bits(from), Rep::Int) => {
                 let mask = self.builder.ins().iconst(
@@ -922,14 +923,9 @@ impl FunctionLower<'_, '_> {
                 self.builder.ins().band(value, mask)
             }
             (Rep::Float, Rep::Float) => {
-                // Typed stores enforce declared precision.
+                // Typed stores enforce declared precision and any float store policy.
                 let stored = self.round_float_cell(value, conversion.target_ty)?;
-                if let Type::PolicyFloat(radix_types::FloatPolicy::Trapping, width) =
-                    resolve(self.state.input.types, conversion.target_ty.semantic_id())
-                {
-                    self.trap_float_store_if(value, stored, site, *width)?;
-                }
-                stored
+                self.apply_float_store_policy(value, stored, site, conversion.target_ty)?
             }
             (Rep::Bool, Rep::Bool)
             | (Rep::Text, Rep::Text)
@@ -953,6 +949,191 @@ impl FunctionLower<'_, '_> {
         Ok(())
     }
 
+    /// Enforce unranged float conversion policy after target-width rounding.
+    ///
+    /// Ranged floats are handled separately by [`Self::finish_ranged_float_conversion`] so a
+    /// failable source conversion (such as text parsing) keeps its conversion failure distinct
+    /// from the exit-70 float-store trap when parsing succeeds with an out-of-range value.
+    pub(super) fn apply_float_conversion_policy(
+        &mut self,
+        target: super::convert::Num,
+        mut converted: Value,
+        mut failed: Option<(Value, super::convert::Failure)>,
+    ) -> Lowered<(Value, Option<(Value, super::convert::Failure)>)> {
+        use super::convert::{Failure, Num};
+        use radix_types::FloatPolicy;
+        if let Num::PolicyFloat(policy, width) = target {
+            // All explicit conversions land in the f64 carrier. Reapply the target precision
+            // before enforcing its policy, including int/bool/runtime conversions that did not
+            // perform their own narrow-width round trip.
+            converted = self.round_float_width(converted, width)?;
+            if policy == FloatPolicy::Trapping {
+                let policy_failed = self.trapping_float_failure(converted);
+                failed = Some(match failed {
+                    Some((prev_failed, message)) => {
+                        (self.builder.ins().bor(prev_failed, policy_failed), message)
+                    }
+                    None => (policy_failed, Failure::Static(trap_text::NUMERUS_OVERFLOW)),
+                });
+            }
+        }
+        Ok((converted, failed))
+    }
+
+    /// Finish an explicit conversion targeting a ranged float cell (`Num::RangedFloat`).
+    ///
+    /// When no recovery (`⊥`) is present and the source conversion itself can fail (for example
+    /// text-to-float parsing), emits the source failure check first so parse failures retain their
+    /// conversion diagnostic and valid parsed values fall through to the range/NaN check with its
+    /// own exit-70 float-store trap naming the target range.
+    pub(super) fn finish_ranged_float_conversion(
+        &mut self,
+        target: super::convert::Num,
+        mut converted: Value,
+        source_failed: Option<(Value, super::convert::Failure)>,
+        recovery: Option<(Value, Rep)>,
+        region: Option<cranelift_codegen::ir::Block>,
+    ) -> Lowered<Value> {
+        use super::convert::{Failure, Num};
+        use radix_types::FloatPolicy;
+        let Num::RangedFloat(policy, width, lo, hi, hi_inclusive) = target else {
+            return Err(Decline::new("non-ranged float conversion target"));
+        };
+        let source_failed = if recovery.is_none() && region.is_none() {
+            if let Some((src_flag, src_failure)) = source_failed {
+                self.raise(src_flag, src_failure)?;
+            }
+            None
+        } else {
+            source_failed
+        };
+        converted = self.round_float_width(converted, width)?;
+        let display = radix_types::ranged_float_display(policy, width, lo, hi, hi_inclusive);
+        let range_failure = Failure::FloatStore {
+            value: converted,
+            suffix: format!(" does not fit in `{display}`"),
+        };
+        let policy_failed = match policy {
+            FloatPolicy::Trapping => {
+                self.ranged_float_out_of_range(converted, lo, hi, hi_inclusive)
+            }
+            FloatPolicy::Saturating => {
+                let nan = self
+                    .builder
+                    .ins()
+                    .fcmp(FloatCC::Unordered, converted, converted);
+                converted = self.clamp_ranged_float(converted, width, lo, hi, hi_inclusive);
+                nan
+            }
+        };
+        let combined = match source_failed {
+            Some((src_flag, src_failure)) => {
+                (self.builder.ins().bor(src_flag, policy_failed), src_failure)
+            }
+            None => (policy_failed, range_failure),
+        };
+        self.finish_conversion(converted, Some(combined), recovery, Rep::Float, region)
+    }
+
+    /// Check a width-rounded f64 carrier for NaN or either infinity.
+    fn trapping_float_failure(&mut self, value: Value) -> Value {
+        let nan = self.builder.ins().fcmp(FloatCC::Unordered, value, value);
+        let magnitude = self.builder.ins().fabs(value);
+        let limit = self.builder.ins().f64const(f64::INFINITY);
+        let at_limit = self.builder.ins().fcmp(FloatCC::Equal, magnitude, limit);
+        self.builder.ins().bor(nan, at_limit)
+    }
+
+    /// Enforce unranged finiteness or ranged float store policy on a width-rounded float value.
+    fn apply_float_store_policy(
+        &mut self,
+        raw_value: Value,
+        stored: Value,
+        site: &radix_hir::HirStoreSite,
+        target_ty: MirType,
+    ) -> Lowered<Value> {
+        if let Some((policy, width, lo, hi, hi_inclusive)) = self
+            .state
+            .input
+            .types
+            .ranged_float_parts(target_ty.semantic_id())
+        {
+            let display = radix_types::ranged_float_display(policy, width, lo, hi, hi_inclusive);
+            return match policy {
+                radix_types::FloatPolicy::Trapping => {
+                    let failed = self.ranged_float_out_of_range(stored, lo, hi, hi_inclusive);
+                    self.trap_float_store_cond(failed, stored, site, &display)?;
+                    Ok(stored)
+                }
+                radix_types::FloatPolicy::Saturating => {
+                    let nan = self.builder.ins().fcmp(FloatCC::Unordered, stored, stored);
+                    self.trap_float_store_cond(nan, stored, site, &display)?;
+                    Ok(self.clamp_ranged_float(stored, width, lo, hi, hi_inclusive))
+                }
+            };
+        }
+        if let Type::PolicyFloat(radix_types::FloatPolicy::Trapping, width) =
+            resolve(self.state.input.types, target_ty.semantic_id())
+        {
+            self.trap_float_store_if(raw_value, stored, site, *width)?;
+        }
+        Ok(stored)
+    }
+
+    /// True when `value` is NaN or outside the ranged float interval.
+    ///
+    /// IEEE comparisons treat `-0.0 == 0.0`, so `-0.0` is inside `0.0…1.0` and outside `-1.0‥0.0`.
+    /// Any NaN makes both ordered comparisons false, so negating their conjunction catches NaN too.
+    pub(super) fn ranged_float_out_of_range(
+        &mut self,
+        value: Value,
+        lo_bits: u64,
+        hi_bits: u64,
+        hi_inclusive: bool,
+    ) -> Value {
+        let lo = self.builder.ins().f64const(f64::from_bits(lo_bits));
+        let hi = self.builder.ins().f64const(f64::from_bits(hi_bits));
+        let above_lo = self
+            .builder
+            .ins()
+            .fcmp(FloatCC::GreaterThanOrEqual, value, lo);
+        let hi_cc = if hi_inclusive {
+            FloatCC::LessThanOrEqual
+        } else {
+            FloatCC::LessThan
+        };
+        let below_hi = self.builder.ins().fcmp(hi_cc, value, hi);
+        let in_range = self.builder.ins().band(above_lo, below_hi);
+        let one = self.builder.ins().iconst(types::I8, 1);
+        self.builder.ins().bxor(in_range, one)
+    }
+
+    /// Clamp a non-NaN float into `[lo, hi']`, preserving `-0.0` when it already lies in range.
+    ///
+    /// EDGE: explicit IEEE `<` / `>` comparisons with `select` are used instead of `fmax`/`fmin`
+    /// because Cranelift's `fmax(-0.0, +0.0)` normalizes `-0.0` to `+0.0`.
+    pub(super) fn clamp_ranged_float(
+        &mut self,
+        value: Value,
+        width: NumericWidth,
+        lo_bits: u64,
+        hi_bits: u64,
+        hi_inclusive: bool,
+    ) -> Value {
+        let lo = self.builder.ins().f64const(f64::from_bits(lo_bits));
+        let hi_clamp =
+            self.builder
+                .ins()
+                .f64const(ranged_float_clamp_upper(width, hi_bits, hi_inclusive));
+        let below = self.builder.ins().fcmp(FloatCC::LessThan, value, lo);
+        let raised = self.builder.ins().select(below, lo, value);
+        let above = self
+            .builder
+            .ins()
+            .fcmp(FloatCC::GreaterThan, raised, hi_clamp);
+        self.builder.ins().select(above, hi_clamp, raised)
+    }
+
     /// Trap non-finite values at trapping-float stores after applying the cell's width.
     pub(super) fn trap_float_store_if(
         &mut self,
@@ -966,20 +1147,34 @@ impl FunctionLower<'_, '_> {
         let limit = self.builder.ins().f64const(f64::INFINITY);
         let is_infinite = self.builder.ins().fcmp(FloatCC::Equal, magnitude, limit);
         let failed = self.builder.ins().bor(nan, is_infinite);
+        self.trap_float_store_cond(failed, value, site, width.rust_type())
+    }
+
+    /// Jump to a cold block calling `TRAP_FLOAT_STORE` when `failed` is nonzero.
+    fn trap_float_store_cond(
+        &mut self,
+        failed: Value,
+        value: Value,
+        site: &radix_hir::HirStoreSite,
+        ty_name: &str,
+    ) -> Lowered<()> {
         let slot = site
             .slot
             .map(|slot| self.state.input.interner.resolve(slot).to_owned());
-        let suffix = radix_mir::store_trap::store_trap_suffix(
-            site,
-            slot.as_deref(),
-            width.rust_type(),
-            false,
-        );
+        let suffix =
+            radix_mir::store_trap::store_trap_suffix(site, slot.as_deref(), ty_name, false);
         let trap = self.builder.create_block();
         self.builder.set_cold_block(trap);
         let next = self.builder.create_block();
         self.builder.ins().brif(failed, trap, &[], next, &[]);
         self.builder.switch_to_block(trap);
+        self.call_trap_float_store(value, &suffix)?;
+        self.builder.switch_to_block(next);
+        Ok(())
+    }
+
+    /// Emit a terminal `TRAP_FLOAT_STORE` call (exit 70) naming `value` and `suffix`.
+    pub(super) fn call_trap_float_store(&mut self, value: Value, suffix: &str) -> Lowered<()> {
         let data = self.state.string_data(suffix.as_bytes())?;
         let global = self
             .state
@@ -1001,7 +1196,6 @@ impl FunctionLower<'_, '_> {
             ],
         );
         self.builder.ins().trap(TrapCode::unwrap_user(1));
-        self.builder.switch_to_block(next);
         Ok(())
     }
 
@@ -1489,5 +1683,28 @@ impl FunctionLower<'_, '_> {
         self.builder.ins().trap(TrapCode::unwrap_user(1));
         self.builder.switch_to_block(next);
         Ok(())
+    }
+}
+
+/// Inclusive upper clamp bound for a saturating ranged float at `width`.
+///
+/// For `…` (`hi_inclusive = true`), returns `hi` directly. For `‥`, returns the largest
+/// representable float strictly below `hi` at `width` (so `‥∞` maps to `f32::MAX` or `f64::MAX`,
+/// and `‥0.0` maps to `-MIN_POSITIVE_SUBNORMAL` at `width`).
+pub(super) fn ranged_float_clamp_upper(
+    width: NumericWidth,
+    hi_bits: u64,
+    hi_inclusive: bool,
+) -> f64 {
+    let hi = f64::from_bits(hi_bits);
+    if hi_inclusive {
+        return hi;
+    }
+    if width == NumericWidth::F32 {
+        #[allow(clippy::cast_possible_truncation)]
+        let narrow = hi as f32;
+        f64::from(narrow.next_down())
+    } else {
+        hi.next_down()
     }
 }

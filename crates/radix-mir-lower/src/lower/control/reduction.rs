@@ -162,6 +162,7 @@ impl FunctionBuilder<'_> {
                 Type::Primitive(Primitive::Fractus)
                     | Type::SizedNumeric(Primitive::Fractus, _)
                     | Type::PolicyFloat(_, _)
+                    | Type::RangedFloat { .. }
             )
         {
             // Float sums use the runtime reduction recipe only where a host-kernel or device

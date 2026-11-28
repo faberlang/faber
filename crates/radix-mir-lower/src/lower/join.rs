@@ -119,10 +119,16 @@ impl FunctionBuilder<'_> {
         }
         if matches!(
             self.normalized_type(lhs_semantic),
-            Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, _) | Type::PolicyFloat(_, _)
+            Type::Primitive(Primitive::Fractus)
+                | Type::SizedNumeric(Primitive::Fractus, _)
+                | Type::PolicyFloat(_, _)
+                | Type::RangedFloat { .. }
         ) || matches!(
             self.normalized_type(rhs_semantic),
-            Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, _) | Type::PolicyFloat(_, _)
+            Type::Primitive(Primitive::Fractus)
+                | Type::SizedNumeric(Primitive::Fractus, _)
+                | Type::PolicyFloat(_, _)
+                | Type::RangedFloat { .. }
         ) {
             return None;
         }

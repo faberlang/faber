@@ -79,7 +79,9 @@ impl FunctionLower<'_, '_> {
             return 0;
         };
         match resolve(self.state.input.types, ty.semantic_id()) {
-            Type::SizedNumeric(Primitive::Fractus, width) | Type::PolicyFloat(_, width)
+            Type::SizedNumeric(Primitive::Fractus, width)
+            | Type::PolicyFloat(_, width)
+            | Type::RangedFloat { width, .. }
                 if width.is_float() && *width != NumericWidth::F64 =>
             {
                 1

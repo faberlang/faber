@@ -71,7 +71,7 @@ pub fn reject_ranged_int_type(types: &TypeTable, target: Target) -> Result<(), C
     ))
 }
 
-/// Reject a ranged float policy cell unless the target preserves it in Faber source.
+/// Reject a ranged float policy cell unless the target admits ranged float stores.
 pub fn reject_ranged_float_type(types: &TypeTable, target: Target) -> Result<(), CodegenError> {
     if target.lowers_ranged_float() {
         return Ok(());

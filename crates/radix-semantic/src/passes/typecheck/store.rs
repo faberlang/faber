@@ -43,7 +43,6 @@ const STORE_CONSTANT_OUT_OF_RANGE: &str = "store_constant_out_of_range";
 const OPTIONAL_INTO_PLAIN_CELL: &str = "optional_into_plain_cell";
 /// A native-import aggregate needs an authored conversion, not implicit scalar trust.
 const IMPORT_CONVERSION_REQUIRED: &str = "import_conversion_required";
-const RANGED_FLOAT_STORE_NOT_BUILT: &str = "ranged_policy_float_store_not_built";
 
 /// One store position as the checker sees it: the syntactic kind of slot a
 /// value lands in, plus the facts a trap message or diagnostic needs. Built
@@ -222,35 +221,6 @@ impl TypeChecker<'_> {
         true
     }
 
-    /// Refuse a store into a ranged float until its runtime store lowering exists.
-    ///
-    /// Aliases, access markers, options and unions are peeled because each can designate the
-    /// ranged float as the destination cell. This does not refuse an unranged `PolicyFloat`.
-    fn reject_ranged_float_store(&mut self, slot_ty: TypeId, span: radix_lexer::Span) -> bool {
-        fn contains_ranged_float(checker: &TypeChecker<'_>, ty: TypeId) -> bool {
-            let ty = checker.resolve_inferred_type(ty);
-            let ty = checker.types.peel_access_marker(ty).1;
-            let ty = checker.peel_nominal_aliases(ty);
-            match checker.types.get(ty) {
-                Type::RangedFloat { .. } => true,
-                Type::Option(inner) => contains_ranged_float(checker, *inner),
-                Type::Union(members) => members
-                    .iter()
-                    .any(|member| contains_ranged_float(checker, *member)),
-                _ => false,
-            }
-        }
-        if !contains_ranged_float(self, slot_ty) {
-            return false;
-        }
-        self.error_issue(
-            SemanticErrorKind::TypeMismatch,
-            RANGED_FLOAT_STORE_NOT_BUILT,
-            span,
-        );
-        true
-    }
-
     /// Check `expr` against a slot as a store: the slot's type is the expected
     /// type, and the value is narrowed, reduced or clamped at the slot under
     /// the slot's policy.
@@ -273,9 +243,6 @@ impl TypeChecker<'_> {
         slot_ty: TypeId,
         site: StoreSite,
     ) -> TypeId {
-        if self.reject_ranged_float_store(slot_ty, expr.span) {
-            return slot_ty;
-        }
         // A slot that is still an inference variable is a generic witness or
         // an open `_`, not a declared type: it binds instead of narrowing.
         // Only a reassignment reaches a `_` slot after its type is settled.
@@ -328,9 +295,6 @@ impl TypeChecker<'_> {
         slot_ty: TypeId,
         site: StoreSite,
     ) -> TypeId {
-        if self.reject_ranged_float_store(slot_ty, expr.span) {
-            return slot_ty;
-        }
         if self.is_declared_slot(slot_ty) {
             if let Some(ty) = self.constant_store(expr, slot_ty, site) {
                 return ty;
@@ -370,9 +334,6 @@ impl TypeChecker<'_> {
         slot_ty: TypeId,
         site: StoreSite,
     ) -> TypeId {
-        if self.reject_ranged_float_store(slot_ty, expr.span) {
-            return slot_ty;
-        }
         if let Some(target) = self.implicit_store_target(expr, ty, slot_ty) {
             self.wrap_implicit_store(expr, ty, target, site)
         } else if let Some(landed) = self.import_store_door(expr, ty, slot_ty, site) {
@@ -886,15 +847,17 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// The `trapping<W>` float cell whose arithmetic `expr` is, if any: the
-    /// first `trapping` operand of a `+ - * / % ÷` / unary `-` tree, or of a
-    /// float method call on such a cell (`.maximum`, `.sqrt`, … compute as on
-    /// the bare width). Such an expression is a number, not a slot, so its
-    /// type is the bare float `W` and its value may be non-finite; the cell is
-    /// what a store checks it against — no operation itself traps.
+    /// The policy float cell whose arithmetic `expr` is, if any: the
+    /// first `trapping<W>` or ranged float operand of a `+ - * / % ÷` / unary `-` tree,
+    /// or of a float method call on such a cell (`.maximum`, `.sqrt`, … compute as on
+    /// the bare width). A ranged operand maps to its plain base cell (`ranged_float_base_existing`)
+    /// so operands of different ranges within the same policy and width mix freely.
+    /// Such an expression is a number, not a slot, so its type is the bare float `W`
+    /// and its value may be non-finite or out of range; the cell is what a store checks
+    /// or clamps it against — no operation itself traps.
     pub(super) fn trapping_float_origin(&self, expr: &HirExpression) -> Option<TypeId> {
         if let Some(cell) = expr.ty.and_then(|ty| self.trapping_cell(ty)) {
-            return Some(cell);
+            return Some(self.types.ranged_float_base_existing(cell));
         }
         match &expr.kind {
             HirExpressionKind::Binary(
@@ -922,7 +885,8 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// The `trapping<W>` cell a type is, aliases and access markers peeled.
+    /// The checked float cell a type is (`trapping<W>`, or any ranged float cell of either
+    /// policy), aliases and access markers peeled. Unranged `saturating<W>` returns `None`.
     fn trapping_cell(&self, ty: TypeId) -> Option<TypeId> {
         let mut ty = self.resolve_inferred_type(ty);
         ty = self.types.peel_access_marker(ty).1;
@@ -931,11 +895,7 @@ impl TypeChecker<'_> {
         }
         matches!(
             self.types.get(ty),
-            Type::PolicyFloat(radix_types::FloatPolicy::Trapping, _)
-                | Type::RangedFloat {
-                    policy: radix_types::FloatPolicy::Trapping,
-                    ..
-                }
+            Type::PolicyFloat(radix_types::FloatPolicy::Trapping, _) | Type::RangedFloat { .. }
         )
         .then_some(ty)
     }
@@ -949,7 +909,7 @@ impl TypeChecker<'_> {
             })
     }
 
-    /// The `trapping<W>` slot a store lands in: the slot itself, or the single
+    /// The checked float slot a store lands in: the slot itself, or the single
     /// numeric member of an optional or union (as for an integer slot).
     fn trapping_float_slot(&self, slot_ty: TypeId) -> Option<TypeId> {
         if let Some(cell) = self.trapping_cell(slot_ty) {
@@ -972,22 +932,51 @@ impl TypeChecker<'_> {
         self.trapping_cell(only)
     }
 
-    /// The `trapping<W>` slot a computed float lands in: arithmetic over
-    /// `trapping<W>` operands is a bare `W`, and the slot checks the value is
-    /// finite where it is stored. A `trapping<W>` leaf stored into
-    /// its own cell is finite by construction and needs no node, a bare float
-    /// or another cell never lands in a `trapping` slot without an authored
-    /// `↦`, and a `saturating` slot never gets a node.
+    /// The checked float slot a stored float lands in:
+    /// - For a ranged float slot (`trapping` or `saturating`): every store into a ranged float
+    ///   cell — literals, constant expressions, arithmetic from a cell of the same base
+    ///   policy/width, and values from the same or another range / unranged cell of the same base —
+    ///   gets an implicit store node. Only an authored `↦` conversion already targeting that exact
+    ///   ranged float skips an extra wrapper.
+    /// - For an unranged `trapping<W>` slot: arithmetic over `trapping<W>` operands (a bare `W`)
+    ///   gets a finiteness check at the store; a `trapping<W>` leaf stored into its own cell needs
+    ///   no node, and an unranged `saturating<W>` slot never gets a node.
     fn trapping_float_store_target(
         &self,
         expr: &HirExpression,
         ty: TypeId,
         slot_ty: TypeId,
     ) -> Option<TypeId> {
+        let target = self.trapping_float_slot(slot_ty)?;
+        let target_base = self.types.ranged_float_base_existing(target);
+        if self.types.ranged_float_parts(target).is_some() {
+            let ty_resolved = self.resolve_inferred_type(ty);
+            let (_, ty_peeled) = self.types.peel_access_marker(ty_resolved);
+            if Self::is_untyped_float_constant(expr) {
+                let same_width = self.numeric_shape(ty_peeled).map(|s| s.width)
+                    == self.numeric_shape(target).map(|s| s.width);
+                return same_width.then_some(target);
+            }
+            if matches!(
+                expr.kind,
+                HirExpressionKind::Conversio { implicit: None, .. }
+            ) && self.types.equals(ty_peeled, target)
+            {
+                return None;
+            }
+            let ty_base = self.types.ranged_float_base_existing(ty_peeled);
+            if self.types.equals(ty_base, target_base) {
+                return Some(target);
+            }
+            if self.is_plain_float(ty) {
+                let origin = self.trapping_float_origin(expr)?;
+                return self.types.equals(origin, target_base).then_some(target);
+            }
+            return None;
+        }
         if !self.is_plain_float(ty) {
             return None;
         }
-        let target = self.trapping_float_slot(slot_ty)?;
         // Arithmetic over written constants alone (`-(1.5 + 2.5)`) is typed
         // at the slot's width and has no cell of its own: the slot is its
         // cell, and the store checks the folded value.

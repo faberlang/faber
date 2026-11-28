@@ -385,11 +385,10 @@ than guessing.
   `d64`/`i64` where carried) from the start on the refusing targets.
 - Ranged integer cells (`trapping<i32, 0 ‥ A>`, `saturating<u32, 0 ‥ 8>`,
   `wrapping<u32, 0 ‥ 5>`) are admitted in kernels and their policies are
-  enforced in device lowering; ranged *float* cells are refused
-  (`SEM008 nucleum_ranged_policy_not_built`), and storing into a ranged float
-  on the host is `SEM010 ranged_policy_float_store_not_built` until float
-  store lowering lands. On host targets, ranged stores run on the runner and
-  Rust; other executable targets decline by name
+  enforced in device lowering; ranged *float* cells are refused in kernels
+  (`SEM008 nucleum_ranged_policy_not_built`). On host targets, ranged integer
+  stores run on `clif-jit` and Rust, and ranged float stores run on `clif-jit`
+  (Rust pending); other executable targets decline by name
   (`ranged_policy_target_unsupported`). A range is applied once, at the store.
 - Cross-policy stores need no conversion: a value of any integer policy stores
   into a cell and the destination's policy applies to the exact value
