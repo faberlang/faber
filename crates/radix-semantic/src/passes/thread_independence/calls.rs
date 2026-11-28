@@ -38,7 +38,7 @@ use super::{
     StructTensorField, coordinate, is_access_intrinsic, is_aggregate, is_owned_root,
     numeric_type_params, param_root,
 };
-use crate::passes::device_helpers::struct_def_from_type;
+use crate::passes::kernel_legality::struct_def_from_type;
 use crate::{Primitive, SemanticError, SemanticErrorKind, Type, TypeId, TypeTable};
 use handroll::{FxHashMap, FxHashSet};
 use radix_hir::visit::{HirVisitor, walk_expr, walk_stmt};

@@ -1,6 +1,6 @@
-use super::device_helpers::{
-    DEVICE_EXCLUDED, allowed_device_methods, is_allowed_device_method, is_device_value_type,
-    struct_def_from_type,
+use super::device_helpers::is_device_value_type;
+use super::kernel_legality::{
+    DEVICE_EXCLUDED, allowed_device_methods, is_allowed_device_method, struct_def_from_type,
 };
 use crate::{IndexExpr, Primitive, SemanticMutability, Type, TypeTable};
 use radix_hir::DefId;
@@ -43,7 +43,9 @@ fn struct_type_lookup_peels_alias_reference_and_application_wrappers() {
     let reference = types.intern(Type::Ref(SemanticMutability::Immutable, alias));
     let applied = types.intern(Type::Applied(reference, Vec::new()));
     let scalar = types.primitive(Primitive::Numerus);
+    let optional = types.intern(Type::Option(strukt));
 
+    assert_eq!(struct_def_from_type(optional, &types), None);
     assert_eq!(struct_def_from_type(strukt, &types), Some(DefId(17)));
     assert_eq!(struct_def_from_type(applied, &types), Some(DefId(17)));
     assert_eq!(struct_def_from_type(scalar, &types), None);

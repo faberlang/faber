@@ -30,9 +30,8 @@ use super::expr::{ApudArity, ISSUE_ITERA_APUD_ARITY_MISMATCH, apud_arity};
 use super::store::StoreSite;
 #[allow(clippy::wildcard_imports)]
 use super::*;
-use crate::passes::device_helpers::{
-    is_allowed_device_method, is_device_value_type, struct_def_from_type,
-};
+use crate::passes::device_helpers::is_device_value_type;
+use crate::passes::kernel_legality::{is_allowed_device_method, struct_def_from_type};
 use radix_hir::{HirAxisMethod, HirAxisSugar, HirCallArg, HirReductionOp, HirStoreKind};
 use radix_lexer::Span;
 
