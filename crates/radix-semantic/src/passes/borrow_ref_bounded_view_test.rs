@@ -298,3 +298,37 @@ fn ref_over_a_scalar_vector_or_matrix_is_still_refused() {
     let matrix = "main {\n    let mf32[2, 2] a ← [[1.0, 2.0], [3.0, 4.0]] ↦ matrix<f32, [2, 2]>\n    ref mf32[2, 2] m ← a\n    print m[[0, 0]]\n}\n";
     assert_eq!(issues(matrix), ["SEM008:scalar_access_marker"]);
 }
+
+/// The alternate write shapes are rejected even on mutable source values.
+/// A queue ref also gets the borrow diagnostic, but that does not make queue
+/// indexing a valid operation.
+#[test]
+fn unsupported_neighboring_write_shapes_are_refused() {
+    for kind in [&KINDS[1], &KINDS[2]] {
+        let source = scenario(kind, &["a.append('x')".to_owned()]);
+        assert_eq!(
+            issues(&source),
+            ["SEM004:unknown_method"],
+            "{} source",
+            kind.label
+        );
+        let view = scenario(kind, &[view_bind(kind), "b.append('x')".to_owned()]);
+        assert_eq!(
+            issues(&view),
+            ["SEM004:unknown_method"],
+            "{} view",
+            kind.label
+        );
+    }
+    let queue = &KINDS[3];
+    let source = scenario(queue, &["a[0] ← 9".to_owned()]);
+    assert_eq!(issues(&source), ["SEM011:indexing_requires_array_or_map"]);
+    let view = scenario(queue, &[view_bind(queue), "b[0] ← 9".to_owned()]);
+    assert_eq!(
+        issues(&view),
+        [
+            "SEM011:indexing_requires_array_or_map",
+            "SEM056:assign_through_ref"
+        ]
+    );
+}
