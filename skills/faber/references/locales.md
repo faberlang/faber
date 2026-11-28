@@ -39,10 +39,10 @@ Differences that matter when writing source:
   `zh-Hans` `缺失` value, `无` type).
 - Width markers (`i8`..`u64`, `f16 f32 f64 bf16`) and the unbounded integer
   `inf` are bare and locale-invariant in every pack; they are not pack rows.
-  The wrapped forms `int<i32>`, `int<32>` and the hole `int<_>` (la
-  `numerus<i32>`, `numerus<_>`) are retired: `PARSE040 numeric_wrapper_retired`.
+  The wrapped forms `int<i32>`, `int<32>` and the hole `int<_>` are
+  `PARSE040 numeric_wrapper_retired`.
 - The convert-hint word `via` (`x ↦ u32 via hex`) is an ordinary keyword row in
-  each pack; the type-argument hint form is retired.
+  each pack.
 
 ## Mental Model
 
@@ -130,8 +130,7 @@ faber convert <file> --from en --to la --stdout   # force the source pack
 `--locale` needs a package path or a `.fab` file; it is rejected for stdin.
 `faber check -` (stdin) has no package context and, with no frontmatter, reads
 English (`en`); Latin stdin must declare `locale = "la"` in frontmatter. A file
-without frontmatter or a manifest locale also reads `en`, and
-`RADIX_DEFAULT_CODE_LOCALE` is removed.
+without frontmatter or a manifest locale also reads `en`.
 
 `--to` is required and fails closed listing the embedded pack locales for
 unknown values (`faber check --locale zz` fails the same way). Conversion is the HIR round-trip: parse → analyze → re-emit under the

@@ -37,14 +37,14 @@ Prefer:
 - record-field disjointness at kernel calls: sibling fields of one record with at least one `mut` are disjoint places for a launch, so `run(raw, mut p.a, mut p.b)` writes both in one call; the same field twice, a prefix path, or the whole record beside one of its fields overlap and is `SEM057 kernel_argument_overlap` (`SEM052` applies the same rule)
 - parameter trust at kernel calls: two distinct parameters overlap unless at least one is `mut`/`own` (la `in`/`ex`); overlapping read-only parameters stay legal (`SEM057 kernel_argument_overlap`)
 - parameters take no `let`/`mut`/`const`: `own` and `copy` parameters are writable by the callee, `mut` writes the caller's value, unmarked and `ref` are read-only; `own` takes only a whole local binding or a fresh value (`eat(own make())`), and `a` is dead after `eat(own a)` (`SEM050 use_after_own`); to give away a field write `dup(copy b.xs)` instead
-- distinct holes for distinct slots: `_` fills a type/shape slot (`let _ value ← expr`, `tf32[_]`), while `?` fills a positional name slot and binds nothing (`let int ? ← expr`, a parameter `int ?`, an array pattern element, or a loop binder). The name hole cannot be read, may repeat in one scope, and raises no unused warning. `_` remains the catch-all `case _`, but is retired as a loop binder and array-pattern element. `let` may be omitted from every `for` head; the entire binder series may also be omitted (`for from xs { … }`) to discard all loop values. A written binder series covers the complete head
+- distinct holes for distinct slots: `_` fills a type/shape slot (`let _ value ← expr`, `tf32[_]`), while `?` fills a positional name slot and binds nothing (`let int ? ← expr`, a parameter `int ?`, an array pattern element, or a loop binder). The name hole cannot be read, may repeat in one scope, and raises no unused warning. `_` remains the catch-all `case _`, but is refused as a loop binder and array-pattern element. `let` may be omitted from every `for` head; the entire binder series may also be omitted (`for from xs { … }`) to discard all loop values. A written binder series covers the complete head
 - a comment on its own line: `#` must be the first non-whitespace token, and `code # note` is `LEX007 inline_hash_after_code`
 - `async` / `generator` / `async generator` (la `fiet` / `fiunt` / `fiet fiunt`) for new async and stream code
 - `free` (la `liber`) / `pure` (la `purus`) postfix modifiers after `(...)` when a callable must not capture enclosing bindings (`free`) or must stay effect-free (`pure`): `fn add(f32 a, f32 b) free pure → f32`
 - the long type spellings (`list<f32>`, `tensor<f32, [2, 2]>`) in general code; the width sugar (`lf32`, `tf32[2, 2]`, bare `f32`) belongs in numeric and tensor code. Match the surrounding file
-- capacity facts with `size`: `list<T, size N>`, `queue<T, size N>`, `stack<T, size N>`, `string<size N>`, `ascii<size N>`, `vector<f32, size 4>` (bare counts there are retired `SEM008`; bracketed shapes, `vf32[4]` and `_` holes are unchanged; explicit generic call sizes too: `mk<int, size 4>(xs)`). `list<T, size N>` is at most N elements; `size lo ‥ hi` is a half-open length range (`size lo … hi` includes `hi`); growth past the maximum or removal below the minimum reports on `⇥`, and a minimum of one or more makes `first()` / `last()` non-optional. A short list literal takes its destination's capacity (also in class fields); an over-long literal is refused. Sized and ranged lists keep their size contract across import and export. A `ref` view over a sized buffer is read-only and freezes the buffer while the view is live: a write to the source is `SEM052 write_while_borrowed` and an `own` move of it is `SEM053 cannot_move_while_borrowed`, and the source is released after the view's last use
+- capacity facts with `size`: `list<T, size N>`, `queue<T, size N>`, `stack<T, size N>`, `string<size N>`, `ascii<size N>`, `vector<f32, size 4>` (a bare count there is `SEM008`; bracketed shapes, `vf32[4]` and `_` holes are unchanged; explicit generic call sizes too: `mk<int, size 4>(xs)`). `list<T, size N>` is at most N elements; `size lo ‥ hi` is a half-open length range (`size lo … hi` includes `hi`); growth past the maximum or removal below the minimum reports on `⇥`, and a minimum of one or more makes `first()` / `last()` non-optional. A short list literal takes its destination's capacity (also in class fields); an over-long literal is refused. Sized and ranged lists keep their size contract across import and export. A `ref` view over a sized buffer is read-only and freezes the buffer while the view is live: a write to the source is `SEM052 write_while_borrowed` and an `own` move of it is `SEM053 cannot_move_while_borrowed`, and the source is released after the view's last use
 - **Size values:** `size` is the exact naturals (including zero), unlike possibly-negative `int`. A type-usable run-time size is an initialized write-once witness, `let size N ← n` (la `sit magnitudo N ← n`), usable in tensor dimensions. Deferred `let size`, `mut size` and `ref size` are not witnesses. Static sizes are `const size N = 64` (la `fixum magnitudo N = 64`); a run-time `const size N ← n` is `PARSE010 runtime_const_retired`. The checked store rejects a negative lift; a bare value name is never an implicit lift. Reading a size as an ordinary value safely widens to read-only `int` (`N + 1`). See `corpus/reference/concept/size-law/size-law.fab`.
-- no byte type words: `bytes`, `octeti`, `byte` and `octetus` are gone with no aliases; use `list<b8>` / `list<b8, size N>`, `b8` for raw byte bits and `u8` for a numeric byte
+- no `bytes` / `byte` type words (la `octeti` / `octetus`): use `list<b8>` / `list<b8, size N>`, `b8` for raw byte bits and `u8` for a numeric byte
 - a newline ends a bare `return`; a returned expression must begin on the `return` line
 - no mixing plain and numbered template holes: it stays legal but warns `WARN035 mixed_plain_numbered_template_holes`, and plain holes count from argument 0 independently of numbered ones; number every hole
 - record-form import fields are locale-sealed: en `from`, `visibility`, `name`, `as`, `all`, as in `import { from = "norma:text", name = text, as = t }`; another locale's field word is `PARSE050 wrong_locale_import_field`
@@ -57,10 +57,10 @@ Avoid:
 - mixing stylistic dialects in one file
 - sugaring every type with `tf32` / `lf32` outside numeric and tensor code
 - nullable or optional syntax that is not in `EBNF.md` (`T?`, prefix `if` (la `si`) on types, etc.); the null type is `T ∪ none` in en and `T ∪ nihil` in la, and the null value is `null` (la `nulla`)
-- the retired wrapped numerics `int<i32>` / `float<f32>` (la `numerus<i32>` / `fractus<f32>`; `PARSE040 numeric_wrapper_retired`); write `i32`, `f32`
-- `static` (la `generis`) anywhere: a module-level `static` is `PARSE010 static_decl_retired` and a class member `static` is `static_member_retired`; a type-level constant is a class member `const T X = e`
-- the retired binding words: en `var` (now `mut`, `PARSE010 var_retired`) and `const size N ← e` (la `fixum magnitudo N ← e`) is retired with `PARSE010 runtime_const_retired`; the type-usable run-time form is `let size N ← e` (la `sit magnitudo N ← e`).
-- `@ future` / `@ cursor` (la `@ futura` / `@ cursor`) as posture annotations; they are rejected with named `PARSE010` diagnostics
+- wrapped numerics `int<i32>` / `float<f32>` (`PARSE040 numeric_wrapper_retired`; write `i32`, `f32`)
+- `static` anywhere: a module-level `static` is `PARSE010 static_decl_retired` and a class member `static` is `static_member_retired`; a type-level constant is a class member `const T X = e`
+- refused binding words: `var` (`PARSE010 var_retired`; write `mut`) and a run-time `const size N ← e` (`PARSE010 runtime_const_retired`); the type-usable run-time form is `let size N ← e` (la `sit magnitudo N ← e`).
+- a posture annotation above a declaration; write `async` / `generator` after the parameters
 - anonymous `{ key = expr }` objects — use JSON `{ "key": constant }` or `Type { field = expr }`
 
 ## CLI Application Style
@@ -70,7 +70,7 @@ For command-line applications, prefer:
 - one clear `main` or `main args args` entry surface (la `incipit` / `incipit argumenta args`)
 - command functions with typed parameters and direct names
 - explicit validation before work begins
-- predictable `write`, `warn`, `debug`, `print`, or sink output (`console.out ⇇ "§\n"(x)`, `console.err.sink("warning: §\n"(name))` after `import from "norma:console"`; la `scribe`, `mone`, `vide`, `nota`) instead of hidden side effects; `print` of a `class` (la `genus`) shows its construction literal (`Click { x = 1, y = "hello" }`), and formatting goes through `"Total: §"(value ¶ ".2")`; the callable sink `sink ⇇ payload` is retired (`SEM012 transfer_sink_retired`)
+- predictable `write`, `warn`, `debug`, `print`, or sink output (`console.out ⇇ "§\n"(x)`, `console.err.sink("warning: §\n"(name))` after `import from "norma:console"`; la `scribe`, `mone`, `vide`, `nota`) instead of hidden side effects; `print` of a `class` (la `genus`) shows its construction literal (`Click { x = 1, y = "hello" }`), and formatting goes through `"Total: §"(value ¶ ".2")`
 - a failable `↦` needs `⊥ default`, a catch, or an enclosing `⇥ E`; `main` is exempt and panics
 - small modules imported through canonical `import` forms (la `importa`)
 - concrete error paths using `do` / `catch`, `throw`, and `panic` (la `fac` / `cape`, `iace`, `mori`)
@@ -95,15 +95,15 @@ immediate run.
 
 ### CLI contracts for scripts
 
-`check`, `build`, `run`, `test`, `emit`, `format` and `convert` show diagnostic message and help by default; use `--no-diagnostics` for compact text (`--diagnostics` is removed; JSON output is unchanged). Byte-list/tensor diagnostic filters use `list_b8_to_tensor_*` and `tensor_to_list_b8_*`, target-prefixed forms included; the old names have no aliases.
+`check`, `build`, `run`, `test`, `emit`, `format` and `convert` show diagnostic message and help by default; use `--no-diagnostics` for compact text (JSON output is unchanged). Byte-list/tensor diagnostic filters use `list_b8_to_tensor_*` and `tensor_to_list_b8_*`, target-prefixed forms included.
 
-`faber test --only-in NAME` is the flag (`--solum-in` is retired). Kernel tests take `--device cpu --threads N` (a CPU device session per case); `--device interpreter`, Metal and CUDA are not served by `faber test`.
+`faber test --only-in NAME` is the flag. Kernel tests take `--device cpu --threads N` (a CPU device session per case); `--device interpreter`, Metal and CUDA are not served by `faber test`.
 
 Tool failure statuses are 64 bad arguments, 65 source errors, 66 missing input, 69 unavailable support, 70 internal failure, 73 unwritable output, 78 bad configuration; failed tests and formatting drift return 1 and a program's own status passes through. Runner and Cranelift traps use their failure class, and Rust traps no longer use panic status 101.
 
-`fmir-bin` is not a build target. `fmir` and `fmir-text` are image outputs, not inputs to `faber run`; run the source package. Release binaries include the LLVM host runtime, so the LLVM route needs LLVM tools but not Cargo. A relative `--library-home` resolves against the working directory.
+`fmir` and `fmir-text` are image outputs, not inputs to `faber run`; run the source package. Release binaries include the LLVM host runtime, so the LLVM route needs LLVM tools but not Cargo. A relative `--library-home` resolves against the working directory.
 
-`faber format --width N` opts into wrapping at legal token boundaries (indentation counts; `[format] width = N` is the package default and the flag wins; unwrapped otherwise; an unbreakable string, comment or protected span may exceed the width). Formatting keeps authored range spellings. Block statements and nested function declarations get exactly one empty line before and after, except at a block edge; continuations (`else`/`elif`, `catch`, and do-while `while`) stay attached. A leading comment belongs to its statement, so the separator before a block or declaration goes above the comment. Other statements retain their spacing while runs of empty lines collapse to one. The retracted `finally` form is not parsed.
+`faber format --width N` opts into wrapping at legal token boundaries (indentation counts; `[format] width = N` is the package default and the flag wins; unwrapped otherwise; an unbreakable string, comment or protected span may exceed the width). Formatting keeps authored range spellings. Block statements and nested function declarations get exactly one empty line before and after, except at a block edge; continuations (`else`/`elif`, `catch`, and do-while `while`) stay attached. A leading comment belongs to its statement, so the separator before a block or declaration goes above the comment. Other statements retain their spacing while runs of empty lines collapse to one.
 
 ## Package Style
 
@@ -401,7 +401,7 @@ product or `·` for contraction. `length()` is the element count, `rank()` the n
 
 Before writing any loop, check whether a dedicated construct states the intent:
 - Ordered prefix results → `scan via`, not a manual accumulator: inside a kernel an inclusive sum is `scan via sum from xs at [i] thread lane let x { return x }` and an exclusive one adds `total exclusive` after `sum` (mode words `total inclusive` / `total exclusive`); grouping (`per`) and `order asc|desc` are available; lowers to the runner, Metal and CUDA. Shape: `scan_expr` in `grammar/EBNF.md` (no corpus exemplar).
-- First matching tensor or matrix element → `reduce via first from xs let x { return x ≻ 2.0 }`: always optional, row-major, the predicate runs for every element (a later error stays an error); it replaces `primus_quem` / `ubi`, and lists are not reduction sources.
+- First matching tensor or matrix element → `reduce via first from xs let x { return x ≻ 2.0 }`: always optional, row-major, the predicate runs for every element (a later error stays an error); lists are not reduction sources.
 - First matching list element → `xs.find(pred)`: left to right, stops at the first match, returns an optional element (never nested; a found null and no match both read as null).
 - Append a whole list in place → `xs.extend(ys)`: the receiver must be an unbounded `mut list<T>` (bounded and ranged receivers are refused), order is kept, and `xs.extend(xs)` appends the originals once.
 - Element walk with coordinates → `for from x at [i]` (la `itera … apud`).
@@ -529,8 +529,7 @@ Before writing any loop, check whether a dedicated construct states the intent:
 Each direct source-to-destination mapping is one named standalone conversion
 function enrolled in the shared table. At an administrative boundary, declare
 the conversion function and propagate the failable call; do not repeat the
-same reconstruction in every wrapper. (The historical in-union arm form is
-retracted under schema 7 — a union is pure fields plus variants.)
+same reconstruction in every wrapper. (A union is pure fields plus variants.)
 
 **Bad — wrapper family that replays the boundary mapping:**
 
@@ -700,7 +699,7 @@ place of one of these is non-idiomatic.
   that reads a tensor an earlier launch in the same block wrote synchronizes before the
   block exit; move the read after the block or pass the tensor on to the next kernel. Device execution is a
   product surface with target-specific admission: `faber run --device cpu --threads N <package>` runs kernels on CPU workers (`[device] threads` is the default; `--device interpreter` is sequential); Metal and CUDA are explicit device choices, not a promise that every operation is supported. `--partitions N` selects logical partitions on CPU or Metal and can span healthy CUDA GPUs (CUDA memory is still replicated). `faber check --device cpu|metal|cuda <package>` builds the device image without running it and reports informational `INFO001` advice. Parallelism and performance guidance (including host `for … thread`, lane kernels, and current index-check behavior) is collected in [`performance.md`](performance.md). Prefer a corpus exemplar over a claim about execution.
-  Kernel values may use `i64`, `u64`, `wrapping<u64>`, `saturating<u64>` and `d64` (the old `nucleum_wide_integer` / `nucleum_d64` errors are retired; support is per target, Metal carries them; decimal stores round half-even to eight fractional digits). `f64` is legal too, including inferred 32- and 64-bit integer `÷` results. The CPU device and CUDA carry native binary64; Metal and WGSL refuse it, and AMD refuses it pending a verified native path. There is no silent narrowing or float-format emulation, and explicit `f32` destinations keep their rounding rules. Run `corpus/reference/kernel/f64-cpu/f64-cpu.fab` with `--device cpu` (optionally `--threads N --partitions P`) and compare with `--device interpreter`. Without a compatible GPU, select CPU explicitly or in the manifest: `auto` remains GPU-only. `return thread` ends the current lane (no value; also from a nested loop), plain `return` cannot leave a lane, and a correctly placed lane return is refused as `SEM010:return_thread_lowering_pending` until lowering supports it. `do batch { … } catch err { … }` (la `fac gregatim`; legacy `do all` stays accepted in the same modifier slot) defers kernel fault delivery to the block exit; `do device { … } catch err { … }` also checks the block as a device-resident region (host effects, allocations and control flow reading device values are refused by name) and runs as `do batch` in 1.17.
+  Kernel values may use `i64`, `u64`, `wrapping<u64>`, `saturating<u64>` and `d64` (support is per target, Metal carries them; decimal stores round half-even to eight fractional digits). `f64` is legal too, including inferred 32- and 64-bit integer `÷` results. The CPU device and CUDA carry native binary64; Metal and WGSL refuse it, and AMD refuses it pending a verified native path. There is no silent narrowing or float-format emulation, and explicit `f32` destinations keep their rounding rules. Run `corpus/reference/kernel/f64-cpu/f64-cpu.fab` with `--device cpu` (optionally `--threads N --partitions P`) and compare with `--device interpreter`. Without a compatible GPU, select CPU explicitly or in the manifest: `auto` remains GPU-only. `return thread` ends the current lane (no value; also from a nested loop), plain `return` cannot leave a lane, and a correctly placed lane return is refused as `SEM010:return_thread_lowering_pending` until lowering supports it. `do batch { … } catch err { … }` (la `fac gregatim`; legacy `do all` stays accepted in the same modifier slot) defers kernel fault delivery to the block exit; `do device { … } catch err { … }` also checks the block as a device-resident region (host effects, allocations and control flow reading device values are refused by name) and runs as `do batch` in 1.17.
 - GEMV is the rank-1 case: `(N,K) · (K,) → (N,)` reads naturally as
   `output ← weights · input`.
 
@@ -749,12 +748,9 @@ reminders, not a second EBNF.
   `tensor.construct<int, size [4]>(xs)`; a bare natural there is
   `SEM057 size_marker_required`.
 
-### Retired kernel composition mode and manifest-bound graphics stages
+### Kernel composition mode and manifest-bound graphics stages
 
-- **Retired mode:** `kernel … fragment`, `@ kernel fragment`, and
-  `@ kernel { fragment = true/false }` (la `nucleum` spellings) are refused as
-  `PARSE018:nucleum_fragment_mode_retired`; use `kernel` for dispatchable entries
-  or `fn` for shared helpers.
+- **Mode:** `kernel` heads dispatchable entries and `fn` shared helpers; a fragment-mode kernel head is `PARSE018:nucleum_fragment_mode_retired`.
 - **Graphics stages:** They are not compiler built-ins and inject no stage names.
   A library declares `@ annotation { target = fn } class Vertex { }`,
   `@ annotation { target = fn } class Fragment { }`, and

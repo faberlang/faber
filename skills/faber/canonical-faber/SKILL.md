@@ -90,17 +90,14 @@ finding. The live tree always wins over this library.
 2. **Separate law from style.** Run `faber check <path>` on the target (from
    the repo root: `cargo run -p faber -- check <path>`; the default output carries the
    message and help; `--no-diagnostics` gives the compact form). Compile errors are reported separately as compile findings;
-   this review proceeds over the legal code. That includes the retired forms
-   the compiler now rejects: `static` (la `generis`) module constants and class
+   this review proceeds over the legal code. Compile findings include the refused
+   forms: `static` module constants and class
    members (`PARSE010 static_decl_retired` / `static_member_retired`), `var`
    and run-time `const T x ← e` (`PARSE010 var_retired` /
    `runtime_const_retired`; write `mut` / `let`), a `const` binder
-   (`binder_fixum_retired`), `int<W>`/`float<W>` wrappers (la
-   `numerus<W>`/`fractus<W>`; `PARSE040 numeric_wrapper_retired`), `?:` ternary
-   (`PARSE030`), `⇥ value` recovery (`PARSE030 recovery_uses_exit_arrow`), `∴`
-   as a statement joint (`PARSE026`), `T ∪ null` (`PARSE040`), `T?`, and `norma:hal/*` (`PKG001`). Posture annotations
-   `@ future` / `@ cursor` (la `@ futura` / `@ cursor`) are compiler errors:
-   `PARSE010 future_annotation_retired` / `cursor_annotation_retired`. Violations of
+   (`binder_fixum_retired`), `int<W>`/`float<W>` wrappers
+   (`PARSE040 numeric_wrapper_retired`), `?:` ternary
+   (`PARSE030`), `T ∪ null` (`PARSE040`), `T?`, and `norma:hal/*` (`PKG001`). Violations of
    the parent skill's hard rules that still compile (banned or invented forms)
    stay in scope.
 3. **Mechanical pass.** Walk every entry in `references/patterns.md` against
@@ -116,8 +113,8 @@ finding. The live tree always wins over this library.
 ## Severities
 
 - `canon-violation` — violates a documented rule the compiler still accepts:
-  banned or invented forms (`@ externa` / `@ subsidia` in library
-  source, …). A retired form the compiler now rejects is a compile finding, not
+  banned or invented forms in library
+  source, …). A form the compiler rejects is a compile finding, not
   a `canon-violation`.
 - `non-preferred` — legal, but a documented preference or corpus-dominant form
   was not taken (block guard instead of the one-statement `then return`,
@@ -214,8 +211,7 @@ to restate a field declared in the `@ shared` region (la `@ commune`).
 At an administrative alias or re-export boundary, a repeated catch-and-
 reconstruct wrapper is a `canon-violation` of the error-conversion boundary
 rule in `../references/operators.md`. Declare the direct pair as one named
-standalone conversion function and let the failable call propagate. The
-earlier in-union arm form is removed: a union is pure fields plus variants.
+standalone conversion function and let the failable call propagate. A union is pure fields plus variants.
 
 **Bad — wrapper family (anti-pattern):**
 
@@ -536,8 +532,7 @@ fn _digit(string c) → bool {
 ```
 
 Membership never applies to text (`SEM010 membership_over_text`), so the
-charset-string form is `.contains` (la `continet`); the original used the
-now-retired `between` keyword. The set may be a literal list instead, with the
+charset-string form is `.contains` (la `continet`). The set may be a literal list instead, with the
 membership glyph: `c ∈ [" ", "\t", "\n", "\r"]`. Whole-string
 predicates compose `for from` with the cast: `for from s let c { if not
 "0123456789".contains(c ↦ string) then return false }`.
@@ -566,8 +561,7 @@ fn _in_name(string v, list<string> names) → bool {
 Delete `_contains` scan helpers and inline membership at `require` sites:
 `require "general.architecture" ∈ keys throw variant BadArchitecture
 {…}`. Likewise `return idx ∈ seen` and `return name ∈
-support_flags()`. Write the `∈` form (the original used the retired
-`between` keyword; `∉` is the first-class negation); do not carry a
+support_flags()`. Write the `∈` form (`∉` is the first-class negation); do not carry a
 per-module membership helper.
 
 ### 7b. Bounds check is `x ∈ lo … hi`
@@ -641,11 +635,9 @@ fn key_value(string k) → bool {
 }
 ```
 
-An earlier form hoisted the set to a module-level `const`; that spelling no longer
-compiles. A module constant must be compile-time evaluable, and a
-`↦ set<string>` conversion is not (`SEM060 constant_initializer_not_constant`,
-probed; the `static` form was retired by `PARSE010`). The live
-forms are a module-level `const list<string> NAMES = [ … ]` (a plain list
+A module constant must be compile-time evaluable, and a
+`↦ set<string>` conversion is not (`SEM060 constant_initializer_not_constant`). The
+current forms are a module-level `const list<string> NAMES = [ … ]` (a plain list
 literal is a constant; `const T X = e`, with `=`) read through `k ∈
 NAMES`, or a zero-argument function returning the set when a `set<T>` value is
 required (with a comment recording the reason). Flagging that function form for conversion
@@ -782,9 +774,8 @@ per file — `en` and `la` spellings never mix in one file.
 Evidence for this section: conversions made in a Faber library's source
 (while→range, collection walks, membership/contains, module-level sets,
 section banners, kernel annotation, typed assembly, English respellings);
-the checkable parts are cited per item. The
-`between` spelling it used is retired (see 6 and 7), as is the module-level
-set spelling (see 9).
+the checkable parts are cited per item; sections 6, 7 and 9
+state the current forms.
 
 ### 14. Mixed host-policy and kernel-math functions split: wrapper vs kernel region
 
@@ -817,9 +808,8 @@ fn checked_scale(f32 x) → f32 ⇥ string {
 }
 ```
 
-The kernel-closure modifier is retired (closures take no modifier slot at
-all; legality comes from the enclosing `kernel` function): do not add new
-uses. An illegal nested call (one a kernel may not contain) becomes an argument to
+Closures take no modifier slot; legality comes from the enclosing `kernel`
+function. An illegal nested call (one a kernel may not contain) becomes an argument to
 the region instead of being dragged inside. Session drivers stay ordinary. A
 conversion that does not change the exported launch plan (the set of device
 kernel launches) must not claim a launch-count delta.

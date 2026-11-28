@@ -128,7 +128,7 @@ Paths are under `corpus/` unless noted.
 | locale-sealed record imports | `reject/importa/braced-field-latin-reject.fab`, `reject/importa/braced-field-english-reject-la.fab` |
 | mixed template-hole warning | `existing-home/scriptum/template-mixed-holes.fab` |
 | callable console output | `keyword/importa/selective-import-console-print.fab` |
-| sized numerics (bare `i32`, `u8`, `f32`) | `keyword/numerus/sized-numerus.fab`; retired wrapper hole `numerus<_>` in `reject/numerus/numerus-hole-error.fab` and `inf` rejects in `reject/inf/` |
+| sized numerics (bare `i32`, `u8`, `f32`) | `keyword/numerus/sized-numerus.fab`; wrapper-hole reject `numerus<_>` in `reject/numerus/numerus-hole-error.fab` and `inf` rejects in `reject/inf/` |
 | unbounded integer `inf` | `existing-home/lista/literal-reuse.fab`, `reject/inf/inf-literal-range-error.fab` |
 | conversions (`↦`, `↤`, `via` hint) | `operator-group/conversion/conversio.fab`, `conversio/via/via-hint.fab`, `operator-group/conversion-assign/conversio-assign.fab` |
 | float to integer rounding (`via floor\|ceil\|half_even\|trunc`) | `operator-group/conversion/float-to-int-via.fab` (reject: `reject/conversion/float-to-int-reject.fab`) |
@@ -141,7 +141,7 @@ Paths are under `corpus/` unless noted.
 | compile-time (`const` constant, `comptime`, `embed`; la `fixum`, `praefixum`, `insere`) | `keyword/fixum/fixum.fab`, `keyword/praefixum/praefixum.fab`, `keyword/insere/insere.fab` |
 | shared union fields | `annotation/commune/commune.fab` |
 | bounded types (`ascii`, bounded `list`) | `type/ascii/`, `operator-group/bounded-collection-push/` |
-| decimals | `operator-group/d64/` (`d64` only; `d32` is removed) |
+| decimals | `operator-group/d64/` (`d64` only) |
 | operator tours | `operator/`, `operator-group/` |
 | multi-feature flows | `concept/integratio/` |
 
@@ -157,7 +157,7 @@ Paths are under `corpus/` unless noted.
 | `concept/mutabilitas/`, `reject/mutabilitas/` | access markers: `mut` / `own` / `copy` / `ref`, call-site markers (`call-marker.fab`), writable `own`/`copy` parameters (`own-param-writable.fab`, `copy-param-writable.fab`), own-argument and use-after-own rules (`own-arg-*.fab`) and their SEM rejections |
 | `keyword/ex/destructuring.fab`, `operator-group/cup/` | destructuring and pattern forms |
 | `literal/` | literal forms including JSON |
-| `annotation/` | compiler metadata directives: `@` itself (`annotation/annotation/directiva.fab`), `nondum` (including `nondum-function`/`nondum-method` for bodiless unavailable functions and class methods), `unstable`, `versio`, `commune`, `cli`, `optio`, `nucleum`, `cape`, `ad`, and the retired `cursor`/`futura` postures. Throw (`iacit`), require (`requirit`) and reject (`reice`) are modifier/keyword forms, not annotations: `modifier/iacit/`, `keyword/requirit/`, `keyword/reice/`, with rejects in `reject/requirit/` and `reject/reice/` |
+| `annotation/` | compiler metadata directives: `@` itself (`annotation/annotation/directiva.fab`), `nondum` (including `nondum-function`/`nondum-method` for bodiless unavailable functions and class methods), `unstable`, `versio`, `commune`, `cli`, `optio`, `nucleum`, `cape`, `ad`. Throw (`iacit`), require (`requirit`) and reject (`reice`) are modifier/keyword forms, not annotations: `modifier/iacit/`, `keyword/requirit/`, `keyword/reice/`, with rejects in `reject/requirit/` and `reject/reice/` |
 
 Package-shaped proofs live under `corpus/product/`, not in the language tree.
 

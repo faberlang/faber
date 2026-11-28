@@ -136,8 +136,7 @@ callers therefore use the emitted `p_name`, while generated calls are
 positional. Diagnostics and runtime messages retain the original Faber name.
 
 Use the per-target emitter tests and toolchain tests to check declaration and
-reference agreement. The previous `scripta/e2e` driver is retired; `scripta/test`
-no longer has an e2e/lint stage.
+reference agreement.
 
 ## Pipeline
 
@@ -370,15 +369,14 @@ silence.
 
 ## Retired surfaces (do not reintroduce)
 
-These are named parse or semantic diagnostics in the tree: wrapped numerics such
-as `int<W>` (la `numerus<W>`; `PARSE040 numeric_wrapper_retired`); `static`
-(la `generis`; `PARSE010 static_decl_retired`, `static_member_retired`); the old binding
-spellings (`PARSE010 runtime_const_retired`, `var_retired`,
-`binding_type_slot_required`, `binder_fixum_retired`; `ref_binder_refused`,
-`ref_field_refused`); unmarked class fields (`field_modifier_missing`); the
-callable transfer sink (`SEM012 transfer_sink_retired`); `match` (la `discerne`) over open
-scrutinees (`SEM010 discerne_pattern_not_in_closed_set`). Run-time names are
-`let`, `mut`, `ref`; `const` is compile-time only and takes `=`.
+These refusals are deliberate invariants: their named diagnostics are asserted
+in the tree and must keep firing — `PARSE040 numeric_wrapper_retired`,
+`PARSE010 static_decl_retired` / `static_member_retired`,
+`PARSE010 runtime_const_retired` / `var_retired` / `binding_type_slot_required` /
+`binder_fixum_retired`, `ref_binder_refused`, `ref_field_refused`,
+`field_modifier_missing`, `SEM012 transfer_sink_retired`, and
+`SEM010 discerne_pattern_not_in_closed_set` for `match` over open scrutinees.
+Run-time names are `let`, `mut`, `ref`; `const` is compile-time only and takes `=`.
 
 ## Eligibility scope markers
 
@@ -404,7 +402,13 @@ A language change is more than compiler code. Touch, as applicable:
 3. Locale packs: `en` and `la` together.
 4. The formatter round trip in `radix-hir-faber`, proven by the `roundtrip`
    target above.
-5. The `faber` and `faberlang` skills.
+5. The `faber` and `faberlang` skills. When updating `skills/faber/**` or other
+   user-facing docs for a language or CLI change, make a clean break: document
+   the current state only, never append "the old `X` is retired/removed/gone",
+   and reserve wrong-guess entries in `skills/faber/**` for mainstream-language
+   priors (`var`, `static`, `T?`, `?:`) rather than retired Faber-internal
+   spellings — a compiler diagnostic already explains a retired form when old
+   code is checked.
 
 ## More documentation
 
