@@ -246,6 +246,53 @@ fn source_policy_explicit_and_manifest_home_precedence_is_applied_per_input() {
         Some(manifest_home),
         "the nearest manifest home applies when the explicit override is absent"
     );
+
+    let root = tempfile::tempdir().expect("packages");
+    let first = root.path().join("first");
+    let second = root.path().join("second");
+    let no_home = root.path().join("no-home");
+    for directory in [&first, &second, &no_home] {
+        std::fs::create_dir_all(directory).expect("package directory");
+    }
+    for directory in [&first, &second] {
+        std::fs::write(
+            directory.join("faber.toml"),
+            "[paths]\nlibrary_home = 'providers'\n",
+        )
+        .expect("manifest");
+    }
+    // A nearest manifest without a home must not retain the preceding input's home.
+    std::fs::write(no_home.join("faber.toml"), "[paths]\n").expect("empty paths");
+    let explicit = root.path().join("override");
+    for directory in [&first, &second] {
+        let input = directory.join("main.fab");
+        faber_cli::library::reconfigure_library_home_for_input_with_override(None, &input, true);
+        assert_eq!(
+            radix::program::configured_library_home_setting(),
+            Some(directory.join("providers"))
+        );
+        faber_cli::library::reconfigure_library_home_for_input_with_override(
+            Some(&explicit),
+            &input,
+            true,
+        );
+        assert_eq!(
+            radix::program::configured_library_home_setting(),
+            Some(explicit.clone())
+        );
+        assert!(radix::program::norma_fallback_library_home_setting().is_some());
+    }
+    faber_cli::library::reconfigure_library_home_for_input_with_override(
+        None,
+        &no_home.join("main.fab"),
+        true,
+    );
+    let embedded =
+        radix::program::norma_fallback_library_home_setting().expect("embedded fallback");
+    assert_eq!(
+        radix::program::configured_library_home_setting(),
+        Some(embedded)
+    );
 }
 
 #[test]
