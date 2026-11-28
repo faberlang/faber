@@ -39,6 +39,8 @@ pub mod access_facts;
 pub mod analyzed_application;
 /// Annotation schema collection and application validation before HIR lowering.
 pub mod annotation_contract;
+/// Checked pre-specialization tensor axis correspondence.
+pub mod axis_correspondence;
 /// Read-only broadcast cotangent reduction-axis queries.
 pub mod broadcast_reduction;
 /// Capability queries derived from one snapshot's semantic authorities.
@@ -1726,3 +1728,6 @@ mod types_test;
 #[cfg(test)]
 #[path = "vector_width_test.rs"]
 mod vector_width_test;
+
+#[cfg(test)]
+mod axis_correspondence_test;
