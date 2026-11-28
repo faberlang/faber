@@ -16,11 +16,24 @@ enum Probe {
     TypedExp,
     Product,
     Lift,
-    LiftScalar { op: MirLiftOp },
-    LiftPair { op: MirLiftOp },
+    MaskSelect {
+        threshold: f64,
+        op: MirLiftOp,
+        reverse: bool,
+    },
+    MaskInput,
+    LiftScalar {
+        op: MirLiftOp,
+    },
+    LiftPair {
+        op: MirLiftOp,
+    },
     DeclaredSum,
     CollectionSum,
-    Scan { exclusive: bool, reverse: bool },
+    Scan {
+        exclusive: bool,
+        reverse: bool,
+    },
 }
 
 fn compile(probe: Probe) -> LaneKernelJit {
@@ -60,6 +73,8 @@ fn compile_with_width(probe: Probe, wide: bool) -> LaneKernelJit {
     } else {
         tensor
     };
+    let bool_element = types.primitive(Primitive::Bivalens);
+    let bool_tensor = MirType::semantic(types.tensor_with_shape(bool_element, shape));
     let local = |id| MirOperand::Place(MirPlace::local(MirLocalId(id)));
     let param = |id, ty| MirParam {
         local: MirLocalId(id),
@@ -69,12 +84,20 @@ fn compile_with_width(probe: Probe, wide: bool) -> LaneKernelJit {
         span,
     };
     let scalar_result = matches!(probe, Probe::DeclaredSum | Probe::CollectionSum);
-    let two_tensor = matches!(probe, Probe::LiftPair { .. });
+    let two_tensor = matches!(
+        probe,
+        Probe::LiftPair { .. } | Probe::MaskSelect { .. } | Probe::MaskInput
+    );
+    let input_ty = if matches!(probe, Probe::MaskInput) {
+        bool_tensor
+    } else {
+        tensor
+    };
     let result_ty = if scalar_result { float } else { result_tensor };
     let mut statements = Vec::new();
     let mut functions = Vec::new();
     let intrinsic = match probe {
-        Probe::Copy | Probe::UnaryExp => None,
+        Probe::Copy | Probe::UnaryExp | Probe::MaskSelect { .. } | Probe::MaskInput => None,
         Probe::Transpose => Some(MirIntrinsic::Collection(MirCollectionOp::TensorTranspose)),
         Probe::TypedExp => Some(MirIntrinsic::Collection(MirCollectionOp::TensorMath(
             radix_types::MirMathFunction::Exp,
@@ -171,6 +194,58 @@ fn compile_with_width(probe: Probe, wide: bool) -> LaneKernelJit {
             span,
         });
     }
+    if matches!(probe, Probe::MaskSelect { .. } | Probe::MaskInput) {
+        let temp = |id| MirOperand::Temp(MirTempId(id));
+        let constant = |value| MirOperand::Constant(MirConstant::Float(value));
+        let (mask, reverse) = if let Probe::MaskSelect {
+            threshold,
+            op,
+            reverse,
+        } = probe
+        {
+            statements.push(MirStatement {
+                kind: MirStatementKind::RuntimeCall {
+                    destination: Some(MirPlace::temp(MirTempId(0))),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::TensorLift(op),
+                        args: vec![local(0), constant(threshold)],
+                        return_ty: bool_tensor,
+                    },
+                },
+                span,
+            });
+            (temp(0), reverse)
+        } else {
+            (local(0), false)
+        };
+        for (id, op, args, return_ty) in [
+            (1, MirLiftOp::Not, vec![mask.clone()], bool_tensor),
+            (2, MirLiftOp::Or, vec![mask.clone(), temp(1)], bool_tensor),
+            (3, MirLiftOp::And, vec![mask, temp(2)], bool_tensor),
+            (
+                4,
+                MirLiftOp::Select,
+                if reverse {
+                    vec![temp(3), constant(0.0), local(1)]
+                } else {
+                    vec![temp(3), local(1), constant(0.0)]
+                },
+                tensor,
+            ),
+        ] {
+            statements.push(MirStatement {
+                kind: MirStatementKind::RuntimeCall {
+                    destination: Some(MirPlace::temp(MirTempId(id))),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::TensorLift(op),
+                        args,
+                        return_ty,
+                    },
+                },
+                span,
+            });
+        }
+    }
     if matches!(probe, Probe::UnaryExp) {
         statements.push(MirStatement {
             kind: MirStatementKind::Assign {
@@ -204,7 +279,9 @@ fn compile_with_width(probe: Probe, wide: bool) -> LaneKernelJit {
             span,
         });
     }
-    let result = if matches!(probe, Probe::UnaryExp | Probe::TypedExp) {
+    let result = if matches!(probe, Probe::MaskSelect { .. } | Probe::MaskInput) {
+        MirOperand::Temp(MirTempId(4))
+    } else if matches!(probe, Probe::UnaryExp | Probe::TypedExp) {
         MirOperand::Temp(MirTempId(1))
     } else if matches!(probe, Probe::Copy) {
         local(0)
@@ -218,7 +295,7 @@ fn compile_with_width(probe: Probe, wide: bool) -> LaneKernelJit {
             source: None,
             name: None,
             params: if two_tensor {
-                vec![param(0, tensor), param(1, tensor)]
+                vec![param(0, input_ty), param(1, tensor)]
             } else {
                 vec![param(0, tensor)]
             },
@@ -226,7 +303,7 @@ fn compile_with_width(probe: Probe, wide: bool) -> LaneKernelJit {
                 MirLocal {
                     id: MirLocalId(0),
                     name: None,
-                    ty: tensor,
+                    ty: input_ty,
                     mutable: false,
                     span,
                 },
@@ -245,11 +322,18 @@ fn compile_with_width(probe: Probe, wide: bool) -> LaneKernelJit {
                     span,
                 },
             ],
-            temps: [0, 1]
-                .into_iter()
+            temps: (0..if matches!(probe, Probe::MaskSelect { .. } | Probe::MaskInput) {
+                5
+            } else {
+                2
+            })
                 .map(|id| MirTemp {
                     id: MirTempId(id),
-                    ty: result_ty,
+                    ty: if matches!(probe, Probe::MaskSelect { .. } | Probe::MaskInput) && id < 4 {
+                        bool_tensor
+                    } else {
+                        result_ty
+                    },
                     span,
                 })
                 .collect(),
@@ -293,10 +377,14 @@ fn compile_with_width(probe: Probe, wide: bool) -> LaneKernelJit {
         },
         bindings: {
             let mut bindings = vec![BindingFact::Tensor {
-                codec,
+                codec: if matches!(probe, Probe::MaskInput) {
+                    CellCodec::Bool
+                } else {
+                    codec
+                },
                 extent_args: match probe {
                     Probe::Transpose => vec![2, 3],
-                    Probe::LiftPair { .. } => vec![3],
+                    Probe::LiftPair { .. } | Probe::MaskSelect { .. } | Probe::MaskInput => vec![3],
                     _ => vec![2],
                 },
             }];
@@ -310,7 +398,13 @@ fn compile_with_width(probe: Probe, wide: bool) -> LaneKernelJit {
             bindings.push(BindingFact::Scalar {
                 codec: CellCodec::U32,
             });
-            if matches!(probe, Probe::Transpose | Probe::LiftPair { .. }) {
+            if matches!(
+                probe,
+                Probe::Transpose
+                    | Probe::LiftPair { .. }
+                    | Probe::MaskSelect { .. }
+                    | Probe::MaskInput
+            ) {
                 bindings.push(BindingFact::Scalar {
                     codec: CellCodec::U32,
                 });
@@ -689,4 +783,133 @@ fn unary_tensor_exp_input_guard_matches_libm_at_the_binary64_overflow_boundary()
     }
     let status = run_cells::<f64>(&kernel, &[], &mut [], &[0]);
     assert_eq!(status[0], abi::STATUS_OK);
+}
+
+#[test]
+fn tensor_mask_select_and_logic_preserve_selected_special_values() {
+    let mask_input = [1.0, -1.0, 2.0, -2.0];
+    let cotangent = [f32::INFINITY, f32::NAN, f32::NEG_INFINITY, f32::INFINITY];
+    let (status, output) = run_pair(
+        Probe::MaskSelect {
+            threshold: 0.0,
+            op: MirLiftOp::Gt,
+            reverse: false,
+        },
+        &mask_input,
+        &cotangent,
+        4,
+    );
+    assert_eq!(status[0], abi::STATUS_OK);
+    assert_eq!(output, [f32::INFINITY, 0.0, f32::NEG_INFINITY, 0.0]);
+    let (status, output) = run_pair(
+        Probe::MaskSelect {
+            threshold: 0.0,
+            op: MirLiftOp::Gt,
+            reverse: false,
+        },
+        &mask_input,
+        &cotangent[..3],
+        4,
+    );
+    assert_eq!(status[0], abi::STATUS_FATAL);
+    assert_eq!(output, [-99.0; 4]);
+}
+
+#[test]
+fn tensor_mask_comparison_does_not_round_a_scalar_to_the_tensor_width() {
+    let mask_input = [1.0, 1.0 + f32::EPSILON, f32::NAN, 2.0];
+    let cotangent = [3.0; 4];
+    let (status, output) = run_pair(
+        Probe::MaskSelect {
+            threshold: 1.0 + 2_f64.powi(-24),
+            op: MirLiftOp::Gt,
+            reverse: false,
+        },
+        &mask_input,
+        &cotangent,
+        4,
+    );
+    assert_eq!(status[0], abi::STATUS_OK);
+    assert_eq!(output, [0.0, 3.0, 0.0, 3.0]);
+}
+
+#[test]
+fn tensor_mask_comparisons_and_reverse_select() {
+    let inputs = [f32::NAN, -1.0, 0.0, 1.0];
+    let values = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 4.0];
+    for (op, selected) in [
+        (MirLiftOp::Lt, [false, true, false, false]),
+        (MirLiftOp::Gt, [false, false, false, true]),
+        (MirLiftOp::LtEq, [false, true, true, false]),
+        (MirLiftOp::GtEq, [false, false, true, true]),
+        (MirLiftOp::Eq, [false, false, true, false]),
+        (MirLiftOp::NotEq, [true, true, false, true]),
+    ] {
+        for reverse in [false, true] {
+            let (status, output) = run_pair(
+                Probe::MaskSelect {
+                    threshold: 0.0,
+                    op,
+                    reverse,
+                },
+                &inputs,
+                &values,
+                4,
+            );
+            assert_eq!(status[0], abi::STATUS_OK);
+            for i in 0..4 {
+                let expected = if selected[i] != reverse {
+                    values[i]
+                } else {
+                    0.0
+                };
+                assert_eq!(
+                    output[i].to_bits(),
+                    expected.to_bits(),
+                    "{op:?} {reverse} lane {i}"
+                );
+            }
+        }
+    }
+    // Both peer arguments may be the same input buffer.
+    let (status, output) = run_pair(
+        Probe::MaskSelect {
+            threshold: 0.0,
+            op: MirLiftOp::Gt,
+            reverse: false,
+        },
+        &inputs,
+        &inputs,
+        4,
+    );
+    assert_eq!(status[0], abi::STATUS_OK);
+    assert_eq!(output, [0.0, 0.0, 0.0, 1.0]);
+}
+
+#[test]
+fn tensor_mask_select_wide_float_keeps_selected_nan() {
+    let probe = Probe::MaskSelect {
+        threshold: 0.0,
+        op: MirLiftOp::Gt,
+        reverse: false,
+    };
+    let kernel = compile_with_width(probe, true);
+    let mask = [1.0_f64, -1.0, 1.0, -1.0];
+    let values = [f64::NAN, f64::NAN, f64::INFINITY, f64::NEG_INFINITY];
+    let mut output = [-99.0_f64; 4];
+    let status = run_cells(&kernel, &[&mask, &values], &mut output, &[4, 4]);
+    assert_eq!(status[0], abi::STATUS_OK);
+    assert!(output[0].is_nan());
+    assert_eq!(&output[1..], &[0.0, f64::INFINITY, 0.0]);
+}
+
+#[test]
+fn tensor_mask_select_accepts_boolean_tensor_input() {
+    // Bool cells are four bytes with the flag in the low byte.
+    let mask = [f32::from_bits(1), 0.0, f32::from_bits(1), 0.0];
+    let values = [f32::NAN, f32::NAN, f32::INFINITY, f32::NEG_INFINITY];
+    let (status, output) = run_pair(Probe::MaskInput, &mask, &values, 4);
+    assert_eq!(status[0], abi::STATUS_OK);
+    assert!(output[0].is_nan());
+    assert_eq!(&output[1..], &[0.0, f32::INFINITY, 0.0]);
 }

@@ -5,6 +5,8 @@
 //! just like the runner. Fusion removes allocation, not semantic store boundaries.
 //! Control-flow joins require tensor phi values and deliberately remain a named decline.
 
+use radix_mir::MirLiftOp;
+use radix_types::{NumericWidth, Primitive};
 use std::rc::Rc;
 
 use super::{
@@ -183,9 +185,37 @@ impl KernelLowerer<'_, '_> {
             return Err("kernel tensor expression result type".to_owned());
         };
         let element = MirType::semantic(*element);
+        if call.intrinsic == MirIntrinsic::TensorLift(MirLiftOp::Select)
+            && !matches!(
+                self.types.get(element.semantic_id()),
+                SemanticType::Primitive(Primitive::Fractus)
+                    | SemanticType::SizedNumeric(
+                        Primitive::Fractus,
+                        NumericWidth::F32 | NumericWidth::F64
+                    )
+            )
+        {
+            return Err("kernel tensor select requires f32 or f64 elements".to_owned());
+        }
         // The first lowering covers IEEE float arithmetic only. Integer tensors need the
         // exact, potentially wider intermediate carrier before their checked cell store.
-        if !carrier_of(self.types, element)?.is_float() {
+        if !carrier_of(self.types, element)?.is_float()
+            && !(carrier_of(self.types, element)? == super::Carrier::Bool
+                && matches!(
+                    call.intrinsic,
+                    MirIntrinsic::TensorLift(
+                        MirLiftOp::Lt
+                            | MirLiftOp::Gt
+                            | MirLiftOp::LtEq
+                            | MirLiftOp::GtEq
+                            | MirLiftOp::Eq
+                            | MirLiftOp::NotEq
+                            | MirLiftOp::And
+                            | MirLiftOp::Or
+                            | MirLiftOp::Not
+                    )
+                ))
+        {
             return Err("kernel tensor expression requires float elements".to_owned());
         }
         if call.intrinsic == MirIntrinsic::Collection(MirCollectionOp::TensorTranspose) {
@@ -470,6 +500,80 @@ impl KernelLowerer<'_, '_> {
                 args,
                 element,
             } => {
+                if let MirIntrinsic::TensorLift(op) = intrinsic {
+                    match op {
+                        MirLiftOp::Select => {
+                            let [mask, yes, no] = args.as_slice() else {
+                                return Err("kernel tensor select arity".to_owned());
+                            };
+                            let (mask, flag) = self.tensor_element(mask, index)?;
+                            if flag != super::Carrier::Bool {
+                                return Err("kernel tensor select mask".to_owned());
+                            }
+                            let (yes, yc) = self.tensor_element(yes, index)?;
+                            let (no, nc) = self.tensor_element(no, index)?;
+                            let target = carrier_of(self.types, *element)?;
+                            if !target.is_float() || !yc.is_float() || !nc.is_float() {
+                                return Err(
+                                    "kernel tensor select requires float branches".to_owned()
+                                );
+                            }
+                            let yes = self.coerce(yes, yc, target)?;
+                            let no = self.coerce(no, nc, target)?;
+                            return Ok((self.builder.ins().select(mask, yes, no), target));
+                        }
+                        MirLiftOp::And | MirLiftOp::Or | MirLiftOp::Not => {
+                            let mut flags = Vec::new();
+                            for arg in args {
+                                let (value, carrier) = self.tensor_element(arg, index)?;
+                                if carrier != super::Carrier::Bool {
+                                    return Err(
+                                        "kernel tensor logic requires boolean operands".to_owned()
+                                    );
+                                }
+                                flags.push(value);
+                            }
+                            let value = match (op, flags.as_slice()) {
+                                (MirLiftOp::And, [a, b]) => self.builder.ins().band(*a, *b),
+                                (MirLiftOp::Or, [a, b]) => self.builder.ins().bor(*a, *b),
+                                (MirLiftOp::Not, [a]) => self.builder.ins().bxor_imm_u(*a, 1),
+                                _ => return Err("kernel tensor logic arity".to_owned()),
+                            };
+                            return Ok((value, super::Carrier::Bool));
+                        }
+                        MirLiftOp::Lt
+                        | MirLiftOp::Gt
+                        | MirLiftOp::LtEq
+                        | MirLiftOp::GtEq
+                        | MirLiftOp::Eq
+                        | MirLiftOp::NotEq => {
+                            let [a, b] = args.as_slice() else {
+                                return Err("kernel tensor comparison arity".to_owned());
+                            };
+                            let (a, ac) = self.tensor_element(a, index)?;
+                            let (b, bc) = self.tensor_element(b, index)?;
+                            if !ac.is_float() || !bc.is_float() {
+                                return Err(
+                                    "kernel tensor comparison requires float operands".to_owned()
+                                );
+                            }
+                            // Comparisons use the picked values as-is: unlike arithmetic,
+                            // the boolean result has no float width at which to round a scalar.
+                            let a = self.widen_to_f64(a, ac)?;
+                            let b = self.widen_to_f64(b, bc)?;
+                            let cc = match op {
+                                MirLiftOp::Lt => FloatCC::LessThan,
+                                MirLiftOp::Gt => FloatCC::GreaterThan,
+                                MirLiftOp::LtEq => FloatCC::LessThanOrEqual,
+                                MirLiftOp::GtEq => FloatCC::GreaterThanOrEqual,
+                                MirLiftOp::Eq => FloatCC::Equal,
+                                _ => FloatCC::NotEqual,
+                            };
+                            return Ok((self.builder.ins().fcmp(cc, a, b), super::Carrier::Bool));
+                        }
+                        _ => {}
+                    }
+                }
                 // Native binary32 lift arithmetic: like `float_binary`, the
                 // hardware f32 operation reproduces the interpreter's law
                 // (operands rounded, the operation in f64, the result rounded
