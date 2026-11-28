@@ -62,7 +62,13 @@ fn scalar_bytes(value: &Value, ty: &Type) -> Vec<u8> {
 /// the CPU runtime does: reads see the launch snapshot, writes land in the
 /// private copy. Stops at the first chunk that does not end `STATUS_OK`.
 pub(super) fn native(program: &Program, memory: &Memory, chunks: &[(u32, u32)]) -> Native {
-    let target = Target::cranelift();
+    let mut target = Target::cranelift();
+    if matches!(
+        program.stages.first().map(|stage| &stage.work),
+        Some(radix_kir::StageWork::Routine(_))
+    ) {
+        target.routines = radix_kir::target::accelerate_routines();
+    }
     let stage = compile_lane_stage(program, &target, 0)
         .unwrap_or_else(|error| panic!("the Cranelift printer refused: {error}"));
     let mut reads: Vec<Vec<u8>> = Vec::new();

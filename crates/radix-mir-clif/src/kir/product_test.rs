@@ -11,11 +11,14 @@
 
 use super::lane_tests::{assert_matches_oracle, lane_count, native};
 use radix_kir::printer::Printer;
-use radix_kir::{Determinism, KernelTier, Program, ScalarType, Size, Target, validate};
+use radix_kir::{
+    Access, Determinism, KernelTier, Launch, Param, Program, RoutineCall, RoutineOp, ScalarType,
+    Size, SpanReason, StageSpan, Target, validate,
+};
 use radix_kir_lower::product::{
     CPU_ROW_MAX_COLUMNS, ProductSpec, RightLayout, build_classes, build_cpu_element, build_cpu_row,
 };
-use radix_kir_oracle::{Buffer, Memory};
+use radix_kir_oracle::{Buffer, Memory, reduction_within_bound, run_reference};
 
 use super::ClifPrinter;
 
@@ -164,6 +167,125 @@ fn takes_the_row_class(case: &Case) -> bool {
 }
 
 #[test]
+fn records_whether_the_f32_row_major_fallback_faults_at_default() {
+    let spec = case(1, 1, 17, 33, 65, RightLayout::RowMajor, (F32, F32, F32)).spec;
+    let classes = build_classes(&spec, &Target::cranelift(), KernelTier::Default).expect("builds");
+    let fallback = classes.last().expect("KIR fallback");
+    let kernel = fallback.stages[0].kernel().expect("fallback kernel");
+    assert!(
+        kernel.faults(),
+        "the Default f32 RowMajor fallback must be assessed first"
+    );
+    assert!(!kernel.reports_site());
+}
+
+fn routine_program() -> Program {
+    let mut target = Target::cranelift();
+    target.routines = radix_kir::target::accelerate_routines();
+    let (m, k, n) = (
+        Size::extent("a", 1),
+        Size::extent("a", 2),
+        Size::extent("w", 2),
+    );
+    let params = vec![
+        Param::buffer("a", F32, Access::Read),
+        Param::buffer("w", F32, Access::Read),
+        Param::buffer("y", F32, Access::Write),
+        Param::extent("a", 1),
+        Param::extent("a", 2),
+        Param::extent("w", 2),
+    ];
+    let mut builder =
+        radix_kir::build::ProgramBuilder::new("product.routine_gemm", &target, KernelTier::Default);
+    builder.determinism(Determinism::Bounded);
+    builder.routine(
+        RoutineCall {
+            name: "product.routine_gemm".into(),
+            params,
+            op: RoutineOp::Gemm {
+                left: "a".into(),
+                right: "w".into(),
+                out: "y".into(),
+                m,
+                k,
+                n,
+            },
+        },
+        Launch::linear(Size::lit(1), Size::lit(1)),
+    );
+    builder.span(StageSpan::First {
+        reason: SpanReason::Recipe,
+    });
+    let program = builder.build();
+    validate(&program, &target).expect("valid routine program");
+    program
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn accelerate_gemm_conforms_to_the_element_class_and_f64_reference() {
+    let shapes = [
+        (1, 1, 1),
+        (1, 64, 1),
+        (17, 33, 65),
+        (128, 128, 128),
+        (300, 257, 129),
+        (7, 0, 5),
+    ];
+    for (m, k, n) in shapes {
+        let mut case = case(1, 1, m, k, n, RightLayout::RowMajor, (F32, F32, F32));
+        case.spec.determinism = Determinism::Bounded;
+        let routine = routine_program();
+        let element = element_program(&case);
+        let memory = memory(&case)
+            .with_extent("a", 1, m as u64)
+            .with_extent("a", 2, k as u64)
+            .with_extent("w", 2, n as u64);
+        let mut reference = memory.clone();
+        run_reference(&element, &mut reference).expect("f64 element reference");
+        let expected = reference.reference("y").expect("reference output");
+        let routine_got = native(&routine, &memory, &[(0, 1)]);
+        let element_got = native(&element, &memory, &whole(&element));
+        assert_eq!(routine_got.status[0], 0, "routine {m}x{k}x{n}");
+        assert_eq!(element_got.status[0], 0, "KIR {m}x{k}x{n}");
+        let routine_bytes = &routine_got.buffers["y"];
+        let element_bytes = &element_got.buffers["y"];
+        let routine_values: Vec<f32> = routine_bytes
+            .chunks_exact(4)
+            .map(|bytes| f32::from_le_bytes(bytes.try_into().expect("f32 bytes")))
+            .collect();
+        let element_values: Vec<f32> = element_bytes
+            .chunks_exact(4)
+            .map(|bytes| f32::from_le_bytes(bytes.try_into().expect("f32 bytes")))
+            .collect();
+        let left = data(3, m * k, 2.0);
+        let right = data(5, k * n, 2.0);
+        for row in 0..m {
+            for col in 0..n {
+                let sum_abs: f64 = (0..k)
+                    .map(|inner| {
+                        f64::from(left[row * k + inner]).abs()
+                            * f64::from(right[inner * n + col]).abs()
+                    })
+                    .sum();
+                let index = row * n + col;
+                assert!(
+                    reduction_within_bound(routine_values[index], expected[index], k, sum_abs),
+                    "routine reference at {m}x{k}x{n}, element {index}"
+                );
+                assert!(
+                    reduction_within_bound(element_values[index], expected[index], k, sum_abs),
+                    "KIR reference at {m}x{k}x{n}, element {index}"
+                );
+            }
+        }
+        if (m, k, n) == (1, 1, 1) || k == 0 {
+            assert_eq!(routine_bytes, element_bytes, "exact {m}x{k}x{n}");
+        }
+    }
+}
+
+#[test]
 fn a_row_lane_product_writes_the_element_class_bytes_on_every_shape() {
     for case in cases() {
         let (batch, m, k, n) = (case.batch, case.m, case.k, case.n);
@@ -306,4 +428,162 @@ fn the_cpu_class_list_takes_the_row_body_where_it_can_and_the_element_body_elsew
     );
     assert!(list[0].selection.is_some());
     assert!(list[1].selection.is_none());
+}
+
+#[test]
+fn native_gemm_rejects_unsupported_layouts() {
+    let program = routine_program();
+    let radix_kir::StageWork::Routine(mut call) = program.stages[0].work.clone() else {
+        panic!("routine")
+    };
+    assert!(super::native_gemm_layout(&call));
+    call.params.swap(0, 1);
+    assert!(!super::native_gemm_layout(&call));
+    call.params.swap(0, 1);
+    let RoutineOp::Gemm { m, .. } = &mut call.op;
+    *m = Size::lit(1);
+    assert!(!super::native_gemm_layout(&call));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn native_gemm_compiler_refuses_valid_reordered_and_literal_calls() {
+    let mut target = Target::cranelift();
+    target.routines = radix_kir::target::accelerate_routines();
+    let mut program = routine_program();
+    let radix_kir::StageWork::Routine(call) = &mut program.stages[0].work else {
+        panic!("routine")
+    };
+    call.params.swap(0, 1);
+    validate(&program, &target).expect("reordered routine is valid");
+    assert!(matches!(
+        super::compile_lane_stage(&program, &target, 0),
+        Err(radix_kir::printer::PrintError::RoutineStage { stage: 1, .. })
+    ));
+    let radix_kir::StageWork::Routine(call) = &mut program.stages[0].work else {
+        panic!("routine")
+    };
+    call.params.swap(0, 1);
+    let RoutineOp::Gemm { m, .. } = &mut call.op;
+    *m = Size::lit(1);
+    validate(&program, &target).expect("literal dimension is valid");
+    assert!(matches!(
+        super::compile_lane_stage(&program, &target, 0),
+        Err(radix_kir::printer::PrintError::RoutineStage { stage: 1, .. })
+    ));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn native_gemm_checks_buffer_alignment() {
+    use crate::kernel::abi::{FATAL_BOUNDS, PackedArgRepr, STATUS_FATAL, STATUS_OK};
+
+    let mut buffers = [vec![1.0f32; 6], vec![1.0; 12], vec![0.0; 8]];
+    let dims = [2u32.to_le_bytes(), 3u32.to_le_bytes(), 4u32.to_le_bytes()];
+    let mut rows: Vec<_> = buffers
+        .iter_mut()
+        .map(|b| PackedArgRepr {
+            read: b.as_ptr().cast(),
+            scratch: b.as_mut_ptr().cast(),
+            len: b.len() * 4,
+            element: 4,
+        })
+        .collect();
+    rows.extend(dims.iter().map(|d| PackedArgRepr {
+        read: d.as_ptr(),
+        scratch: std::ptr::null_mut(),
+        len: d.len(),
+        element: 0,
+    }));
+    let run = |rows: &[PackedArgRepr]| {
+        let mut status = [0; 3];
+        unsafe { super::native_gemm_entry(0, 1, rows.as_ptr(), rows.len(), status.as_mut_ptr()) };
+        status
+    };
+    assert_eq!(run(&rows)[0], STATUS_OK);
+    // Only input read pointers and output scratch are used by the bridge.
+    let (scratch, read) = (rows[0].scratch, rows[2].read);
+    rows[0].scratch = scratch.wrapping_add(1);
+    rows[2].read = read.wrapping_add(1);
+    assert_eq!(run(&rows)[0], STATUS_OK);
+    rows[0].scratch = scratch;
+    rows[2].read = read;
+    // Extents are byte rows and may be unaligned independently of buffers.
+    let mut unaligned_extent = [0u32; 2];
+    let extent_ptr = unaligned_extent.as_mut_ptr().cast::<u8>().wrapping_add(1);
+    unsafe { std::ptr::copy_nonoverlapping(dims[0].as_ptr(), extent_ptr, 4) };
+    rows[3].read = extent_ptr;
+    assert_eq!(run(&rows)[0], STATUS_OK);
+    rows[3].read = dims[0].as_ptr();
+    for slot in 0..3 {
+        let (read, scratch) = (rows[slot].read, rows[slot].scratch);
+        if slot == 2 {
+            rows[slot].scratch = scratch.wrapping_add(1);
+        } else {
+            rows[slot].read = read.wrapping_add(1);
+        }
+        let status = run(&rows);
+        assert_eq!(
+            (status[0], status[2]),
+            (STATUS_FATAL, FATAL_BOUNDS),
+            "slot {slot}"
+        );
+        rows[slot].read = read;
+        rows[slot].scratch = scratch;
+    }
+    // Empty inputs need no alignment, but k=0 still writes the output.
+    let zero = 0u32.to_le_bytes();
+    rows[4].read = zero.as_ptr();
+    rows[0].read = rows[0].read.wrapping_add(1);
+    rows[1].read = rows[1].read.wrapping_add(1);
+    assert_eq!(run(&rows)[0], STATUS_OK);
+    rows[2].scratch = rows[2].scratch.wrapping_add(1);
+    let status = run(&rows);
+    assert_eq!((status[0], status[2]), (STATUS_FATAL, FATAL_BOUNDS));
+
+    // Zero output extent never enters the bridge, even with an unaligned output.
+    rows[3].read = zero.as_ptr();
+    assert_eq!(run(&rows)[0], STATUS_OK);
+    let mut status = [0; 3];
+    unsafe { super::native_gemm_entry(1, 2, rows.as_ptr(), rows.len(), status.as_mut_ptr()) };
+    assert_eq!(status[0], STATUS_OK);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn native_gemm_checks_packed_lengths() {
+    use crate::kernel::abi::{FATAL_BOUNDS, PackedArgRepr, STATUS_FATAL};
+    let dims = [2u32.to_le_bytes(), 3u32.to_le_bytes(), 4u32.to_le_bytes()];
+    let mut buffers = [vec![0u8; 24], vec![0; 48], vec![0; 32]];
+    let mut rows: Vec<_> = buffers
+        .iter_mut()
+        .map(|b| PackedArgRepr {
+            read: b.as_ptr(),
+            scratch: b.as_mut_ptr(),
+            len: b.len(),
+            element: 4,
+        })
+        .collect();
+    rows.extend(dims.iter().map(|d| PackedArgRepr {
+        read: d.as_ptr(),
+        scratch: std::ptr::null_mut(),
+        len: d.len(),
+        element: 0,
+    }));
+    for slot in 0..6 {
+        let old = rows[slot].len;
+        rows[slot].len = old - 1;
+        let mut status = [0; 3];
+        unsafe { super::native_gemm_entry(0, 1, rows.as_ptr(), rows.len(), status.as_mut_ptr()) };
+        assert_eq!(status[0], STATUS_FATAL, "slot {slot}");
+        assert_eq!(status[2], FATAL_BOUNDS, "slot {slot}");
+        rows[slot].len = old;
+    }
+    // k=0 still writes the entire output.
+    let zero = 0u32.to_le_bytes();
+    rows[4].read = zero.as_ptr();
+    rows[2].len -= 1;
+    let mut status = [0; 3];
+    unsafe { super::native_gemm_entry(0, 1, rows.as_ptr(), rows.len(), status.as_mut_ptr()) };
+    assert_eq!((status[0], status[2]), (STATUS_FATAL, FATAL_BOUNDS));
 }

@@ -45,7 +45,7 @@ unsafe extern "C" {
 /// rows*inner, inner*cols and rows*cols live, aligned f32 cells respectively;
 /// output is private writable scratch, disjoint from both input snapshots.
 #[cfg(target_os = "macos")]
-pub(super) unsafe extern "C" fn product(
+pub(crate) unsafe extern "C" fn product(
     left: *const f32,
     right: *const f32,
     out: *mut f32,

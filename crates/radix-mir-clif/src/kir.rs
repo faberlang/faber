@@ -94,9 +94,10 @@ use cranelift_codegen::Context;
 use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::{FuncId, Module, default_libcall_names};
 use radix_kir::printer::{
-    Artifact, PrintError, Printed, PrintedStage, Printer, admit, kernel_stages_only,
+    Artifact, Binding, BindingSource, PrintError, Printed, PrintedStage, Printer, admit,
+    kernel_stages_only,
 };
-use radix_kir::{Program, Target, TargetKind};
+use radix_kir::{Program, StageWork, Target, TargetKind};
 use std::collections::BTreeSet;
 
 use crate::kernel::{ChunkEntry, LaneKernelJit, define_error, host_isa};
@@ -196,7 +197,12 @@ impl Printer for ClifPrinter {
 
 /// A compiled stage: the native chunk executor and what the dispatcher binds.
 pub struct KirLaneStage {
-    jit: LaneKernelJit,
+    #[expect(
+        dead_code,
+        reason = "keeps the JIT image alive while its entry is callable"
+    )]
+    jit: Option<LaneKernelJit>,
+    entry: ChunkEntry,
     /// The entry symbol, launch and one binding per row of `args`.
     pub stage: PrintedStage,
 }
@@ -208,7 +214,7 @@ impl KirLaneStage {
     /// `radix-device-cpu` applies. The stage must outlive every call.
     #[must_use]
     pub fn entry(&self) -> ChunkEntry {
-        self.jit.entry()
+        self.entry
     }
 }
 
@@ -227,10 +233,20 @@ pub fn compile_lane_stage(
     stage: usize,
 ) -> Result<KirLaneStage, PrintError> {
     admit(program, target, TargetKind::Cranelift, PRINTER)?;
-    kernel_stages_only(program, PRINTER)?;
     if stage >= program.stages.len() {
         return Err(internal(format!("stage {stage}, which the program lacks")));
     }
+    if let StageWork::Routine(_call) = &program.stages[stage].work {
+        #[cfg(target_os = "macos")]
+        return compile_native_routine_stage(&program.stages[stage], stage + 1);
+        #[cfg(not(target_os = "macos"))]
+        return Err(PrintError::RoutineStage {
+            stage: stage + 1,
+            routine: _call.name.clone(),
+            printer: PRINTER,
+        });
+    }
+    kernel_stages_only(program, PRINTER)?;
     let mut module = new_module()?;
     // The entry the printer gave the stage: unique among the stages before it.
     let mut taken = BTreeSet::new();
@@ -253,7 +269,8 @@ pub fn compile_lane_stage(
     // SAFETY: `entry_fn` points into `module`'s finalized code.
     let jit = unsafe { LaneKernelJit::from_finalized(module, entry_fn) };
     Ok(KirLaneStage {
-        jit,
+        jit: Some(jit),
+        entry: entry_fn,
         stage: lowered.stage,
     })
 }
@@ -273,6 +290,157 @@ fn new_module() -> Result<JITModule, PrintError> {
     builder.symbols(decimal::symbols());
     builder.symbols(packed::symbols());
     Ok(JITModule::new(builder))
+}
+
+// The fixed native entry can only interpret this parameter order and these
+// dimensions. Other valid KIR calls must not reach it.
+#[cfg(any(test, target_os = "macos"))]
+fn native_gemm_layout(call: &radix_kir::RoutineCall) -> bool {
+    use radix_kir::{Param, RoutineOp, Size};
+    let RoutineOp::Gemm {
+        left,
+        right,
+        out,
+        m,
+        k,
+        n,
+    } = &call.op;
+    matches!(call.params.get(0), Some(Param::Buffer { name, .. }) if name == left)
+        && matches!(call.params.get(1), Some(Param::Buffer { name, .. }) if name == right)
+        && matches!(call.params.get(2), Some(Param::Buffer { name, .. }) if name == out)
+        && matches!((call.params.get(3), m), (Some(Param::Extent { buffer, axis }), Size::Extent { buffer: b, axis: a }) if buffer == b && axis == a)
+        && matches!((call.params.get(4), k), (Some(Param::Extent { buffer, axis }), Size::Extent { buffer: b, axis: a }) if buffer == b && axis == a)
+        && matches!((call.params.get(5), n), (Some(Param::Extent { buffer, axis }), Size::Extent { buffer: b, axis: a }) if buffer == b && axis == a)
+}
+
+/// A host routine uses the same chunk ABI as a JIT lane stage. The routine
+/// product record has three buffer rows followed by its `m`, `k`, and `n`
+/// extent rows; later extent rows only serve class selection.
+#[cfg(target_os = "macos")]
+fn compile_native_routine_stage(
+    stage: &radix_kir::Stage,
+    stage_number: usize,
+) -> Result<KirLaneStage, PrintError> {
+    let StageWork::Routine(call) = &stage.work else {
+        return Err(internal("native routine compiler received a kernel stage"));
+    };
+    if !native_gemm_layout(call) {
+        return Err(PrintError::RoutineStage {
+            stage: stage_number,
+            routine: call.name.clone(),
+            printer: PRINTER,
+        });
+    }
+    let bindings = stage
+        .params()
+        .iter()
+        .enumerate()
+        .map(|(slot, param)| {
+            Ok(Binding {
+                slot: u32::try_from(slot)
+                    .map_err(|_| internal("a KIR routine has too many bindings"))?,
+                source: BindingSource::Param(param.clone()),
+            })
+        })
+        .collect::<Result<Vec<_>, PrintError>>()?;
+    Ok(KirLaneStage {
+        jit: None,
+        entry: native_gemm_entry,
+        stage: PrintedStage {
+            entry: format!("native_{}", call.name),
+            launch: stage.launch.clone(),
+            bindings,
+        },
+    })
+}
+
+#[cfg(target_os = "macos")]
+unsafe extern "C" fn native_gemm_entry(
+    lane_start: u32,
+    lane_end: u32,
+    args: *const crate::kernel::abi::PackedArgRepr,
+    args_len: usize,
+    status_out: *mut u32,
+) {
+    use crate::kernel::abi::{FATAL_ARITHMETIC, FATAL_BOUNDS, LANE_NONE, STATUS_FATAL, STATUS_OK};
+    // SAFETY: the native chunk contract supplies a writable three-word status record.
+    let write_status = |kind, lane, detail| unsafe {
+        std::ptr::write(status_out, kind);
+        std::ptr::write(status_out.add(1), lane);
+        std::ptr::write(status_out.add(2), detail);
+    };
+    if lane_start == 0 && lane_end > 0 {
+        if args.is_null() || args_len < 6 {
+            write_status(STATUS_FATAL, LANE_NONE, FATAL_BOUNDS);
+            return;
+        }
+        // SAFETY: the dispatcher passes `args_len` packed rows for this stage.
+        let rows = unsafe { std::slice::from_raw_parts(args, args_len) };
+        if rows[0].read.is_null() || rows[1].read.is_null() || rows[2].scratch.is_null() {
+            write_status(STATUS_FATAL, LANE_NONE, FATAL_BOUNDS);
+            return;
+        }
+        if rows[3..6]
+            .iter()
+            .any(|row| row.read.is_null() || row.len < 4)
+        {
+            write_status(STATUS_FATAL, LANE_NONE, FATAL_BOUNDS);
+            return;
+        }
+        let extent = |slot: usize| -> Option<i32> {
+            let bytes = rows[slot].read;
+            if bytes.is_null() || rows[slot].len < 4 {
+                return None;
+            }
+            let mut raw = [0; 4];
+            // SAFETY: extent bindings are four little-endian bytes by the KIR ABI.
+            unsafe { std::ptr::copy_nonoverlapping(bytes, raw.as_mut_ptr(), raw.len()) };
+            i32::try_from(u32::from_le_bytes(raw)).ok()
+        };
+        let (Some(m), Some(k), Some(n)) = (extent(3), extent(4), extent(5)) else {
+            write_status(STATUS_FATAL, LANE_NONE, FATAL_ARITHMETIC);
+            return;
+        };
+        let required = |a: i32, b: i32| (a as usize).checked_mul(b as usize)?.checked_mul(4);
+        if [(0, m, k), (1, k, n), (2, m, n)]
+            .into_iter()
+            .any(|(slot, a, b)| {
+                required(a, b).is_none_or(|len| {
+                    let ptr = if slot == 2 {
+                        rows[slot].scratch.cast_const()
+                    } else {
+                        rows[slot].read
+                    };
+                    rows[slot].len < len || (len != 0 && !ptr.cast::<f32>().is_aligned())
+                })
+            })
+        {
+            write_status(STATUS_FATAL, LANE_NONE, FATAL_BOUNDS);
+            return;
+        }
+        if m == 0 || n == 0 {
+            write_status(STATUS_OK, LANE_NONE, 0);
+            return;
+        }
+        // Empty inputs are not read when k=0; use aligned placeholders to
+        // satisfy the bridge's pointer contract even for byte-aligned rows.
+        let left = if k == 0 {
+            std::ptr::NonNull::<f32>::dangling().as_ptr()
+        } else {
+            rows[0].read.cast()
+        };
+        let right = if k == 0 {
+            std::ptr::NonNull::<f32>::dangling().as_ptr()
+        } else {
+            rows[1].read.cast()
+        };
+        // SAFETY: dimensions, byte lengths, and alignment are checked above;
+        // the dispatcher gives live snapshots and disjoint output scratch.
+        unsafe {
+            crate::kernel::matmul::product(left, right, rows[2].scratch.cast(), m, k, n);
+        }
+    }
+    write_status(STATUS_OK, LANE_NONE, 0);
 }
 
 /// An entry symbol from a kernel name: letters, digits and underscores only.

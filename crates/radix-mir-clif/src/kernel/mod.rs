@@ -26,7 +26,7 @@
 pub mod abi;
 mod grouped;
 mod lower;
-mod matmul;
+pub(crate) mod matmul;
 
 use radix_lexer::{Interner, Symbol};
 use radix_mir::{MirFunctionId, MirLocalId, ValidatedMir};

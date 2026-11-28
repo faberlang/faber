@@ -484,3 +484,26 @@ fn bf16_widening_reuses_one_scratch_across_shapes_and_matches_the_scalar_fold() 
     let out = widen_product(&weights, &right, 2, 3, 1);
     assert_eq!(out, scalar_reference(&weights, &right, 2, 3, 1));
 }
+
+#[test]
+#[ignore = "operator baseline timing on a physical Mac"]
+fn bench_accelerate_product_at_512_cubed() {
+    let extent = 512usize;
+    let left = vec![0.25f32; extent * extent];
+    let right = vec![0.5f32; extent * extent];
+    let mut output = vec![0.0f32; extent * extent];
+    let start = std::time::Instant::now();
+    // SAFETY: all three dense row-major buffers cover the declared 512^3 product.
+    unsafe {
+        super::matmul::product(
+            left.as_ptr(),
+            right.as_ptr(),
+            output.as_mut_ptr(),
+            extent as i32,
+            extent as i32,
+            extent as i32,
+        );
+    }
+    eprintln!("Accelerate matmul::product 512^3: {:?}", start.elapsed());
+    assert!(output.iter().all(|value| value.is_finite()));
+}
