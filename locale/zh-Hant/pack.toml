@@ -2658,20 +2658,20 @@ message = "預設型別 {rejected} 不是 bits 參數 {param} 所需的原始位
 help = "使用原始位元寬度（b8、b16、b32 或 b64）作為 bits 泛型參數的預設值"
 
 [diagnostics.SEM011.issues.word_param_type_arg_not_word]
-message = "type argument {rejected} is not a word width for word parameter {param}"
-help = "pass a word-aligned width (w1..w32 or words<size N>) for this word generic parameter"
+message = "型別引數 {rejected} 不是 字寬參數 {param} 的有效寬度"
+help = "為此 字寬泛型參數傳入按字寬對齊的寬度（w1..w32 或 words<size N>）"
 
 [diagnostics.SEM011.issues.word_param_default_not_word]
-message = "default type {rejected} is not a word width for word parameter {param}"
-help = "use a word-aligned width (w1..w32 or words<size N>) as the default for a word generic parameter"
+message = "預設型別 {rejected} 不是 字寬參數 {param} 的有效寬度"
+help = "使用按字寬對齊的寬度（w1..w32 或 words<size N>）作為 字寬泛型參數的預設值"
 
 [diagnostics.SEM011.issues.page_param_type_arg_not_page]
-message = "type argument {rejected} is not a page width for page parameter {param}"
-help = "pass a page-aligned buffer width (p1..p32 or pages<size N>) for this page generic parameter"
+message = "型別引數 {rejected} 不是 頁寬參數 {param} 的有效寬度"
+help = "為此 頁寬泛型參數傳入按頁寬對齊的緩衝區寬度（p1..p32 或 pages<size N>）"
 
 [diagnostics.SEM011.issues.page_param_default_not_page]
-message = "default type {rejected} is not a page width for page parameter {param}"
-help = "use a page-aligned buffer width (p1..p32 or pages<size N>) as the default for a page generic parameter"
+message = "預設型別 {rejected} 不是 頁寬參數 {param} 的有效寬度"
+help = "使用按頁寬對齊的緩衝區寬度（p1..p32 或 pages<size N>）作為 頁寬泛型參數的預設值"
 
 [diagnostics.SEM011.issues.gpu_builtin_device_function_required]
 message = "GPU 內建呼叫僅能在裝置函式內使用"

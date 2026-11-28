@@ -2654,20 +2654,20 @@ message = "kiểu mặc định {rejected} không phải là độ rộng bit th
 help = "dùng độ rộng bit thô (b8, b16, b32 hoặc b64) làm mặc định cho tham số generic bits"
 
 [diagnostics.SEM011.issues.word_param_type_arg_not_word]
-message = "type argument {rejected} is not a word width for word parameter {param}"
-help = "pass a word-aligned width (w1..w32 or words<size N>) for this word generic parameter"
+message = "đối số kiểu {rejected} không phải độ rộng từ hợp lệ cho tham số từ {param}"
+help = "truyền độ rộng căn theo từ (w1..w32 hoặc words<size N>) cho tham số từ tổng quát này"
 
 [diagnostics.SEM011.issues.word_param_default_not_word]
-message = "default type {rejected} is not a word width for word parameter {param}"
-help = "use a word-aligned width (w1..w32 or words<size N>) as the default for a word generic parameter"
+message = "kiểu mặc định {rejected} không phải độ rộng từ hợp lệ cho tham số từ {param}"
+help = "dùng độ rộng căn theo từ (w1..w32 hoặc words<size N>) làm mặc định cho tham số từ tổng quát"
 
 [diagnostics.SEM011.issues.page_param_type_arg_not_page]
-message = "type argument {rejected} is not a page width for page parameter {param}"
-help = "pass a page-aligned buffer width (p1..p32 or pages<size N>) for this page generic parameter"
+message = "đối số kiểu {rejected} không phải độ rộng trang hợp lệ cho tham số trang {param}"
+help = "truyền độ rộng bộ đệm căn theo trang (p1..p32 hoặc pages<size N>) cho tham số trang tổng quát này"
 
 [diagnostics.SEM011.issues.page_param_default_not_page]
-message = "default type {rejected} is not a page width for page parameter {param}"
-help = "use a page-aligned buffer width (p1..p32 or pages<size N>) as the default for a page generic parameter"
+message = "kiểu mặc định {rejected} không phải độ rộng trang hợp lệ cho tham số trang {param}"
+help = "dùng độ rộng bộ đệm căn theo trang (p1..p32 hoặc pages<size N>) làm mặc định cho tham số trang tổng quát"
 
 [diagnostics.SEM011.issues.gpu_builtin_device_function_required]
 message = "lời gọi builtin GPU chỉ hợp lệ bên trong các hàm thiết bị"

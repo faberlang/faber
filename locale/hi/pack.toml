@@ -2633,20 +2633,20 @@ message = "डिफ़ॉल्ट प्रकार {rejected}, bits पै�
 help = "bits जेनेरिक पैरामीटर के डिफ़ॉल्ट के रूप में कच्ची बिट चौड़ाई (b8, b16, b32 या b64) का उपयोग करें"
 
 [diagnostics.SEM011.issues.word_param_type_arg_not_word]
-message = "type argument {rejected} is not a word width for word parameter {param}"
-help = "pass a word-aligned width (w1..w32 or words<size N>) for this word generic parameter"
+message = "टाइप आर्ग्युमेंट {rejected}, शब्द पैरामीटर {param} के लिए मान्य शब्द चौड़ाई नहीं है"
+help = "इस सामान्य शब्द पैरामीटर के लिए शब्द के अनुरूप चौड़ाई (w1..w32 या words<size N>) दें"
 
 [diagnostics.SEM011.issues.word_param_default_not_word]
-message = "default type {rejected} is not a word width for word parameter {param}"
-help = "use a word-aligned width (w1..w32 or words<size N>) as the default for a word generic parameter"
+message = "डिफ़ॉल्ट टाइप {rejected}, शब्द पैरामीटर {param} के लिए मान्य शब्द चौड़ाई नहीं है"
+help = "सामान्य शब्द पैरामीटर के डिफ़ॉल्ट के रूप में शब्द के अनुरूप चौड़ाई (w1..w32 या words<size N>) उपयोग करें"
 
 [diagnostics.SEM011.issues.page_param_type_arg_not_page]
-message = "type argument {rejected} is not a page width for page parameter {param}"
-help = "pass a page-aligned buffer width (p1..p32 or pages<size N>) for this page generic parameter"
+message = "टाइप आर्ग्युमेंट {rejected}, पृष्ठ पैरामीटर {param} के लिए मान्य पृष्ठ चौड़ाई नहीं है"
+help = "इस सामान्य पृष्ठ पैरामीटर के लिए पृष्ठ के अनुरूप बफ़र चौड़ाई (p1..p32 या pages<size N>) दें"
 
 [diagnostics.SEM011.issues.page_param_default_not_page]
-message = "default type {rejected} is not a page width for page parameter {param}"
-help = "use a page-aligned buffer width (p1..p32 or pages<size N>) as the default for a page generic parameter"
+message = "डिफ़ॉल्ट टाइप {rejected}, पृष्ठ पैरामीटर {param} के लिए मान्य पृष्ठ चौड़ाई नहीं है"
+help = "सामान्य पृष्ठ पैरामीटर के डिफ़ॉल्ट के रूप में पृष्ठ के अनुरूप बफ़र चौड़ाई (p1..p32 या pages<size N>) उपयोग करें"
 
 [diagnostics.SEM011.issues.gpu_builtin_device_function_required]
 message = "GPU builtin call केवल device functions के भीतर मान्य है"

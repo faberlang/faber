@@ -2633,20 +2633,20 @@ message = "ชนิดข้อมูลเริ่มต้น {rejected} ไ
 help = "ใช้ความกว้างบิตดิบ (b8, b16, b32 หรือ b64) เป็นค่าเริ่มต้นของพารามิเตอร์ generic bits"
 
 [diagnostics.SEM011.issues.word_param_type_arg_not_word]
-message = "type argument {rejected} is not a word width for word parameter {param}"
-help = "pass a word-aligned width (w1..w32 or words<size N>) for this word generic parameter"
+message = "อาร์กิวเมนต์ชนิด {rejected} ไม่ใช่ความกว้างคำที่ถูกต้องสำหรับพารามิเตอร์คำ {param}"
+help = "ส่งความกว้างที่จัดแนวกับคำ (w1..w32 หรือ words<size N>) สำหรับพารามิเตอร์คำแบบทั่วไป นี้"
 
 [diagnostics.SEM011.issues.word_param_default_not_word]
-message = "default type {rejected} is not a word width for word parameter {param}"
-help = "use a word-aligned width (w1..w32 or words<size N>) as the default for a word generic parameter"
+message = "ชนิดเริ่มต้น {rejected} ไม่ใช่ความกว้างคำที่ถูกต้องสำหรับพารามิเตอร์คำ {param}"
+help = "ใช้ความกว้างที่จัดแนวกับคำ (w1..w32 หรือ words<size N>) เป็นค่าเริ่มต้นของพารามิเตอร์คำแบบทั่วไป"
 
 [diagnostics.SEM011.issues.page_param_type_arg_not_page]
-message = "type argument {rejected} is not a page width for page parameter {param}"
-help = "pass a page-aligned buffer width (p1..p32 or pages<size N>) for this page generic parameter"
+message = "อาร์กิวเมนต์ชนิด {rejected} ไม่ใช่ความกว้างหน้าที่ถูกต้องสำหรับพารามิเตอร์หน้า {param}"
+help = "ส่งความกว้างบัฟเฟอร์ที่จัดแนวกับหน้า (p1..p32 หรือ pages<size N>) สำหรับพารามิเตอร์หน้าแบบทั่วไป นี้"
 
 [diagnostics.SEM011.issues.page_param_default_not_page]
-message = "default type {rejected} is not a page width for page parameter {param}"
-help = "use a page-aligned buffer width (p1..p32 or pages<size N>) as the default for a page generic parameter"
+message = "ชนิดเริ่มต้น {rejected} ไม่ใช่ความกว้างหน้าที่ถูกต้องสำหรับพารามิเตอร์หน้า {param}"
+help = "ใช้ความกว้างบัฟเฟอร์ที่จัดแนวกับหน้า (p1..p32 หรือ pages<size N>) เป็นค่าเริ่มต้นของพารามิเตอร์หน้าแบบทั่วไป"
 
 [diagnostics.SEM011.issues.gpu_builtin_device_function_required]
 message = "การเรียก GPU builtin ใช้ได้เฉพาะภายในฟังก์ชัน device"

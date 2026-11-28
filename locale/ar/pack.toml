@@ -2618,20 +2618,20 @@ message = "النوع الافتراضي {rejected} ليس عرض بتات خا�
 help = "استخدم عرض بتات خامًا (b8 أو b16 أو b32 أو b64) افتراضيًا لمعامل عام bits"
 
 [diagnostics.SEM011.issues.word_param_type_arg_not_word]
-message = "type argument {rejected} is not a word width for word parameter {param}"
-help = "pass a word-aligned width (w1..w32 or words<size N>) for this word generic parameter"
+message = "وسيط النوع {rejected} ليس عرضًا صالحًا للكلمة لمعامل الكلمة {param}"
+help = "مرّر عرضًا بمحاذاة الكلمة (w1..w32 أو words<size N>) لمعامل الكلمة العام هذا"
 
 [diagnostics.SEM011.issues.word_param_default_not_word]
-message = "default type {rejected} is not a word width for word parameter {param}"
-help = "use a word-aligned width (w1..w32 or words<size N>) as the default for a word generic parameter"
+message = "النوع الافتراضي {rejected} ليس عرضًا صالحًا للكلمة لمعامل الكلمة {param}"
+help = "استخدم عرضًا بمحاذاة الكلمة (w1..w32 أو words<size N>) كقيمة افتراضية لمعامل الكلمة عام"
 
 [diagnostics.SEM011.issues.page_param_type_arg_not_page]
-message = "type argument {rejected} is not a page width for page parameter {param}"
-help = "pass a page-aligned buffer width (p1..p32 or pages<size N>) for this page generic parameter"
+message = "وسيط النوع {rejected} ليس عرضًا صالحًا للصفحة لمعامل الصفحة {param}"
+help = "مرّر عرض مخزن بمحاذاة الصفحة (p1..p32 أو pages<size N>) لمعامل الصفحة العام هذا"
 
 [diagnostics.SEM011.issues.page_param_default_not_page]
-message = "default type {rejected} is not a page width for page parameter {param}"
-help = "use a page-aligned buffer width (p1..p32 or pages<size N>) as the default for a page generic parameter"
+message = "النوع الافتراضي {rejected} ليس عرضًا صالحًا للصفحة لمعامل الصفحة {param}"
+help = "استخدم عرض مخزن بمحاذاة الصفحة (p1..p32 أو pages<size N>) كقيمة افتراضية لمعامل الصفحة عام"
 
 [diagnostics.SEM011.issues.gpu_builtin_device_function_required]
 message = "GPU builtin call صالح فقط داخل device functions"
