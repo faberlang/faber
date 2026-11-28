@@ -8,7 +8,7 @@ use radix_hir::{
 };
 use radix_lexer::Span;
 
-fn range_start(start: HirLiteral, witnesses: &[HirId]) -> Result<(), HirArtifactError> {
+fn range_artifact(start: HirLiteral, witnesses: &[HirId]) -> crate::artifact::HirArtifact {
     let mut artifact = stub_artifact();
     let range = HirExpression {
         id: HirId(77),
@@ -44,6 +44,11 @@ fn range_start(start: HirLiteral, witnesses: &[HirId]) -> Result<(), HirArtifact
         .implied_range_starts
         .extend_from_slice(witnesses);
 
+    artifact
+}
+
+fn range_start(start: HirLiteral, witnesses: &[HirId]) -> Result<(), HirArtifactError> {
+    let artifact = range_artifact(start, witnesses);
     let bytes = encode(&artifact).expect("encode artifact");
     decode(&bytes).map(|_| ())
 }
@@ -87,4 +92,90 @@ fn witness_validation_cases() {
             anchor: 77
         })
     ));
+}
+
+#[test]
+fn implied_and_explicit_ranges_survive_both_wire_formats() {
+    for implied in [true, false] {
+        let witnesses = if implied { &[HirId(77)][..] } else { &[] };
+        let mut artifact = range_artifact(HirLiteral::Int(0), witnesses);
+        let HirItemKind::Function(function) = &mut artifact.hir.items[0].kind else {
+            panic!("expected function");
+        };
+        let range = function.body.as_mut().unwrap().expr.as_mut().unwrap();
+        let HirExpressionKind::Intervallum { step, kind, .. } = &mut range.kind else {
+            panic!("expected interval");
+        };
+        if implied {
+            *kind = HirRangeKind::Inclusive;
+            *step = Some(Box::new(HirExpression {
+                id: HirId(80),
+                kind: HirExpressionKind::Literal(HirLiteral::Int(2)),
+                ty: None,
+                span: Span::default(),
+            }));
+        }
+        let postcard =
+            decode(&encode(&artifact).expect("encode postcard")).expect("decode postcard");
+        let msgpack = crate::msgpack::decode_msgpack(
+            &crate::msgpack::encode_msgpack(&artifact).expect("encode msgpack"),
+        )
+        .expect("decode msgpack");
+        for decoded in [&postcard, &msgpack] {
+            assert_eq!(decoded.presentation.implied_range_starts, witnesses);
+            let HirItemKind::Function(function) = &decoded.hir.items[0].kind else {
+                panic!("expected function");
+            };
+            let range = function.body.as_ref().unwrap().expr.as_ref().unwrap();
+            assert_eq!(range.id, HirId(77));
+            let HirExpressionKind::Intervallum {
+                start,
+                end,
+                step,
+                kind,
+            } = &range.kind
+            else {
+                panic!("expected interval");
+            };
+            assert!(matches!(
+                start.kind,
+                HirExpressionKind::Literal(HirLiteral::Int(0))
+            ));
+            assert!(matches!(
+                end.kind,
+                HirExpressionKind::Literal(HirLiteral::Int(4))
+            ));
+            if implied {
+                assert!(matches!(kind, HirRangeKind::Inclusive));
+                assert!(matches!(
+                    step.as_deref().map(|value| &value.kind),
+                    Some(HirExpressionKind::Literal(HirLiteral::Int(2)))
+                ));
+            } else {
+                assert!(matches!(kind, HirRangeKind::Exclusive));
+                assert!(step.is_none());
+            }
+        }
+    }
+}
+
+#[test]
+fn msgpack_rejects_invalid_implied_start_but_accepts_explicit_start() {
+    let explicit = range_artifact(HirLiteral::Int(1), &[]);
+    let bytes = crate::msgpack::encode_msgpack(&explicit).expect("encode explicit range");
+    crate::msgpack::decode_msgpack(&bytes).expect("nonzero explicit start is valid");
+
+    for start in [HirLiteral::Int(1), HirLiteral::Bool(false)] {
+        let artifact = range_artifact(start, &[HirId(77)]);
+        let bytes = crate::msgpack::encode_msgpack(&artifact).expect("encode malformed range");
+        assert!(matches!(
+            crate::msgpack::decode_msgpack(&bytes),
+            Err(crate::msgpack::MsgpackError::Invalid(
+                HirArtifactError::InvalidPresentation {
+                    issue: "implied_range_start_not_zero",
+                    anchor: 77
+                }
+            ))
+        ));
+    }
 }
