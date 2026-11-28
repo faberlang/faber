@@ -40,6 +40,8 @@ enum Body {
     TensorRead(usize),
     /// `p.field[0] = 1.0`
     TensorWrite(usize),
+    /// `TensorSet(p.field)` after tensor-set lowering.
+    TensorSetWrite(usize),
     /// `local = p.f0; p.f1[0] = p.f2[0]` (reads f0 scalar/vec + f2 tensor, writes f1 tensor)
     MixedTensorAndUniformWrite {
         scalar_field: usize,
@@ -259,6 +261,23 @@ fn run_with_mut(
                 MirType::semantic(f32_id),
             ),
         )],
+        Body::TensorSetWrite(index) => vec![MirStatement {
+            kind: MirStatementKind::RuntimeCall {
+                call: crate::MirRuntimeCall {
+                    intrinsic: crate::MirIntrinsic::Collection(
+                        radix_types::MirCollectionOp::TensorSet,
+                    ),
+                    args: vec![
+                        MirOperand::Place(field_place(index)),
+                        MirOperand::Constant(MirConstant::Int(0)),
+                        MirOperand::Constant(MirConstant::Float(1.0)),
+                    ],
+                    return_ty: vacuum,
+                },
+                destination: None,
+            },
+            span: test_span(),
+        }],
         Body::MixedTensorAndUniformWrite {
             scalar_field,
             read_tensor,
@@ -748,6 +767,95 @@ fn tensor_fields_flatten_with_read_and_mut_readwrite_bindings() {
             .uniform_fields()
             .or_else(|| sig.extra_inputs.iter().find_map(|r| r.uniform_fields())),
         Some(&[sym(0)][..])
+    );
+}
+
+#[test]
+fn mutable_class_tensor_reads_stay_inputs_and_legacy_output_uses_last_parameter() {
+    let run = run_with_mut(&[Field::Tensor], &[0], "Gi", Body::TensorRead(0), true);
+    assert!(run.gate.is_capable(), "{:?}", shapes(&run.gate));
+    let signature = run.signature.expect("legacy output signature");
+    let resources: Vec<_> = signature
+        .resources_by_binding()
+        .map(|resource| {
+            (
+                resource.binding,
+                resource.role,
+                resource.access,
+                resource.source_local,
+                resource.source_field(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        resources,
+        vec![
+            (
+                0,
+                crate::abi::MirKernelResourceRole::Input,
+                crate::abi::MirKernelResourceAccess::Read,
+                Some(MirLocalId(0)),
+                Some(sym(0)),
+            ),
+            (
+                1,
+                crate::abi::MirKernelResourceRole::Output,
+                crate::abi::MirKernelResourceAccess::Write,
+                Some(MirLocalId(1)),
+                None,
+            ),
+        ]
+    );
+    assert_eq!(signature.output.binding, 1);
+}
+
+#[test]
+fn tensor_set_write_is_abi_output_while_raw_call_remains_refused() {
+    let run = run_with_mut(&[Field::Tensor], &[0], "Gi", Body::TensorSetWrite(0), true);
+    assert_eq!(shapes(&run.gate), vec!["kernel runtime call TensorSet"]);
+    let signature = run.signature.expect("effective class write signature");
+    let resources: Vec<_> = signature
+        .resources_by_binding()
+        .map(|resource| {
+            (
+                resource.binding,
+                resource.role,
+                resource.access,
+                resource.source_local,
+                resource.source_field(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        resources,
+        vec![
+            (
+                0,
+                crate::abi::MirKernelResourceRole::Output,
+                crate::abi::MirKernelResourceAccess::ReadWrite,
+                Some(MirLocalId(0)),
+                Some(sym(0)),
+            ),
+            (
+                1,
+                crate::abi::MirKernelResourceRole::Input,
+                crate::abi::MirKernelResourceAccess::Read,
+                Some(MirLocalId(1)),
+                None,
+            ),
+        ]
+    );
+    assert_eq!(signature.output.binding, 0);
+    assert_eq!(signature.output.source_field(), Some(sym(0)));
+}
+
+#[test]
+fn read_only_mutable_class_tensor_without_legacy_output_is_rejected() {
+    let run = run_with_mut(&[Field::Tensor], &[0], "G", Body::TensorRead(0), true);
+    assert!(run.gate.is_capable(), "{:?}", shapes(&run.gate));
+    assert_eq!(
+        run.signature.err().as_deref(),
+        Some("indexed view kernel requires a mutable output parameter or mutable tensor field")
     );
 }
 

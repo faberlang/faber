@@ -2772,13 +2772,16 @@ impl MirKernelSignature {
             crate::class_param::struct_def_of_type(param.ty, validation).is_none()
                 && param.mode == MirParamMode::MutRef
         });
-        let has_writable_class_tensor = declared.iter().any(|param| {
-            class_uses
-                .get(&param.local)
-                .is_some_and(|use_info| use_info.tensor_fields.iter().any(|tf| tf.writable))
+        let has_effective_class_write = declared.iter().any(|param| {
+            class_uses.get(&param.local).is_some_and(|use_info| {
+                use_info
+                    .tensor_fields
+                    .iter()
+                    .any(|tf| tf.writable && tf.written_in_body)
+            })
         });
         let legacy_last_output = !has_mut_non_class
-            && !has_writable_class_tensor
+            && !has_effective_class_write
             && declared.len() >= 2
             && declared.last().is_some_and(|param| {
                 crate::class_param::struct_def_of_type(param.ty, validation).is_none()
@@ -2803,7 +2806,8 @@ impl MirKernelSignature {
                         device_view_element_type(tf.ty, validation, allow_host_owned_tensor_entry)?;
                     let element_count = device_view_element_count_or_runtime(tf.ty, validation)?;
                     let binding = alloc_binding()?;
-                    let (role, access) = if tf.writable {
+                    let effective_write = tf.writable && tf.written_in_body;
+                    let (role, access) = if effective_write {
                         (
                             MirKernelResourceRole::Output,
                             MirKernelResourceAccess::ReadWrite,
@@ -2824,7 +2828,7 @@ impl MirKernelSignature {
                         reduced_projection: None,
                         class_origin: Some(MirClassResourceOrigin::TensorField(tf.field)),
                     };
-                    if tf.writable {
+                    if effective_write {
                         outputs.push(resource);
                     } else {
                         inputs.push(resource);
