@@ -743,7 +743,7 @@ pub(super) fn check_intrinsic_method_call(
     if matches!(
         entry.receiver,
         radix_intrinsics::IntrinsicReceiver::Intervallum
-    ) && matches!(entry.faber_name, "coercere" | "inter" | "union")
+    ) && matches!(entry.faber_name, "clamp" | "inter" | "union")
         && checker.intervallum_type_id(receiver_ty).is_some()
         && !checker.intervallum_step_is_one(receiver_ty)
     {

@@ -27,7 +27,7 @@ locale = "en"
 # Common mistakes:
 #   • Expecting `0.1 + 0.2` and `a + b` (with `a` = 0.1, `b` = 0.2) to agree:
 #     the first is a constant expression, the second is arithmetic on values.
-#   • Expecting a method call on a literal to fold: `(0.1 + 0.2).potentia(2.0)`
+#   • Expecting a method call on a literal to fold: `(0.1 + 0.2).power(2.0)`
 #     folds the parenthesised receiver and runs the call at run time.
 #
 # See also: fractus, float

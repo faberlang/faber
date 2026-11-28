@@ -2762,7 +2762,7 @@ fn lowers_range_clamp_to_interval_clamp() {
         r"
 incipit {
     sit intervallum<numerus> wide ← 0‥10
-    nota wide.coercere(2…8)
+    nota wide.clamp(2…8)
 }
 ",
     );
@@ -2906,20 +2906,20 @@ fn lowers_numeric_runtime_methods_to_intrinsics() {
 incipit {
     sit numerus n ← -7
     nota n.abs()
-    nota n.signum()
+    nota n.sign()
     nota n.minimus(3)
     nota n.maximus(3)
 
     sit fractus f ← -3.75
     nota f.abs()
-    nota f.signum()
+    nota f.sign()
     nota f.minimus(2.5)
     nota f.maximus(2.5)
     nota f.approximata(3.8, 0.1)
-    nota f.rotunda()
-    nota f.pavimentum()
-    nota f.tectum()
-    nota f.trunca()
+    nota f.round()
+    nota f.floor()
+    nota f.ceiling()
+    nota f.truncate()
 }
 ",
     );
@@ -2947,7 +2947,7 @@ fn lowers_power_to_exponentiation_identity() {
     // PML4 FMIR lane (fails on revert of the `lower_potentia` arm).
     let source = r"
 functio _exponens(f32 x) → f32 ⇥ textus {
-    redde (2.718281828459045 ∷ f32).potentia(x)
+    redde (2.718281828459045 ∷ f32).power(x)
 }
 ";
     let unit = analyze(source);

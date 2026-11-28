@@ -1,13 +1,17 @@
 //! Ratchet at budget 0: the retired Latin identities of the lifted math
-//! intrinsics no longer appear as quoted literals in production sources.
+//! and scalar numeric intrinsics no longer appear as quoted literals in
+//! production sources.
 //!
 //! Operator ruling 2026-11-25: a clean break with no aliases. The canonical
 //! keys `radix`, `radix_cubica`, `exponentia`, `logarithmus`,
 //! `logarithmus_decimalis` and `absolutum` became `sqrt`, `cbrt`, `exp`,
-//! `ln`, `log10` and `abs`; a later alias or lookup by the retired spelling is
-//! a failure here, not a number to raise. `radix` is not on the retired list:
-//! it is the live annotation keyword, the project name, and a Latin word with
-//! other uses, so only the unambiguous retired spellings are scanned.
+//! `ln`, `log10` and `abs`; `signum`, `pavimentum`, `rotunda`, `tectum`,
+//! `trunca`, `potentia` and `coercere` became `sign`, `floor`, `round`,
+//! `ceiling`, `truncate`, `power` and `clamp`. A later alias or lookup by a
+//! retired spelling is a failure here, not a number to raise. `radix` and
+//! `signum` are not on the retired list: `radix` is the live annotation
+//! keyword and project name, and `signum` stays the MIR collection op and
+//! runtime symbol name (`MirCollectionOp::Signum`, `inf.signum`).
 //!
 //! Scanned set — every non-test `.rs` file under `crates/`: files ending in
 //! `_test.rs`, and files under a `tests/` or `test_support` directory, are
@@ -16,14 +20,21 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// The retired canonical keys, quoted or bare. `radix` is deliberately absent:
-/// the annotation keyword and the project's own name keep that spelling.
+/// The retired canonical keys, quoted or bare. `radix` and `signum` are
+/// deliberately absent: `radix` is the annotation keyword and project name,
+/// and `signum` stays the MIR op and runtime symbol name.
 const RETIRED: &[&str] = &[
     "radix_cubica",
     "exponentia",
     "logarithmus",
     "logarithmus_decimalis",
     "absolutum",
+    "pavimentum",
+    "rotunda",
+    "tectum",
+    "trunca",
+    "potentia",
+    "coercere",
 ];
 
 /// One hit: the retired spelling and the file that still quotes it.

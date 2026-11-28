@@ -20,20 +20,20 @@ fn valid_rounding_methods_succeed_in_error_channel_and_fac_cape() {
     let out = run_la(
         r#"
 functio prop(fractus x) → numerus ⇥ textus {
-    redde x.rotunda()
+    redde x.round()
 }
 
 incipit {
     fac {
-        scribe 2.7.pavimentum()
-        sit numerus a ← (-2.3).tectum()
+        scribe 2.7.floor()
+        sit numerus a ← (-2.3).ceiling()
         scribe a
-        sit numerus b ← (-2.9).trunca()
+        sit numerus b ← (-2.9).truncate()
         scribe b
-        scribe 2.5.rotunda()
-        scribe 3.5.rotunda()
+        scribe 2.5.round()
+        scribe 3.5.round()
         scribe prop(4.5)
-        sit numerus c ← (-9223372036854775808.0).pavimentum()
+        sit numerus c ← (-9223372036854775808.0).floor()
         scribe c
     } cape e {
         scribe "err: " + e
@@ -49,10 +49,10 @@ incipit {
 fn nan_inf_and_out_of_range_report_on_error_channel_in_fac_cape_and_throws() {
     let out = run_la(
         r#"
-functio prop_floor(fractus x) → numerus ⇥ textus { redde x.pavimentum() }
-functio prop_round(fractus x) → numerus ⇥ textus { redde x.rotunda() }
-functio prop_ceil(fractus x) → numerus ⇥ textus { redde x.tectum() }
-functio prop_trunc(fractus x) → numerus ⇥ textus { redde x.trunca() }
+functio prop_floor(fractus x) → numerus ⇥ textus { redde x.floor() }
+functio prop_round(fractus x) → numerus ⇥ textus { redde x.round() }
+functio prop_ceil(fractus x) → numerus ⇥ textus { redde x.ceiling() }
+functio prop_trunc(fractus x) → numerus ⇥ textus { redde x.truncate() }
 
 functio check(fractus x) → textus {
     fac {
@@ -78,25 +78,25 @@ incipit {
     scribe check(9223372036854775808.0)
 
     fac {
-        sit numerus a ← 1e30.pavimentum()
+        sit numerus a ← 1e30.floor()
         scribe a
     } cape e {
         scribe "direct_floor"
     }
     fac {
-        sit numerus b ← (0.0 / 0.0).rotunda()
+        sit numerus b ← (0.0 / 0.0).round()
         scribe b
     } cape e {
         scribe "direct_round"
     }
     fac {
-        sit numerus c ← (1.0 / 0.0).tectum()
+        sit numerus c ← (1.0 / 0.0).ceiling()
         scribe c
     } cape e {
         scribe "direct_ceil"
     }
     fac {
-        sit numerus d ← (-1e30).trunca()
+        sit numerus d ← (-1e30).truncate()
         scribe d
     } cape e {
         scribe "direct_trunc"
@@ -148,7 +148,7 @@ functio glyph(fractus x) → numerus {
 locale = "la"
 +++
 functio method_round(fractus x) → numerus ⇥ textus {
-    redde x.pavimentum()
+    redde x.floor()
 }
 "#;
     let unit =
@@ -170,12 +170,12 @@ fn hir_targets_emit_failable_rounding_methods_and_dying_glyphs() {
 locale = "la"
 +++
 functio prop(fractus x) → numerus ⇥ textus {
-    redde x.pavimentum()
+    redde x.floor()
 }
 
 functio handled(fractus x) → numerus {
     fac {
-        redde x.rotunda()
+        redde x.round()
     } cape e {
         redde 0
     }

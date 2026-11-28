@@ -167,7 +167,7 @@ fn convert_rename_method_receiver_parenthesizes() {
 locale = "la"
 +++
 functio expo(f32 x) → f32 ⇥ textus {
-    redde (2.718281828459045 ∷ f32).potentia(x)
+    redde (2.718281828459045 ∷ f32).power(x)
 }
 "#;
     let code = convert_to_en(source);

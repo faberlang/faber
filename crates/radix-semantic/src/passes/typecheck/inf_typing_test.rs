@@ -165,8 +165,8 @@ fn every_integer_operator_on_inf_types_as_inf() {
         "x + 1",
         "1 + x",
         "x * x * x",
-        "x.potentia(5)",
-        "x.potentia(y)",
+        "x.power(5)",
+        "x.power(y)",
         "x.abs()",
     ] {
         assert_eq!(width_of(INF, expr), Some(Inf), "{expr}");
@@ -527,8 +527,8 @@ fn shift_and_potentia_counts_follow_the_existing_negative_rules_on_inf() {
         "shift_count_negative",
     );
     assert_rejects(
-        &in_function("inf a", "sit _ r ← a.potentia(-1)"),
-        "potentia_exponent_negative",
+        &in_function("inf a", "sit _ r ← a.power(-1)"),
+        "power_exponent_negative",
     );
 }
 

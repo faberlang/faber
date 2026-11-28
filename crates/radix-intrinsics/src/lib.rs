@@ -382,7 +382,7 @@ fn is_modular_word_method(method: &str) -> bool {
             | "multiplicata"
             | "divisa"
             | "modulata"
-            | "potentia"
+            | "power"
             | "negativa"
             | "adde"
             | "subtrahe"

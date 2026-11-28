@@ -22,7 +22,7 @@ fn potentia_requires_handler_across_scalar_receivers_la() {
         ("f32", "2.0"),
     ] {
         test_support::assert_rejects_with_issue_la(
-            &format!("functio f({ty} x) → {ty} {{ redde x.potentia({arg}) }}"),
+            &format!("functio f({ty} x) → {ty} {{ redde x.power({arg}) }}"),
             REQUIRES_HANDLER,
         );
     }
@@ -89,8 +89,8 @@ fn add_sub_mul_methods_remain_infallible_across_scalar_receivers_la() {
 
 #[test]
 fn failable_scalar_arith_methods_accept_error_channel_or_default_la() {
-    test_support::assert_accepts_la("functio p(inf x) → inf ⇥ textus { redde x.potentia(2) }");
-    test_support::assert_accepts_la("functio p_def(inf x) → inf { redde x.potentia(2) ⊥ 0 }");
+    test_support::assert_accepts_la("functio p(inf x) → inf ⇥ textus { redde x.power(2) }");
+    test_support::assert_accepts_la("functio p_def(inf x) → inf { redde x.power(2) ⊥ 0 }");
     test_support::assert_accepts_la(
         "functio s_def(modulus<u8> x) → modulus<u8> { redde x.sinistrata(8) ⊥ 0 }",
     );

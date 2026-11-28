@@ -409,8 +409,8 @@ multiplica = "multiply"
 multiplicata = "multiplied"
 nega = "negate"
 negativa = "negated"
-potentia = "power"
-signum = "sign"
+power = "power"
+sign = "sign"
 sinistra = "shift_left"
 sinistrata = "shifted_left"
 subtrahe = "subtract"
@@ -418,10 +418,10 @@ subtracta = "subtracted"
 
 # fractus-only (5)
 approximata = "approx"
-pavimentum = "floor"
-rotunda = "round"
-tectum = "ceiling"
-trunca = "truncate"
+floor = "floor"
+round = "round"
+ceiling = "ceiling"
+truncate = "truncate"
 
 # sparse (6) — accipe / longitudo shared with lista above.
 densata = "densify"
@@ -502,7 +502,7 @@ norm = "norm"
 swizzle = "swizzle"
 
 # range (5) — continet / longitudo shared with lista above.
-coercere = "clamp"
+clamp = "clamp"
 inter = "intersect"
 # Identity row even though `union` is also the en `discretio` keyword
 # surface: keywords lex as identifiers and the parser claims them by latin
@@ -3114,7 +3114,7 @@ help = "write a value the float type can hold, or use a wider float type"
 message = "shift count must not be negative"
 help = "write a shift count of zero or more"
 
-[diagnostics.SEM010.issues.potentia_exponent_negative]
+[diagnostics.SEM010.issues.power_exponent_negative]
 message = "an integer power cannot have a negative exponent"
 help = "Use a {fractus} base when you need a negative exponent; integer powers require an exponent of zero or more"
 

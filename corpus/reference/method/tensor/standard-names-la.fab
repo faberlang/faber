@@ -4,8 +4,8 @@ kind = "method"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "shape_suffix", "figura", "figura_list", "array_literal", "unary_expr", "MATH_WORD", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
 category = "tensor"
 canonical = false
-summary = "The lifted math family keeps the standard math names in Latin source too: sqrt, cbrt, exp, ln, log10 and abs, scalar and tensor."
-syntax = "x.sqrt() | x.exp() | x.ln() | x.abs() | exp <operand>"
+summary = "The lifted math and scalar numeric families keep their standard names in Latin source too: sqrt, cbrt, exp, ln, log10, abs, sign, floor, round, ceiling, truncate, power and clamp."
+syntax = "x.sqrt() | x.exp() | x.ln() | x.abs() | x.floor() | x.power(2) | r.clamp(2…8) | exp <operand>"
 related = ["tensor", "fractus", "math-word-la"]
 locale = "la"
 
@@ -46,6 +46,13 @@ incipit {
     sit lista<i32> counts ← [-3, 4]
     sit tensor<i32, [2]> whole ← counts ↦ tensor<i32, [2]>
     nota whole.abs().planata()
+
+    sit f64 y ← 2.7
+    nota y.floor()
+    nota 3.power(2)
+    sit intervallum<numerus> wide ← 0‥10
+    sit intervallum<numerus> narrow ← wide.clamp(2…8)
+    nota narrow.longitudo()
 }
 
 +++ text stdout
@@ -60,3 +67,6 @@ verum
 [0.0, 0.0]
 [0.0, 0.0]
 [3, 4]
+2
+9
+7

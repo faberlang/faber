@@ -23,10 +23,10 @@ fn power_with_literal_argument_and_literal_receiver_validates_all_widths() {
         let source = format!(
             "incipit {{\n\
              \tsit {width} b ← 2\n\
-             \tsit {width} p1 ← b.potentia(3)\n\
-             \tsit {width} p2 ← b.potentia(0)\n\
-             \tsit {width} p3 ← 2.potentia(3)\n\
-             \tsit {width} p4 ← 0.potentia(0)\n\
+             \tsit {width} p1 ← b.power(3)\n\
+             \tsit {width} p2 ← b.power(0)\n\
+             \tsit {width} p3 ← 2.power(3)\n\
+             \tsit {width} p4 ← 0.power(0)\n\
              \tnota p1\n\
              \tnota p2\n\
              \tnota p3\n\

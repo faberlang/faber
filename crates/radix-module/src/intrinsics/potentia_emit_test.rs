@@ -6,13 +6,13 @@ use crate::driver::{Config, ModuleCompileRequest, Session};
 
 const FLOAT_POW: &str = r"incipit {
     sit fractus b ← -8.0
-    sit fractus r ← b.potentia(0.5)
+    sit fractus r ← b.power(0.5)
     nota r
-    nota 2.0.potentia(3.0)
+    nota 2.0.power(3.0)
 }";
 
 const FLOAT_LITERAL_POW: &str = r"incipit {
-    sit fractus r ← 2.0.potentia(3.0)
+    sit fractus r ← 2.0.power(3.0)
     nota r
 }";
 
@@ -36,7 +36,7 @@ fn swift_float_power_is_foundation_pow() {
     };
     assert!(out.code.contains("pow(l_b, 0.5)"), "{}", out.code);
     assert!(out.code.contains("pow(2.0, 3.0)"), "{}", out.code);
-    assert!(!out.code.contains(".potentia("), "{}", out.code);
+    assert!(!out.code.contains(".power("), "{}", out.code);
     assert!(out.code.contains("import Foundation"), "pow needs Foundation:\n{}", out.code);
 }
 
@@ -47,7 +47,7 @@ fn python_float_power_is_the_ieee_pow_helper() {
         panic!("expected Python output");
     };
     assert!(out.code.contains("_faber_fpow(l_b, 0.5)"), "{}", out.code);
-    assert!(!out.code.contains(".potentia("), "{}", out.code);
+    assert!(!out.code.contains(".power("), "{}", out.code);
 }
 
 #[cfg(feature = "hir-go")]
@@ -71,7 +71,7 @@ const INTEGER_POW: &str = r"functio minus() → numerus {
 
 incipit {
     sit numerus base ← 2
-    nota base.potentia(minus())
+    nota base.power(minus())
 }";
 
 #[cfg(feature = "mir-sexp")]
@@ -112,7 +112,7 @@ fn ts_float_literal_receiver_is_parenthesized() {
         panic!("expected TypeScript output");
     };
     assert!(
-        !out.code.contains("2.potentia(") && !out.code.contains("2.0.potentia("),
+        !out.code.contains("2.power(") && !out.code.contains("2.0.power("),
         "a numeric literal receiver needs parentheses:\n{}",
         out.code
     );

@@ -2951,8 +2951,8 @@ impl super::FaberCodegen<'_> {
         Some((&**receiver, open, close))
     }
 
-    /// The glyph delimiters of a rounding twin (`pavimentum` floor, `tectum`
-    /// ceiling, `rotunda` nearest), matched by canonical or localized name.
+    /// The glyph delimiters of a rounding twin (`floor`, `ceiling`, `round`),
+    /// matched by canonical or localized name.
     /// An unrelated name returns `None`, leaving ordinary method-call emission.
     fn rounding_delimiters(
         &self,
@@ -2964,9 +2964,9 @@ impl super::FaberCodegen<'_> {
             .strip_prefix("__faber_glyph_round:")
             .unwrap_or(&spelling);
         let delimiters = [
-            ("pavimentum", "⌊", "⌋"),
-            ("tectum", "⌈", "⌉"),
-            ("rotunda", "⌊", "⌉"),
+            ("floor", "⌊", "⌋"),
+            ("ceiling", "⌈", "⌉"),
+            ("round", "⌊", "⌉"),
         ];
         delimiters.into_iter().find_map(|(canonical, open, close)| {
             let localized = surface.intrinsic_surface(canonical);

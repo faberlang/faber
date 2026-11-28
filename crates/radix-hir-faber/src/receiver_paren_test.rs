@@ -156,7 +156,7 @@ fn receiver_of_index_is_parenthesized() {
 #[test]
 fn receiver_rounding_call_heading_output_prints_glyph() {
     let mut ctx = Ctx::new();
-    let nearest = ctx.method(neg(float(2.5)), "rotunda");
+    let nearest = ctx.method(neg(float(2.5)), "round");
     let heading = expr(HirExpressionKind::Scribe(
         HirScribeKind::Nota,
         vec![nearest.clone()],
@@ -167,10 +167,10 @@ fn receiver_rounding_call_heading_output_prints_glyph() {
         HirScribeKind::Nota,
         vec![int(1), nearest],
     ));
-    assert_eq!(ctx.render(&trailing), "nota 1, (-2.5).rotunda()");
+    assert_eq!(ctx.render(&trailing), "nota 1, (-2.5).round()");
     // An atomic receiver keeps the method form even at the head.
     let x = ctx.path("x");
-    let floor = ctx.method(x, "pavimentum");
+    let floor = ctx.method(x, "floor");
     let bare = expr(HirExpressionKind::Scribe(HirScribeKind::Nota, vec![floor]));
-    assert_eq!(ctx.render(&bare), "nota x.pavimentum()");
+    assert_eq!(ctx.render(&bare), "nota x.floor()");
 }

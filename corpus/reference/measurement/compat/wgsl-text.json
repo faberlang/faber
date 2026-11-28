@@ -6,7 +6,7 @@
   "generatedBy": "scripta/emit-compat-json.py",
   "summary": {
     "capable": 5,
-    "analyzable": 618
+    "analyzable": 633
   },
   "terms": [
     {
@@ -60,6 +60,12 @@
     {
       "term": "Bits",
       "rule": "conversio",
+      "capable": 0,
+      "analyzable": 1
+    },
+    {
+      "term": "Sink<T> ⇇ T",
+      "rule": "operator",
       "capable": 0,
       "analyzable": 1
     },
@@ -469,7 +475,7 @@
       "term": "itera",
       "rule": "keyword",
       "capable": 0,
-      "analyzable": 29
+      "analyzable": 38
     },
     {
       "term": "iuncta",
@@ -482,6 +488,12 @@
       "rule": "keyword",
       "capable": 0,
       "analyzable": 2
+    },
+    {
+      "term": "liber",
+      "rule": "modifier",
+      "capable": 0,
+      "analyzable": 1
     },
     {
       "term": "lineam",
@@ -742,6 +754,12 @@
       "analyzable": 1
     },
     {
+      "term": "purus",
+      "rule": "modifier",
+      "capable": 0,
+      "analyzable": 1
+    },
+    {
       "term": "ratio",
       "rule": "keyword",
       "capable": 0,
@@ -865,7 +883,7 @@
       "term": "sponte",
       "rule": "keyword",
       "capable": 0,
-      "analyzable": 2
+      "analyzable": 3
     },
     {
       "term": "string",
@@ -919,7 +937,7 @@
       "term": "tensor",
       "rule": "type",
       "capable": 0,
-      "analyzable": 33
+      "analyzable": 35
     },
     {
       "term": "textus",
@@ -943,7 +961,7 @@
       "term": "trapping<W, lo ‥ hi>",
       "rule": "operator-group",
       "capable": 0,
-      "analyzable": 2
+      "analyzable": 3
     },
     {
       "term": "typus",
@@ -1128,12 +1146,6 @@
     {
       "term": "⇒",
       "rule": "operator-group",
-      "capable": 0,
-      "analyzable": 1
-    },
-    {
-      "term": "⇇",
-      "rule": "operator",
       "capable": 0,
       "analyzable": 1
     },

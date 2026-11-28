@@ -52,10 +52,10 @@ fn macro_rows_keep_default_policy_unless_named() {
         (IntrinsicReceiver::Tabula, "apud", 1),
         (IntrinsicReceiver::Textus, "apud", 1),
         // Issue #2453: Fractus rounding methods report NaN, ±∞, and out-of-i64-range on `⇥ textus`.
-        (IntrinsicReceiver::Fractus, "pavimentum", 0),
-        (IntrinsicReceiver::Fractus, "rotunda", 0),
-        (IntrinsicReceiver::Fractus, "tectum", 0),
-        (IntrinsicReceiver::Fractus, "trunca", 0),
+        (IntrinsicReceiver::Fractus, "floor", 0),
+        (IntrinsicReceiver::Fractus, "round", 0),
+        (IntrinsicReceiver::Fractus, "ceiling", 0),
+        (IntrinsicReceiver::Fractus, "truncate", 0),
         (IntrinsicReceiver::Tensor, "accipe", 1),
         (IntrinsicReceiver::Tensor, "sectio", 2),
         (IntrinsicReceiver::Tensor, "sectio", 3),
@@ -72,7 +72,7 @@ fn macro_rows_keep_default_policy_unless_named() {
         (IntrinsicReceiver::Numeric, "divisa", 1),
         (IntrinsicReceiver::Numeric, "modula", 1),
         (IntrinsicReceiver::Numeric, "modulata", 1),
-        (IntrinsicReceiver::Numeric, "potentia", 1),
+        (IntrinsicReceiver::Numeric, "power", 1),
         (IntrinsicReceiver::Numeric, "sinistra", 1),
         (IntrinsicReceiver::Numeric, "sinistrata", 1),
     ]
@@ -456,7 +456,7 @@ fn nested_access_markers_are_consistent_for_special_dispatch() {
 fn lookup_for_type_prefers_fractus_rows_before_shared_numeric() {
     let fractus = Type::Primitive(Primitive::Fractus);
     let entry =
-        lookup_method_for_type(&fractus, "rotunda", 0).expect("fractus rounding row resolves");
+        lookup_method_for_type(&fractus, "round", 0).expect("fractus rounding row resolves");
     assert_eq!(entry.receiver, IntrinsicReceiver::Fractus);
 }
 
@@ -991,7 +991,7 @@ fn failable_scalar_arithmetic_rows_report_on_error_channel_while_add_sub_mul_do_
         "divisa",
         "modula",
         "modulata",
-        "potentia",
+        "power",
         "sinistra",
         "sinistrata",
     ] {

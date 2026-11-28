@@ -298,11 +298,11 @@ pub const EXACT_CHK: RuntimeItem = exact_row_for("chk", RuntimeKind::Fn, EXACT_T
 /// The float family's TypeScript coverage, shared by its rows so the family
 /// names the private backend once.
 const FLOAT_TS: &[Target] = &[Target::HirTypeScript];
-/// `float.potentia`: IEEE-conforming fractus power (JS `Math.pow` keeps two
+/// `float.power`: IEEE-conforming fractus power (JS `Math.pow` keeps two
 /// historical NaNs the runner does not).
-pub const FLOAT_POTENTIA: RuntimeItem = RuntimeItem {
+pub const FLOAT_POWER: RuntimeItem = RuntimeItem {
     ns: Namespace::Float,
-    name: "potentia",
+    name: "power",
     kind: RuntimeKind::Fn,
     targets: FLOAT_TS,
 };
@@ -1515,7 +1515,7 @@ pub const TABLE: &[RuntimeItem] = &[
     EXACT_STORE_INFERRED,
     EXACT_SUB,
     EXACT_CHK,
-    FLOAT_POTENTIA,
+    FLOAT_POWER,
     FLOAT_ATAN2,
     FLOAT_HYPOT,
     EXACT_CHK_LITERAL,

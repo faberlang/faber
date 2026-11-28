@@ -33,23 +33,23 @@ pages of the documentation site.
 
 | target | capable | analyzable | % |
 |---|---|---|---|
-| rust | 610 | 610 | 100% |
-| go | 543 | 610 | 89% |
-| ts | 610 | 610 | 100% |
-| faber | 610 | 610 | 100% |
+| rust | 625 | 625 | 100% |
+| go | 558 | 625 | 89% |
+| ts | 625 | 625 | 100% |
+| faber | 625 | 625 | 100% |
 
 **Systems lane (MIR → device/IR artifacts)**
 
 | target | capable | analyzable | % |
 |---|---|---|---|
-| llvm-text | 575 | 618 | 93% |
-| wasm-text | 511 | 618 | 83% |
-| wasm | 511 | 618 | 83% |
-| metal-text | 10 | 618 | 2% |
-| wgsl-text | 5 | 618 | 1% |
-| sexp-struct | 580 | 618 | 94% |
-| sexp | 573 | 618 | 93% |
-| interpreter | 536 | 618 | 87% |
+| llvm-text | 588 | 633 | 93% |
+| wasm-text | 523 | 633 | 83% |
+| wasm | 523 | 633 | 83% |
+| metal-text | 11 | 633 | 2% |
+| wgsl-text | 5 | 633 | 1% |
+| sexp-struct | 594 | 633 | 94% |
+| sexp | 586 | 633 | 93% |
+| interpreter | 551 | 633 | 87% |
 
 ## Keywords — application lane
 
@@ -295,7 +295,7 @@ pages of the documentation site.
 | <a id="incipit"></a>`incipit` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="insere"></a>`insere` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="instans"></a>`instans` | ✓ | ✕ | ✕ | ✕ | ✕ | ◐ | ◐ | ◐ |
-| <a id="itera"></a>`itera` | ✓ | ◐ | ◐ | ✕ | ✕ | ✓ | ✓ | ◐ |
+| <a id="itera"></a>`itera` | ◐ | ◐ | ◐ | ◐ | ✕ | ✓ | ◐ | ◐ |
 | <a id="iuncta"></a>`iuncta` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="lege"></a>`lege` | ✓ | ✕ | ✕ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="lineam"></a>`lineam` | ✓ | ◐ | ◐ | ✕ | ✕ | ✓ | ✓ | ✓ |
@@ -343,7 +343,7 @@ pages of the documentation site.
 | <a id="solum"></a>`solum` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✕ |
 | <a id="solum-in"></a>`solum_in` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✕ |
 | <a id="sparge"></a>`sparge` | ✓ | ✓ | ✓ | ✕ | ✕ | ◐ | ◐ | ✓ |
-| <a id="sponte"></a>`sponte` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ◐ |
+| <a id="sponte"></a>`sponte` | ✓ | ◐ | ◐ | ✕ | ✕ | ✓ | ✓ | ◐ |
 | <a id="tabula"></a>`tabula` | ✓ | ◐ | ◐ | ✕ | ✕ | ✓ | ✓ | ◐ |
 | <a id="tacebit"></a>`tacebit` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="tacet"></a>`tacet` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
@@ -386,7 +386,7 @@ pages of the documentation site.
 | <a id="saturating-w-0-rows"></a>`saturating<W, 0 ‥ ROWS>` | ✓ | ✕ | ✕ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="saturating-w-lo-hi"></a>`saturating<W, lo ‥ hi>` | ✕ | ✕ | ✕ | ✕ | ✕ | ✕ | ✕ | ✓ |
 | <a id="trapping-w-0-rows"></a>`trapping<W, 0 ‥ ROWS>` | ✓ | ✕ | ✕ | ✕ | ✕ | ✓ | ✓ | ✓ |
-| <a id="trapping-w-lo-hi"></a>`trapping<W, lo ‥ hi>` | ✕ | ✕ | ✕ | ✕ | ✕ | ✕ | ✕ | ◐ |
+| <a id="trapping-w-lo-hi"></a>`trapping<W, lo ‥ hi>` | ◐ | ✕ | ✕ | ✕ | ✕ | ◐ | ◐ | ◐ |
 | <a id="vel"></a>`vel` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="whole-width-range"></a>`whole-width range` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="wrapping-w-0-rows"></a>`wrapping<W, 0 ‥ ROWS>` | ✓ | ✕ | ✕ | ✕ | ✕ | ✓ | ✓ | ✓ |
@@ -395,7 +395,7 @@ pages of the documentation site.
 | <a id=""></a>`¬` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id=""></a>`·` | ✓ | ✓ | ✓ | ○ | ○ | ✓ | ✓ | ✓ |
 | <a id=""></a>`×` | ✓ | ✓ | ✓ | ○ | ○ | ✓ | ✓ | ✓ |
-| <a id=""></a>`‥` | ◐ | ◐ | ◐ | ✕ | ✕ | ✓ | ✓ | ✓ |
+| <a id=""></a>`‥` | ◐ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id=""></a>`…` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id=""></a>`←` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id=""></a>`→` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |

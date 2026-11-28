@@ -427,7 +427,7 @@ fn range_clamp_stepped_target_rejects() {
 fn range_stepped_receiver_clamp_rejects() {
     let source = r"incipit {
   sit intervallum<numerus, 2> evens ← 0‥10 per 2
-  sit _ clamped ← evens.coercere(3)
+  sit _ clamped ← evens.clamp(3)
 }";
     rejects_with_issue(&compile(source), "intervallum_value_step_unsupported");
 }

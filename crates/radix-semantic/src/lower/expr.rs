@@ -767,22 +767,22 @@ impl Lowerer<'_> {
             radix_syntax::UnOp::Not => HirUnOp::Not,
             radix_syntax::UnOp::BitNot => HirUnOp::BitNot,
             // The rounding delimiters are sugar for the canonical rounding
-            // method twins (`pavimentum`, `tectum`, `rotunda`). The private
+            // method twins (`floor`, `ceiling`, `round`). The private
             // marker name lets typecheck reject a tensor operand by name and
             // then rewrite to the active pack's intrinsic surface.
             // The node id is recorded with the glyph ids so Faber re-emission
             // prints the authored delimiters instead of the method twin.
             radix_syntax::UnOp::Floor => {
                 self.presentation.glyph_ids.push(id);
-                return self.lower_rounding_glyph("pavimentum", operand);
+                return self.lower_rounding_glyph("floor", operand);
             }
             radix_syntax::UnOp::Ceil => {
                 self.presentation.glyph_ids.push(id);
-                return self.lower_rounding_glyph("tectum", operand);
+                return self.lower_rounding_glyph("ceiling", operand);
             }
             radix_syntax::UnOp::Nearest => {
                 self.presentation.glyph_ids.push(id);
-                return self.lower_rounding_glyph("rotunda", operand);
+                return self.lower_rounding_glyph("round", operand);
             }
             // The radical glyphs are sugar for the canonical method twins
             // (`sqrt`, `cbrt`); the ordinary intrinsic checker owns

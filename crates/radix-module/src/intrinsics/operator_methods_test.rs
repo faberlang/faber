@@ -73,7 +73,7 @@ fn float_receiver_resolves_numeric_operator_rows() {
     let receiver = types.get(types.primitive(Primitive::Fractus));
     assert!(lookup_method_for_type(receiver, "addita", 1).is_some());
     assert!(lookup_method_for_type(receiver, "minime", 1).is_some());
-    assert!(lookup_method_for_type(receiver, "rotunda", 0).is_some());
+    assert!(lookup_method_for_type(receiver, "round", 0).is_some());
 }
 
 #[test]
@@ -84,7 +84,7 @@ fn modular_word_receiver_resolves_only_explicitly_lowered_numeric_rows() {
     assert!(lookup_method_for_type(receiver, "addita", 1).is_some());
     assert!(lookup_method_for_type(receiver, "sinistrata", 1).is_some());
     assert!(lookup_method_for_type(receiver, "dextra", 1).is_some());
-    assert!(lookup_method_for_type(receiver, "potentia", 1).is_none());
+    assert!(lookup_method_for_type(receiver, "power", 1).is_none());
 }
 
 #[cfg(feature = "hir-rust")]
@@ -189,7 +189,7 @@ fn power_receiver_codegen_uses_ieee_powf() {
     let session = Session::new(Config::default().with_latin_locale());
     let source = r"incipit {
     sit fractus b ← -2.0
-    sit fractus r ← b.potentia(2.0)
+    sit fractus r ← b.power(2.0)
     nota r
 }";
     assert!(
@@ -208,7 +208,7 @@ fn power_receiver_codegen_uses_ieee_powf() {
 fn integer_power_codegen_uses_integer_pow_without_float_guard() {
     let source = r"incipit {
     sit numerus base ← -2
-    sit numerus result ← base.potentia(3)
+    sit numerus result ← base.power(3)
     nota result
 }";
     let code = compile_rust("potentia-numerus.fab", source);
@@ -309,7 +309,7 @@ fn sized_integer_abs_and_power_emit_exact_i128_values() {
     sit i8 n ← -128
     sit u8 m ← n.abs()
     sit i32 p ← 100000
-    nota m, p.potentia(2)
+    nota m, p.power(2)
 }";
     let code = compile_rust("abs-power-sized.fab", source);
     assert!(

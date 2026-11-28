@@ -210,7 +210,7 @@ fn a_parenthesised_constant_beside_a_variable_folds_at_its_own_join() {
 
 #[test]
 fn a_method_call_on_a_literal_is_not_constant() {
-    let expr = last_init("sit fractus p ← (0.1 + 0.2).potentia(2.0)");
+    let expr = last_init("sit fractus p ← (0.1 + 0.2).power(2.0)");
     let HirExpressionKind::MethodCall(receiver, ..) = &expr.kind else {
         panic!("{:?}", expr.kind)
     };

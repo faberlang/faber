@@ -2669,7 +2669,7 @@ help = "write a value the float type can hold, or use a wider float type"
 message = "shift count must not be negative"
 help = "write a shift count of zero or more"
 
-[diagnostics.SEM010.issues.potentia_exponent_negative]
+[diagnostics.SEM010.issues.power_exponent_negative]
 message = "an integer power cannot have a negative exponent"
 help = "write an exponent of zero or more, or use a `fractus` base for a fractional power"
 

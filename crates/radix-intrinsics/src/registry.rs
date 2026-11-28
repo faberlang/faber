@@ -957,14 +957,14 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         failable: true,
         ..intrinsic!(
             Numeric,
-            "potentia",
+            "power",
             1,
             &[IntrinsicParamKind::Inner],
             SameAsReceiver,
             CodegenOnly
         )
     },
-    intrinsic!(Numeric, "signum", 0, &[], SameAsReceiver, collection Signum),
+    intrinsic!(Numeric, "sign", 0, &[], SameAsReceiver, collection Signum),
     MethodIntrinsic {
         failable: true,
         ..intrinsic!(
@@ -1016,19 +1016,19 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     // while the glyph twins (`⌊x⌋`, `⌈x⌉`, `⌊x⌉`) keep trapping.
     MethodIntrinsic {
         failable: true,
-        ..intrinsic!(Fractus, "pavimentum", 0, &[], NumerusFromFractus, collection Floor)
+        ..intrinsic!(Fractus, "floor", 0, &[], NumerusFromFractus, collection Floor)
     },
     MethodIntrinsic {
         failable: true,
-        ..intrinsic!(Fractus, "rotunda", 0, &[], NumerusFromFractus, collection Round)
+        ..intrinsic!(Fractus, "round", 0, &[], NumerusFromFractus, collection Round)
     },
     MethodIntrinsic {
         failable: true,
-        ..intrinsic!(Fractus, "tectum", 0, &[], NumerusFromFractus, collection Ceiling)
+        ..intrinsic!(Fractus, "ceiling", 0, &[], NumerusFromFractus, collection Ceiling)
     },
     MethodIntrinsic {
         failable: true,
-        ..intrinsic!(Fractus, "trunca", 0, &[], NumerusFromFractus, collection Truncate)
+        ..intrinsic!(Fractus, "truncate", 0, &[], NumerusFromFractus, collection Truncate)
     },
     // Scalar float and lifted tensor math share function identities, but use distinct MIR
     // wrappers so a consumer can distinguish scalar evaluation from elementwise lifting.
@@ -1713,7 +1713,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     intrinsic!(Vector, "expm1", 0, &[], SameAsReceiver, register_math Expm1),
     intrinsic!(Vector, "log1p", 0, &[], SameAsReceiver, register_math Log1p),
     // intervallum
-    intrinsic!(Intervallum, "coercere", 1, &[IntrinsicParamKind::ReceiverSelf], SameAsReceiver, collection IntervalClamp),
+    intrinsic!(Intervallum, "clamp", 1, &[IntrinsicParamKind::ReceiverSelf], SameAsReceiver, collection IntervalClamp),
     intrinsic!(Intervallum, "continet", 1, &[IntrinsicParamKind::Inner], Bool, collection IntervalContains),
     intrinsic!(
         Intervallum,

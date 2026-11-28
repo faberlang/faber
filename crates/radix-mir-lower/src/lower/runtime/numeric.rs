@@ -142,7 +142,7 @@ impl FunctionBuilder<'_> {
             "divida" => (ScalarArithOp::Div, true),
             "modulata" => (ScalarArithOp::Mod, false),
             "modula" => (ScalarArithOp::Mod, true),
-            "potentia" => (ScalarArithOp::Pow, false),
+            "power" => (ScalarArithOp::Pow, false),
             "sinistrata" => (ScalarArithOp::Shl, false),
             "sinistra" => (ScalarArithOp::Shl, true),
             "dextrata" => (ScalarArithOp::Shr, false),

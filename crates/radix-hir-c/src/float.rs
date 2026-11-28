@@ -261,7 +261,7 @@ impl Emitter<'_> {
         let is32 = receiver.value == Value::Float32;
         let suffix = if is32 { "f32" } else { "f64" };
         let float_value = if is32 { Value::Float32 } else { Value::Float };
-        if lookup_name == "potentia" {
+        if lookup_name == "power" {
             return Err(not_yet("failable scalar arithmetic method"));
         }
         let mode_and_helper = match entry.mir_kind {

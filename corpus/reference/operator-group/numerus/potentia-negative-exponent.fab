@@ -23,7 +23,7 @@ stderr_contains = "integer power failed: negative exponent"
 #     empty product) on every family, integer and fractus alike.
 #   • A constant negative exponent is a compile error — `2.power(-1)` has no
 #     integer value (it is 1/2), so the compiler rejects it with
-#     `potentia_exponent_negative`, the way it rejects a negative shift count.
+#     `power_exponent_negative`, the way it rejects a negative shift count.
 #   • A computed negative exponent traps — `2.power(minus())` aborts with
 #     "integer power failed: negative exponent", in the class of a zero
 #     divisor. It is not an `⇥` failure: no handler is needed on any power.

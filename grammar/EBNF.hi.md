@@ -2412,7 +2412,7 @@ author writes `inf` in a slot or converts with `↦ inf`. Its rules in full:
   count, enum member value) keeps the `u64` range: a longer literal there is a
   parse error.
 - **Join.** An operand typed `inf` makes the result `inf` for every integer
-  operator (`+ - * / % ⇐ ⇒ ∧ ∨ ⊻`, unary `-` `¬` `√ ∛ ∜`, `potentia`, `योग`, `✓ ✗`
+  operator (`+ - * / % ⇐ ⇒ ∧ ∨ ⊻`, unary `-` `¬` `√ ∛ ∜`, `power`, `योग`, `✓ ✗`
   branches, collection literals). An untyped constant beside an `inf` operand
   joins by exact value. Nothing else changes: bounded operands keep the 64-bit
   cap, and `u64 - u64` stays `i64` (it does not become `inf`).
@@ -2422,7 +2422,7 @@ author writes `inf` in a slot or converts with `↦ inf`. Its rules in full:
 - **Arithmetic.** Exact and never a size trap: `+ - *` do not trap; `/` is
   floor and `%` the floor remainder; `∧ ∨ ⊻ ¬` act on infinite two's
   complement; `x ⇐ n` is `x · 2ⁿ` and `x ⇒ n` is `⌊x / 2ⁿ⌋` with no cap;
-  `potentia` is exact; `÷` is true division in `f64`. The only failures are a
+  `power` is exact; `÷` is true division in `f64`. The only failures are a
   zero divisor, a negative shift count or exponent (the existing traps), and
   exhaustion of memory, which is a resource fault: fatal, never the `⇥` channel,
   never caught by `पकड़ो`. The language sets no upper bound; an implementation
@@ -2649,7 +2649,7 @@ positive integer literal; a run-time step remains inline in `for range` and
 bracket windows and is rejected elsewhere (`intervallum_value_step_unsupported`).
 A stepped range takes integer bounds only; an `instans` bound takes no step
 (`intervallum_step_bound_not_integer`). The grammar admits a stepped range as
-a clamp target (`↦` or `coercere`), in `inter` and `union`, and in equality
+a clamp target (`↦` or `clamp`), in `inter` and `union`, and in equality
 across different steps, but these are named rejections, never silent drops of
 the step.
 
@@ -2858,7 +2858,8 @@ of the same name exactly where that method is legal: `अन्यथायद�
 `asinh acosh atanh`, plus the exponential `exp`, the natural logarithm `ln`,
 the absolute value `abs` and `sigmoid`. All sixteen are standard math names and
 canonical catalog keys, untranslated across locale packs, as are `sqrt`, `cbrt`,
-`log10`, `rank` and `norm`. `abs` keeps the receiver's meaning: on an
+`log10`, `sign`, `floor`, `round`, `ceiling`, `truncate`, `power`, `clamp`,
+`rank` and `norm`. `abs` keeps the receiver's meaning: on an
 integer it is the integer `abs`. A word is
 a prefix only in a unary operand slot, when whitespace separates it from a
 token on the same line that can only start an operand: a non-keyword name, a
@@ -2873,6 +2874,11 @@ and bind like unary `-` / `¬`, so `√ x + 1` is `(√ x) + 1`. `√` is sugar 
 integer operand is the `.sqrt()` error), `∛` is the real cube root of the new
 `.cbrt()` (`∛ -8.0` is `-2.0`), and `∜` is `.sqrt().sqrt()` (NaN for negatives,
 as `sqrt`). They are locale-invariant math glyphs with no word twin.
+
+**Rounding delimiters (`⌊x⌋` `⌈x⌉` `⌊x⌉`):** the paired rounding glyphs are
+sugar for `.floor()`, `.ceiling()` and `.round()` (nearest, ties to even),
+returning an integer. They trap on non-finite or out-of-range inputs; the
+corresponding methods report on `⇥ textus` (en `⇥ string`).
 
 **Tensor edge policies:** `source.shift(offsets).edge<Policy>()` resolves the
 out-of-bounds cells of a shifted tensor view. The policy is a type argument:

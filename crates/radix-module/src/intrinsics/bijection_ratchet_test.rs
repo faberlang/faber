@@ -574,7 +574,7 @@ const FAMILY_CONTROLS: &[(&str, &str)] = &[
     ("Queue", "appende/1"),
     ("Stack", "appende/1"),
     ("Numeric", "abs/0"),
-    ("Fractus", "rotunda/0"),
+    ("Fractus", "round/0"),
     ("Tensor", "summa/0"),
     ("Vector", "longitudo/0"),
     ("Matrix", "matmul/1"),

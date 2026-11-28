@@ -5,8 +5,8 @@
   "lane": "mir",
   "generatedBy": "scripta/emit-compat-json.py",
   "summary": {
-    "capable": 580,
-    "analyzable": 618
+    "capable": 594,
+    "analyzable": 633
   },
   "terms": [
     {
@@ -61,6 +61,12 @@
       "term": "Bits",
       "rule": "conversio",
       "capable": 0,
+      "analyzable": 1
+    },
+    {
+      "term": "Sink<T> ⇇ T",
+      "rule": "operator",
+      "capable": 1,
       "analyzable": 1
     },
     {
@@ -468,8 +474,8 @@
     {
       "term": "itera",
       "rule": "keyword",
-      "capable": 29,
-      "analyzable": 29
+      "capable": 38,
+      "analyzable": 38
     },
     {
       "term": "iuncta",
@@ -482,6 +488,12 @@
       "rule": "keyword",
       "capable": 2,
       "analyzable": 2
+    },
+    {
+      "term": "liber",
+      "rule": "modifier",
+      "capable": 1,
+      "analyzable": 1
     },
     {
       "term": "lineam",
@@ -742,6 +754,12 @@
       "analyzable": 1
     },
     {
+      "term": "purus",
+      "rule": "modifier",
+      "capable": 1,
+      "analyzable": 1
+    },
+    {
       "term": "ratio",
       "rule": "keyword",
       "capable": 2,
@@ -864,8 +882,8 @@
     {
       "term": "sponte",
       "rule": "keyword",
-      "capable": 2,
-      "analyzable": 2
+      "capable": 3,
+      "analyzable": 3
     },
     {
       "term": "string",
@@ -918,8 +936,8 @@
     {
       "term": "tensor",
       "rule": "type",
-      "capable": 31,
-      "analyzable": 33
+      "capable": 32,
+      "analyzable": 35
     },
     {
       "term": "textus",
@@ -942,8 +960,8 @@
     {
       "term": "trapping<W, lo ‥ hi>",
       "rule": "operator-group",
-      "capable": 0,
-      "analyzable": 2
+      "capable": 1,
+      "analyzable": 3
     },
     {
       "term": "typus",
@@ -1128,12 +1146,6 @@
     {
       "term": "⇒",
       "rule": "operator-group",
-      "capable": 1,
-      "analyzable": 1
-    },
-    {
-      "term": "⇇",
-      "rule": "operator",
       "capable": 1,
       "analyzable": 1
     },

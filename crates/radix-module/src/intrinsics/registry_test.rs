@@ -154,9 +154,9 @@ fn range_clamp_is_registered_as_interval_clamp() {
     let interval = types.intervallum(types.primitive(Primitive::Numerus));
     let receiver = types.get(interval);
 
-    let coercere = lookup_method_for_type(receiver, "coercere", 1).expect("intervallum coercere");
-    assert_eq!(coercere.receiver, IntrinsicReceiver::Intervallum);
-    assert_eq!(mir_collection_op(coercere), Some(MirCollectionOp::IntervalClamp));
+    let clamp = lookup_method_for_type(receiver, "clamp", 1).expect("intervallum clamp");
+    assert_eq!(clamp.receiver, IntrinsicReceiver::Intervallum);
+    assert_eq!(mir_collection_op(clamp), Some(MirCollectionOp::IntervalClamp));
 }
 
 #[test]
@@ -164,13 +164,13 @@ fn range_clamp_typechecks_as_range() {
     let source = r"
 incipit {
   sit intervallum<numerus> wide ← 0‥10
-  sit intervallum<numerus> narrow ← wide.coercere(2…8)
+  sit intervallum<numerus> narrow ← wide.clamp(2…8)
   nota narrow
 }
 ";
     let session = Session::new(Config::default().with_latin_locale());
     let result = analyze_source(&session, "intervallum-coercere.fab", source, AnalyzeRequest::default());
-    assert!(result.is_ok(), "intervallum coercere must typecheck: {:?}", result.err());
+    assert!(result.is_ok(), "intervallum clamp must typecheck: {:?}", result.err());
 }
 
 #[test]
@@ -178,9 +178,9 @@ fn float_receiver_prefers_float_only_rounding_rows() {
     let types = TypeTable::new();
     let receiver = types.get(types.primitive(Primitive::Fractus));
 
-    let rotunda = lookup_method_for_type(receiver, "rotunda", 0).expect("fractus rotunda");
-    assert_eq!(rotunda.receiver, IntrinsicReceiver::Fractus);
-    assert_eq!(mir_collection_op(rotunda), Some(MirCollectionOp::Round));
+    let round = lookup_method_for_type(receiver, "round", 0).expect("fractus round");
+    assert_eq!(round.receiver, IntrinsicReceiver::Fractus);
+    assert_eq!(mir_collection_op(round), Some(MirCollectionOp::Round));
 
     let absolutum = lookup_method_for_type(receiver, "abs", 0).expect("shared numeric absolutum");
     assert_eq!(absolutum.receiver, IntrinsicReceiver::Numeric);
@@ -191,7 +191,7 @@ fn integer_receiver_uses_numeric_rows_only() {
     let types = TypeTable::new();
     let receiver = types.get(types.primitive(Primitive::Numerus));
 
-    assert!(lookup_method_for_type(receiver, "rotunda", 0).is_none());
+    assert!(lookup_method_for_type(receiver, "round", 0).is_none());
     assert!(lookup_method(IntrinsicReceiver::Numeric, "abs", 0).is_some());
     assert_eq!(receivers_for_type(receiver), &[IntrinsicReceiver::Numeric]);
 }

@@ -6,7 +6,7 @@ category = "arithmetic"
 canonical = false
 summary = "d64 methods: sign is the decimal -1/0/1, and power is exact at the scaled carrier (1.5² = 2.25)."
 syntax = "d64 s ← b.sign()"
-related = ["numerus", "d64", "signum", "potentia"]
+related = ["numerus", "d64", "sign", "power"]
 locale = "en"
 
 +++ faber
@@ -22,7 +22,7 @@ locale = "en"
 #     exactly and stores `2.25`, not a float approximation, because the
 #     exponent runs at plain `numerus` over the exact 128-bit product and the
 #     slot rounds once, half-even, to scale 8. A negative exponent is
-#     `potentia_exponent_negative` on an integer receiver.
+#     `power_exponent_negative` on an integer receiver.
 #   • `minimum`, `maximum`, `abs`, `⤒` and `⤓` are the same numeric method
 #     surface for `d64` — they compare at the carrier and return the decimal,
 #     so `a.minimum(b)` is `-2.25`, `b.abs()` is `2.25`, `a ⤒ 2.0` is the
@@ -45,7 +45,7 @@ locale = "en"
 #     `numeric_family_crossing_requires_conversio`; a written constant needs
 #     no conversion
 #
-# See also: numerus, d64, signum, potentia
+# See also: numerus, d64, sign, power
 # =============================================================================
 
 # decimal methods — sign, power and the comparison surface at d64

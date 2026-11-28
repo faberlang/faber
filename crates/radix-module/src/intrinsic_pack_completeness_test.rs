@@ -153,6 +153,16 @@ const EN_KEPT_IDENTITY: &[&str] = &[
     "ln",
     "log10",
     "abs",
+    // intrinsics — the scalar numeric family's canonical keys are the standard
+    // math names (operator ruling 2026-11-25): sign, floor, round, ceiling,
+    // truncate, power, clamp.
+    "sign",
+    "floor",
+    "round",
+    "ceiling",
+    "truncate",
+    "power",
+    "clamp",
 ];
 
 /// The en keyword, type and intrinsic rows whose surface still equals the
@@ -232,6 +242,13 @@ const STANDARD_NAME_UNTRANSLATED: &[&str] = &[
     "ln",
     "log10",
     "abs",
+    "sign",
+    "floor",
+    "round",
+    "ceiling",
+    "truncate",
+    "power",
+    "clamp",
     "rank",
     "norm",
     "exp2",

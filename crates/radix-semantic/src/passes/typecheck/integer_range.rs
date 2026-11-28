@@ -52,7 +52,7 @@ const SHIFT_COUNT_NEGATIVE: &str = "shift_count_negative";
 /// Diagnostic for an exact integer constant inadmissible at its join or destination.
 const NUMBER_LITERAL_OUT_OF_RANGE: &str = "numerus_literal_out_of_range";
 /// Diagnostic for a statically negative integer-power exponent.
-const POTENTIA_EXPONENT_NEGATIVE: &str = "potentia_exponent_negative";
+const POWER_EXPONENT_NEGATIVE: &str = "power_exponent_negative";
 
 /// Bit-length budget for bignum binary constant folds (one mebibit).
 ///
@@ -780,7 +780,7 @@ impl TypeChecker<'_> {
         true
     }
 
-    /// Reject a foldable negative exponent for the numeric integer `potentia` intrinsic.
+    /// Reject a foldable negative exponent for the numeric integer `power` intrinsic.
     ///
     /// Only the first argument is inspected; method resolution and arity checking belong
     /// to the caller. A float receiver, other intrinsic, or unavailable/nonnegative fold
@@ -792,7 +792,7 @@ impl TypeChecker<'_> {
         receiver_ty: TypeId,
         args: &[radix_hir::HirCallArg],
     ) -> bool {
-        if entry.faber_name != "potentia"
+        if entry.faber_name != "power"
             || !matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Numeric)
             || !self.is_integer(receiver_ty)
         {
@@ -806,7 +806,7 @@ impl TypeChecker<'_> {
         };
         self.error_issue(
             SemanticErrorKind::TypeMismatch,
-            POTENTIA_EXPONENT_NEGATIVE,
+            POWER_EXPONENT_NEGATIVE,
             exponent.expr.span,
         );
         true
@@ -931,10 +931,8 @@ impl TypeChecker<'_> {
         {
             return self.tensor_abs_range_type(receiver_ty, result);
         }
-        if !matches!(
-            entry.faber_name,
-            "abs" | "potentia" | "sinistrata" | "divisa"
-        ) || !matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Numeric)
+        if !matches!(entry.faber_name, "abs" | "power" | "sinistrata" | "divisa")
+            || !matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Numeric)
             || self.current_device_function
         {
             return result;
@@ -948,7 +946,7 @@ impl TypeChecker<'_> {
         };
         let range = match entry.faber_name {
             "abs" => range::abs(base),
-            "potentia" => match args.first().and_then(|arg| const_int_value(&arg.expr)) {
+            "power" => match args.first().and_then(|arg| const_int_value(&arg.expr)) {
                 Some(exponent) if (0..=range::MAX_CONST_EXPONENT).contains(&exponent) => {
                     range::pow_const(base, exponent)
                 }
@@ -1165,7 +1163,7 @@ impl TypeChecker<'_> {
             return matches!(self.types.get(peeled), Type::Array(_) | Type::Tensor(..))
                 .then(|| self.cap_or_declared(ty));
         }
-        if name != "potentia" || args.len() != 1 || self.plain_int_width(ty)? != NumericWidth::I64 {
+        if name != "power" || args.len() != 1 || self.plain_int_width(ty)? != NumericWidth::I64 {
             return None;
         }
         let base = self.value_range(receiver, None)?;

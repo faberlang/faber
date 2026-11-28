@@ -291,14 +291,14 @@ fn scalar_extremum_and_rounding_methods_on_matching_widths_lower_directly() {
 incipit {
     sit numerus n ← -7
     nota n.abs()
-    nota n.signum()
+    nota n.sign()
     nota n.minimus(3)
     nota n.maximus(3)
 
     sit fractus f ← -3.75
     nota f.minimus(2.5)
     nota f.maximus(2.5)
-    nota f.rotunda()
+    nota f.round()
 }
 ";
     let session = Session::new(
