@@ -36,6 +36,10 @@ main {
 
     print reduce via sum from 0 ‥ 0
     print reduce via sum exclusive 0
+    print reduce via count inclusive 0
+    print reduce via sum inclusive 0 let k {
+        return k + 1
+    }
     print reduce via sum exclusive -3
     print reduce via product inclusive -1
     print reduce via count exclusive -3
@@ -80,6 +84,8 @@ main {
 1
 0
 0
+1
+1
 0
 1
 0
