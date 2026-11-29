@@ -400,6 +400,33 @@ fn lockstep_tensor_shape_and_binding_checks() {
 }
 
 #[test]
+fn lockstep_matrix_and_tensor_shapes() {
+    use crate::test_support::analyze_source_la;
+    let ok = analyze_source_la(
+        "functio total(matrix<numerus, [2, 3]> a, tensor<numerus, [2, 3]> b) → numerus { redde reducta via summa ex a cum b sit x cum y { redde x + y } }",
+    );
+    assert!(ok.success(), "{:?}", ok.diagnostics);
+    let result = analyze_source_la(
+        "functio total(matrix<numerus, [2, 3]> a, tensor<numerus, [2, 4]> b) → numerus { redde reducta via summa ex a cum b sit x cum y { redde x + y } }",
+    );
+    let error = result
+        .diagnostics
+        .iter()
+        .find(|e| e.issue() == Some("reducta_lockstep_shape_unproven"))
+        .expect("shape diagnostic");
+    assert_eq!(
+        crate::catalog_semantic::semantic_spec(error.kind).code,
+        "SEM010"
+    );
+    assert!(
+        error
+            .args
+            .iter()
+            .any(|arg| arg.name == "reason" && arg.value == "extent_mismatch")
+    );
+}
+
+#[test]
 fn lockstep_tensor_walk_coordinates_cover_rank() {
     use radix_hir::visit::{HirVisitor, walk_expr};
     struct Walk(Vec<usize>);
