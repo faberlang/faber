@@ -3612,3 +3612,63 @@ fn bodyless_range_count_folds_true_boolean_predicate() {
         "bodyless range count must branch on a true boolean predicate"
     );
 }
+
+#[test]
+fn bodyless_implied_range_reductions_lower_for_negative_and_zero_bounds() {
+    let mut types = TypeTable::new();
+    let integer = types.primitive(Primitive::Numerus);
+    let opt_integer = types.option(integer);
+    let interval = types.intervallum(integer);
+
+    let bounds = [
+        (neg_int_literal(3, integer, HirId(2)), HirRangeKind::Exclusive),
+        (neg_int_literal(1, integer, HirId(3)), HirRangeKind::Inclusive),
+        (int_literal(0, integer, HirId(4)), HirRangeKind::Exclusive),
+        (int_literal(0, integer, HirId(5)), HirRangeKind::Inclusive),
+    ];
+    let ops = [
+        (radix_hir::HirReductionOp::Sum, integer),
+        (radix_hir::HirReductionOp::Product, integer),
+        (radix_hir::HirReductionOp::Count, integer),
+        (radix_hir::HirReductionOp::Max, opt_integer),
+        (radix_hir::HirReductionOp::Min, opt_integer),
+    ];
+
+    for (end, kind) in bounds {
+        let source = HirExpression {
+            id: HirId(1),
+            kind: HirExpressionKind::Intervallum {
+                start: Box::new(int_literal(0, integer, HirId(6))),
+                end: Box::new(end),
+                step: None,
+                kind,
+                implied_start: true,
+            },
+            ty: Some(interval),
+            span: Span::default(),
+        };
+        for (op, result_ty) in ops {
+            let expr = HirExpression {
+                id: HirId(7),
+                kind: HirExpressionKind::Vacua,
+                ty: Some(result_ty),
+                span: Span::default(),
+            };
+            let mut builder = FunctionBuilder::new(&types);
+            let entry = builder.fresh_block(Span::default());
+            builder.switch_to(entry);
+            let lowered = builder
+                .lower_reduction_expr(op, &source, &[], &[], None, false, None, None, None, None, &expr)
+                .unwrap_or_else(|| panic!("bodyless implied range {op:?} ({kind:?}) should lower"));
+            assert!(
+                builder.errors.is_empty(),
+                "lowering errors for {op:?} ({kind:?}): {:?}",
+                builder.errors
+            );
+            assert!(matches!(lowered, MirOperand::Temp(_)));
+            let (advance, counter, _) = advance_block(&builder);
+            assert_ascending_admission(&builder, counter, kind, advance);
+            assert!(!has_panic(&builder));
+        }
+    }
+}
