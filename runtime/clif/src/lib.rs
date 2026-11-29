@@ -787,6 +787,25 @@ pub unsafe extern "C" fn __faber_clif_v1_byte_list_sorted(
     view.ordered_copy(arena, true)
 }
 
+/// Materialize a byte-list carrier with one byte appended.
+///
+/// # Safety
+/// `kind` and `handle` must identify a live immutable byte-list backing.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_byte_list_appended(
+    arena: *const Arena,
+    kind: i64,
+    handle: *const u8,
+    byte: i64,
+) -> *mut List {
+    let Some(view) = (unsafe { ByteListCarrier { kind, handle }.view() }) else {
+        exact_trap("invalid byte-list carrier");
+    };
+    let mut items: Vec<_> = view.bytes().map(|value| (TAG_BITS, value)).collect();
+    items.push((TAG_BITS, byte));
+    list_new_from(arena, &items)
+}
+
 const TAG_INT: i32 = 0;
 const TAG_U64: i32 = 24;
 const TAG_FLOAT: i32 = 1;

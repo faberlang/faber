@@ -78,6 +78,7 @@ pub fn runtime_symbols() -> Vec<(&'static str, *const u8)> {
         sym!(root, __faber_clif_v1_byte_list_compare),
         sym!(root, __faber_clif_v1_byte_list_reversed),
         sym!(root, __faber_clif_v1_byte_list_sorted),
+        sym!(root, __faber_clif_v1_byte_list_appended),
         sym!(root, __faber_clif_v1_byte_list_len),
         sym!(root, __faber_clif_v1_byte_list_slice),
         sym!(root, __faber_clif_v1_list_appended),

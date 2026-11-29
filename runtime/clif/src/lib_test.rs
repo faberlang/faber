@@ -2693,3 +2693,38 @@ fn char_classification_runtime_unicode_and_invalid_text() {
         -1
     );
 }
+
+#[test]
+fn byte_list_appended_materializes_without_changing_backing() {
+    let arena = crate::test_arena_ptr();
+    let list = list_new_from(arena, &[(TAG_BITS, 0), (TAG_BITS, 255)]);
+    let text = text_new(arena, &[0, 255]);
+    let empty_list = list_new_from(arena, &[]);
+    let empty_text = text_new(arena, &[]);
+    for (kind, handle, expected) in [
+        (
+            ByteListCarrier::LIST,
+            list.cast_const().cast(),
+            &[(TAG_BITS, 0), (TAG_BITS, 255), (TAG_BITS, 1)][..],
+        ),
+        (
+            ByteListCarrier::TEXT,
+            text,
+            &[(TAG_BITS, 0), (TAG_BITS, 255), (TAG_BITS, 1)][..],
+        ),
+        (
+            ByteListCarrier::LIST,
+            empty_list.cast_const().cast(),
+            &[(TAG_BITS, 1)][..],
+        ),
+        (ByteListCarrier::TEXT, empty_text, &[(TAG_BITS, 1)][..]),
+    ] {
+        let result = unsafe { __faber_clif_v1_byte_list_appended(arena, kind, handle, 1) };
+        assert_eq!(unsafe { list_ref(result) }.items.as_slice(), expected);
+    }
+    assert_eq!(
+        unsafe { list_ref(list) }.items.as_slice(),
+        &[(TAG_BITS, 0), (TAG_BITS, 255)]
+    );
+    assert_eq!(unsafe { text_bytes(text) }, &[0, 255]);
+}

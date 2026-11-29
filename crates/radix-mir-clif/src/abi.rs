@@ -595,6 +595,12 @@ pub const BYTE_LIST_SORTED: RuntimeSymbol = RuntimeSymbol {
     params: &[I64, Ptr],
     ret: Some(Ptr),
 };
+/// Materialize a byte-list carrier with one byte appended.
+pub const BYTE_LIST_APPENDED: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_byte_list_appended",
+    params: &[I64, Ptr, I64],
+    ret: Some(Ptr),
+};
 /// Number of list elements, saturated at `i64::MAX`.
 pub const LIST_LEN: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_list_len",
@@ -3628,6 +3634,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     BYTE_LIST_COMPARE,
     BYTE_LIST_REVERSED,
     BYTE_LIST_SORTED,
+    BYTE_LIST_APPENDED,
     LIST_LEN,
     LIST_GET,
     LIST_F64_CELL,
