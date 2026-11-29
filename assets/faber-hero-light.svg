@@ -1,0 +1,228 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 280" width="960" height="280" role="img" aria-label="Faber — A programming language written by models and read by people, compiling one source to many targets">
+  <defs>
+    <clipPath id="faber-clip-l">
+      <rect width="960" height="280" rx="14" />
+    </clipPath>
+
+    <!-- Warm parchment vellum gradient -->
+    <linearGradient id="bg-l" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#fbf9f4" />
+      <stop offset="55%" stop-color="#f6f2e8" />
+      <stop offset="100%" stop-color="#efeae0" />
+    </linearGradient>
+
+    <!-- Subtle warm bronze glow -->
+    <radialGradient id="gold-glow-l" cx="22%" cy="42%" r="36%">
+      <stop offset="0%" stop-color="#d99b38" stop-opacity="0.14" />
+      <stop offset="100%" stop-color="#f6f2e8" stop-opacity="0" />
+    </radialGradient>
+
+    <!-- Cool cobalt precision glow -->
+    <radialGradient id="cyan-glow-l" cx="82%" cy="52%" r="32%">
+      <stop offset="0%" stop-color="#0284c7" stop-opacity="0.08" />
+      <stop offset="100%" stop-color="#f6f2e8" stop-opacity="0" />
+    </radialGradient>
+
+    <!-- Architectural drafting grid -->
+    <pattern id="grid-l" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#9a7b4f" stroke-width="0.6" opacity="0.12" />
+    </pattern>
+
+    <linearGradient id="fan-grad-l" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#b47822" />
+      <stop offset="55%" stop-color="#0284c7" />
+      <stop offset="100%" stop-color="#059669" />
+    </linearGradient>
+    <linearGradient id="gold-stroke-l" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#c48a3a" />
+      <stop offset="100%" stop-color="#925e17" />
+    </linearGradient>
+  </defs>
+
+  <style>
+    .signal-flow {
+      stroke-dasharray: 8 16;
+      animation: signal-move 2.4s linear infinite;
+    }
+    .signal-flow-2 {
+      stroke-dasharray: 8 16;
+      animation: signal-move 2.8s linear -0.9s infinite;
+    }
+    .signal-flow-3 {
+      stroke-dasharray: 8 16;
+      animation: signal-move 2.6s linear -1.5s infinite;
+    }
+    .prism-pulse {
+      animation: soft-glow 3.4s ease-in-out infinite;
+    }
+    @keyframes signal-move {
+      from { stroke-dashoffset: 48; }
+      to { stroke-dashoffset: 0; }
+    }
+    @keyframes soft-glow {
+      0%, 100% { opacity: 0.55; }
+      50% { opacity: 1; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .signal-flow, .signal-flow-2, .signal-flow-3, .prism-pulse {
+        animation: none;
+      }
+    }
+  </style>
+
+  <g clip-path="url(#faber-clip-l)">
+    <!-- Backdrop -->
+    <rect width="960" height="280" fill="url(#bg-l)" />
+    <rect width="960" height="280" fill="url(#grid-l)" />
+    <rect width="960" height="280" fill="url(#gold-glow-l)" />
+    <rect width="960" height="280" fill="url(#cyan-glow-l)" />
+
+    <!-- Classical corner registration ticks -->
+    <g stroke="#b47822" stroke-width="1" opacity="0.35" fill="none">
+      <path d="M 18 28 L 18 18 L 28 18" />
+      <path d="M 932 18 L 942 18 L 942 28" />
+      <path d="M 18 252 L 18 262 L 28 262" />
+      <path d="M 932 262 L 942 262 L 942 252" />
+    </g>
+
+    <!-- ===================== LEFT: EMBLEM, WORDMARK AND GLYPHS ===================== -->
+    <!-- Geometric Faber architectural monogram emblem -->
+    <g transform="translate(46, 48)">
+      <rect width="54" height="54" rx="11" fill="#ffffff" stroke="url(#gold-stroke-l)" stroke-width="1.5" />
+      <path d="M 18 40 L 18 15 L 38 15" fill="none" stroke="#181b24" stroke-width="3.6" stroke-linecap="square" stroke-linejoin="miter" />
+      <line x1="18" y1="27" x2="33" y2="27" stroke="#b47822" stroke-width="3.2" stroke-linecap="square" />
+      <path d="M 30 38 L 38 38 M 34.5 34.5 L 38 38 L 34.5 41.5" fill="none" stroke="#0284c7" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+    </g>
+
+    <!-- FABER Wordmark -->
+    <text x="116" y="80" fill="#141720" font-family="ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="38" font-weight="800" letter-spacing="8">FABER</text>
+    <text x="118" y="100" fill="#9a6318" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" font-weight="700" letter-spacing="1.6">WRITTEN BY MODELS · READ BY PEOPLE</text>
+
+    <!-- Hairline divider -->
+    <line x1="46" y1="126" x2="398" y2="126" stroke="#b47822" stroke-width="1" opacity="0.28" />
+
+    <!-- Tagline -->
+    <text x="46" y="150" fill="#2c303a" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="13">Uniform mechanical rules. Exact math in the ether.</text>
+    <text x="46" y="169" fill="#5b584f" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="12.5">One language compiling cleanly across CPUs and GPUs.</text>
+
+    <!-- Uniform Glyph Keycap Strip -->
+    <g transform="translate(46, 194)" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace">
+      <g transform="translate(0, 0)">
+        <rect width="52" height="46" rx="8" fill="#ffffff" stroke="#d9d1c2" stroke-width="1.1" />
+        <text x="26" y="23" text-anchor="middle" fill="#9a6318" font-size="17" font-weight="700">←</text>
+        <text x="26" y="38" text-anchor="middle" fill="#6b665c" font-size="9.5">store</text>
+      </g>
+      <g transform="translate(60, 0)">
+        <rect width="52" height="46" rx="8" fill="#ffffff" stroke="#d9d1c2" stroke-width="1.1" />
+        <text x="26" y="23" text-anchor="middle" fill="#9a6318" font-size="17" font-weight="700">→</text>
+        <text x="26" y="38" text-anchor="middle" fill="#6b665c" font-size="9.5">return</text>
+      </g>
+      <g transform="translate(120, 0)">
+        <rect width="52" height="46" rx="8" fill="#ffffff" stroke="#d9d1c2" stroke-width="1.1" />
+        <text x="26" y="23" text-anchor="middle" fill="#9a6318" font-size="16" font-weight="700">⇥</text>
+        <text x="26" y="38" text-anchor="middle" fill="#6b665c" font-size="9.5">error</text>
+      </g>
+      <g transform="translate(180, 0)">
+        <rect width="52" height="46" rx="8" fill="#ffffff" stroke="#d9d1c2" stroke-width="1.1" />
+        <text x="26" y="23" text-anchor="middle" fill="#9a6318" font-size="17" font-weight="700">↦</text>
+        <text x="26" y="38" text-anchor="middle" fill="#6b665c" font-size="9.5">cast</text>
+      </g>
+      <g transform="translate(240, 0)">
+        <rect width="52" height="46" rx="8" fill="#ffffff" stroke="#d9d1c2" stroke-width="1.1" />
+        <text x="26" y="23" text-anchor="middle" fill="#9a6318" font-size="17" font-weight="700">≡</text>
+        <text x="26" y="38" text-anchor="middle" fill="#6b665c" font-size="9.5">equal</text>
+      </g>
+      <g transform="translate(300, 0)">
+        <rect width="52" height="46" rx="8" fill="#ffffff" stroke="#d9d1c2" stroke-width="1.1" />
+        <text x="26" y="23" text-anchor="middle" fill="#0284c7" font-size="19" font-weight="700">⊗</text>
+        <text x="26" y="38" text-anchor="middle" fill="#6b665c" font-size="9.5">tensor</text>
+      </g>
+    </g>
+
+    <!-- ===================== RIGHT: ONE SOURCE -> MANY TARGETS ===================== -->
+    <g transform="translate(438, 60)">
+      <rect width="232" height="160" rx="10" fill="#ffffff" stroke="#d5cdbd" stroke-width="1.2" />
+      <path d="M 0 10 Q 0 0 10 0 L 222 0 Q 232 0 232 10 L 232 28 L 0 28 Z" fill="#f4efe5" />
+      <line x1="0" y1="28" x2="232" y2="28" stroke="#dfd7c8" stroke-width="1" />
+      <circle cx="14" cy="14" r="3" fill="#b47822" />
+      <text x="26" y="18" fill="#3a3730" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.5" font-weight="600">gram.fab</text>
+      <rect x="174" y="7" width="46" height="14" rx="4" fill="#fef3c7" stroke="#e5c07b" stroke-width="0.7" />
+      <text x="197" y="17" text-anchor="middle" fill="#925e17" font-family="ui-monospace, monospace" font-size="8.8" font-weight="700">SOURCE</text>
+
+      <g xml:space="preserve" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.8">
+        <text x="14" y="50"><tspan fill="#9a6318" font-weight="700">main</tspan><tspan fill="#64748b">&#160;{</tspan></text>
+        <text x="24" y="70"><tspan fill="#0369a1" font-weight="600">let</tspan><tspan fill="#475569">&#160;tf32[2,3]&#160;m&#160;</tspan><tspan fill="#b47822" font-weight="700">←</tspan></text>
+        <text x="34" y="88"><tspan fill="#1e293b">raw&#160;</tspan><tspan fill="#b47822" font-weight="700">↦</tspan><tspan fill="#0369a1">&#160;tf32[2,3]</tspan></text>
+        <text x="24" y="108"><tspan fill="#0369a1" font-weight="600">let</tspan><tspan fill="#475569">&#160;tf32[2,2]&#160;g&#160;</tspan><tspan fill="#b47822" font-weight="700">←</tspan><tspan fill="#1e293b">&#160;m&#160;</tspan><tspan fill="#0284c7" font-weight="700">·</tspan><tspan fill="#1e293b">&#160;m</tspan><tspan fill="#0284c7" font-weight="700">ᵀ</tspan></text>
+        <text x="24" y="128"><tspan fill="#059669" font-weight="600">print</tspan><tspan fill="#1e293b">&#160;g.sum()</tspan></text>
+        <text x="14" y="146" fill="#64748b">}</text>
+      </g>
+    </g>
+
+    <!-- Compiler Hub Node -->
+    <g transform="translate(698, 114)">
+      <rect width="38" height="52" rx="9" fill="#ffffff" stroke="url(#gold-stroke-l)" stroke-width="1.4" />
+      <circle class="prism-pulse" cx="19" cy="18" r="4" fill="#b47822" />
+      <text x="19" y="38" text-anchor="middle" fill="#475569" font-family="ui-monospace, monospace" font-size="8.5" font-weight="700">IR</text>
+    </g>
+
+    <!-- Source -> Hub Connector -->
+    <line x1="670" y1="140" x2="698" y2="140" stroke="#d5cdbd" stroke-width="1.8" />
+    <line class="signal-flow" x1="670" y1="140" x2="698" y2="140" stroke="#b47822" stroke-width="1.8" />
+
+    <!-- Fan-out Rails -->
+    <g fill="none" stroke="#d6cfc1" stroke-width="1.5">
+      <path d="M 736 140 C 764 140, 762 48, 790 48" />
+      <path d="M 736 140 C 764 140, 762 85, 790 85" />
+      <path d="M 736 140 C 764 140, 762 122, 790 122" />
+      <path d="M 736 140 C 764 140, 762 159, 790 159" />
+      <path d="M 736 140 C 764 140, 762 196, 790 196" />
+      <path d="M 736 140 C 764 140, 762 233, 790 233" />
+    </g>
+    <g fill="none" stroke="url(#fan-grad-l)" stroke-width="1.7">
+      <path class="signal-flow" d="M 736 140 C 764 140, 762 48, 790 48" />
+      <path class="signal-flow-2" d="M 736 140 C 764 140, 762 85, 790 85" />
+      <path class="signal-flow-3" d="M 736 140 C 764 140, 762 122, 790 122" />
+      <path class="signal-flow" d="M 736 140 C 764 140, 762 159, 790 159" />
+      <path class="signal-flow-2" d="M 736 140 C 764 140, 762 196, 790 196" />
+      <path class="signal-flow-3" d="M 736 140 C 764 140, 762 233, 790 233" />
+    </g>
+
+    <!-- 6 Target Pills -->
+    <g font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="600">
+      <g transform="translate(790, 34)">
+        <rect width="128" height="28" rx="7" fill="#ffffff" stroke="#d5cdbd" stroke-width="1.1" />
+        <circle cx="14" cy="14" r="3" fill="#b47822" />
+        <text x="26" y="18" fill="#1e293b">C / Native</text>
+      </g>
+      <g transform="translate(790, 71)">
+        <rect width="128" height="28" rx="7" fill="#ffffff" stroke="#d5cdbd" stroke-width="1.1" />
+        <circle cx="14" cy="14" r="3" fill="#0284c7" />
+        <text x="26" y="18" fill="#1e293b">Rust / Go</text>
+      </g>
+      <g transform="translate(790, 108)">
+        <rect width="128" height="28" rx="7" fill="#ffffff" stroke="#d5cdbd" stroke-width="1.1" />
+        <circle cx="14" cy="14" r="3" fill="#0284c7" />
+        <text x="26" y="18" fill="#1e293b">TypeScript</text>
+      </g>
+      <g transform="translate(790, 145)">
+        <rect width="128" height="28" rx="7" fill="#ecfdf5" stroke="#a7f3d0" stroke-width="1.1" />
+        <circle cx="14" cy="14" r="3" fill="#059669" />
+        <text x="26" y="18" fill="#065f46">Metal GPU</text>
+      </g>
+      <g transform="translate(790, 182)">
+        <rect width="128" height="28" rx="7" fill="#ecfdf5" stroke="#a7f3d0" stroke-width="1.1" />
+        <circle cx="14" cy="14" r="3" fill="#059669" />
+        <text x="26" y="18" fill="#065f46">CUDA GPU</text>
+      </g>
+      <g transform="translate(790, 219)">
+        <rect width="128" height="28" rx="7" fill="#ffffff" stroke="#d5cdbd" stroke-width="1.1" />
+        <circle cx="14" cy="14" r="3" fill="#7c3aed" />
+        <text x="26" y="18" fill="#1e293b">Interpreter</text>
+      </g>
+    </g>
+
+    <!-- Outer border -->
+    <rect x="0.75" y="0.75" width="958.5" height="278.5" rx="13.5" fill="none" stroke="#d8d0c0" stroke-width="1.5" />
+  </g>
+</svg>
