@@ -11,9 +11,9 @@ related = ["reduce", "inclusive"]
 
 +++ faber
 main {
-    print reduce via first inclusive 6 let k if k > 1 { return k > 3 }
-    print reduce via first inclusive 3 let k if k > 3 { return true }
-    print reduce via first from 5 … 0 let k if k < 4 { return k < 2 }
+    print reduce via first inclusive 6 let k if k ≻ 1 { return k ≻ 3 }
+    print reduce via first inclusive 3 let k if k ≻ 3 { return true }
+    print reduce via first from 5 … 0 let k if k ≺ 4 { return k ≺ 2 }
     print reduce via first from 3 … 0 let k { return false }
 }
 

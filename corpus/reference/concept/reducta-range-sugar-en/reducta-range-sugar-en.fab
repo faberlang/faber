@@ -54,10 +54,10 @@ main {
     print reduce via product inclusive -1
     print reduce via count exclusive -3
     print reduce via all inclusive -1 let k {
-        return k > 0
+        return k ≻ 0
     }
     print reduce via any exclusive -3 let k {
-        return k > 0
+        return k ≻ 0
     }
     print reduce via max inclusive -1
     print reduce via min exclusive -3
@@ -74,20 +74,20 @@ main {
     print reduce via first inclusive 0 let k { return true }
     print reduce via first exclusive 4 let k { return true }
     print reduce via first inclusive 4 let k {
-        return k > 1
+        return k ≻ 1
     }
     print reduce via first inclusive 4 let k {
-        return k > 4
+        return k ≻ 4
     }
     print reduce via first from 3 … 0 let k { return true }
     print reduce via first from 3 … 0 let k {
-        return k < 2
+        return k ≺ 2
     }
-    print reduce via first inclusive 6 let k if k > 1 { return k > 3 }
-    print reduce via first inclusive 3 let k if k > 3 { return true }
-    print reduce via first from 5 … 0 let k if k < 4 { return k < 2 }
+    print reduce via first inclusive 6 let k if k ≻ 1 { return k ≻ 3 }
+    print reduce via first inclusive 3 let k if k ≻ 3 { return true }
+    print reduce via first from 5 … 0 let k if k ≺ 4 { return k ≺ 2 }
     print reduce via first inclusive first_bound() step first_step() let k {
-        return k > 0
+        return k ≻ 0
     }
 
     print reduce via sum exclusive -3 let k {
