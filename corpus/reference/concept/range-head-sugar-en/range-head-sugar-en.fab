@@ -195,8 +195,12 @@ main {
     print reduce via count exclusive -3
     print reduce via product exclusive -3
     print reduce via product inclusive 0
+    print reduce via product exclusive 0
+    print reduce via count inclusive -3
     print reduce via max inclusive -3
     print reduce via min exclusive -3
+    print reduce via first inclusive -3
+    print reduce via first inclusive 0
 
     print reduce via sum exclusive negative_bound
     print reduce via sum inclusive 0 let k {
@@ -207,6 +211,12 @@ main {
     }
     print reduce via any exclusive negative_bound let k {
         return k ≻ 0
+    }
+    print reduce via all exclusive 0 let k {
+        return false
+    }
+    print reduce via any inclusive 0 let k {
+        return k ≡ 0
     }
     print reduce via first inclusive negative_bound let k {
         return true
@@ -291,12 +301,18 @@ reduction bounds
 0
 1
 0
+1
+0
 none
 none
+none
+0
 0
 0
 true
 false
+true
+true
 none
 none
 0

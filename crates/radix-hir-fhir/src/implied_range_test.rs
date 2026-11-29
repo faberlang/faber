@@ -291,6 +291,71 @@ fn method_annotation_ranges_validate_the_implied_start() {
 }
 
 #[test]
+fn implied_range_parameter_defaults_are_validated() {
+    use radix_hir::{HirParam, HirParamMode};
+    use radix_lexer::Symbol;
+    use radix_types::{DefId, Type, TypeTable, USER_DEF_ID_BASE};
+
+    for (implied, start) in [(false, 1), (true, 0), (true, 1)] {
+        for cli in [false, true] {
+            let mut artifact = range_artifact(HirLiteral::Int(start), implied);
+            let mut types = TypeTable::new();
+            let ty = types.intern(Type::Error);
+            artifact.types = types.snapshot();
+            let HirItemKind::Function(function) = &mut artifact.hir.items[0].kind else {
+                panic!("expected function");
+            };
+            let range = *function.body.take().unwrap().expr.unwrap();
+            let param = HirParam {
+                def_id: DefId(USER_DEF_ID_BASE + 1),
+                name: Symbol(0),
+                ty,
+                mode: HirParamMode::Owned,
+                optional: true,
+                sponte: false,
+                default: Some(range),
+                span: Span::default(),
+            };
+            if cli {
+                function.cli_args = Some(param);
+            } else {
+                function.params.push(param);
+            }
+            let result = decode(&encode(&artifact).unwrap());
+            let msgpack =
+                crate::msgpack::decode_msgpack(&crate::msgpack::encode_msgpack(&artifact).unwrap());
+            if implied && start != 0 {
+                assert!(
+                    matches!(
+                        result,
+                        Err(HirArtifactError::InvalidPresentation {
+                            issue: "implied_range_start_not_zero",
+                            anchor: 77
+                        })
+                    ),
+                    "{result:?}"
+                );
+                assert!(
+                    matches!(
+                        msgpack,
+                        Err(crate::msgpack::MsgpackError::Invalid(
+                            HirArtifactError::InvalidPresentation {
+                                issue: "implied_range_start_not_zero",
+                                anchor: 77
+                            }
+                        ))
+                    ),
+                    "{msgpack:?}"
+                );
+            } else {
+                result.expect("valid default in postcard");
+                msgpack.expect("valid default in msgpack");
+            }
+        }
+    }
+}
+
+#[test]
 fn schema_carries_the_intervallum_node_flag() {
     assert_eq!(crate::artifact::SCHEMA_VERSION, 94);
 }
