@@ -177,9 +177,6 @@ impl FunctionBuilder<'_> {
         // WHY: an integer constant's MIR carrier is plain `number` / `number<u64>`, not its
         // possibly narrower HIR contextual width, and the validator checks the operand against
         // the declared source. Declare the carrier the call actually receives.
-        // WHY: an integer constant's MIR carrier is plain `number` / `number<u64>`, not its
-        // possibly narrower HIR contextual width, and the validator checks the operand against
-        // the declared source. Declare the carrier the call actually receives.
         let source_ty = match &value {
             MirOperand::Constant(MirConstant::Int(_)) => MirType::semantic(self.types.primitive(Primitive::Numerus)),
             MirOperand::Constant(MirConstant::UInt(_)) => self

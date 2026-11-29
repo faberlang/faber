@@ -100,7 +100,7 @@ impl FunctionBuilder<'_> {
         // nullable type into `IsNil` and `Unwrap`.
         let value = if let MirOperand::Place(place) = value {
             if !place.projections.is_empty() {
-                let lhs_ty = MirType::semantic(lhs.ty?);
+                let lhs_ty = self.expr_ty(lhs)?;
                 self.assign_temp(MirValueKind::Operand(MirOperand::Place(place)), lhs_ty, lhs.span)
             } else {
                 MirOperand::Place(place)

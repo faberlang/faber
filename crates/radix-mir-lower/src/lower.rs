@@ -3953,3 +3953,7 @@ mod return_shape_test;
 #[cfg(test)]
 #[path = "lower/failable_copy_test.rs"]
 mod failable_copy_test;
+
+#[cfg(test)]
+#[path = "lower/optional_test.rs"]
+mod optional_tests;

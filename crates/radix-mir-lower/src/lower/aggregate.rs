@@ -226,11 +226,6 @@ impl FunctionBuilder<'_> {
         self.construct_ordered(MirAggregateKind::Array, fields, expr)
     }
 
-    /// Construct using the collection carrier inside a contextual optional/union.
-    ///
-    /// Leaving the aggregate typed as the whole destination would make an array
-    /// construction claim to construct an option or union. The surrounding store
-    /// owns widening; a non-unique carrier is left unchanged for later validation.
     /// Widen `array<RangedInt>` / `array<WitnessRangedInt>` to `array<Numerus>` when any
     /// lowered element operand was unwrapped to its plain integer carrier (such as an `apud`
     /// coordinate binder in MIR locals/params).
@@ -263,6 +258,11 @@ impl FunctionBuilder<'_> {
         array_ty
     }
 
+    /// Construct using the collection carrier inside a contextual optional/union.
+    ///
+    /// Leaving the aggregate typed as the whole destination would make an array
+    /// construction claim to construct an option or union. The surrounding store
+    /// owns widening; a non-unique carrier is left unchanged for later validation.
     fn construct_ordered(
         &mut self,
         kind: MirAggregateKind,
