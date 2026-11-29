@@ -13,6 +13,65 @@ pub struct MissingLinkMetadata {
     pub table: &'static str,
 }
 
+/// Check every nominal and aggregate identity at the package link boundary.
+///
+/// Structs come from body aggregate references and the linked type arena; enums come from the
+/// arena; variants come from body references. Each identity must have its companion metadata in
+/// the context, so a reference merged in without companion metadata is refused here rather than
+/// later by a per-construct validator.
+///
+/// # Errors
+/// Returns the referenced definition and the first missing or inconsistent table.
+pub fn validate_link_metadata(
+    context: &MirValidationContext<'_>,
+    structs: impl IntoIterator<Item = DefId>,
+    enums: impl IntoIterator<Item = DefId>,
+    variants: impl IntoIterator<Item = DefId>,
+) -> Result<(), MissingLinkMetadata> {
+    validate_link_nominal_metadata(context, structs, enums)?;
+    validate_link_aggregate_metadata(context, std::iter::empty(), variants)
+}
+
+/// Check nominal definitions discovered in a linked type arena against link metadata.
+///
+/// Struct schemas require both a field map and a declaration order. Enum schemas require a
+/// variant list, and every listed variant requires its parent, payload schema, and declaration
+/// order. Callers omit interface definitions, which carry no aggregate companion table.
+///
+/// This is the merge-boundary completeness check for nominals reached through the type arena
+/// rather than through a body aggregate reference; callers must supply identities in the
+/// context's space. The first missing or inconsistent companion entry is returned.
+///
+/// # Errors
+/// Returns the referenced definition and the first missing or inconsistent table.
+pub fn validate_link_nominal_metadata(
+    context: &MirValidationContext<'_>,
+    structs: impl IntoIterator<Item = DefId>,
+    enums: impl IntoIterator<Item = DefId>,
+) -> Result<(), MissingLinkMetadata> {
+    for def in structs {
+        require_struct_companions(context, def)?;
+    }
+    for def in enums {
+        let Some(variants) = context.enum_variants.get(&def) else {
+            return Err(MissingLinkMetadata {
+                def,
+                table: "enum_variants",
+            });
+        };
+        for variant in variants.clone() {
+            if context.variant_parents.get(&variant) != Some(&def) {
+                return Err(MissingLinkMetadata {
+                    def: variant,
+                    table: "variant_parents",
+                });
+            }
+            require_variant_companions(context, variant)?;
+        }
+    }
+    Ok(())
+}
+
 /// Check explicitly referenced struct and variant definitions against link metadata.
 ///
 /// This does not prove that the definitions were remapped, nor discover references in MIR.
@@ -27,18 +86,7 @@ pub fn validate_link_aggregate_metadata(
     variants: impl IntoIterator<Item = DefId>,
 ) -> Result<(), MissingLinkMetadata> {
     for def in structs {
-        if !context.struct_fields.contains_key(&def) {
-            return Err(MissingLinkMetadata {
-                def,
-                table: "struct_fields",
-            });
-        }
-        if !context.struct_field_order.contains_key(&def) {
-            return Err(MissingLinkMetadata {
-                def,
-                table: "struct_field_order",
-            });
-        }
+        require_struct_companions(context, def)?;
     }
     for def in variants {
         let Some(parent) = context.variant_parents.get(&def) else {
@@ -57,18 +105,47 @@ pub fn validate_link_aggregate_metadata(
                 table: "enum_variants",
             });
         }
-        if !context.variant_fields.contains_key(&def) {
-            return Err(MissingLinkMetadata {
-                def,
-                table: "variant_fields",
-            });
-        }
-        if !context.variant_field_order.contains_key(&def) {
-            return Err(MissingLinkMetadata {
-                def,
-                table: "variant_field_order",
-            });
-        }
+        require_variant_companions(context, def)?;
+    }
+    Ok(())
+}
+
+/// Require a struct's field schema and declaration order.
+fn require_struct_companions(
+    context: &MirValidationContext<'_>,
+    def: DefId,
+) -> Result<(), MissingLinkMetadata> {
+    if !context.struct_fields.contains_key(&def) {
+        return Err(MissingLinkMetadata {
+            def,
+            table: "struct_fields",
+        });
+    }
+    if !context.struct_field_order.contains_key(&def) {
+        return Err(MissingLinkMetadata {
+            def,
+            table: "struct_field_order",
+        });
+    }
+    Ok(())
+}
+
+/// Require a variant's payload schema and declaration order.
+fn require_variant_companions(
+    context: &MirValidationContext<'_>,
+    def: DefId,
+) -> Result<(), MissingLinkMetadata> {
+    if !context.variant_fields.contains_key(&def) {
+        return Err(MissingLinkMetadata {
+            def,
+            table: "variant_fields",
+        });
+    }
+    if !context.variant_field_order.contains_key(&def) {
+        return Err(MissingLinkMetadata {
+            def,
+            table: "variant_field_order",
+        });
     }
     Ok(())
 }

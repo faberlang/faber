@@ -2928,33 +2928,55 @@ pub(super) fn rebuild_merged_validated<'a>(
     if let Some(extra) = extra {
         extra.apply(&mut context);
     }
-    validate_linked_aggregate_metadata(&program, &context, diagnostic_path)?;
+    validate_linked_metadata(&program, &context, diagnostic_path)?;
     merged.validated = radix_mir::ValidatedMir::new(program, context)
         .map_err(|errors| validation_diagnostics(diagnostic_path, errors))?;
     Ok(merged)
 }
 
-fn validate_linked_aggregate_metadata(
+fn validate_linked_metadata(
     program: &MirProgram,
     context: &radix_mir::MirValidationContext<'_>,
     path: &Path,
 ) -> Result<(), Vec<Diagnostic>> {
     let (structs, variants) = program_aggregate_defs(program);
-    radix_mir::validate::validate_link_aggregate_metadata(context, structs, variants).map_err(
-        |error| {
-            vec![
-                mir_lowering_diag(
-                    path,
-                    format!(
-                        "package MIR link: def#{} missing or inconsistent {} metadata",
-                        error.def.0, error.table
-                    ),
-                )
-                .with_arg("def_id", error.def.0.to_string())
-                .with_arg("table", error.table),
-            ]
-        },
+    let (arena_structs, arena_enums) = arena_nominal_defs(context.types.as_table());
+    radix_mir::validate::validate_link_metadata(
+        context,
+        structs.into_iter().chain(arena_structs),
+        arena_enums,
+        variants,
     )
+    .map_err(|error| {
+        vec![
+            mir_lowering_diag(
+                path,
+                format!(
+                    "package MIR link: def#{} missing or inconsistent {} metadata",
+                    error.def.0, error.table
+                ),
+            )
+            .with_arg("def_id", error.def.0.to_string())
+            .with_arg("table", error.table),
+        ]
+    })
+}
+
+/// Classify nominal definitions interned in a linked type arena as structs or enums.
+///
+/// Interface definitions carry no aggregate companion table and are not returned. Applied and
+/// container types are not recursively inspected because their components have arena entries.
+fn arena_nominal_defs(types: &TypeTable) -> (Vec<DefId>, Vec<DefId>) {
+    let mut structs = Vec::new();
+    let mut enums = Vec::new();
+    for index in 0..types.type_count() {
+        match types.get(TypeId(u32::try_from(index).unwrap_or(u32::MAX))) {
+            Type::Struct(def) => structs.push(*def),
+            Type::Enum(def) => enums.push(*def),
+            _ => {}
+        }
+    }
+    (structs, enums)
 }
 
 /// Reject conflicting declaration identities sharing one source definition in a program.

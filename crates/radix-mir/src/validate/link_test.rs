@@ -33,3 +33,96 @@ fn link_aggregate_metadata_requires_companions() {
     context.variant_field_order.insert(variant, vec![]);
     assert_eq!(check(&context), Ok(()));
 }
+
+#[test]
+fn link_nominal_metadata_requires_enum_companions() {
+    let types = TypeTable::new();
+    let mut context = MirValidationContext::new(&types);
+    let strukt = DefId(21);
+    let enumeration = DefId(22);
+    let variant = DefId(23);
+    let referenced = DefId(24);
+    let check = |context: &MirValidationContext<'_>| {
+        validate_link_metadata(context, [strukt], [enumeration], [referenced])
+    };
+    assert_eq!(
+        check(&context).unwrap_err(),
+        MissingLinkMetadata {
+            def: strukt,
+            table: "struct_fields"
+        }
+    );
+    context.struct_fields.insert(strukt, Default::default());
+    context.struct_field_order.insert(strukt, vec![]);
+    assert_eq!(
+        check(&context).unwrap_err(),
+        MissingLinkMetadata {
+            def: enumeration,
+            table: "enum_variants"
+        }
+    );
+    context.enum_variants.insert(enumeration, vec![variant]);
+    assert_eq!(
+        check(&context).unwrap_err(),
+        MissingLinkMetadata {
+            def: variant,
+            table: "variant_parents"
+        }
+    );
+    context.variant_parents.insert(variant, enumeration);
+    context.variant_fields.insert(variant, Default::default());
+    context.variant_field_order.insert(variant, vec![]);
+    assert_eq!(
+        check(&context).unwrap_err(),
+        MissingLinkMetadata {
+            def: referenced,
+            table: "variant_parents"
+        }
+    );
+    context.variant_parents.insert(referenced, enumeration);
+    context
+        .variant_fields
+        .insert(referenced, Default::default());
+    context.variant_field_order.insert(referenced, vec![]);
+    assert_eq!(
+        check(&context).unwrap_err(),
+        MissingLinkMetadata {
+            def: referenced,
+            table: "enum_variants"
+        }
+    );
+    context
+        .enum_variants
+        .insert(enumeration, vec![variant, referenced]);
+    assert_eq!(check(&context), Ok(()));
+}
+
+#[test]
+fn link_metadata_rejects_misowned_variant() {
+    let types = TypeTable::new();
+    let mut context = MirValidationContext::new(&types);
+    let enumeration = DefId(31);
+    let variant = DefId(32);
+    let stranger = DefId(33);
+    context.enum_variants.insert(enumeration, vec![variant]);
+    context.variant_parents.insert(variant, enumeration);
+    context.variant_fields.insert(variant, Default::default());
+    context.variant_field_order.insert(variant, vec![]);
+    context.variant_parents.insert(variant, stranger);
+    assert_eq!(
+        validate_link_metadata(&context, [], [enumeration], []).unwrap_err(),
+        MissingLinkMetadata {
+            def: variant,
+            table: "variant_parents"
+        }
+    );
+    context.variant_parents.insert(variant, enumeration);
+    context.enum_variants.insert(enumeration, vec![]);
+    assert_eq!(
+        validate_link_metadata(&context, [], [], [variant]).unwrap_err(),
+        MissingLinkMetadata {
+            def: variant,
+            table: "enum_variants"
+        }
+    );
+}

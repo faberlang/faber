@@ -487,7 +487,7 @@ fn linked_aggregate_metadata_rejects_missing_entries() {
         }],
     };
     let check = |context: &radix_mir::MirValidationContext<'_>| {
-        validate_linked_aggregate_metadata(&program, context, Path::new("linked.fab"))
+        validate_linked_metadata(&program, context, Path::new("linked.fab"))
     };
     let error = check(&context).unwrap_err();
     assert!(
@@ -606,5 +606,132 @@ fn rebuild_merged_validated_rejects_missing_struct_order() {
             .args
             .iter()
             .any(|arg| (arg.name, arg.value.as_str()) == ("table", "struct_field_order"))
+    );
+}
+
+fn unit_with_locals<'a>(
+    types: &'a TypeTable,
+    locals: Vec<radix_mir::MirLocal>,
+    return_ty: MirType,
+) -> LoweredMirUnit<'a> {
+    let program = MirProgram {
+        functions: vec![MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: vec![],
+            locals,
+            temps: vec![],
+            blocks: vec![MirBlock {
+                id: MirBlockId(0),
+                statements: vec![],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(None),
+                    span: Default::default(),
+                },
+                span: Default::default(),
+            }],
+            return_ty,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            shader_stage: None,
+            span: Default::default(),
+        }],
+    };
+    let context = radix_mir::MirValidationContext::new(types);
+    let validated = radix_mir::ValidatedMir::new(program, context)
+        .expect("ordinary MIR validation does not check linked companion tables");
+    LoweredMirUnit {
+        interner: Interner::new(),
+        monomorphizations: Vec::new(),
+        closure_environments: Vec::new(),
+        device_function_metadata: MirDeviceFunctionMetadataMap::default(),
+        kernel_eligibility_rejections: Vec::new(),
+        generic_templates: Vec::new(),
+        generic_params: Vec::new(),
+        tensor_edge_policy_metadata: MirTensorEdgePolicyMetadata::default(),
+        validated,
+        companions: Default::default(),
+        imported_device_routes: Default::default(),
+        imported_device_registrations: Vec::new(),
+        display_tokens: radix_module::runtime_contract::display_tokens::DisplayTokens::latin(),
+    }
+}
+
+fn rebuild_locals<'a>(
+    types: &'a TypeTable,
+    locals: Vec<radix_mir::MirLocal>,
+    setup: impl FnOnce(&mut radix_mir::MirValidationContext<'_>),
+) -> Result<LoweredMirUnit<'a>, Vec<Diagnostic>> {
+    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let mut lowered = unit_with_locals(types, locals, vacuum);
+    let (program, mut context) = lowered.validated.into_parts();
+    setup(&mut context);
+    lowered.validated = radix_mir::ValidatedMir::new(program, context)
+        .expect("ordinary MIR validation does not check linked companion tables");
+    rebuild_merged_validated(lowered, Path::new("linked.fab"), None, &HashMap::new())
+}
+
+#[test]
+fn rebuild_merged_validated_rejects_unreferenced_arena_nominal() {
+    // A nominal that only the linked type arena mentions (no body aggregate reference) still
+    // needs its companion metadata: the boundary must not depend on a body reference to notice.
+    let mut types = TypeTable::new();
+    let strukt = DefId(911);
+    let enumeration = DefId(912);
+    let struct_ty = MirType::semantic(types.intern(Type::Struct(strukt)));
+    let enum_ty = MirType::semantic(types.intern(Type::Enum(enumeration)));
+    let locals = vec![
+        radix_mir::MirLocal {
+            id: radix_mir::MirLocalId(0),
+            ty: struct_ty,
+            name: None,
+            mutable: false,
+            span: Default::default(),
+        },
+        radix_mir::MirLocal {
+            id: radix_mir::MirLocalId(1),
+            ty: enum_ty,
+            name: None,
+            mutable: false,
+            span: Default::default(),
+        },
+    ];
+    let errors = match rebuild_locals(&types, locals.clone(), |_| {}) {
+        Ok(_) => panic!("link must reject a nominal without companion metadata"),
+        Err(errors) => errors,
+    };
+    assert!(
+        errors[0]
+            .args
+            .iter()
+            .any(|arg| (arg.name, arg.value.as_str()) == ("def_id", "911"))
+    );
+    assert!(
+        errors[0]
+            .args
+            .iter()
+            .any(|arg| (arg.name, arg.value.as_str()) == ("table", "struct_fields"))
+    );
+
+    let errors = match rebuild_locals(&types, locals, |context| {
+        context.struct_fields.insert(strukt, Default::default());
+        context.struct_field_order.insert(strukt, vec![]);
+    }) {
+        Ok(_) => panic!("link must reject an enum without a variant list"),
+        Err(errors) => errors,
+    };
+    assert!(
+        errors[0]
+            .args
+            .iter()
+            .any(|arg| (arg.name, arg.value.as_str()) == ("def_id", "912"))
+    );
+    assert!(
+        errors[0]
+            .args
+            .iter()
+            .any(|arg| (arg.name, arg.value.as_str()) == ("table", "enum_variants"))
     );
 }
