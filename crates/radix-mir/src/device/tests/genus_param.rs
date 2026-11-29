@@ -17,13 +17,18 @@ use radix_lexer::{Interner, Symbol};
 use radix_types::{Lowerability, TypeId};
 
 const GENUS: DefId = DefId(7);
+const NESTED: DefId = DefId(8);
+const NESTED_TENSOR: DefId = DefId(9);
 
 #[derive(Clone, Copy)]
 enum Field {
     F32,
     Vec2,
     Bool,
+    /// A nominal class whose own fields are `i64 wide` then `f32 small`.
     NestedGenus,
+    /// A nominal class whose only field is a dense tensor.
+    NestedGenusTensor,
     Tensor,
 }
 
@@ -50,6 +55,8 @@ enum Body {
     },
     /// `local = p` (the whole genus used as a value)
     WholeCopy,
+    /// `local = p.field.small` (a chained read into a nested class's `f32` field)
+    NestedRead(usize),
     /// declare a mutable genus local, construct it field-by-field, then read
     /// one field back into a `fields[0]`-typed local.
     LocalConstructRead,
@@ -88,6 +95,7 @@ fn run_with_mut(
 ) -> Run {
     let mut types = TypeTable::new();
     let f32_id = f32_ty(&mut types).semantic_id();
+    let i64_id = types.sized_numeric(Primitive::Numerus, NumericWidth::I64);
     let genus = types.intern(Type::Struct(GENUS));
     let tensor_field_id = rank2_tensor_ty(&mut types, [2, 4]).semantic_id();
     let field_ids: Vec<TypeId> = fields
@@ -99,7 +107,8 @@ fn run_with_mut(
                 types.intern(Type::Vector(f32_id, width))
             }
             Field::Bool => types.primitive(Primitive::Bivalens),
-            Field::NestedGenus => types.intern(Type::Struct(DefId(8))),
+            Field::NestedGenus => types.intern(Type::Struct(NESTED)),
+            Field::NestedGenusTensor => types.intern(Type::Struct(NESTED_TENSOR)),
             Field::Tensor => tensor_field_id,
         })
         .collect();
@@ -343,6 +352,30 @@ fn run_with_mut(
                 ),
             )]
         }
+        Body::NestedRead(index) => {
+            let ty = MirType::semantic(f32_id);
+            let target = MirLocalId(next);
+            locals.push(MirLocal {
+                id: target,
+                name: None,
+                ty,
+                mutable: true,
+                span: test_span(),
+            });
+            vec![assign(
+                MirPlace::local(target),
+                value(
+                    MirValueKind::Operand(MirOperand::Place(MirPlace {
+                        base: crate::MirPlaceBase::Local(genus_local),
+                        projections: vec![
+                            MirProjection::Field(sym(index)),
+                            MirProjection::Field(sym(51)),
+                        ],
+                    })),
+                    ty,
+                ),
+            )]
+        }
         Body::LocalConstructRead => {
             let local = MirLocalId(next);
             locals.push(MirLocal {
@@ -447,18 +480,37 @@ fn run_with_mut(
             .collect(),
     );
     ctx.struct_field_order.insert(GENUS, order_syms.clone());
-    if field_ids
+    if fields
         .iter()
-        .any(|field| crate::is_struct_type(MirType::semantic(*field), &ctx))
+        .any(|field| matches!(field, Field::NestedGenus))
     {
-        let nested_name = sym(50);
+        // `i64 wide` then `f32 small`: the nested class keeps declaration order,
+        // internal padding, and its own alignment.
         ctx.struct_fields.insert(
-            DefId(8),
-            [(nested_name, MirType::semantic(f32_id))]
+            NESTED,
+            [
+                (sym(50), MirType::semantic(i64_id)),
+                (sym(51), MirType::semantic(f32_id)),
+            ]
+            .into_iter()
+            .collect(),
+        );
+        ctx.struct_field_order
+            .insert(NESTED, vec![sym(50), sym(51)]);
+    }
+    if fields
+        .iter()
+        .any(|field| matches!(field, Field::NestedGenusTensor))
+    {
+        let tensor_name = sym(50);
+        ctx.struct_fields.insert(
+            NESTED_TENSOR,
+            [(tensor_name, MirType::semantic(tensor_field_id))]
                 .into_iter()
                 .collect(),
         );
-        ctx.struct_field_order.insert(DefId(8), vec![nested_name]);
+        ctx.struct_field_order
+            .insert(NESTED_TENSOR, vec![tensor_name]);
     }
     let mutable_set: handroll::FxHashSet<Symbol> = mutable_fields
         .iter()
@@ -525,15 +577,51 @@ fn gate_refuses_a_genus_with_a_bool_field_by_name() {
 }
 
 #[test]
-fn gate_refuses_a_nested_genus_by_name() {
+fn gate_admits_a_nested_scalar_genus_read_through_a_chained_field() {
     let run = run(
         &[Field::F32, Field::NestedGenus],
+        "gim",
+        Body::NestedRead(1),
+        true,
+    );
+    assert!(
+        run.gate.is_capable(),
+        "a chained read into a scalar-only nested class must pass the gate: {:?}",
+        shapes(&run.gate)
+    );
+    // The nested class packs its own fields (`i64 wide` at 0, `f32 small` at 8),
+    // so the stripped uniform layout of field 1 alone is 16 bytes.
+    let signature = run.signature.expect("nested genus signature");
+    let genus = signature
+        .resources()
+        .find(|r| matches!(r.kind, MirKernelResourceKind::GenusParam { .. }))
+        .expect("genus resource");
+    assert_eq!(
+        genus.kind,
+        MirKernelResourceKind::GenusParam { size_bytes: 16 }
+    );
+    assert_eq!(genus.uniform_fields(), Some(&[sym(1)][..]));
+    let layout = run.layout.expect("nested genus layout");
+    assert_eq!(
+        layout
+            .fields
+            .iter()
+            .map(|field| (field.offset, field.size))
+            .collect::<Vec<_>>(),
+        vec![(0, 4), (8, 16)]
+    );
+}
+
+#[test]
+fn gate_refuses_a_nested_genus_tensor_field_by_name() {
+    let run = run(
+        &[Field::F32, Field::NestedGenusTensor],
         "gim",
         Body::Read(1),
         true,
     );
     assert!(
-        shapes(&run.gate).contains(&"device genus parameter: nested genus field".to_owned()),
+        shapes(&run.gate).contains(&"device genus parameter: tensor field".to_owned()),
         "got {:?}",
         shapes(&run.gate)
     );
