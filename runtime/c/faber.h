@@ -50,9 +50,8 @@
 __extension__ typedef __int128 faber_i128;
 __extension__ typedef unsigned __int128 faber_u128;
 
-/* Same-width scalar views of raw bits use object-representation copies. In
- * particular, reading a high-bit unsigned pattern as a signed value avoids
- * C's implementation-defined unsigned-to-signed conversion. */
+/* Signed views of raw bits use object-representation copies to avoid C's
+ * implementation-defined unsigned-to-signed conversion for high-bit patterns. */
 static inline int8_t faber_bits_read_i8(uint8_t bits) {
     int8_t value;
     memcpy(&value, &bits, sizeof value);
@@ -77,28 +76,21 @@ static inline int64_t faber_bits_read_i64(uint64_t bits) {
     return value;
 }
 
+/* Unsigned views already have the desired type and representation. */
 static inline uint8_t faber_bits_read_u8(uint8_t bits) {
-    uint8_t value;
-    memcpy(&value, &bits, sizeof value);
-    return value;
+    return bits;
 }
 
 static inline uint16_t faber_bits_read_u16(uint16_t bits) {
-    uint16_t value;
-    memcpy(&value, &bits, sizeof value);
-    return value;
+    return bits;
 }
 
 static inline uint32_t faber_bits_read_u32(uint32_t bits) {
-    uint32_t value;
-    memcpy(&value, &bits, sizeof value);
-    return value;
+    return bits;
 }
 
 static inline uint64_t faber_bits_read_u64(uint64_t bits) {
-    uint64_t value;
-    memcpy(&value, &bits, sizeof value);
-    return value;
+    return bits;
 }
 
 static inline uint32_t faber_bits_of_f32(float value) {
