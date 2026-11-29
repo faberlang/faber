@@ -292,6 +292,19 @@ fn resolve(table: &TypeTable, mut id: TypeId) -> &Type {
     }
 }
 
+/// Identify the immutable byte-list reference requiring a distinct borrowed carrier.
+/// This is intentionally not used for ABI selection until all carrier paths support it.
+#[allow(dead_code)]
+fn is_immutable_byte_list_ref(table: &TypeTable, id: TypeId) -> bool {
+    let Type::Ref(SemanticMutability::Immutable, inner) = resolve(table, id) else {
+        return false;
+    };
+    let Type::Array(element) = resolve(table, *inner) else {
+        return false;
+    };
+    matches!(resolve(table, *element), Type::Bits(BitsWidth::B8))
+}
+
 /// Select the physical CLIF type for a valid non-native integer scalar.
 ///
 /// Validation must precede `native_carrier_bits`: that helper also rounds invalid

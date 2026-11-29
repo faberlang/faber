@@ -9,6 +9,29 @@ use radix_mir::*;
 use radix_types::{BitsWidth, IndexExpr, IntPolicy, NumericWidth, Primitive, Type, TypeTable};
 
 #[test]
+fn immutable_byte_list_ref_classification() {
+    use radix_types::SemanticMutability::{Immutable, Mutable};
+
+    let mut types = TypeTable::new();
+    let byte = types.bits(BitsWidth::B8);
+    let byte_alias = types.intern(Type::Alias(radix_hir::DefId(100), byte));
+    let list = types.array(byte_alias);
+    let list_alias = types.intern(Type::Alias(radix_hir::DefId(101), list));
+    let reference = types.reference(Immutable, list_alias);
+    let reference_alias = types.intern(Type::Alias(radix_hir::DefId(102), reference));
+    assert!(super::is_immutable_byte_list_ref(&types, reference_alias));
+
+    let mutable = types.reference(Mutable, list);
+    let wide = types.bits(BitsWidth::B16);
+    let wide_list = types.array(wide);
+    let wide_ref = types.reference(Immutable, wide_list);
+    let scalar_ref = types.reference(Immutable, byte);
+    for other in [list, mutable, wide_ref, scalar_ref] {
+        assert!(!super::is_immutable_byte_list_ref(&types, other));
+    }
+}
+
+#[test]
 fn non_native_scalar_carrier_validates_and_selects_each_band() {
     use cranelift_codegen::ir::types;
 
