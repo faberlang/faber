@@ -1,0 +1,649 @@
+//! Tensor collection-op validation for MIR.
+//!
+//! Validates tensor arithmetic, reductions, indexing, slicing, expansion, shifts,
+//! gather/scatter-add, in-place copies, and category-only tensor operations.
+//! Normalization, rotary embeddings, shape checks, and edge policies live in the
+//! sibling `tensor_contracts` module.
+
+use super::super::{FunctionScope, Validator};
+use crate::{MirOperand, MirRuntimeCall, MirType};
+use radix_lexer::Span;
+use radix_types::{IndexExpr, NumericWidth, Primitive, Type};
+
+impl Validator<'_, '_> {
+    pub(super) fn validate_tensor_sum_axis(
+        &mut self,
+        first_arg_ty: Option<MirType>,
+        call: &MirRuntimeCall,
+        span: Span,
+    ) {
+        let Some(receiver_ty) = first_arg_ty else {
+            return;
+        };
+        if !matches!(self.type_kind(receiver_ty), Type::Tensor(_, _)) {
+            self.error(span, "TensorSumAxis receiver is not a tensor");
+            return;
+        }
+        self.require_tensor_type(call.return_ty, span, "TensorSumAxis result is not a tensor");
+    }
+
+    pub(super) fn validate_tensor_rank(
+        &mut self,
+        first_arg_ty: Option<MirType>,
+        call: &MirRuntimeCall,
+        span: Span,
+    ) {
+        self.require_exact(
+            call.return_ty,
+            self.primitive(Primitive::Numerus),
+            span,
+            "tensor rank result is not numerus",
+        );
+        if let Some(receiver_ty) = first_arg_ty {
+            self.require_tensor_type(receiver_ty, span, "tensor rank receiver is not tensor");
+        }
+    }
+
+    pub(super) fn validate_tensor_norm_op(
+        &mut self,
+        first_arg_ty: Option<MirType>,
+        call: &MirRuntimeCall,
+        span: Span,
+    ) {
+        let Some(receiver_ty) = first_arg_ty else {
+            return;
+        };
+        self.require_tensor_type(receiver_ty, span, "tensor norm receiver is not tensor");
+        if let Type::Tensor(element, _) = self.type_kind(receiver_ty)
+            && !self
+                .context
+                .types
+                .equals(call.return_ty.semantic_id(), *element)
+        {
+            self.error(span, "tensor norm result is not the element type");
+        }
+    }
+
+    pub(super) fn validate_tensor_shape_op(
+        &mut self,
+        first_arg_ty: Option<MirType>,
+        call: &MirRuntimeCall,
+        span: Span,
+    ) {
+        let Some(receiver_ty) = first_arg_ty else {
+            return;
+        };
+        if !matches!(
+            self.type_kind(receiver_ty),
+            Type::Tensor(_, _) | Type::Matrix(_, _) | Type::Sparsa(_, _)
+        ) {
+            self.error(
+                span,
+                "tensor shape receiver is not tensor, matrix or sparsa",
+            );
+        }
+        // Do not require an unbounded list: a result can carry static rank in its
+        // bounds. This check establishes only the list category, not the element
+        // type or agreement between its length and the receiver's rank.
+        if !matches!(
+            self.type_kind(call.return_ty),
+            Type::Array(_) | Type::BoundedArray { .. } | Type::RangedArray { .. }
+        ) {
+            self.error(span, "tensor collection result is not lista");
+        }
+    }
+
+    pub(super) fn validate_tensor_flatten(
+        &mut self,
+        first_arg_ty: Option<MirType>,
+        call: &MirRuntimeCall,
+        span: Span,
+    ) {
+        let Some(receiver_ty) = first_arg_ty else {
+            return;
+        };
+        self.require_tensor_type(receiver_ty, span, "tensor flatten receiver is not tensor");
+        if !matches!(self.type_kind(call.return_ty), Type::Array(_)) {
+            self.error(span, "tensor collection result is not lista");
+        }
+    }
+
+    pub(super) fn validate_tensor_materialize(
+        &mut self,
+        first_arg_ty: Option<MirType>,
+        call: &MirRuntimeCall,
+        span: Span,
+    ) {
+        let Some(receiver_ty) = first_arg_ty else {
+            return;
+        };
+        self.require_tensor_type(
+            receiver_ty,
+            span,
+            "tensor materialize receiver is not tensor",
+        );
+        self.require_tensor_type(
+            call.return_ty,
+            span,
+            "tensor materialize result is not tensor",
+        );
+    }
+
+    /// Check tensor expansion with either a shape list or a static tensor shape witness.
+    ///
+    /// The collection dispatcher checks arity. A tensor witness must admit `TensorExpansion`'s
+    /// order-preserving static axis mapping: source, witness, and result shapes must be literal,
+    /// extents positive, and flat indices representable as `u32`. Source and result elements must
+    /// match, and the witness shape must equal the result shape; witness elements are irrelevant
+    /// because only the source supplies values. A list witness is checked only as an integer
+    /// index vector, not for runtime extents or source/result element agreement.
+    /// Missing or unresolvable operands stop dependent checks after the caller's diagnostics.
+    pub(super) fn validate_tensor_expand(
+        &mut self,
+        scope: &FunctionScope<'_, '_>,
+        call: &MirRuntimeCall,
+        span: Span,
+    ) {
+        let Some(receiver) = call.args.first() else {
+            return;
+        };
+        let Some(receiver_ty) = self.validate_operand(scope, receiver, span) else {
+            return;
+        };
+        self.require_tensor_type(receiver_ty, span, "tensor expand receiver is not tensor");
+        self.require_tensor_type(call.return_ty, span, "tensor expand result is not tensor");
+        let Some(shape_ty) = call
+            .args
+            .get(1)
+            .and_then(|shape| self.validate_operand(scope, shape, span))
+        else {
+            return;
+        };
+        if matches!(
+            self.context.types.get(shape_ty.semantic_id()),
+            Type::Tensor(_, _)
+        ) {
+            if crate::tensor_expansion::TensorExpansion::for_types(
+                receiver_ty,
+                shape_ty,
+                call.return_ty,
+                self.context,
+            )
+            .is_none()
+            {
+                self.error(
+                    span,
+                    "tensor expand tensor witness has no exact compatible static shape",
+                );
+            }
+        } else if !radix_types::is_integer_index_vector(
+            self.context.types.as_table(),
+            shape_ty.semantic_id(),
+        ) {
+            self.error(
+                span,
+                "tensor expand target shape is not an integer lista or static tensor witness",
+            );
+        }
+    }
+
+    /// Check the explicit destination/source contract of `TensorCopyInto(dest, src)`.
+    ///
+    /// Requires two operands, a `vacuum` result, and a destination represented as `Place`, not
+    /// merely a tensor-valued temporary operand. Both operands must be tensors with semantically
+    /// equal element types and index-equal shapes. The destination is an argument, distinct from
+    /// the enclosing statement's optional result destination. This does not perform the copy or
+    /// prove non-aliasing between source and destination.
+    pub(super) fn validate_tensor_copy_into(
+        &mut self,
+        scope: &FunctionScope<'_, '_>,
+        call: &MirRuntimeCall,
+        span: Span,
+    ) {
+        self.require_arg_count(call.args.len(), 2, span, "tensor copy-into runtime call");
+        self.require_exact(
+            call.return_ty,
+            self.primitive(Primitive::Vacuum),
+            span,
+            "tensor copy-into result is not vacuum",
+        );
+        let [dest, src] = call.args.as_slice() else {
+            return;
+        };
+        if !matches!(dest, MirOperand::Place(_)) {
+            self.error(span, "tensor copy-into destination is not a place");
+        }
+        let dest_ty = self.validate_operand(scope, dest, span);
+        let src_ty = self.validate_operand(scope, src, span);
+        let (Some(dest_ty), Some(src_ty)) = (dest_ty, src_ty) else {
+            return;
+        };
+        let (dest_element, dest_shape) =
+            if let Type::Tensor(element, shape) = self.type_kind(dest_ty) {
+                (*element, *shape)
+            } else {
+                self.error(span, "tensor copy-into destination is not tensor");
+                return;
+            };
+        let (src_element, src_shape) = if let Type::Tensor(element, shape) = self.type_kind(src_ty)
+        {
+            (*element, *shape)
+        } else {
+            self.error(span, "tensor copy-into source is not tensor");
+            return;
+        };
+        if !self.context.types.equals(dest_element, src_element) {
+            self.error(span, "tensor copy-into element types differ");
+        }
+        if !self.context.types.index_equals(dest_shape, src_shape) {
+            self.error(span, "tensor copy-into shapes differ");
+        }
+    }
+
+    pub(super) fn validate_tensor_shift(
+        &mut self,
+        scope: &FunctionScope<'_, '_>,
+        first_arg_ty: Option<MirType>,
+        call: &MirRuntimeCall,
+        span: Span,
+    ) {
+        self.require_arg_count(call.args.len(), 2, span, "tensor shift runtime call");
+        let Some(receiver_ty) = first_arg_ty else {
+            return;
+        };
+        let (source_element, source_shape) =
+            if let Type::Tensor(element, shape) = self.type_kind(receiver_ty) {
+                (*element, *shape)
+            } else {
+                self.error(span, "tensor shift receiver is not tensor");
+                return;
+            };
+        let (result_element, result_shape) =
+            if let Type::Tensor(element, shape) = self.type_kind(call.return_ty) {
+                (*element, *shape)
+            } else {
+                self.error(span, "tensor shift result is not tensor");
+                return;
+            };
+        if matches!(self.context.types.get(source_element), Type::Option(_)) {
+            self.error(span, "tensor shift receiver already has nullable elements");
+        }
+        let Type::Option(optional_inner) = self.context.types.get(result_element) else {
+            self.error(span, "tensor shift result elements are not nullable");
+            return;
+        };
+        if !self.context.types.equals(source_element, *optional_inner) {
+            self.error(span, "tensor shift changes the receiver element type");
+        }
+        if !self.context.types.index_equals(source_shape, result_shape) {
+            self.error(span, "tensor shift changes the receiver shape");
+        }
+        if let Some(offsets) = call.args.get(1)
+            && let Some(offset_ty) = self.validate_operand(scope, offsets, span)
+            && !radix_types::is_integer_index_vector(
+                self.context.types.as_table(),
+                offset_ty.semantic_id(),
+            )
+        {
+            self.error(span, "tensor shift offsets are not an integer lista");
+        }
+    }
+
+    pub(super) fn validate_tensor_binary_arithmetic(
+        &mut self,
+        scope: &FunctionScope<'_, '_>,
+        first_arg_ty: Option<MirType>,
+        call: &MirRuntimeCall,
+        span: Span,
+    ) {
+        // Binary elementwise tensor arithmetic accepts `tensor ○ tensor`, `tensor ○ scalar`,
+        // and `scalar ○ tensor` (used by reverse-AD VJP emitters such as `1.0 - t` and
+        // `2.0 * sqrt(x)`), while still rejecting `scalar ○ scalar`.
+        let second_arg_ty = call
+            .args
+            .get(1)
+            .and_then(|arg| self.validate_operand(scope, arg, span));
+        if let Some(lhs) = first_arg_ty {
+            let lhs_is_tensor = self.tensor_leaf_kind(lhs) == Some(false);
+            let rhs_is_tensor =
+                second_arg_ty.is_some_and(|rhs| self.tensor_leaf_kind(rhs) == Some(false));
+            if !lhs_is_tensor && !rhs_is_tensor && (second_arg_ty.is_some() || call.args.len() < 2)
+            {
+                self.error(span, "tensor intrinsic receiver is not tensor");
+            }
+        }
+        self.require_tensor_type(
+            call.return_ty,
+            span,
+            "tensor intrinsic result is not tensor",
+        );
+    }
+
+    pub(super) fn validate_tensor_category_pair(
+        &mut self,
+        first_arg_ty: Option<MirType>,
+        call: &MirRuntimeCall,
+        span: Span,
+    ) {
+        // These tensor operations share category checks only. Additional arguments still
+        // receive general reference validation, but their element/shape relationships are
+        // not proved by requiring tensor receiver and result types.
+        let Some(receiver_ty) = first_arg_ty else {
+            return;
+        };
+        self.require_tensor_type(receiver_ty, span, "tensor intrinsic receiver is not tensor");
+        self.require_tensor_type(
+            call.return_ty,
+            span,
+            "tensor intrinsic result is not tensor",
+        );
+    }
+
+    /// Check tensor categories and per-axis list types for a multidimensional slice.
+    ///
+    /// The dispatcher requires `[receiver, starts, ends, steps, keeps, inclusives]`. The first
+    /// three lists must have integral elements and the last two `bivalens` elements. Only
+    /// `Array` and `BoundedArray` are accepted. Literal capacities must agree with each other
+    /// and with the receiver rank when known; unbounded or symbolic-capacity lists contribute
+    /// no length evidence. At most one diagnostic is appended for disagreement among the list
+    /// capacities; a separate receiver-rank mismatch can also be reported.
+    /// Runtime indices, zero steps, result shape/element relationships, and view aliasing are
+    /// not verified here.
+    pub(super) fn validate_tensor_slice_nd(
+        &mut self,
+        scope: &FunctionScope<'_, '_>,
+        call: &MirRuntimeCall,
+        span: Span,
+    ) {
+        let receiver_ty = call
+            .args
+            .first()
+            .and_then(|arg| self.validate_operand(scope, arg, span));
+        let receiver_rank = receiver_ty.and_then(|ty| self.static_tensor_rank(ty));
+        if let Some(receiver_ty) = receiver_ty {
+            self.require_tensor_type(receiver_ty, span, "tensor slice-nd receiver is not tensor");
+        }
+        self.require_tensor_type(call.return_ty, span, "tensor slice-nd result is not tensor");
+        let mut axis_length: Option<u64> = None;
+        let mut length_error = false;
+        for (index, arg) in call.args.iter().enumerate().skip(1) {
+            let Some(length) = self.validate_tensor_slice_nd_axis_arg(scope, index, arg, span)
+            else {
+                continue;
+            };
+            match axis_length {
+                None => axis_length = Some(length),
+                Some(first) if first != length && !length_error => {
+                    self.error(span, "tensor slice-nd lists do not share one axis length");
+                    length_error = true;
+                }
+                Some(_) => {}
+            }
+        }
+        if let (Some(rank), Some(length)) = (receiver_rank, axis_length)
+            && usize::try_from(length).ok() != Some(rank)
+        {
+            self.error(span, "tensor slice-nd lists do not match receiver rank");
+        }
+    }
+
+    fn validate_tensor_slice_nd_axis_arg(
+        &mut self,
+        scope: &FunctionScope<'_, '_>,
+        index: usize,
+        arg: &MirOperand,
+        span: Span,
+    ) -> Option<u64> {
+        let arg_ty = self.validate_operand(scope, arg, span)?;
+        let (element, capacity) = match self.type_kind(arg_ty) {
+            Type::Array(element) => (*element, None),
+            Type::BoundedArray { element, capacity } => (*element, Some(*capacity)),
+            _ => {
+                self.error(
+                    span,
+                    format!("tensor slice-nd argument {index} is not a lista"),
+                );
+                return None;
+            }
+        };
+        let element_ok = if index >= 4 {
+            matches!(
+                self.context.types.get(element),
+                Type::Primitive(Primitive::Bivalens)
+            )
+        } else {
+            self.is_numeric_integral_type(MirType::semantic(element))
+        };
+        if !element_ok {
+            self.error(
+                span,
+                format!("tensor slice-nd argument {index} has the wrong element type"),
+            );
+        }
+        let capacity = capacity?;
+        match *self.context.types.get_index(capacity) {
+            IndexExpr::Literal(length) => Some(length),
+            _ => None,
+        }
+    }
+
+    pub(super) fn validate_tensor_get(
+        &mut self,
+        first_arg_ty: Option<MirType>,
+        call: &MirRuntimeCall,
+        span: Span,
+    ) {
+        let Some(receiver_ty) = first_arg_ty else {
+            return;
+        };
+        // The coordinate read admits a `matrix<T, [R, C]>` receiver on
+        // the same element/result contract as a tensor.
+        // Coordinate reads and writes may be routed through an access-marker or alias
+        // wrapper (for example, a mutable tensor alias). Peel those transparent wrappers
+        // before classifying the receiver; MIR lowering already guarantees that a write
+        // came from a semantically writable place.
+        let Some(element) = self.tensor_or_matrix_element_type(receiver_ty) else {
+            self.error(span, "tensor get receiver is not tensor");
+            return;
+        };
+        let result_ok = match self.type_kind(call.return_ty) {
+            Type::Option(inner) => self.context.types.equals(*inner, element),
+            _ => self
+                .context
+                .types
+                .equals(call.return_ty.semantic_id(), element),
+        };
+        if !result_ok {
+            self.error(
+                span,
+                "tensor get result must be element or optional element",
+            );
+        }
+    }
+
+    pub(super) fn validate_tensor_set(
+        &mut self,
+        first_arg_ty: Option<MirType>,
+        call: &MirRuntimeCall,
+        span: Span,
+    ) {
+        self.require_exact(
+            call.return_ty,
+            self.primitive(Primitive::Vacuum),
+            span,
+            "tensor mutation result is not vacuum",
+        );
+        if let Some(receiver_ty) = first_arg_ty {
+            self.require_tensor_or_matrix_type(
+                receiver_ty,
+                span,
+                "tensor mutation receiver type mismatch",
+            );
+        }
+    }
+
+    pub(super) fn validate_tensor_fill(
+        &mut self,
+        first_arg_ty: Option<MirType>,
+        call: &MirRuntimeCall,
+        span: Span,
+    ) {
+        if let Some(receiver_ty) = first_arg_ty {
+            self.require_tensor_type(receiver_ty, span, "tensor fill receiver is not tensor");
+        }
+        self.require_tensor_type(call.return_ty, span, "tensor fill result is not tensor");
+    }
+
+    pub(super) fn validate_tensor_reduction(
+        &mut self,
+        scope: &FunctionScope<'_, '_>,
+        first_arg_ty: Option<MirType>,
+        call: &MirRuntimeCall,
+        span: Span,
+    ) {
+        let Some(receiver_ty) = first_arg_ty else {
+            return;
+        };
+        self.require_tensor_type(receiver_ty, span, "tensor reduction receiver is not tensor");
+        if !self.is_numeric_type(call.return_ty) {
+            self.error(span, "tensor reduction result is not numeric");
+        }
+        if let Some(identity) = call
+            .args
+            .get(1)
+            .and_then(|arg| self.validate_operand(scope, arg, span))
+            && !self.is_numeric_type(identity)
+        {
+            self.error(span, "tensor reduction identity is not numeric");
+        }
+    }
+
+    pub(super) fn validate_tensor_cross_entropy(
+        &mut self,
+        first_arg_ty: Option<MirType>,
+        call: &MirRuntimeCall,
+        span: Span,
+    ) {
+        let Some(receiver_ty) = first_arg_ty else {
+            return;
+        };
+        self.require_tensor_type(
+            receiver_ty,
+            span,
+            "tensor crux_entropia receiver is not tensor",
+        );
+        if !self.is_numeric_type(call.return_ty) {
+            self.error(span, "tensor crux_entropia result is not numeric");
+        }
+    }
+
+    fn validate_tensor_ids_operand(
+        &mut self,
+        ids_ty: MirType,
+        span: Span,
+        not_ids_msg: &'static str,
+        not_rank_one_msg: &'static str,
+    ) {
+        // IDs are signed or unsigned 32-bit tensor storage, not an integer list.
+        // A dynamic extent can still have a known rank; compare rank whenever
+        // the shape representation supplies it.
+        let is_integer_ids = matches!(
+            self.type_kind(ids_ty),
+            Type::Tensor(element, _)
+                if matches!(
+                    self.context.types.get(*element),
+                    Type::SizedNumeric(Primitive::Numerus, NumericWidth::U32 | NumericWidth::I32)
+                )
+        );
+        if !is_integer_ids {
+            self.error(span, not_ids_msg);
+        } else if self
+            .static_tensor_rank(ids_ty)
+            .is_some_and(|rank| rank != 1)
+        {
+            self.error(span, not_rank_one_msg);
+        }
+    }
+
+    pub(super) fn validate_tensor_gather(
+        &mut self,
+        scope: &FunctionScope<'_, '_>,
+        first_arg_ty: Option<MirType>,
+        call: &MirRuntimeCall,
+        span: Span,
+    ) {
+        let Some(receiver_ty) = first_arg_ty else {
+            return;
+        };
+        self.require_tensor_type(receiver_ty, span, "tensor gather receiver is not tensor");
+        if let Some(ids_ty) = call
+            .args
+            .get(1)
+            .and_then(|arg| self.validate_operand(scope, arg, span))
+        {
+            self.validate_tensor_ids_operand(
+                ids_ty,
+                span,
+                "tensor gather ids is not a tensor<i32 | u32, [n]>",
+                "tensor gather ids must be a rank-1 tensor",
+            );
+        }
+        self.require_tensor_type(call.return_ty, span, "tensor gather result is not tensor");
+    }
+
+    pub(super) fn validate_tensor_scatter_add(
+        &mut self,
+        scope: &FunctionScope<'_, '_>,
+        call: &MirRuntimeCall,
+        span: Span,
+    ) {
+        // Mirror of the gather contract with the two tensor operands
+        // swapped: [ids, updates] → [V, D], V taken from the result.
+        if let Some(ids_ty) = call
+            .args
+            .first()
+            .and_then(|arg| self.validate_operand(scope, arg, span))
+        {
+            self.validate_tensor_ids_operand(
+                ids_ty,
+                span,
+                "tensor scatter-add ids is not a tensor<i32 | u32, [n]>",
+                "tensor scatter-add ids must be a rank-1 tensor",
+            );
+        }
+        let Some(updates_ty) = call
+            .args
+            .get(1)
+            .and_then(|arg| self.validate_operand(scope, arg, span))
+        else {
+            return;
+        };
+        let updates_element = if let Type::Tensor(element, _) = self.type_kind(updates_ty) {
+            *element
+        } else {
+            self.error(span, "tensor scatter-add updates is not tensor");
+            return;
+        };
+        if self
+            .static_tensor_rank(updates_ty)
+            .is_some_and(|rank| rank != 2)
+        {
+            self.error(span, "tensor scatter-add updates must be a rank-2 tensor");
+        }
+        match self.type_kind(call.return_ty) {
+            Type::Tensor(result_element, _) => {
+                let result_element = *result_element;
+                if self
+                    .static_tensor_rank(call.return_ty)
+                    .is_some_and(|rank| rank != 2)
+                {
+                    self.error(span, "tensor scatter-add result must be a rank-2 tensor");
+                }
+                if !self.context.types.equals(updates_element, result_element) {
+                    self.error(span, "tensor scatter-add result element type mismatch");
+                }
+            }
+            _ => self.error(span, "tensor scatter-add result is not tensor"),
+        }
+    }
+}

@@ -553,3 +553,225 @@ fn binary_tensor_arithmetic_admits_scalar_first_and_rejects_scalar_pairs() {
         );
     }
 }
+
+#[test]
+fn exact_i64_from_float_decodes_whole_numbers_and_rejects_invalid_values() {
+    use super::intrinsic::exact_i64_from_float;
+
+    assert_eq!(exact_i64_from_float(0.0), Some(0));
+    assert_eq!(exact_i64_from_float(-0.0), Some(0));
+    assert_eq!(exact_i64_from_float(1.0), Some(1));
+    assert_eq!(exact_i64_from_float(64.0), Some(64));
+    assert_eq!(exact_i64_from_float(-4.0), Some(-4));
+    assert_eq!(exact_i64_from_float(2.0_f64.powi(52)), Some(1_i64 << 52));
+    assert_eq!(exact_i64_from_float(2.0_f64.powi(62)), Some(1_i64 << 62));
+    assert_eq!(exact_i64_from_float(-(2.0_f64.powi(63))), Some(i64::MIN));
+
+    assert_eq!(exact_i64_from_float(0.5), None);
+    assert_eq!(exact_i64_from_float(1.5), None);
+    assert_eq!(exact_i64_from_float(f64::MIN_POSITIVE / 2.0), None);
+    assert_eq!(exact_i64_from_float(2.0_f64.powi(63)), None);
+    assert_eq!(exact_i64_from_float(f64::NAN), None);
+    assert_eq!(exact_i64_from_float(f64::INFINITY), None);
+    assert_eq!(exact_i64_from_float(f64::NEG_INFINITY), None);
+}
+
+#[test]
+fn custom_edge_policy_with_short_remap_and_transform_reports_diagnostics_without_panicking() {
+    let mut types = TypeTable::new();
+    let policy_def = DefId(90);
+    let policy_ty = MirType::semantic(types.intern(Type::Struct(policy_def)));
+    let f32_id = types.sized_numeric(Primitive::Fractus, radix_types::NumericWidth::F32);
+    let f32_ty = MirType::semantic(f32_id);
+    let i64_ty = MirType::semantic(types.primitive(Primitive::Numerus));
+    let axis = types.intern_index(radix_types::IndexExpr::Literal(4));
+    let shape = types.intern_index(radix_types::IndexExpr::Tuple(vec![axis]));
+    let tensor_ty = MirType::semantic(types.tensor_with_shape(f32_id, shape));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+
+    let remap_fn = MirFunction {
+        id: MirFunctionId(1),
+        source: None,
+        name: None,
+        params: vec![crate::MirParam {
+            local: MirLocalId(0),
+            name: None,
+            ty: policy_ty,
+            mode: crate::MirParamMode::Owned,
+            span: Span::default(),
+        }],
+        locals: vec![local(0, policy_ty)],
+        temps: vec![],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Constant(MirConstant::Int(0)))),
+                span: Span::default(),
+            },
+            span: Span::default(),
+        }],
+        return_ty: i64_ty,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span: Span::default(),
+    };
+    let transform_fn = MirFunction {
+        id: MirFunctionId(2),
+        source: None,
+        name: None,
+        params: vec![
+            crate::MirParam {
+                local: MirLocalId(0),
+                name: None,
+                ty: policy_ty,
+                mode: crate::MirParamMode::Owned,
+                span: Span::default(),
+            },
+            crate::MirParam {
+                local: MirLocalId(1),
+                name: None,
+                ty: i64_ty,
+                mode: crate::MirParamMode::Owned,
+                span: Span::default(),
+            },
+            crate::MirParam {
+                local: MirLocalId(2),
+                name: None,
+                ty: f32_ty,
+                mode: crate::MirParamMode::Owned,
+                span: Span::default(),
+            },
+        ],
+        locals: vec![local(0, policy_ty), local(1, i64_ty), local(2, f32_ty)],
+        temps: vec![],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(place(2))),
+                span: Span::default(),
+            },
+            span: Span::default(),
+        }],
+        return_ty: f32_ty,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span: Span::default(),
+    };
+
+    let mut mir = program(
+        &types,
+        vec![local(0, tensor_ty), local(1, tensor_ty)],
+        vec![runtime(
+            MirIntrinsic::TensorLimes(crate::MirEdgePolicy::Custom {
+                policy_def,
+                remap: MirFunctionId(1),
+                transform: Some(MirFunctionId(2)),
+            }),
+            vec![place(0)],
+            tensor_ty,
+            Some(1),
+        )],
+    );
+    mir.functions[0].return_ty = vacuum;
+    mir.functions.push(remap_fn);
+    mir.functions.push(transform_fn);
+
+    let mut context = MirValidationContext::new(&types);
+    context
+        .struct_fields
+        .insert(policy_def, std::collections::HashMap::default());
+
+    assert_eq!(
+        issues_with_context(&mir, &context),
+        [
+            "mir_validation_tensor_edge_resolution_remap_callback_has_an_invalid_receiver_coordinate_arity"
+        ]
+    );
+}
+
+#[test]
+fn collection_variable_arity_diagnostics_preserve_exact_issue_identities() {
+    let mut types = TypeTable::new();
+    let f32_id = types.sized_numeric(Primitive::Fractus, radix_types::NumericWidth::F32);
+    let f32_ty = MirType::semantic(f32_id);
+    let bool_ty = MirType::semantic(types.primitive(Primitive::Bivalens));
+    let axis = types.intern_index(radix_types::IndexExpr::Literal(4));
+    let shape = types.intern_index(radix_types::IndexExpr::Tuple(vec![axis]));
+    let tensor_ty = MirType::semantic(types.tensor_with_shape(f32_id, shape));
+
+    let mir = program(
+        &types,
+        vec![
+            local(0, tensor_ty),
+            local(1, f32_ty),
+            local(2, bool_ty),
+            local(3, tensor_ty),
+        ],
+        vec![
+            runtime(
+                MirIntrinsic::Collection(crate::MirCollectionOp::Approximate),
+                vec![place(1), place(1)],
+                bool_ty,
+                Some(2),
+            ),
+            runtime(
+                MirIntrinsic::Collection(crate::MirCollectionOp::TensorLayerNorm),
+                vec![place(0), place(1)],
+                tensor_ty,
+                Some(3),
+            ),
+            runtime(
+                MirIntrinsic::Collection(crate::MirCollectionOp::TensorFromFlat),
+                vec![place(0)],
+                tensor_ty,
+                Some(3),
+            ),
+            runtime(
+                MirIntrinsic::Collection(crate::MirCollectionOp::TensorGather),
+                vec![place(0)],
+                tensor_ty,
+                Some(3),
+            ),
+            runtime(
+                MirIntrinsic::Collection(crate::MirCollectionOp::TensorMax),
+                vec![place(0), place(1), place(1)],
+                f32_ty,
+                Some(1),
+            ),
+            runtime(
+                MirIntrinsic::Collection(crate::MirCollectionOp::TensorSlice),
+                vec![place(0)],
+                tensor_ty,
+                Some(3),
+            ),
+            runtime(
+                MirIntrinsic::Collection(crate::MirCollectionOp::TensorBatchedAttention),
+                vec![place(0)],
+                tensor_ty,
+                Some(3),
+            ),
+        ],
+    );
+
+    let found = issues(&mir, &types);
+    for expected in [
+        "mir_validation_collection_approximate_expects_3_or_5_mir_arguments",
+        "mir_validation_collection_tensorlayernorm_expects_3_5_mir_arguments",
+        "mir_validation_collection_tensorfromflat_expects_3_or_4_mir_arguments",
+        "mir_validation_collection_tensorgather_expects_2_or_3_mir_arguments",
+        "mir_validation_collection_tensormax_expects_1_or_2_mir_arguments",
+        "mir_validation_collection_tensorslice_expects_3_or_4_mir_arguments",
+        "mir_validation_collection_tensorbatchedattention_expects_7_16_mir_arguments",
+    ] {
+        assert!(
+            found.iter().any(|issue| issue == expected),
+            "missing expected arity issue {expected} in {found:?}"
+        );
+    }
+}
