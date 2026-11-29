@@ -222,6 +222,25 @@ fn fill_row_program(case: &FillProgram, types: &mut TypeTable) -> (MirProgram, T
         nota(MirOperand::Place(place(7)), unit),
         nota(MirOperand::Place(place(6)), unit),
         nota(MirOperand::Place(place(0)), unit),
+        // A dropped row Fill mutates its receiver.
+        call(
+            None,
+            MirIntrinsic::Collection(MirCollectionOp::TensorFill),
+            vec![MirOperand::Place(place(0)), MirOperand::Place(place(3))],
+            receiver,
+        ),
+        nota(MirOperand::Place(place(0)), unit),
+        // A dropped scalar Fill also mutates its receiver.
+        call(
+            None,
+            MirIntrinsic::Collection(MirCollectionOp::TensorFill),
+            vec![
+                MirOperand::Place(place(0)),
+                MirOperand::Constant(case.fill_data[0].clone()),
+            ],
+            receiver,
+        ),
+        nota(MirOperand::Place(place(0)), unit),
     ];
     let locals = [
         receiver,
@@ -306,30 +325,54 @@ fn cases() -> Vec<Case> {
     ]
 }
 
-// Compute from the receiver coordinates, independently of the bridge's traversal.
+// Compute values by decoding each receiver coordinate, independently of the bridge's traversal.
 fn expected(case: &Case) -> String {
     let count = case.shape.iter().map(|&n| n as usize).product::<usize>();
-    let width = *case.shape.last().unwrap() as usize;
-    let values: Vec<_> = (0..count)
-        .map(|index| {
-            if case.scalar {
-                case.fill[0]
-            } else {
-                case.fill[index / width]
+    let row_values: Vec<_> = (0..count)
+        .map(|flat_index| {
+            let mut row_index = 0;
+            for axis in 0..case.shape.len().saturating_sub(1) {
+                let stride = case.shape[axis + 1..]
+                    .iter()
+                    .map(|&extent| extent as usize)
+                    .product::<usize>();
+                let coordinate = (flat_index / stride) % case.shape[axis] as usize;
+                row_index = row_index * case.shape[axis] as usize + coordinate;
             }
+            case.fill[row_index]
         })
         .collect();
-    let dense = format!(
-        "[{}]\n",
-        values
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join(", ")
-    );
-    let zeros = format!("[{}]\n", vec!["0.0"; count].join(", "));
-    let replaced = format!("[{}]\n", vec!["-9.5"; count].join(", "));
-    format!("{dense}{zeros}{replaced}{dense}{zeros}")
+    let bound_values: Vec<_> = if case.scalar {
+        vec![case.fill[0]; count]
+    } else {
+        row_values.clone()
+    };
+    // The runtime renders a whole float with one fraction digit (`0.0`),
+    // the shared display contract every route follows.
+    let line = |values: &[f64]| {
+        format!(
+            "[{}]\n",
+            values
+                .iter()
+                .copied()
+                .map(radix_runtime_contract::display::display_fractus)
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    };
+    let zeros = vec![0.0; count];
+    let replaced = vec![-9.5; count];
+    let dropped_scalar = vec![case.fill[0]; count];
+    format!(
+        "{}{}{}{}{}{}{}",
+        line(&bound_values),
+        line(&zeros),
+        line(&replaced),
+        line(&bound_values),
+        line(&zeros),
+        line(&row_values),
+        line(&dropped_scalar),
+    )
 }
 
 #[test]
