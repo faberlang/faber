@@ -905,6 +905,10 @@ help = "viết mỗi câu lệnh một dạng 'target ⇇ value'; '⇇' không c
 message = "dấu phân cách trần `⌈` và `⌉` đóng một phép lấy trần; `⌈x⌋` không phải dạng làm tròn"
 help = "viết `⌊x⌉` để làm tròn tới số nguyên gần nhất, khi hòa chọn số chẵn lân cận; viết `⌈x⌉` cho trần hoặc `⌊x⌋` cho sàn"
 
+[diagnostics.PARSE030.issues.extrema_glyph_retired]
+message = "`{glyph}` là toán tử cực trị đã bị loại bỏ; dùng `{replacement}`"
+help = "viết `{replacement}` thay cho `{glyph}`"
+
 [diagnostics.PARSE030.issues.dot_glyph_retired]
 message = "toán tử tích trong `{glyph}` đã ngừng dùng; dùng `{replacement}`"
 help = "viết `{replacement}` (U+22C5 DOT OPERATOR) thay cho `{glyph}` (U+00B7 MIDDLE DOT)"

@@ -869,6 +869,10 @@ help = "تحقق من صياغة التعبير"
 message = "حدّا السقف `⌈` و`⌉` يغلقان السقف؛ `⌈x⌋` ليس صيغة تقريب"
 help = "اكتب `⌊x⌉` للتقريب إلى أقرب عدد صحيح مع توجيه التعادل إلى الجار الزوجي؛ واكتب `⌈x⌉` للسقف أو `⌊x⌋` للأرضية"
 
+[diagnostics.PARSE030.issues.extrema_glyph_retired]
+message = "`{glyph}` عامل للقيمة القصوى أو الدنيا ملغى؛ استخدم `{replacement}`"
+help = "اكتب `{replacement}` بدل `{glyph}`"
+
 [diagnostics.PARSE030.issues.dot_glyph_retired]
 message = "العامل `{glyph}` للضرب الداخلي ملغى؛ استخدم `{replacement}`"
 help = "اكتب `{replacement}` (U+22C5 DOT OPERATOR) بدلاً من `{glyph}` (U+00B7 MIDDLE DOT)"

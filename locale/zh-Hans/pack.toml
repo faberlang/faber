@@ -913,6 +913,10 @@ help = "检查表达式语法"
 message = "上取整的定界符是 `⌈` 和 `⌉`；`⌈x⌋` 不是取整形式"
 help = "用 `⌊x⌉` 取最近整数，平局取偶数邻值；用 `⌈x⌉` 上取整，或用 `⌊x⌋` 下取整"
 
+[diagnostics.PARSE030.issues.extrema_glyph_retired]
+message = "`{glyph}` 是已废弃的极值运算符；使用 `{replacement}`"
+help = "用 `{replacement}` 代替 `{glyph}`"
+
 [diagnostics.PARSE030.issues.dot_glyph_retired]
 message = "内积运算符 `{glyph}` 已停用；请使用 `{replacement}`"
 help = "用 `{replacement}`（U+22C5 DOT OPERATOR）代替 `{glyph}`（U+00B7 MIDDLE DOT）"

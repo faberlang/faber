@@ -1452,6 +1452,10 @@ help = "write a tensor, vector or matrix type followed by empty braces, or build
 message = "the ceiling delimiters `⌈` and `⌉` close a ceiling; `⌈x⌋` is not a rounding form"
 help = "write `⌊x⌉` to round to the nearest integer, ties to the even neighbour; write `⌈x⌉` for the ceiling or `⌊x⌋` for the floor"
 
+[diagnostics.PARSE030.issues.extrema_glyph_retired]
+message = "`{glyph}` is a retired extrema operator; use `{replacement}`"
+help = "write `{replacement}` for `{glyph}`"
+
 [diagnostics.PARSE030.issues.dot_glyph_retired]
 message = "`{glyph}` is a retired inner-product operator; use `{replacement}`"
 help = "write `{replacement}` (U+22C5 DOT OPERATOR) instead of `{glyph}` (U+00B7 MIDDLE DOT)"

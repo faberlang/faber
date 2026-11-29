@@ -934,3 +934,31 @@ fn mixed_script_advisory_renders_prose_in_every_installed_pack() {
         );
     }
 }
+
+#[test]
+fn extrema_retirement_templates_render_both_glyphs_in_all_locales() {
+    for locale in ["ar", "en", "hi", "la", "th-TH", "vi", "zh-Hans", "zh-Hant"] {
+        let pack = LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(locale))
+            .unwrap_or_else(|err| panic!("{locale}: {err}"));
+        assert!(
+            pack.diagnostics["PARSE030"]
+                .issues
+                .contains_key("extrema_glyph_retired")
+        );
+        for (glyph, replacement) in [("⤒", "⊔"), ("⤓", "⊓")] {
+            let diagnostic = radix_diagnostics::Diagnostic::error("retired operator")
+                .with_code("PARSE030")
+                .with_arg("issue", "extrema_glyph_retired")
+                .with_arg("glyph", glyph)
+                .with_arg("replacement", replacement);
+            let rendered = pack
+                .render_diagnostic_text(&diagnostic)
+                .expect("valid template")
+                .expect("PARSE030 row");
+            assert!(rendered.message.contains(glyph), "{locale}: {}", rendered.message);
+            assert!(rendered.message.contains(replacement), "{locale}: {}", rendered.message);
+            let help = rendered.help.expect("migration help");
+            assert!(help.contains(glyph) && help.contains(replacement), "{locale}: {help}");
+        }
+    }
+}

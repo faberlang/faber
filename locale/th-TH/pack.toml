@@ -869,6 +869,10 @@ help = "ตรวจไวยากรณ์นิพจน์"
 message = "ตัวคั่น ceiling `⌈` และ `⌉` ปิด ceiling; `⌈x⌋` ไม่ใช่รูปแบบการปัดเศษ"
 help = "เขียน `⌊x⌉` เพื่อปัดเป็นจำนวนเต็มที่ใกล้ที่สุด เมื่อเสมอให้เลือกเพื่อนบ้านที่เป็นเลขคู่; เขียน `⌈x⌉` สำหรับ ceiling หรือ `⌊x⌋` สำหรับ floor"
 
+[diagnostics.PARSE030.issues.extrema_glyph_retired]
+message = "`{glyph}` เป็นตัวดำเนินการหาค่าสูงสุดหรือต่ำสุดที่เลิกใช้แล้ว; ใช้ `{replacement}`"
+help = "เขียน `{replacement}` แทน `{glyph}`"
+
 [diagnostics.PARSE030.issues.dot_glyph_retired]
 message = "ตัวดำเนินการผลคูณภายใน `{glyph}` เลิกใช้แล้ว; ใช้ `{replacement}`"
 help = "เขียน `{replacement}` (U+22C5 DOT OPERATOR) แทน `{glyph}` (U+00B7 MIDDLE DOT)"
