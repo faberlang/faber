@@ -1349,7 +1349,7 @@ impl Emitter<'_> {
             // producing a successful empty program. The runtime owns the trap's exit behavior.
             out.push_str("    ");
             out.push_str(&crate::trap::c_trap_lit(
-                "no entry function in MIR program",
+                radix_codegen_shared::entry_exit::NO_ENTRY_FUNCTION,
                 radix_runtime_contract::trap::TrapKind::ProgramLogic,
             ));
             out.push_str(";\n}\n");
