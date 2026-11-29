@@ -487,6 +487,28 @@ fn second_region_precedes_post_loop_refusal() {
 }
 
 #[test]
+fn loop_followed_by_grid_reduction_requires_two_regions() {
+    let first_span = Span::new(1, 5);
+    let second_span = Span::new(10, 15);
+    let first = iteration(70, HirIteraMode::Ex, Some(1), first_span);
+    let second = reduction(71, HirReductionOp::Sum, false, second_span);
+    let input = block(
+        vec![
+            statement(72, HirStatementKind::Expr(first), first_span),
+            statement(73, HirStatementKind::Expr(second), second_span),
+        ],
+        None,
+    );
+    assert_eq!(
+        select_lane_region(&input),
+        Err(LaneRegionError::SecondRegion {
+            first_span,
+            second_span,
+        })
+    );
+}
+
+#[test]
 fn post_loop_rules_are_unchanged() {
     let loop_expr = iteration(40, HirIteraMode::Ex, Some(1), Span::new(1, 2));
     let input = block(
