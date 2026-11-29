@@ -945,6 +945,8 @@ pub enum InterfaceGenericParamDefault {
     Typus(Box<InterfaceTypeSnapshot>),
     /// Natural-number size default, including zero.
     Magnitudo(u64),
+    /// Bare policy-member default.
+    Via(String),
 }
 
 /// Supported generic restrictions; semantic `Implet` bounds have no portable variant here.
@@ -2149,6 +2151,9 @@ fn import_interface_callable_inner(
                             InterfaceGenericParamDefault::Magnitudo(value) => {
                                 Ok(SemanticGenericParamDefault::Magnitudo(*value))
                             }
+                            InterfaceGenericParamDefault::Via(member) => {
+                                Ok(SemanticGenericParamDefault::Via(interner.intern(member)))
+                            }
                         })
                         .transpose()?,
                 })
@@ -2281,6 +2286,11 @@ fn snapshot_interface_callable_inner(
                             }
                             SemanticGenericParamDefault::Magnitudo(value) => {
                                 Ok(InterfaceGenericParamDefault::Magnitudo(*value))
+                            }
+                            SemanticGenericParamDefault::Via(member) => {
+                                Ok(InterfaceGenericParamDefault::Via(
+                                    interner.resolve(*member).to_owned(),
+                                ))
                             }
                         })
                         .transpose()?,

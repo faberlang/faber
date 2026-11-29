@@ -750,7 +750,8 @@ fn rewrite_template(
                 SemanticGenericParamDefault::Typus(t) => {
                     rewriter.try_ty(t);
                 }
-                SemanticGenericParamDefault::Magnitudo(_) => {}
+                SemanticGenericParamDefault::Magnitudo(_) | SemanticGenericParamDefault::Via(_) => {
+                }
             }
         }
     }

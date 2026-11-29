@@ -58,6 +58,72 @@ incipit {
 }
 
 #[test]
+fn defaulted_policy_binds_the_declared_member_when_the_call_omits_it() {
+    let fixture = crate::test_support::analyze_source_la(
+        r"functio tag<via V = summa>(numerus x) → numerus {
+    redde x
+}
+
+incipit {
+    sit numerus y ← tag(7)
+}",
+    );
+    accepts(&fixture);
+    let binding = fixture
+        .result
+        .types
+        .resolved_generic_calls
+        .iter()
+        .flat_map(|row| row.bindings.iter())
+        .find(|binding| fixture.interner.resolve(binding.name) == "V")
+        .expect("resolved V binding");
+    assert_eq!(binding.source, GenericBindingSource::Defaulted);
+    match binding.witness {
+        GenericWitness::Via(GenericPolicyArg::Policy(sym)) => {
+            assert_eq!(fixture.interner.resolve(sym), "summa");
+        }
+        other => panic!("expected defaulted Via(Policy) witness, got {other:?}"),
+    }
+}
+
+#[test]
+fn explicit_policy_argument_overrides_the_default() {
+    let fixture = crate::test_support::analyze_source_la(
+        r"functio tag<via V = summa>(numerus x) → numerus {
+    redde x
+}
+
+incipit {
+    sit numerus y ← tag<via maxima>(7)
+}",
+    );
+    accepts(&fixture);
+    let binding = fixture
+        .result
+        .types
+        .resolved_generic_calls
+        .iter()
+        .flat_map(|row| row.bindings.iter())
+        .find(|binding| fixture.interner.resolve(binding.name) == "V")
+        .expect("resolved V binding");
+    assert_eq!(binding.source, GenericBindingSource::Explicit);
+}
+
+#[test]
+fn defaulted_policy_member_still_uses_the_policy_vocabulary() {
+    let fixture = crate::test_support::analyze_source_la(
+        r"functio tag<via V = nonsense>(numerus x) → numerus {
+    redde x
+}
+
+incipit {
+    sit numerus y ← tag(7)
+}",
+    );
+    rejects_with_issue(&fixture, "generic_policy_arg_invalid");
+}
+
+#[test]
 fn local_value_with_same_name_does_not_collide_with_policy_arg() {
     let fixture = crate::test_support::analyze_source_la(
         r"functio tag<via V>(numerus x) → numerus {

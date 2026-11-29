@@ -205,6 +205,9 @@ impl Lowerer<'_> {
                     radix_syntax::GenericParamDefault::Magnitudo { value, .. } => {
                         radix_types::SemanticGenericParamDefault::Magnitudo(*value)
                     }
+                    radix_syntax::GenericParamDefault::Via(member, _) => {
+                        radix_types::SemanticGenericParamDefault::Via(member.name)
+                    }
                 }),
             })
             .collect()

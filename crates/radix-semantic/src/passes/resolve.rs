@@ -3939,6 +3939,9 @@ fn register_named_generic_descriptors(
                 Some(radix_syntax::GenericParamDefault::Magnitudo { value, .. }) => {
                     Some(SemanticGenericParamDefault::Magnitudo(*value))
                 }
+                Some(radix_syntax::GenericParamDefault::Via(member, _)) => {
+                    Some(SemanticGenericParamDefault::Via(member.name))
+                }
                 None => None,
             };
             descriptors.push(GenericParamDescriptor {

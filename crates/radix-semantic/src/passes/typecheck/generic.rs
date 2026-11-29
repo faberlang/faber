@@ -2309,6 +2309,27 @@ impl TypeChecker<'_> {
                     GenericParamSort::Via => {
                         if let Some(policy) = policy_vars.get(&param.name).copied() {
                             (GenericBindingSource::Explicit, GenericWitness::Via(policy))
+                        } else if let Some(SemanticGenericParamDefault::Via(member)) = param.default
+                        {
+                            let invalid = self
+                                .interner
+                                .map(|interner| interner.resolve(member).to_owned())
+                                .filter(|name| {
+                                    !name.is_empty()
+                                        && !is_valid_concrete_policy_name(name, self.locale_pack)
+                                });
+                            if let Some(name) = invalid {
+                                self.invalid_operand_types_with_args(
+                                    ISSUE_GENERIC_POLICY_ARG_INVALID,
+                                    span,
+                                    &[("policy", name)],
+                                );
+                                return None;
+                            }
+                            (
+                                GenericBindingSource::Defaulted,
+                                GenericWitness::Via(radix_types::GenericPolicyArg::Policy(member)),
+                            )
                         } else {
                             return None;
                         }
@@ -2477,6 +2498,9 @@ impl TypeChecker<'_> {
                 continue;
             }
             if policy_vars.contains_key(&param.name) {
+                continue;
+            }
+            if matches!(param.default, Some(SemanticGenericParamDefault::Via(_))) {
                 continue;
             }
             let param_name = self.param_name_for_diagnostic(param.name);

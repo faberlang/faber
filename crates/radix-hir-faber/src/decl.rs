@@ -1394,6 +1394,9 @@ impl super::FaberCodegen<'_> {
                     SemanticGenericParamDefault::Magnitudo(value) => {
                         writer.write(&value.to_string());
                     }
+                    SemanticGenericParamDefault::Via(member) => {
+                        writer.write(&self.symbol_to_string(*member));
+                    }
                 }
             }
         }

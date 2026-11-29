@@ -456,17 +456,50 @@ fn rejects_type_or_size_param_after_via_param() {
 }
 
 #[test]
-fn rejects_via_param_defaults() {
+fn parses_via_param_default_as_bare_member() {
     for source in [
-        "functio bad<via V = summa>(numerus x) → numerus { redde x }",
-        "functio bad<via V = 42>(numerus x) → numerus { redde x }",
-        "functio bad<via V = >(numerus x) → numerus { redde x }",
+        "functio a<via V = summa>(numerus x) → numerus { redde x }",
+        "functio b<T, via V = summa>(T x) → T { redde x }",
+        "functio c<magnitudo N, via V = summa>(numerus x) → numerus { redde x }",
     ] {
-        crate::test_support::assert_parse_error_issue_la(
-            source,
-            "generic_policy_default_unsupported",
-        );
+        let result = parse_ok_la(source);
+        let program = result.program.as_ref().expect("program");
+        let radix_syntax::StmtKind::Func(func) = &program.statements[0].kind else {
+            panic!("expected function declaration");
+        };
+        let param = func.type_params.last().expect("policy param");
+        assert_eq!(param.kind, radix_syntax::GenericParamKind::Via);
+        match param.default.as_ref().expect("default") {
+            radix_syntax::GenericParamDefault::Via(member, span) => {
+                assert_eq!(
+                    crate::test_support::symbol_name(&result, member.name),
+                    "summa"
+                );
+                assert_eq!(*span, member.span);
+            }
+            other => panic!("expected policy default, got {other:?}"),
+        }
     }
+}
+
+#[test]
+fn rejects_non_member_via_param_defaults() {
+    crate::test_support::assert_parse_error_issue_la(
+        "functio bad<via V = 42>(numerus x) → numerus { redde x }",
+        "generic_default_wrong_class",
+    );
+    crate::test_support::assert_parse_error_issue_la(
+        "functio bad<via V = >(numerus x) → numerus { redde x }",
+        "generic_default_missing_value",
+    );
+}
+
+#[test]
+fn rejects_non_trailing_default_after_via_default() {
+    crate::test_support::assert_parse_error_issue_la(
+        "functio bad<T, via V = summa, via W>(T x) → T { redde x }",
+        "generic_default_not_trailing",
+    );
 }
 
 #[test]

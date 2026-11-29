@@ -3309,6 +3309,9 @@ fn interface_callable_params(
                     Some(crate::syntax::GenericParamDefault::Magnitudo { value, .. }) => {
                         Some(InterfaceGenericParamDefault::Magnitudo(*value))
                     }
+                    Some(crate::syntax::GenericParamDefault::Via(member, _)) => {
+                        Some(InterfaceGenericParamDefault::Via(interner.resolve(member.name).to_owned()))
+                    }
                     None => None,
                 },
             })

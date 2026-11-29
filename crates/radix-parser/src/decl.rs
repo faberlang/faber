@@ -4517,10 +4517,12 @@ impl Parser {
     /// generic-params       := '<' generic-param (',' generic-param)* '>'
     /// generic-param        := ident generic-bound? generic-type-default?
     ///                        | `magnitudo` ident generic-size-default?
+    ///                        | `via` ident generic-policy-default?
     /// generic-bound        := `implet` contract-ref ('∩' contract-ref)*
     /// contract-ref         := ident ('<' type (',' type)* '>')?
     /// generic-type-default := '=' type
     /// generic-size-default := '=' NATURAL
+    /// generic-policy-default := '=' ident
     /// ```
     ///
     /// Type parameters (`T`) precede size parameters (`magnitudo N`). A
@@ -4599,9 +4601,6 @@ impl Parser {
             }
 
             let default = if self.eat(&TokenKind::Eq) {
-                if kind == GenericParamKind::Via {
-                    return Err(self.generic_policy_default_unsupported_error(&name));
-                }
                 seen_default = true;
                 Some(self.parse_generic_default(kind, &name)?)
             } else {
@@ -4688,7 +4687,14 @@ impl Parser {
                 }
                 Err(self.generic_default_wrong_class_error(kind, name))
             }
-            GenericParamKind::Via => Err(self.generic_policy_default_unsupported_error(name)),
+            GenericParamKind::Via => {
+                if !matches!(self.peek().kind, TokenKind::Ident(_)) {
+                    return Err(self.generic_default_wrong_class_error(kind, name));
+                }
+                let member = self.parse_ident()?;
+                let span = member.span;
+                Ok(GenericParamDefault::Via(member, span))
+            }
         }
     }
 
@@ -4705,15 +4711,9 @@ impl Parser {
     fn generic_default_expectation(kind: GenericParamKind) -> &'static str {
         match kind {
             GenericParamKind::Typus => "type_annotation",
-            GenericParamKind::Magnitudo | GenericParamKind::Via => "natural_literal",
+            GenericParamKind::Magnitudo => "natural_literal",
+            GenericParamKind::Via => "policy_member",
         }
-    }
-
-    /// Reject an `=` default on a `via` policy parameter (policy parameters do not take defaults).
-    fn generic_policy_default_unsupported_error(&self, name: &Ident) -> ParseError {
-        ParseError::structured(ParseErrorKind::TypeParameterInvalid, name.span)
-            .with_arg("issue", "generic_policy_default_unsupported")
-            .with_arg("parameter", self.interner.resolve(name.name).to_owned())
     }
 
     /// Diagnose the removed runtime-coalescing default spelling at the current token.

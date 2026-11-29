@@ -1,7 +1,7 @@
 +++ toml
 term = "policy-param"
 kind = "concept"
-grammar = ["fab_file", "program", "statement", "functio_decl", "generic_params", "policy_param_list", "policy_param", "call_type_args", "call_type_arg", "policy_arg", "param_list", "parameter", "return_clause", "type_annotation", "base_type", "incipit_stmt", "nota_stmt", "expression", "redde_stmt"]
+grammar = ["fab_file", "program", "statement", "functio_decl", "generic_params", "policy_param_list", "policy_param", "generic_policy_default", "call_type_args", "call_type_arg", "policy_arg", "param_list", "parameter", "return_clause", "type_annotation", "base_type", "incipit_stmt", "nota_stmt", "expression", "redde_stmt"]
 category = "generic"
 canonical = true
 summary = "A `via V` generic parameter selects a compile-time policy inside angle brackets and forwards across generic callers."
@@ -18,11 +18,17 @@ fn forward<via W>(int x) → int {
     return tag<via W>(x)
 }
 
+fn defaulted<via V = sum>(int x) → int {
+    return x
+}
+
 main {
     print tag<via sum>(1)
     print forward<via max>(2)
+    print defaulted(3)
 }
 
 +++ text stdout
 1
 2
+3

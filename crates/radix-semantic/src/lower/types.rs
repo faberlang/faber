@@ -872,6 +872,9 @@ impl Lowerer<'_> {
                 SemanticGenericParamDefault::Magnitudo(value) => {
                     AppliedArg::Size(self.types.intern_index(IndexExpr::Literal(*value)))
                 }
+                SemanticGenericParamDefault::Via(member) => {
+                    AppliedArg::Via(radix_types::GenericPolicyArg::Policy(*member))
+                }
             });
         }
         Some(args)

@@ -4144,6 +4144,9 @@ pub enum SemanticGenericParamDefault {
     /// Natural-literal default, legal on [`GenericParamSort::Magnitudo`]
     /// parameters.
     Magnitudo(u64),
+    /// Bare policy-member default, legal on [`GenericParamSort::Via`]
+    /// parameters. Checked against the parameter's domain when it has one.
+    Via(LexSymbol),
 }
 
 /// One ordered generic parameter of a callable contract.

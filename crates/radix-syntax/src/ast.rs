@@ -456,6 +456,10 @@ pub enum GenericParamDefault {
     /// Runtime expressions and dependent defaults are not part of
     /// the grammar.
     Magnitudo { value: u64, span: Span },
+    /// Bare policy-member default (`via P = summa`), legal on `Via`
+    /// parameters; the member is unresolved and checked against the
+    /// parameter's domain, if any, by semantic analysis.
+    Via(Ident, Span),
 }
 
 /// One value-parameter slot, including its declared type and call-facing alias/default.

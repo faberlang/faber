@@ -2007,7 +2007,9 @@ pub(crate) fn validate_referential_integrity(
     ) -> Result<(), HirArtifactError> {
         match default {
             Some(radix_types::SemanticGenericParamDefault::Typus(ty)) => checks.check_type(*ty)?,
-            Some(radix_types::SemanticGenericParamDefault::Magnitudo(_)) | None => {}
+            Some(radix_types::SemanticGenericParamDefault::Magnitudo(_))
+            | Some(radix_types::SemanticGenericParamDefault::Via(_))
+            | None => {}
         }
         Ok(())
     }

@@ -1114,6 +1114,7 @@ fn walk_type_param<V: Visitor>(visitor: &mut V, type_param: &TypeParam) {
     visitor.visit_ident(&type_param.name);
     match &type_param.default {
         Some(GenericParamDefault::Typus(ty)) => visitor.visit_type_expr(ty),
+        Some(GenericParamDefault::Via(member, _)) => visitor.visit_ident(member),
         Some(GenericParamDefault::Magnitudo { .. }) | None => {}
     }
     for bound in &type_param.bounds {
