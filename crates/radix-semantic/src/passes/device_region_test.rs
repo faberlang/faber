@@ -211,6 +211,24 @@ fn a_direct_lane_loop_is_refused() {
     );
 }
 
+/// A carried-state reduction cannot be device-executed today, so a region must
+/// refuse it by name instead of admitting a construct no device lowering owns.
+#[test]
+fn a_carried_reduction_is_refused_by_name_in_a_region() {
+    let unit = analyze(&region_program(
+        "    do device {\n        let int total ← reduce from [1, 2, 3] carry 0 as acc let v {\n            return acc + v\n        }\n    }",
+    ));
+    let diagnostic = unit.diagnostics.iter().find(|err| {
+        err.issue() == Some("nucleum_region_lane_loop_not_built")
+            && arg(err, "construct") == Some("reducta")
+    });
+    assert!(
+        diagnostic.is_some(),
+        "a carried reduction in a region must be refused as `reducta`: {:?}",
+        unit.diagnostics
+    );
+}
+
 #[test]
 fn a_tensor_allocation_is_refused() {
     assert_region_rejects(
