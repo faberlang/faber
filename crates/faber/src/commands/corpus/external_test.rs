@@ -1931,3 +1931,112 @@ fn sibling_importing_c_corpus_case_routes_through_package_build() {
         "sibling-importing C corpus case must route through `faber build -t c`: {args:?}"
     );
 }
+
+#[cfg(feature = "hir-c")]
+#[test]
+fn c_in_process_emit_resolves_norma_with_embedded_fallback() {
+    crate::commands::configure_embedded_library_fallback_if_needed(true);
+    assert!(
+        radix::program::norma_fallback_library_home_setting().is_some(),
+        "corpus embedded fallback must install the Norma fallback home"
+    );
+
+    let dir = tempfile::tempdir().expect("temp dir");
+    let empty_home = dir.path().join("empty-home");
+    fs::create_dir_all(&empty_home).expect("create empty library home");
+    let input = dir.path().join("norma_json.fab");
+    fs::write(
+        &input,
+        "+++ toml\nlocale = \"en\"\n+++ faber\nimport from \"norma:json\"\n\nmain {\n    let string wire ← json.stringify({ \"ok\": true })\n    print wire\n}\n",
+    )
+    .expect("write source");
+
+    let mut test_case = case(Outcome::Pass, None);
+    test_case.dir = dir.path().to_path_buf();
+    test_case.input = input;
+
+    let base = super::corpus_locale_base_with_home(Some(&empty_home));
+    assert_eq!(
+        base.library_home.as_deref(),
+        Some(empty_home.as_path()),
+        "corpus_locale_base_with_home must forward explicit library_home"
+    );
+
+    let result = super::compile_api_emit(&test_case, radix::module::Target::HirC, &base);
+    let identities: Vec<_> = result
+        .diagnostics
+        .iter()
+        .filter_map(radix::Diagnostic::lookup_key)
+        .collect();
+    assert!(
+        !identities.iter().any(|id| id.starts_with("PKG001")),
+        "norma:json import must resolve without PKG001: {identities:?}"
+    );
+    assert!(
+        identities
+            .iter()
+            .any(|id| id == "CODEGEN001:c_target_unsupported_not_yet"),
+        "expected C codegen refusal after resolving norma:json, got {identities:?}"
+    );
+}
+
+#[cfg(feature = "hir-c")]
+#[test]
+fn c_in_process_emit_resolves_module_from_forwarded_library_home() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let custom_home = dir.path().join("custom-home");
+    let custom_src = custom_home.join("customlib").join("src");
+    fs::create_dir_all(&custom_src).expect("create custom provider src");
+    fs::write(
+        custom_src.join("answer.fab"),
+        "+++ toml\nlocale = \"en\"\n+++ faber\n@ public\nfn answer() → int {\n    return 42\n}\n",
+    )
+    .expect("write custom library module");
+
+    let input = dir.path().join("custom_import.fab");
+    fs::write(
+        &input,
+        "+++ toml\nlocale = \"en\"\n+++ faber\nimport from \"customlib:answer\"\n\nmain {\n    print answer.answer()\n}\n",
+    )
+    .expect("write source");
+
+    let mut test_case = case(Outcome::Pass, None);
+    test_case.dir = dir.path().to_path_buf();
+    test_case.input = input;
+
+    let without_home = super::compile_api_emit(
+        &test_case,
+        radix::module::Target::HirC,
+        &super::corpus_locale_base_with_home(None),
+    );
+    let without_identities: Vec<_> = without_home
+        .diagnostics
+        .iter()
+        .filter_map(radix::Diagnostic::lookup_key)
+        .collect();
+    assert!(
+        without_identities.iter().any(|id| id.starts_with("PKG001")),
+        "customlib:answer must fail with PKG001 when library_home is absent: {without_identities:?}"
+    );
+
+    let with_home = super::compile_api_emit(
+        &test_case,
+        radix::module::Target::HirC,
+        &super::corpus_locale_base_with_home(Some(&custom_home)),
+    );
+    let with_identities: Vec<_> = with_home
+        .diagnostics
+        .iter()
+        .filter_map(radix::Diagnostic::lookup_key)
+        .collect();
+    assert!(
+        !with_identities.iter().any(|id| id.starts_with("PKG001")),
+        "customlib:answer must resolve through forwarded library_home without PKG001: {with_identities:?}"
+    );
+    assert!(
+        with_identities
+            .iter()
+            .any(|id| id == "CODEGEN001:c_target_unsupported_not_yet"),
+        "expected C codegen refusal after resolving customlib:answer, got {with_identities:?}"
+    );
+}

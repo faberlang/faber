@@ -690,6 +690,7 @@ pub(super) fn cmd_corpus(args: &CorpusArgs) {
         .library_home
         .as_deref()
         .map(package::absolutize_path);
+    super::configure_embedded_library_fallback_if_needed(true);
     // Each executor owns its reporting and failure exits. Return after a successful dispatch
     // so those same cases cannot accidentally run again on the default runner lane.
     if args.target == "rust" {

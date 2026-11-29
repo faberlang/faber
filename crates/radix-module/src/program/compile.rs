@@ -673,6 +673,7 @@ fn config_for_target(
         config
             .locale_pack_loader
             .clone_from(&base.locale_pack_loader);
+        config.library_home.clone_from(&base.library_home);
         config.warn_policy.clone_from(&base.warn_policy);
         config.device_mode = base.device_mode;
         config.deny_kernel_tiers = base.deny_kernel_tiers;

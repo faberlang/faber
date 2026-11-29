@@ -193,7 +193,7 @@ pub fn resolve_namespace_import(
             }
             SelfProviderLookup::NotOwner => {}
         }
-        if let Some(path) = resolve_library_provider_import("norma", module_path) {
+        if let Some(path) = resolve_library_provider_import(session, "norma", module_path) {
             return Ok(path);
         }
         return Err(ImportResolveError {
@@ -220,10 +220,15 @@ pub fn resolve_namespace_import(
             }
             SelfProviderLookup::NotOwner => {}
         }
-        if let Some(path) = resolve_library_provider_import(provider, module_path) {
+        if let Some(path) = resolve_library_provider_import(session, provider, module_path) {
             return Ok(path);
         }
-        let home = library_home().map_or_else(|| "unset".to_owned(), |h| h.display().to_string());
+        let home = session
+            .config
+            .library_home
+            .clone()
+            .or_else(library_home)
+            .map_or_else(|| "unset".to_owned(), |h| h.display().to_string());
         return Err(ImportResolveError {
             message: format!("provider import '{import_path}' could not be resolved (library home: {home})"),
             issue: "import_resolve_provider_not_found",
@@ -480,8 +485,18 @@ fn is_valid_provider_segment(provider: &str) -> bool {
 
 /// Select the first home containing a provider, then probe only that provider's source root.
 /// A broken source root or missing module shadows later homes rather than trying another copy.
-fn resolve_library_provider_import(provider: &str, module_path: &str) -> Option<PathBuf> {
+fn resolve_library_provider_import(session: &Session, provider: &str, module_path: &str) -> Option<PathBuf> {
+    let session_home = session
+        .config
+        .library_home
+        .as_deref()
+        .filter(|home| home.is_dir());
     if provider == "norma" {
+        if let Some(home) = session_home
+            && let Some(provider_repo) = provider_repo_for_segment(home, provider)
+        {
+            return resolve_provider_module(&provider_repo, module_path);
+        }
         if let Some(configured) = configured_library_home()
             && let Some(provider_repo) = provider_repo_for_segment(&configured, provider)
         {
@@ -498,6 +513,11 @@ fn resolve_library_provider_import(provider: &str, module_path: &str) -> Option<
             .and_then(|repo| resolve_provider_module(&repo, module_path));
     }
 
+    if let Some(home) = session_home
+        && let Some(provider_repo) = provider_repo_for_segment(home, provider)
+    {
+        return resolve_provider_module(&provider_repo, module_path);
+    }
     let provider_repo = library_homes()
         .iter()
         .find_map(|home| provider_repo_for_segment(home, provider))?;

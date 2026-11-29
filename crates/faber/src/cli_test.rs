@@ -1748,6 +1748,24 @@ fn convert_installs_embedded_library_fallback_and_probes_input() {
 }
 
 #[test]
+fn corpus_installs_embedded_library_fallback_and_probes_input() {
+    let cli = Cli::try_parse_from(["faber", "corpus", "corpus/reference", "--target", "c"])
+        .expect("parse corpus");
+    let command = cli.command.expect("corpus subcommand");
+    let (flag, probe) = command.library_home_inputs();
+    assert_eq!(flag, None, "corpus has no explicit library-home flag");
+    assert_eq!(
+        probe.as_deref(),
+        Some(std::path::Path::new("corpus/reference")),
+        "corpus must probe its suite input for the manifest library home"
+    );
+    assert!(
+        command.installs_embedded_library_fallback(),
+        "corpus must install the embedded library fallback for in-process targets"
+    );
+}
+
+#[test]
 fn provenance_reporting_commands_never_install_the_embedded_fallback() {
     // `doctor` and `check-library` report the resolved library home's
     // provenance themselves; a pre-installed home would misreport the

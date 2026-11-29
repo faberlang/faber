@@ -549,7 +549,11 @@ impl Command {
     pub fn installs_embedded_library_fallback(&self) -> bool {
         match self {
             Self::Check(args) => args.air || args.input.first().is_some_and(|input| input == "-"),
-            Self::Emit(_) | Self::Format(_) | Self::Convert(_) | Self::Test(_) => true,
+            Self::Emit(_)
+            | Self::Format(_)
+            | Self::Convert(_)
+            | Self::Test(_)
+            | Self::Corpus(_) => true,
             Self::Build(args) => build_installs_embedded_library_fallback(args),
             _ => false,
         }
