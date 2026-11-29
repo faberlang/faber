@@ -1,4 +1,5 @@
 use super::{lane_identity_sum, lane_read_maps, lane_write_maps};
+use crate::abi::MirClassResourceOrigin;
 use crate::abi::{
     LaneReadMap, MirKernelDispatchSize, MirKernelResource, MirKernelResourceAccess,
     MirKernelResourceKind, MirKernelResourceRole, MirKernelSignature, MirWorkgroupSize,
@@ -794,6 +795,236 @@ fn a_conditional_store_does_not_prove_full_lane_coverage() {
     assert!(
         analyze(&fixture).is_none(),
         "the path that skips the output store must refuse private partition admission"
+    );
+}
+
+#[test]
+fn a_read_bound_class_field_does_not_need_a_field_write_map() {
+    let mut fixture = fixture(false);
+    fixture.signature.input.class_origin =
+        Some(MirClassResourceOrigin::TensorField(radix_lexer::Symbol(41)));
+    let validation = MirValidationContext::new(&fixture.types);
+    let maps = lane_write_maps(
+        &fixture.function,
+        &validation,
+        &fixture.signature,
+        MirLocalId(0),
+    )
+    .expect("read-bound class fields do not require a write map");
+    assert_eq!(maps.len(), 1);
+    assert_eq!(maps[0].binding, fixture.signature.output.binding);
+}
+
+#[test]
+fn an_actual_lane_write_to_a_class_field_refuses_a_field_write_map() {
+    let mut fixture = fixture(false);
+    fixture.signature.output.class_origin =
+        Some(MirClassResourceOrigin::TensorField(radix_lexer::Symbol(42)));
+    let validation = MirValidationContext::new(&fixture.types);
+    assert!(
+        lane_write_maps(
+            &fixture.function,
+            &validation,
+            &fixture.signature,
+            MirLocalId(0),
+        )
+        .is_none()
+    );
+}
+
+#[test]
+fn read_bound_class_field_projection_does_not_block_other_writes() {
+    use radix_types::{DefId, Type};
+    let mut fixture = fixture(false);
+    let field = radix_lexer::Symbol(41);
+    let class = DefId(901);
+    fixture.function.params[0].ty = MirType::semantic(fixture.types.intern(Type::Struct(class)));
+    fixture.signature.input.class_origin = Some(MirClassResourceOrigin::TensorField(field));
+    for block in &mut fixture.function.blocks {
+        for statement in &mut block.statements {
+            if let MirStatementKind::Assign { value, .. } = &mut statement.kind
+                && let MirValueKind::Operand(MirOperand::Place(place)) = &mut value.kind
+                && place.base == MirPlaceBase::Local(MirLocalId(0))
+            {
+                place.projections.insert(0, MirProjection::Field(field));
+            }
+        }
+    }
+    let mut validation = MirValidationContext::new(&fixture.types);
+    validation
+        .struct_fields
+        .entry(class)
+        .or_default()
+        .insert(field, fixture.tensor_ty);
+    let maps = lane_write_maps(
+        &fixture.function,
+        &validation,
+        &fixture.signature,
+        MirLocalId(1),
+    )
+    .expect("a read-only class field needs no write map");
+    assert_eq!(maps.len(), 1);
+    assert_eq!(maps[0].binding, fixture.signature.output.binding);
+}
+
+#[test]
+fn indexed_class_field_stores_and_aliases_are_refused() {
+    use radix_types::{DefId, Type};
+    let field = radix_lexer::Symbol(42);
+    for alias_kind in 0..3 {
+        let mut fixture = fixture(false);
+        let class = DefId(900);
+        let class_ty = MirType::semantic(fixture.types.intern(Type::Struct(class)));
+        fixture.function.params[1].ty = class_ty;
+        fixture.signature.output.class_origin = Some(MirClassResourceOrigin::TensorField(field));
+        if alias_kind != 0 {
+            let alias = MirLocalId(3);
+            let alias_ty = if alias_kind == 1 {
+                class_ty
+            } else {
+                fixture.tensor_ty
+            };
+            let mut source = MirPlace::local(MirLocalId(1));
+            if alias_kind == 2 {
+                source.projections.push(MirProjection::Field(field));
+            }
+            fixture.function.locals.push(MirLocal {
+                id: alias,
+                name: None,
+                ty: alias_ty,
+                mutable: false,
+                span: Span::default(),
+            });
+            fixture.function.blocks[2].statements.insert(
+                0,
+                assign(
+                    MirPlace::local(alias),
+                    MirValueId(20),
+                    alias_ty,
+                    MirValueKind::Operand(MirOperand::Place(source)),
+                ),
+            );
+        }
+        for block in [3, 4] {
+            let MirStatementKind::Assign { place, .. } = &mut fixture.function.blocks[block]
+                .statements
+                .last_mut()
+                .unwrap()
+                .kind
+            else {
+                unreachable!()
+            };
+            if alias_kind != 2 {
+                place.projections.insert(0, MirProjection::Field(field));
+            }
+            if alias_kind != 0 {
+                place.base = MirPlaceBase::Local(MirLocalId(3));
+            }
+        }
+        let mut validation = MirValidationContext::new(&fixture.types);
+        validation
+            .struct_fields
+            .entry(class)
+            .or_default()
+            .insert(field, fixture.tensor_ty);
+        assert!(
+            lane_write_maps(
+                &fixture.function,
+                &validation,
+                &fixture.signature,
+                MirLocalId(0)
+            )
+            .is_none()
+        );
+    }
+}
+
+#[test]
+fn an_indexed_store_through_a_mutated_alias_refuses_the_write_map() {
+    let mut fixture = fixture(false);
+    let alias = MirLocalId(3);
+    fixture.function.locals.push(MirLocal {
+        id: alias,
+        name: None,
+        ty: fixture.tensor_ty,
+        mutable: false,
+        span: Span::default(),
+    });
+    fixture.function.blocks[2].statements.insert(
+        0,
+        assign(
+            MirPlace::local(alias),
+            MirValueId(20),
+            fixture.tensor_ty,
+            MirValueKind::Operand(MirOperand::Place(MirPlace::local(MirLocalId(1)))),
+        ),
+    );
+    for block in [3, 4] {
+        let store = fixture.function.blocks[block]
+            .statements
+            .iter_mut()
+            .find(|statement| {
+                matches!(
+                    &statement.kind,
+                    MirStatementKind::Assign { place, .. }
+                        if matches!(place.base, MirPlaceBase::Local(MirLocalId(1)))
+                )
+            })
+            .expect("output lane store");
+        let MirStatementKind::Assign { place, .. } = &mut store.kind else {
+            unreachable!("filtered output store")
+        };
+        place.base = MirPlaceBase::Local(alias);
+    }
+    let validation = MirValidationContext::new(&fixture.types);
+    assert!(
+        lane_write_maps(
+            &fixture.function,
+            &validation,
+            &fixture.signature,
+            MirLocalId(0),
+        )
+        .is_none()
+    );
+}
+
+#[test]
+fn an_unanalysed_call_receiving_a_writable_output_alias_refuses_the_write_map() {
+    let mut fixture = fixture(false);
+    let alias = MirLocalId(3);
+    fixture.function.locals.push(MirLocal {
+        id: alias,
+        name: None,
+        ty: fixture.tensor_ty,
+        mutable: false,
+        span: Span::default(),
+    });
+    fixture.function.blocks[2].statements.insert(
+        0,
+        assign(
+            MirPlace::local(alias),
+            MirValueId(20),
+            fixture.tensor_ty,
+            MirValueKind::Operand(MirOperand::Place(MirPlace::local(MirLocalId(1)))),
+        ),
+    );
+    fixture.function.blocks[2].statements.push(MirStatement {
+        kind: MirStatementKind::Call {
+            destination: None,
+            callee: MirCallee::Function(MirFunctionId(99)),
+            args: vec![MirOperand::Place(MirPlace::local(alias))],
+        },
+        span: Span::default(),
+    });
+    let validation = MirValidationContext::new(&fixture.types);
+    assert!(
+        lane_write_maps(
+            &fixture.function,
+            &validation,
+            &fixture.signature,
+            MirLocalId(0),
+        )
+        .is_none()
     );
 }
 
