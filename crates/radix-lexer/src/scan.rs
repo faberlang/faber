@@ -1350,15 +1350,6 @@ fn homoglyph_suggestion(c: char) -> Option<&'static str> {
         // reader-locale pack so lexer behavior is stable across locales.
         '‖' | '∥' => Some(".rms_norm(...)"),
 
-        // Vertical arrow neighbors outside the live ↑/↓ postfix pair. The
-        // Supplemental Arrows-A set is deliberately explicit: U+2908/U+2909
-        // carry a horizontal stroke and U+290A/U+290B carry three heads.
-        // Other vertical arrows with the same directional reading and a bar,
-        // dash, or double head are rejected rather than normalized. Both
-        // forms are close enough to the to-bar glyphs to merit a hint. ↑ and ↓
-        // are intentionally absent because they are already live tokens.
-        '⤈' | '⤋' | '⇣' | '⇓' | '↧' => Some("⤓"),
-        '⤉' | '⤊' | '⇡' | '⇑' | '↥' => Some("⤒"),
         // U+27C2 PERPENDICULAR looks like the `⊥` (U+22A5) default glyph.
         '⟂' => Some("⊥"),
         // Heavy dingbat variants are not the exact conditional operator scalars.

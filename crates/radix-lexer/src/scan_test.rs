@@ -698,22 +698,25 @@ fn lexes_minmax_infix_glyphs() {
 }
 
 #[test]
-fn minmax_confusable_arrows_suggest_canonical_glyphs() {
-    // Live ↑/↓ remain PostInc/PostDec; the rejected neighbors below must teach
-    // authors the new to-bar glyph instead of silently accepting a lookalike.
-    for (source, suggestion) in [
-        ("⇡", "⤒"), // U+21E1 UPWARDS DASHED ARROW
-        ("⇣", "⤓"), // U+21E3 DOWNWARDS DASHED ARROW
-        ("⇑", "⤒"), // U+21D1 UPWARDS DOUBLE ARROW
-        ("⇓", "⤓"), // U+21D3 DOWNWARDS DOUBLE ARROW
-        ("↥", "⤒"), // U+21A5 UPWARDS ARROW FROM BAR
-        ("↧", "⤓"), // U+21A7 DOWNWARDS ARROW FROM BAR
-        ("⤈", "⤓"), // U+2908 DOWNWARDS ARROW WITH HORIZONTAL STROKE
-        ("⤉", "⤒"), // U+2909 UPWARDS ARROW WITH HORIZONTAL STROKE
-        ("⤊", "⤒"), // U+290A UPWARDS TRIPLE ARROW
-        ("⤋", "⤓"), // U+290B DOWNWARDS TRIPLE ARROW
-    ] {
-        assert_homoglyph_did_you_mean(source, source, suggestion);
+fn minmax_confusable_arrows_do_not_suggest_retired_glyphs() {
+    for source in ["⇡", "⇣", "⇑", "⇓", "↥", "↧", "⤈", "⤉", "⤊", "⤋"] {
+        let result = lex(source);
+        assert!(
+            result
+                .errors
+                .iter()
+                .any(|error| has_arg(error, "issue", "unexpected_character")),
+            "{source} must be rejected: {:?}",
+            result.errors
+        );
+        assert!(
+            result.errors.iter().all(|error| !error
+                .args
+                .iter()
+                .any(|arg| arg.name == "suggestion" && (arg.value == "⤒" || arg.value == "⤓"))),
+            "{source}: {:?}",
+            result.errors
+        );
     }
 
     let upward = lex("↑");
