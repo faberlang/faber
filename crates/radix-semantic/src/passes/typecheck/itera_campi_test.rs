@@ -1573,3 +1573,195 @@ mod reduction_prelude_freshen_test {
         assert_ne!(local.def_id, DefId(2));
     }
 }
+
+mod reduction_prelude_remap_test {
+    use crate::file_interface::{FileInterfaceError, InterfaceFieldWalkTemplate};
+    use crate::{Primitive, Resolver, Type, TypeTable};
+    use radix_hir::{
+        DefId, HirBlock, HirExpression, HirExpressionKind, HirFunction, HirId, HirLocal,
+        HirLocalSize, HirReductionOp, HirStatement, HirStatementKind,
+    };
+    use radix_lexer::{Interner, Span, Symbol};
+
+    /// A raw → mid → binder prelude snapshots, imports and remaps every local
+    /// def and name in order; an external reference stays refused.
+    #[test]
+    fn reduction_prelude_remap_collects_and_remaps_ordered_defs_and_names() {
+        let mut producer = Interner::new();
+        for pad in ["pad_a", "pad_b", "pad_c"] {
+            producer.intern(pad);
+        }
+        let sym_fn = producer.intern("tmpl");
+        let sym_param = producer.intern("x");
+        let sym_raw = producer.intern("raw_element");
+        let sym_mid = producer.intern("converted_mid");
+        let sym_binder = producer.intern("reducta_binder");
+
+        let mut types = TypeTable::new();
+        let num_ty = types.intern(Type::Primitive(Primitive::Numerus));
+        let span = Span::new(0, 0);
+        let path = |def| HirExpression {
+            id: HirId(0),
+            kind: HirExpressionKind::Path(def),
+            ty: None,
+            span,
+        };
+        let local = |def, name, init| HirStatement {
+            id: HirId(0),
+            kind: HirStatementKind::Local(HirLocal {
+                def_id: def,
+                name,
+                ty: None,
+                init: Some(init),
+                mutable: false,
+                is_await: false,
+                runtime_provided: false,
+                await_store: None,
+                size: HirLocalSize::None,
+            }),
+            span,
+        };
+        let reduction = |body_def: DefId| HirExpression {
+            id: HirId(2),
+            ty: None,
+            span,
+            kind: HirExpressionKind::Reduction {
+                op: HirReductionOp::Sum,
+                source: Box::new(path(DefId(1))),
+                lockstep: vec![],
+                coordinates: vec![],
+                walk_coordinates: vec![],
+                group: None,
+                filum: false,
+                binding: Some((DefId(6), sym_binder)),
+                filter: None,
+                body: Some(HirBlock::simple(
+                    vec![HirStatement {
+                        id: HirId(7),
+                        kind: HirStatementKind::Redde(Some(path(body_def))),
+                        span,
+                    }],
+                    None,
+                    span,
+                )),
+                identity: None,
+                mutable: false,
+                prelude: vec![
+                    local(DefId(5), sym_mid, path(DefId(4))),
+                    local(DefId(6), sym_binder, path(DefId(5))),
+                ],
+                raw_binding: Some((DefId(4), sym_raw)),
+            },
+        };
+        let func = |body_def: DefId| HirFunction {
+            name: sym_fn,
+            type_params: Vec::new(),
+            params: vec![radix_hir::HirParam {
+                def_id: DefId(1),
+                name: sym_param,
+                ty: num_ty,
+                mode: radix_hir::HirParamMode::Owned,
+                optional: false,
+                sponte: false,
+                default: None,
+                span,
+            }],
+            cli_args: None,
+            ret_ty: Some(num_ty),
+            err_ty: None,
+            body: Some(HirBlock::simple(
+                vec![HirStatement {
+                    id: HirId(1),
+                    span,
+                    kind: HirStatementKind::Expr(reduction(body_def)),
+                }],
+                None,
+                span,
+            )),
+            posture: radix_syntax::CallablePosture::default(),
+            is_async: false,
+            is_generator: false,
+            is_kernel: false,
+            test: None,
+            field_walk_template: true,
+            field_walk_instance: false,
+            is_free: false,
+            is_pure: false,
+        };
+
+        let resolver = Resolver::new();
+        // External DefId(999) is nobody's local: the snapshot must refuse it.
+        let external = InterfaceFieldWalkTemplate::snapshot(
+            &func(DefId(999)),
+            &[],
+            &types,
+            &producer,
+            &resolver,
+            None,
+        );
+        assert!(matches!(
+            external,
+            Err(FileInterfaceError::FieldWalkTemplateUnsupported)
+        ));
+
+        let template = InterfaceFieldWalkTemplate::snapshot(
+            &func(DefId(6)),
+            &[],
+            &types,
+            &producer,
+            &resolver,
+            None,
+        )
+        .expect("snapshot must collect the raw binder and every ordered prelude local");
+
+        let mut consumer = Interner::new();
+        for i in 0..12 {
+            consumer.intern(&format!("consumer_noise_{i}"));
+        }
+        let mut consumer_types = TypeTable::new();
+        let consumer_resolver = Resolver::new();
+        let (imported, _) = template
+            .import(&mut consumer_types, &mut consumer, &consumer_resolver)
+            .expect("import must succeed");
+
+        let resolve = |s: Symbol| consumer.resolve(s).to_owned();
+        let stmts = &imported.body.as_ref().expect("body").statements;
+        let HirStatementKind::Expr(reduction_stmt) = &stmts[0].kind else {
+            panic!("expected the reduction statement");
+        };
+        let HirExpressionKind::Reduction {
+            binding,
+            raw_binding,
+            prelude,
+            ..
+        } = &reduction_stmt.kind
+        else {
+            panic!("expected a reduction");
+        };
+        // Every def stayed function-local through the remap.
+        assert_eq!(raw_binding.as_ref().expect("raw binder").0, DefId(4));
+        assert_eq!(binding.as_ref().expect("authored binder").0, DefId(6));
+        let locals: Vec<(DefId, String)> = prelude
+            .iter()
+            .map(|stmt| match &stmt.kind {
+                HirStatementKind::Local(local) => (local.def_id, resolve(local.name)),
+                other => panic!("expected prelude locals, got {other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            locals,
+            vec![
+                (DefId(5), "converted_mid".to_owned()),
+                (DefId(6), "reducta_binder".to_owned()),
+            ]
+        );
+        assert_eq!(
+            resolve(raw_binding.as_ref().expect("raw binder").1),
+            "raw_element"
+        );
+        assert_eq!(
+            resolve(binding.as_ref().expect("authored binder").1),
+            "reducta_binder"
+        );
+    }
+}

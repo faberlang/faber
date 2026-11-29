@@ -555,6 +555,98 @@ fn range_prelude_without_a_term_is_refused() {
 }
 
 #[test]
+fn range_empty_prelude_keeps_direct_authored_binding() {
+    let mut types = TypeTable::new();
+    let resolver = Resolver::new();
+    let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
+    let mut prelude = Vec::new();
+    let ty = run_range(
+        &mut checker,
+        &mut prelude,
+        None,
+        Some((BINDER, NAME)),
+        Some(term_body(path(30, BINDER))),
+    );
+    assert!(!has_error(&checker), "{:?}", checker.errors);
+    // The authored binder is still the range walker: the body reads it
+    // directly and its element type is the fold's term type.
+    assert_eq!(checker.resolve_inferred_type(ty), checker.number_type());
+}
+
+#[test]
+fn range_prelude_requires_the_authored_final_binder() {
+    let mut types = TypeTable::new();
+    let resolver = Resolver::new();
+    let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
+    // The final local defines a different name than the authored binder.
+    let mut prelude = vec![
+        prelude_local(20, MID, path(21, RAW)),
+        prelude_local(22, OTHER, path(23, MID)),
+    ];
+    run_range(
+        &mut checker,
+        &mut prelude,
+        Some((RAW, NAME)),
+        Some((BINDER, NAME)),
+        Some(term_body(path(30, BINDER))),
+    );
+    assert!(
+        has_issue(&checker, "reducta_prelude_requires_authored_final_binder"),
+        "{:?}",
+        checker.errors
+    );
+}
+
+#[test]
+fn range_prelude_rejects_uninitialized_and_non_local_statements() {
+    // A local without an initializer is refused before any binder is bound.
+    let mut types = TypeTable::new();
+    let resolver = Resolver::new();
+    let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
+    let mut prelude = vec![
+        uninitialized_local(20, MID),
+        prelude_local(22, BINDER, path(23, MID)),
+    ];
+    run_range(
+        &mut checker,
+        &mut prelude,
+        Some((RAW, NAME)),
+        Some((BINDER, NAME)),
+        Some(term_body(path(30, BINDER))),
+    );
+    assert!(
+        has_issue(&checker, "reducta_prelude_requires_initialized_local"),
+        "{:?}",
+        checker.errors
+    );
+
+    // A non-Local statement is the same refusal.
+    let mut types = TypeTable::new();
+    let resolver = Resolver::new();
+    let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
+    let mut prelude = vec![
+        HirStatement {
+            id: HirId(19),
+            kind: HirStatementKind::Tacet,
+            span: span(),
+        },
+        prelude_local(22, BINDER, path(23, RAW)),
+    ];
+    run_range(
+        &mut checker,
+        &mut prelude,
+        Some((RAW, NAME)),
+        Some((BINDER, NAME)),
+        Some(term_body(path(30, BINDER))),
+    );
+    assert!(
+        has_issue(&checker, "reducta_prelude_requires_initialized_local"),
+        "{:?}",
+        checker.errors
+    );
+}
+
+#[test]
 fn reduction_prelude_range_rejects_cached_forward_and_self_references() {
     for is_self in [false, true] {
         let mut types = TypeTable::new();
