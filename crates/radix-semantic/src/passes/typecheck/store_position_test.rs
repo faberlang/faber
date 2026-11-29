@@ -99,6 +99,48 @@ fn word_ring_remainder_keeps_its_value_operand_exact() {
 }
 
 #[test]
+fn word_ring_constant_fit_boundary_keeps_out_of_range_values_exact() {
+    for (constant, expected_word) in [(255, true), (256, false)] {
+        let source = format!(
+            "incipit {{\nsit modulus<u8> a ← 200\nsit modulus<u8> r ← a + {constant}\nnota r\n}}\n"
+        );
+        let result = test_support::analyze_ok_la(&source);
+        let mut collector = Collector::default();
+        walk_program(&mut collector, result.hir.as_ref().expect("hir"));
+        let sum_ty = collector
+            .binary_ops
+            .iter()
+            .find_map(|(op, ty)| (*op == HirBinOp::Add).then_some(*ty).flatten())
+            .expect("sum has a type");
+        assert_eq!(
+            matches!(
+                result.types.get(sum_ty),
+                Type::ModularWord(NumericWidth::U8)
+            ),
+            expected_word,
+            "constant {constant}"
+        );
+    }
+}
+
+#[test]
+fn word_ring_marks_nested_arithmetic_through_bitwise_operators() {
+    let source = "incipit {\nsit modulus<u8> a ← 200\nsit modulus<u8> b ← 100\nsit modulus<u8> r ← (a + b) ∧ a\nnota r\n}\n";
+    let result = test_support::analyze_ok_la(source);
+    let mut collector = Collector::default();
+    walk_program(&mut collector, result.hir.as_ref().expect("hir"));
+    let sum_ty = collector
+        .binary_ops
+        .iter()
+        .find_map(|(op, ty)| (*op == HirBinOp::Add).then_some(*ty).flatten())
+        .expect("sum has a type");
+    assert!(matches!(
+        result.types.get(sum_ty),
+        Type::ModularWord(NumericWidth::U8)
+    ));
+}
+
+#[test]
 fn word_ring_skips_the_read_left_operand_of_division_and_right_shift() {
     let division = "incipit {\nsit modulus<u8> a ← 200\nsit modulus<u8> b ← 100\nsit modulus<u8> avg ← (a + b) / 2\nnota avg\n}\n";
     let result = test_support::analyze_ok_la(division);
