@@ -666,13 +666,17 @@ mod packed_tensor_jit_real_bridge {
             .interner
             .as_interner()
             .expect("interner context");
-        let mut symbols = faber_rt_clif::runtime_symbols();
-        symbols.extend(bridge_symbols());
-        let create = symbols
+        // Duplicate names resolve to the last supplied address (the emit_jit contract), so
+        // the wrapper must replace the row inside `bridge_symbols()`: appended after the
+        // runtime table, it is the entry the JIT image actually resolves.
+        let mut bridge = bridge_symbols();
+        let create = bridge
             .iter_mut()
             .find(|(name, _)| *name == device::TENSOR_CREATE.name)
-            .expect("tensor create runtime symbol");
+            .expect("bridge tensor create symbol");
         create.1 = recorded_tensor_create as *const u8;
+        let mut symbols = faber_rt_clif::runtime_symbols();
+        symbols.extend(bridge);
         CREATED_HANDLES.with(|handles| handles.borrow_mut().clear());
         let jit = radix_mir_clif::emit_jit_with_device(
             &validated,
@@ -732,8 +736,12 @@ mod packed_tensor_jit_real_bridge {
                 writes: vec![(vec![0], -2), (vec![2], 1)],
                 reads: vec![(vec![0], -2), (vec![1], 0), (vec![2], 1)],
                 ordinals: vec![(2, 1)],
-                raw: true,
-                expected: -2 + 64 + 512,
+                // Raw weighted reads would sum to 574, outside the 0..=255 `main exit`
+                // range the entry shim and the interpreter both enforce; the
+                // read-minus-expectation sum keeps the same per-read guarantee (a wrong
+                // widened carrier moves the sum off zero) with a zero pass mark.
+                raw: false,
+                expected: 0,
             },
             PackedBridgeCase {
                 name: "packed-u63-extremum",
