@@ -10,7 +10,7 @@ locale = "en"
 
 [case.expect]
 exit = 70
-stderr_contains = "does not fit in `i32`"
+stderr_contains = "2500000000 does not fit in `i32` (declaration of `c`)"
 
 +++ faber
 # =============================================================================

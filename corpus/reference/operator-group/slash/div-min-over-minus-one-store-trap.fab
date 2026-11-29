@@ -10,7 +10,7 @@ locale = "en"
 
 [case.expect]
 exit = 70
-stderr_contains = "does not fit in `i64`"
+stderr_contains = "9223372036854775808 does not fit in `i64` (declaration of `q`)"
 
 +++ faber
 # =============================================================================
