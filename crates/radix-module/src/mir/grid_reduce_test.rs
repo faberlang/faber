@@ -400,3 +400,53 @@ main {}
     );
     assert!(!dump.contains("form=nested"), "{dump}");
 }
+
+#[test]
+fn module_abi_orders_class_uniform_before_partials_scratch() {
+    use radix_mir::MirKernelResourceKind as Kind;
+    let source = r"
+class Params {
+    let f32 scale
+}
+@ kernel
+@ public
+fn k(tensor<f32, [_, _]> mask, tensor<f32, [_, _]> state, mut tensor<f32, [4]> out, Params p) → void {
+    out[0] ← reduce via max from state at [i, j] thread lane let s { return s * p.scale } coalesce 0.0
+}
+main {}
+";
+    for (source, class) in [(SECOND_SOURCE, false), (source, true)] {
+        let (_, signature) = device_program(source);
+        let resources: Vec<_> = signature.resources_by_binding().collect();
+        let kinds: Vec<_> = resources.iter().map(|resource| resource.kind).collect();
+        assert!(matches!(
+            kinds[0..3],
+            [Kind::StorageBuffer, Kind::StorageBuffer, Kind::StorageBuffer]
+        ));
+        assert_eq!(
+            resources[..3]
+                .iter()
+                .map(|r| r.source_name.as_deref())
+                .collect::<Vec<_>>(),
+            [Some("mask"), Some("state"), Some("out")]
+        );
+        let scratch = if class { 4 } else { 3 };
+        if class {
+            assert!(matches!(kinds[3], Kind::GenusParam { size_bytes: 4 }));
+            assert_eq!(resources[3].source_name.as_deref(), Some("p"));
+            assert_eq!(resources[3].uniform_fields().expect("class uniform").len(), 1);
+        }
+        assert_eq!(
+            &kinds[scratch..],
+            &[
+                Kind::PartialsScratch { cap: 1024, element_bytes: 8 },
+                Kind::TensorAxisExtent { tensor_binding: 1, axis: 0 },
+                Kind::TensorAxisExtent { tensor_binding: 1, axis: 1 },
+            ]
+        );
+        assert_eq!(
+            resources.iter().map(|r| r.binding).collect::<Vec<_>>(),
+            (0..resources.len() as u32).collect::<Vec<_>>()
+        );
+    }
+}
