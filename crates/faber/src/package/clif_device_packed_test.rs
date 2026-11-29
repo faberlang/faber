@@ -179,41 +179,41 @@ mod packed_tensor_jit_real_bridge {
     use super::*;
 
     /// One validated packed entry: the MIR the fixture builds and what every engine must show.
-    struct PackedBridgeCase {
+    pub(super) struct PackedBridgeCase {
         /// Bridge log path for the run, unique per case.
-        name: &'static str,
+        pub(super) name: &'static str,
         /// Packed element width in bits and its signedness.
-        bits: u8,
-        signed: bool,
+        pub(super) bits: u8,
+        pub(super) signed: bool,
         /// Tensor extents; packed storage keeps at least one axis.
-        dims: Vec<i64>,
+        pub(super) dims: Vec<i64>,
         /// Coordinate writes: coordinates and the value stored.
-        writes: Vec<(Vec<i64>, i64)>,
+        pub(super) writes: Vec<(Vec<i64>, i64)>,
         /// Coordinate reads: coordinates and the widened value each must return.
-        reads: Vec<(Vec<i64>, i64)>,
+        pub(super) reads: Vec<(Vec<i64>, i64)>,
         /// Linear ordinal reads: the ordinal and the widened value it must return.
-        ordinals: Vec<(i64, i64)>,
+        pub(super) ordinals: Vec<(i64, i64)>,
         /// Weighted raw reads build the assertion result when set; weighted
         /// read-minus-expectation sums (zero when every read matches) otherwise.
-        raw: bool,
+        pub(super) raw: bool,
         /// The entry's explicit assertion result.
-        expected: i64,
+        pub(super) expected: i64,
     }
 
     /// An armed real-bridge run: the JIT image to enter, the storage expectation, and the
     /// image's own status after `run_program` returns.
-    struct ArmedRun {
-        incipit: unsafe extern "C" fn(*const std::ffi::c_void) -> i32,
-        expected_shape: Vec<i64>,
-        expected_values: Vec<Value>,
-        jit_status: Option<i32>,
+    pub(super) struct ArmedRun {
+        pub(super) jit: radix_mir_clif::JitProgram,
+        pub(super) expected_shape: Vec<i64>,
+        pub(super) expected_values: Vec<Value>,
+        pub(super) jit_status: Option<i32>,
     }
 
     thread_local! {
         /// Handles the recorded `TENSOR_CREATE` forward produced, in construction order.
-        static CREATED_HANDLES: RefCell<Vec<i64>> = const { RefCell::new(Vec::new()) };
+        pub(super) static CREATED_HANDLES: RefCell<Vec<i64>> = const { RefCell::new(Vec::new()) };
         /// The armed run the generic C entry callback serves.
-        static ARMED: RefCell<Option<ArmedRun>> = const { RefCell::new(None) };
+        pub(super) static ARMED: RefCell<Option<ArmedRun>> = const { RefCell::new(None) };
     }
 
     /// ABI-identical forward to the bridge's own `tensor_create` that records the returned
@@ -222,7 +222,7 @@ mod packed_tensor_jit_real_bridge {
     /// # Safety
     ///
     /// The JIT image calls this with the run's live arena pointer and a live shape list.
-    unsafe extern "C" fn recorded_tensor_create(
+    pub(super) unsafe extern "C" fn recorded_tensor_create(
         arena: *const Arena,
         fill_tag: i32,
         fill_bits: i64,
@@ -246,7 +246,7 @@ mod packed_tensor_jit_real_bridge {
     /// # Safety
     ///
     /// Obeys the runtime's C entry ABI and retains no arena pointer.
-    unsafe extern "C" fn packed_bridge_entry(pointer: *const std::ffi::c_void) -> i32 {
+    pub(super) unsafe extern "C" fn packed_bridge_entry(pointer: *const std::ffi::c_void) -> i32 {
         // SAFETY: run_program supplies its live root arena to this entry.
         let arena = unsafe { &*pointer.cast::<Arena>() };
         install_host_tensors(
@@ -261,7 +261,7 @@ mod packed_tensor_jit_real_bridge {
             let armed = armed.borrow();
             let armed = armed.as_ref().expect("armed packed bridge run");
             (
-                armed.incipit,
+                armed.jit.incipit(),
                 armed.expected_shape.clone(),
                 armed.expected_values.clone(),
             )
@@ -303,7 +303,10 @@ mod packed_tensor_jit_real_bridge {
     /// Build the validated single-entry program for `case`: construct the packed tensor,
     /// write the case's cells, read them back by coordinates and linear ordinals, and return
     /// one integer assertion result assembled from the widened carriers.
-    fn packed_bridge_program(case: &PackedBridgeCase, types: &mut TypeTable) -> MirProgram {
+    pub(super) fn packed_bridge_program(
+        case: &PackedBridgeCase,
+        types: &mut TypeTable,
+    ) -> MirProgram {
         let width = if case.signed {
             NumericWidth::SignedBits(case.bits)
         } else {
@@ -646,29 +649,29 @@ mod packed_tensor_jit_real_bridge {
             .collect()
     }
 
-    /// Emit, run, and interpret one packed entry; return the JIT status and the interpreter's
-    /// own outcome for the same validated MIR.
-    fn run_packed_bridge_case(
+    /// Emit `case`'s validated MIR with the real runtime and bridge symbols (only upstream
+    /// target admission bypassed, `DeviceRoute::default()`), replace the bridge's own
+    /// `TENSOR_CREATE` row with the recording forward, and arm `packed_bridge_entry` with
+    /// the storage expectation. Duplicate names resolve to the last supplied address (the
+    /// emit_jit contract), so the wrapper must replace the row inside `bridge_symbols()`:
+    /// appended after the runtime table, it is the entry the JIT image actually resolves.
+    /// A trapping write ends the process inside the image, so a caller expecting a trap
+    /// hands an empty `expected_values`.
+    pub(super) fn arm_packed_bridge_image<'a>(
         case: &PackedBridgeCase,
-    ) -> (
-        i32,
-        Option<Value>,
-        Result<(), Vec<radix_mir_interpreter::RunnerError>>,
-    ) {
-        let mut types = TypeTable::new();
-        let interner = Interner::new();
-        let program = packed_bridge_program(case, &mut types);
-        let mut context = MirValidationContext::new(&types);
-        context.interner = MirInterner::Borrowed(&interner);
+        expected_values: Vec<Value>,
+        types: &'a mut TypeTable,
+        interner: &'a Interner,
+    ) -> ValidatedMir<'a> {
+        let program = packed_bridge_program(case, types);
+        let mut context = MirValidationContext::new(types);
+        context.interner = MirInterner::Borrowed(interner);
         let validated = ValidatedMir::new(program, context).expect("valid packed entry MIR");
         let interner = validated
             .validation()
             .interner
             .as_interner()
             .expect("interner context");
-        // Duplicate names resolve to the last supplied address (the emit_jit contract), so
-        // the wrapper must replace the row inside `bridge_symbols()`: appended after the
-        // runtime table, it is the entry the JIT image actually resolves.
         let mut bridge = bridge_symbols();
         let create = bridge
             .iter_mut()
@@ -687,12 +690,27 @@ mod packed_tensor_jit_real_bridge {
         .expect("packed entry JIT emission");
         ARMED.with(|armed| {
             *armed.borrow_mut() = Some(ArmedRun {
-                incipit: jit.incipit(),
+                jit,
                 expected_shape: case.dims.clone(),
-                expected_values: codec_values(case),
+                expected_values,
                 jit_status: None,
             });
         });
+        validated
+    }
+
+    /// Run and interpret one packed entry; return the JIT status and the interpreter's
+    /// own outcome for the same validated MIR.
+    fn run_packed_bridge_case(
+        case: &PackedBridgeCase,
+    ) -> (
+        i32,
+        Option<Value>,
+        Result<(), Vec<radix_mir_interpreter::RunnerError>>,
+    ) {
+        let mut types = TypeTable::new();
+        let interner = Interner::new();
+        let validated = arm_packed_bridge_image(case, codec_values(case), &mut types, &interner);
         // SAFETY: the C entry obeys the runtime's ABI and retains no arena pointer.
         let status = unsafe { faber_rt_clif::run_program(Vec::new(), packed_bridge_entry) };
         let jit_status = ARMED
@@ -810,5 +828,182 @@ mod packed_tensor_jit_real_bridge {
         assert_eq!(return_value, Some(Value::Int(0)));
         assert_eq!(status, 0);
         assert_eq!(return_value, Some(Value::Int(i64::from(status))));
+    }
+}
+
+/// Invoked packed-cell checked-write failures: a write at a valid coordinate whose value
+/// does not fit the packed cell's width traps on both engines. The interpreter records the
+/// structured `TensorStoreOutOfBounds` identity (the declared `runtime/faults.fab` pair)
+/// in `run_entry_with_stats`'s outcome; the JIT image ends its own process through the
+/// runtime trap with the same text and the program-logic sysexits class, so every JIT case
+/// runs in a subprocess of this test executable and the parent asserts the exit class and
+/// the trap line against the contract, never against a fabricated identity.
+#[cfg(all(feature = "interpreter", test))]
+mod packed_tensor_jit_write_traps {
+    use std::process::Command;
+
+    use radix::module::lexer::Interner;
+    use radix_mir::{MirInterner, MirValidationContext, ValidatedMir};
+    use radix_mir_interpreter::{RunnerError, run_entry_with_stats};
+    use radix_mir_values::BufferHost;
+    use radix_runtime_contract::trap::{Trap, TrapKind, exit_class, trap_line};
+    use radix_types::TypeTable;
+
+    use super::packed_tensor_jit_real_bridge::{
+        PackedBridgeCase, arm_packed_bridge_image, packed_bridge_entry, packed_bridge_program,
+    };
+
+    /// Re-exec selector: the parent test spawns this test executable again with the env
+    /// var set to the case index; the selected child runs the trapping image and never
+    /// returns, so the parent sees the runtime trap as the child's exit status.
+    const TRAP_CASE: &str = "FABER_PACKED_WRITE_TRAP_CASE";
+
+    /// One checked-write failure: a valid coordinate whose value does not fit the cell.
+    struct WriteTrap {
+        /// Case name for failure messages.
+        name: &'static str,
+        /// Packed element width in bits and its signedness.
+        bits: u8,
+        signed: bool,
+        /// The out-of-range value stored at the valid coordinate.
+        value: i64,
+    }
+
+    /// Unsigned negative and overflow, signed underflow and overflow: every boundary
+    /// class a checked packed write must refuse.
+    const WRITE_TRAPS: [WriteTrap; 4] = [
+        WriteTrap {
+            name: "u4-rejects-negative",
+            bits: 4,
+            signed: false,
+            value: -1,
+        },
+        WriteTrap {
+            name: "u4-rejects-overflow",
+            bits: 4,
+            signed: false,
+            value: 16,
+        },
+        WriteTrap {
+            name: "i2-rejects-underflow",
+            bits: 2,
+            signed: true,
+            value: -3,
+        },
+        WriteTrap {
+            name: "i2-rejects-overflow",
+            bits: 2,
+            signed: true,
+            value: 2,
+        },
+    ];
+
+    /// The part-1 fixture's entry shape for a trap: construct one packed tensor, write
+    /// the out-of-range value at a valid coordinate, and return a constant. No reads: a
+    /// trapping write ends the entry before any read could run.
+    fn trapping_case(trap: &WriteTrap) -> PackedBridgeCase {
+        PackedBridgeCase {
+            name: trap.name,
+            bits: trap.bits,
+            signed: trap.signed,
+            dims: vec![4],
+            writes: vec![(vec![1], trap.value)],
+            reads: vec![],
+            ordinals: vec![],
+            raw: false,
+            expected: 0,
+        }
+    }
+
+    /// Interpret one trapping entry and return its single recorded failure.
+    fn interpreted_write_failure(case: &PackedBridgeCase) -> RunnerError {
+        let mut types = TypeTable::new();
+        let interner = Interner::new();
+        let program = packed_bridge_program(case, &mut types);
+        let mut context = MirValidationContext::new(&types);
+        context.interner = MirInterner::Borrowed(&interner);
+        let validated = ValidatedMir::new(program, context).expect("trapping packed entry MIR");
+        let mut host = BufferHost::default();
+        let outcome = run_entry_with_stats(&validated, &mut host).expect("interpreted entry");
+        let Err(mut errors) = outcome.result else {
+            panic!(
+                "{}: a checked store outside the cell width must fail",
+                case.name
+            );
+        };
+        assert_eq!(errors.len(), 1, "{}: one recorded failure", case.name);
+        errors.remove(0)
+    }
+
+    /// Child branch: emit and run one trapping entry through the real bridge. The checked
+    /// write ends the process inside the image, so nothing after `run_program` runs.
+    fn run_trapping_image(selection: usize) {
+        let case = trapping_case(&WRITE_TRAPS[selection]);
+        let mut types = TypeTable::new();
+        let interner = Interner::new();
+        let _validated = arm_packed_bridge_image(&case, Vec::new(), &mut types, &interner);
+        // SAFETY: the C entry obeys the runtime's ABI and retains no arena pointer.
+        unsafe { faber_rt_clif::run_program(Vec::new(), packed_bridge_entry) };
+        panic!(
+            "{}: a trapping packed write must end the process",
+            case.name
+        );
+    }
+
+    #[test]
+    fn packed_tensor_jit_write_traps_agree_on_exit_and_identity() {
+        if let Ok(selection) = std::env::var(TRAP_CASE) {
+            run_trapping_image(selection.parse::<usize>().expect("trap case index"));
+        }
+        // The identity every comparison reads from: the contract's own
+        // TensorStoreOutOfBounds trap, never a spelled-out failure string.
+        let declared = Trap::TensorStoreOutOfBounds;
+        let Some((family, variant)) = declared.fault_identity() else {
+            panic!("TensorStoreOutOfBounds declares an IndexFault identity");
+        };
+        let expected_line = trap_line(&declared.text());
+        for (index, trap) in WRITE_TRAPS.iter().enumerate() {
+            // The interpreter records the declared identity for the same validated MIR.
+            let error = interpreted_write_failure(&trapping_case(trap));
+            assert_eq!(
+                error.arg("detail"),
+                Some(declared.text().as_str()),
+                "{}",
+                trap.name
+            );
+            assert_eq!(error.arg("fault_family"), Some(family), "{}", trap.name);
+            assert_eq!(error.arg("fault_variant"), Some(variant), "{}", trap.name);
+            // The JIT image, run in a subprocess over the same validated MIR, ends with
+            // the program-logic exit class and the same trap line on stderr. The exact
+            // filter is this module's full path plus the test name: a child harness that
+            // matches nothing would exit 0 and read as a missing trap.
+            // The JIT image, run in a subprocess over the same validated MIR, ends with
+            // the program-logic exit class and the same trap line on stderr. The exact
+            // filter is the harness's test name: `module_path!()` prefixes the harness
+            // crate (`faber_cli`) that the listed test names never carry, so the first
+            // segment is stripped; a filter matching nothing would exit 0 and read as a
+            // missing trap.
+            let child_name = format!(
+                "{}::packed_tensor_jit_write_traps_agree_on_exit_and_identity",
+                module_path!()
+                    .split_once("::")
+                    .expect("harness crate prefix")
+                    .1
+            );
+            let output = Command::new(std::env::current_exe().expect("test executable"))
+                .args(["--exact", &child_name, "--nocapture"])
+                .env(TRAP_CASE, index.to_string())
+                .output()
+                .expect("run JIT trap child");
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(
+                output.status.code(),
+                Some(i32::from(exit_class(TrapKind::ProgramLogic))),
+                "{}: exit {}, stderr {stderr:?}",
+                trap.name,
+                output.status
+            );
+            assert!(stderr.contains(&expected_line), "{}: {stderr:?}", trap.name);
+        }
     }
 }
