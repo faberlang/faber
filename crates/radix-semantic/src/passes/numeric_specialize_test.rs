@@ -814,6 +814,51 @@ functio caller({actual} x) → lista<MyBits, magnitudo {capacity}> {{
 }
 
 #[test]
+fn aliased_bounded_list_generic_source_conversion_widths() {
+    for (kind, capacity, actual, mismatch) in [
+        ("verbum", 1, "w2", true),
+        ("verbum", 2, "w2", false),
+        ("pagina", 1024, "p2", true),
+        ("pagina", 2048, "p2", false),
+    ] {
+        let source = format!(
+            r#"
+typus MyBits = b32
+typus OtherBits = MyBits
+functio convert<{kind} T>(lista<OtherBits, magnitudo {capacity}> x) → T {{
+    redde x ↦ T
+}}
+functio caller(lista<OtherBits, magnitudo {capacity}> x) → {actual} {{
+    redde convert(x)
+}}
+"#
+        );
+        let mut fixture = analyze_source_for_target_la(&source, Target::HirRust);
+        assert!(fixture.success(), "{source}: {:?}", fixture.diagnostics);
+        let result = super::specialize(
+            &mut fixture.hir.take().expect("typed HIR"),
+            &fixture.resolver,
+            &mut fixture.radix_lanes.clone(),
+            &mut fixture.types.clone(),
+            &mut fixture.interner.clone(),
+        );
+        if mismatch {
+            let errors = result.expect_err(&source);
+            assert!(
+                errors.iter().any(
+                    |err| matches!(err.kind, SemanticErrorKind::ConversionInvalid)
+                        && err.args.iter().any(|arg| arg.name == "issue"
+                            && arg.value == "bits_conversion_width_mismatch")
+                ),
+                "{source}: {errors:?}"
+            );
+        } else {
+            assert!(result.is_ok(), "{source}: {result:?}");
+        }
+    }
+}
+
+#[test]
 fn aliased_bounded_elements_checked_in_both_directions() {
     use radix_hir::{HirConversioTarget, HirId, HirLiteral};
     use radix_types::{BitsWidth, IndexExpr};
