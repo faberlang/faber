@@ -70,6 +70,9 @@ pub mod call;
 #[cfg(test)]
 #[path = "call_default_test.rs"]
 mod call_default_test;
+#[cfg(test)]
+#[path = "call_test.rs"]
+mod call_test;
 
 #[cfg(test)]
 #[path = "at_read_test.rs"]

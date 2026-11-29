@@ -130,6 +130,37 @@ pub(crate) const ISSUE_AXIS_MARKER_REQUIRED: &str = "axis_marker_required";
 /// `axis` was written before an argument whose parameter is not `axis`.
 pub(crate) const ISSUE_AXIS_MARKER_UNEXPECTED: &str = "axis_marker_unexpected";
 
+/// Borrowed call-site inputs threaded through direct path dispatch.
+struct CallSite<'a> {
+    explicit_type_args: &'a [TypeId],
+    args: &'a mut [HirCallArg],
+    span: radix_lexer::Span,
+    expected: Option<TypeId>,
+}
+
+/// Return the diagnostic issue when a literal callee violates template-application rules.
+///
+/// String, ASCII, and byte-list literals cannot take explicit type arguments, and ASCII or
+/// byte-list literals cannot serve as template callees at all. Plain string literals without
+/// explicit type arguments return `None` so they follow the ordinary non-callable fallback.
+const fn literal_template_rejection_issue(
+    kind: &HirExpressionKind,
+    has_explicit_type_args: bool,
+) -> Option<&'static str> {
+    match kind {
+        HirExpressionKind::Literal(
+            HirLiteral::String(_) | HirLiteral::Ascii(_) | HirLiteral::Octeti(_),
+        ) if has_explicit_type_args => Some(ISSUE_TEMPLATE_APPLICATION_TYPE_ARGS),
+        HirExpressionKind::Literal(HirLiteral::Ascii(_)) => {
+            Some(ISSUE_ASCII_LITERAL_TEMPLATE_APPLICATION)
+        }
+        HirExpressionKind::Literal(HirLiteral::Octeti(_)) => {
+            Some(ISSUE_BYTES_LITERAL_TEMPLATE_APPLICATION)
+        }
+        _ => None,
+    }
+}
+
 impl TypeChecker<'_> {
     /// Reject explicit type arguments when no declaration can supply generic parameter bindings.
     ///
@@ -1812,290 +1843,33 @@ impl TypeChecker<'_> {
         args: &mut [HirCallArg],
         expected: Option<TypeId>,
     ) -> TypeId {
-        if !explicit_type_args.is_empty()
-            && matches!(
-                callee.kind,
-                HirExpressionKind::Literal(
-                    HirLiteral::String(_) | HirLiteral::Ascii(_) | HirLiteral::Octeti(_)
-                )
-            )
+        if let Some(issue) =
+            literal_template_rejection_issue(&callee.kind, !explicit_type_args.is_empty())
         {
-            self.invalid_operand_types(ISSUE_TEMPLATE_APPLICATION_TYPE_ARGS, callee.span);
-            self.typecheck_call_arg_exprs(args);
-            return self.error_type;
-        }
-
-        if matches!(
-            callee.kind,
-            HirExpressionKind::Literal(HirLiteral::Ascii(_) | HirLiteral::Octeti(_))
-        ) {
-            let issue = if matches!(
-                callee.kind,
-                HirExpressionKind::Literal(HirLiteral::Ascii(_))
-            ) {
-                ISSUE_ASCII_LITERAL_TEMPLATE_APPLICATION
-            } else {
-                ISSUE_BYTES_LITERAL_TEMPLATE_APPLICATION
-            };
             self.invalid_operand_types(issue, callee.span);
             self.typecheck_call_arg_exprs(args);
             return self.error_type;
         }
 
-        // An optional-chain member that is then called (`a?.method()`) parses
-        // as a `Call` whose callee is `OptionalChain(object, Member(name))`.
-        // A declared method on the nullable object's inner type is a valid
-        // callee; the chain keeps the call result option-wrapped. A miss on
-        // method lookup falls through to the generic callee path, so field
-        // access and the existing diagnostics are unchanged.
-        if let HirExpressionKind::OptionalChain(
-            object,
-            radix_hir::HirOptionalChainKind::Member(name),
-        ) = &mut callee.kind
+        if let Some(ty) =
+            self.check_optional_chain_method_call(callee, explicit_type_args, args, expected)
         {
-            let name = *name;
-            let object_ty = self.check_expr(object);
-            let inner_ty = match self.types.get(self.resolve_inferred_type(object_ty)) {
-                Type::Option(inner) => *inner,
-                _ => object_ty,
-            };
-            if let Some(sig) = self.lookup_method_signature(inner_ty, name) {
-                let sig = self.applied_method_signature(inner_ty, sig);
-                self.check_method_visibility(inner_ty, name, callee.span);
-                if self.report_unavailable_method(inner_ty, name, callee.span) {
-                    self.typecheck_call_arg_exprs(args);
-                    return self.error_type;
-                }
-                let method_def = self
-                    .struct_def_from_type(inner_ty)
-                    .and_then(|def| self.method_defs.get(&(def, name)).copied());
-                let ret = if let Some(method_def) = method_def {
-                    self.check_instantiated_method_call_for_callee(
-                        method_def,
-                        &sig,
-                        explicit_type_args,
-                        args,
-                        callee.span,
-                        expected,
-                    )
-                } else {
-                    self.check_instantiated_call_marked(
-                        &sig,
-                        explicit_type_args,
-                        args,
-                        callee.span,
-                        expected,
-                        None,
-                    )
-                };
-                let wrapped = if matches!(
-                    self.types.get(self.resolve_inferred_type(ret)),
-                    Type::Option(_)
-                ) {
-                    ret
-                } else {
-                    self.types.option(ret)
-                };
-                callee.ty = Some(wrapped);
-                return wrapped;
-            }
+            return ty;
         }
 
-        if let HirExpressionKind::Path(def_id) = &callee.kind {
-            if self.resolver.gpu_builtin(*def_id).is_some() {
-                if !explicit_type_args.is_empty() {
-                    self.invalid_operand_types(ISSUE_GPU_BUILTIN_TYPE_ARGS, callee.span);
-                }
-                if !args.is_empty() {
-                    self.typecheck_call_arg_exprs(args);
-                    self.wrong_arity("gpu_builtin_expects_no_arguments", callee.span);
-                    return self.error_type;
-                }
-                if !self.current_device_function {
-                    self.invalid_operand_types(
-                        ISSUE_GPU_BUILTIN_DEVICE_FUNCTION_REQUIRED,
-                        callee.span,
-                    );
-                    return self.error_type;
-                }
-                if let Some(symbol) = self.resolver.get_symbol(*def_id)
-                    && let Some(Type::Func(sig)) = symbol.ty.as_ref().map(|ty| self.types.get(*ty))
-                {
-                    return sig.ret;
-                }
-                // Builtin registration attaches a function signature. Retain a scalar fallback
-                // for recovery if that metadata cannot be recovered, rather than stopping checking.
-                return self
-                    .types
-                    .sized_numeric(Primitive::Numerus, NumericWidth::U32);
-            }
-
-            if self.report_unavailable_path(*def_id, callee.span) {
-                self.typecheck_call_arg_exprs(args);
-                return self.error_type;
-            }
-
-            if let Some(sig) = self.functions.get(def_id).cloned() {
-                if let Some(name) = self.resolver.get_symbol(*def_id).map(|symbol| symbol.name) {
-                    let ret = self.with_chorda_scalar_closure_context(name, |tc| {
-                        tc.check_instantiated_call_for_callee(
-                            *def_id,
-                            &sig,
-                            explicit_type_args,
-                            args,
-                            callee.span,
-                            expected,
-                        )
-                    });
-                    self.validate_interval_bound_call_args(name, &sig, args);
-                    return ret;
-                }
-                return self.check_instantiated_call_for_callee(
-                    *def_id,
-                    &sig,
-                    explicit_type_args,
-                    args,
-                    callee.span,
-                    expected,
-                );
-            }
-
-            if let Some(parent) = self.variant_parent.get(def_id).copied() {
-                if !explicit_type_args.is_empty() && !self.nominal_is_generic(parent) {
-                    self.invalid_operand_types(ISSUE_VARIANT_CONSTRUCTOR_TYPE_ARGS, callee.span);
-                }
-                let (Some(fields), Some(field_names)) = (
-                    self.variant_fields.get(def_id).cloned(),
-                    self.variant_field_names.get(def_id).cloned(),
-                ) else {
-                    self.error_issue(
-                        SemanticErrorKind::VariableUndefined,
-                        "unknown_variant_fields",
-                        callee.span,
-                    );
-                    self.typecheck_call_arg_exprs(args);
-                    return self.error_type;
-                };
-                if args.len() != fields.len() {
-                    self.wrong_arity("wrong_number_of_arguments", callee.span);
-                }
-                // Payloads must see this construction's witnesses, not the enum declaration's
-                // raw type parameters. The same witnesses form the resulting applied enum.
-                let witnesses =
-                    self.constructor_witnesses(parent, explicit_type_args, expected, callee.span);
-                let mut vars = FxHashMap::default();
-                if let Some(params) = self.type_params_by_def.get(&parent) {
-                    for (param, witness) in params.iter().zip(witnesses.iter()) {
-                        vars.insert(*param, *witness);
-                    }
-                }
-                let field_types: Vec<TypeId> = fields
-                    .iter()
-                    .map(|field_ty| self.substitute_type_params(*field_ty, &mut vars, None))
-                    .collect();
-                // Any named payload selects name-based field matching for the whole constructor;
-                // positional recovery below is intentionally a separate path, not a reordering.
-                if args.iter().any(|arg| arg.name.is_some()) {
-                    let mut seen = FxHashSet::default();
-                    for arg in args {
-                        let Some(name) = arg.name else {
-                            let arg_ty = self.check_expr(&mut arg.expr);
-                            self.unify_assign_issue(
-                                arg_ty,
-                                self.error_type,
-                                arg.span,
-                                ISSUE_ARGUMENT_TYPE_MISMATCH,
-                            );
-                            self.undefined_member("missing_variant_field_name", arg.span);
-                            continue;
-                        };
-                        if !seen.insert(name) {
-                            self.undefined_member("duplicate_variant_field", arg.span);
-                        }
-                        let Some(index) = field_names.iter().position(|field| *field == name)
-                        else {
-                            self.check_expr(&mut arg.expr);
-                            self.undefined_member("unknown_variant_field", arg.span);
-                            continue;
-                        };
-                        if let Some(field_ty) = field_types.get(index).copied() {
-                            let arg_ty = self.check_store_expr(
-                                &mut arg.expr,
-                                field_ty,
-                                StoreSite::new(HirStoreKind::Field).named(name),
-                            );
-                            self.unify_assign_issue(
-                                arg_ty,
-                                field_ty,
-                                arg.span,
-                                ISSUE_ARGUMENT_TYPE_MISMATCH,
-                            );
-                        }
-                    }
-                } else {
-                    for (arg, field_ty) in args.iter_mut().zip(field_types.iter()) {
-                        let arg_ty = self.check_store_expr(
-                            &mut arg.expr,
-                            *field_ty,
-                            StoreSite::new(HirStoreKind::Field),
-                        );
-                        self.unify_assign_issue(
-                            arg_ty,
-                            *field_ty,
-                            arg.span,
-                            ISSUE_ARGUMENT_TYPE_MISMATCH,
-                        );
-                    }
-                }
-                return if self.nominal_is_generic(parent) {
-                    let base = self.types.intern(Type::Enum(parent));
-                    let witnesses = witnesses
-                        .into_iter()
-                        .map(radix_types::AppliedArg::Type)
-                        .collect();
-                    self.types.intern(Type::Applied(base, witnesses))
-                } else {
-                    self.types.intern(Type::Enum(parent))
-                };
-            }
-
-            // A module binding is a namespace, not a value (check_path reads
-            // it as `ignotum` only so qualified lookup keeps progressing).
-            // Without this refusal the ignotum call hatch admits the call and
-            // lowering emits the package-provider fetch the backends refuse.
-            if let Some((namespace, exported)) =
-                self.resolver.selective_field_walk_template(*def_id)
-            {
-                if self
-                    .resolver
-                    .namespace_file_field_walk_template(namespace, exported)
-                    .is_none()
-                {
-                    self.error_issue(
-                        SemanticErrorKind::TypeMismatch,
-                        super::itera_campi::ISSUE_ITERA_CAMPI_TEMPLATE_CALL_UNRESOLVED,
-                        callee.span,
-                    );
-                    self.typecheck_call_arg_exprs(args);
-                    return self.error_type;
-                }
-                self.imported_field_walk_calls.push(ImportedFieldWalkCall {
-                    call_span: callee.span,
-                    namespace,
-                    member: exported,
-                    is_selective: true,
-                });
-            }
-
-            if self.is_namespace_binding(*def_id) {
-                self.typecheck_call_arg_exprs(args);
-                self.not_callable(ISSUE_NAMESPACE_NOT_CALLABLE, callee.span);
-                return self.error_type;
+        if let HirExpressionKind::Path(def_id) = callee.kind {
+            let mut site = CallSite {
+                explicit_type_args,
+                args,
+                span: callee.span,
+                expected,
+            };
+            if let Some(ty) = self.check_path_call(def_id, &mut site) {
+                return ty;
             }
         }
 
         let callee_ty = self.check_expr(callee);
-
         let resolved = self.resolve_inferred_type(callee_ty);
         if let Some(sig) = self.signature_from_type(resolved) {
             return self.check_instantiated_call_marked(
@@ -2114,8 +1888,315 @@ impl TypeChecker<'_> {
             return result;
         }
 
-        self.not_callable("callee_not_callable", callee.span);
+        self.not_callable(ISSUE_CALLEE_NOT_CALLABLE, callee.span);
         self.error_type
+    }
+
+    /// Check a call whose callee is an optional-chain member (`a?.method(...)`).
+    ///
+    /// A declared method on the nullable object's inner type is a valid callee and keeps the call
+    /// result option-wrapped, writing that wrapped type to `callee.ty`. A miss on method lookup
+    /// returns `None` so field access and ordinary callee diagnostics stay unchanged.
+    fn check_optional_chain_method_call(
+        &mut self,
+        callee: &mut HirExpression,
+        explicit_type_args: &[TypeId],
+        args: &mut [HirCallArg],
+        expected: Option<TypeId>,
+    ) -> Option<TypeId> {
+        let HirExpressionKind::OptionalChain(object, radix_hir::HirOptionalChainKind::Member(name)) =
+            &mut callee.kind
+        else {
+            return None;
+        };
+        let name = *name;
+        let object_ty = self.check_expr(object);
+        let inner_ty = match self.types.get(self.resolve_inferred_type(object_ty)) {
+            Type::Option(inner) => *inner,
+            _ => object_ty,
+        };
+        let sig = self.lookup_method_signature(inner_ty, name)?;
+        let sig = self.applied_method_signature(inner_ty, sig);
+        self.check_method_visibility(inner_ty, name, callee.span);
+        if self.report_unavailable_method(inner_ty, name, callee.span) {
+            self.typecheck_call_arg_exprs(args);
+            return Some(self.error_type);
+        }
+        let method_def = self
+            .struct_def_from_type(inner_ty)
+            .and_then(|def| self.method_defs.get(&(def, name)).copied());
+        let ret = if let Some(method_def) = method_def {
+            self.check_instantiated_method_call_for_callee(
+                method_def,
+                &sig,
+                explicit_type_args,
+                args,
+                callee.span,
+                expected,
+            )
+        } else {
+            self.check_instantiated_call_marked(
+                &sig,
+                explicit_type_args,
+                args,
+                callee.span,
+                expected,
+                None,
+            )
+        };
+        let wrapped = if matches!(
+            self.types.get(self.resolve_inferred_type(ret)),
+            Type::Option(_)
+        ) {
+            ret
+        } else {
+            self.types.option(ret)
+        };
+        callee.ty = Some(wrapped);
+        Some(wrapped)
+    }
+
+    /// Dispatch a direct path callee (`foo(...)`) before falling back to value evaluation.
+    ///
+    /// Checks declaration-backed routes in priority order: GPU builtins, unavailability gates,
+    /// declared functions, enum variant constructors, selective field-walk templates, and
+    /// namespace bindings. Returns `None` when the path names an ordinary value binding.
+    fn check_path_call(&mut self, def_id: DefId, site: &mut CallSite<'_>) -> Option<TypeId> {
+        if self.resolver.gpu_builtin(def_id).is_some() {
+            return Some(self.check_gpu_builtin_call(def_id, site));
+        }
+
+        if self.report_unavailable_path(def_id, site.span) {
+            self.typecheck_call_arg_exprs(site.args);
+            return Some(self.error_type);
+        }
+
+        if let Some(sig) = self.functions.get(&def_id).cloned() {
+            return Some(self.check_direct_function_call(def_id, &sig, site));
+        }
+
+        if let Some(parent) = self.variant_parent.get(&def_id).copied() {
+            return Some(self.check_variant_constructor_call(def_id, parent, site));
+        }
+
+        if let Some(error_ty) = self.check_selective_field_walk_call(def_id, site.args, site.span) {
+            return Some(error_ty);
+        }
+
+        // A module binding is a namespace, not a value (check_path reads
+        // it as `ignotum` only so qualified lookup keeps progressing).
+        // Without this refusal the ignotum call hatch admits the call and
+        // lowering emits the package-provider fetch the backends refuse.
+        if self.is_namespace_binding(def_id) {
+            self.typecheck_call_arg_exprs(site.args);
+            self.not_callable(ISSUE_NAMESPACE_NOT_CALLABLE, site.span);
+            return Some(self.error_type);
+        }
+
+        None
+    }
+
+    /// Validate a GPU builtin read call (no type args, zero value args, device context only).
+    fn check_gpu_builtin_call(&mut self, def_id: DefId, site: &mut CallSite<'_>) -> TypeId {
+        if !site.explicit_type_args.is_empty() {
+            self.invalid_operand_types(ISSUE_GPU_BUILTIN_TYPE_ARGS, site.span);
+        }
+        if !site.args.is_empty() {
+            self.typecheck_call_arg_exprs(site.args);
+            self.wrong_arity("gpu_builtin_expects_no_arguments", site.span);
+            return self.error_type;
+        }
+        if !self.current_device_function {
+            self.invalid_operand_types(ISSUE_GPU_BUILTIN_DEVICE_FUNCTION_REQUIRED, site.span);
+            return self.error_type;
+        }
+        if let Some(symbol) = self.resolver.get_symbol(def_id)
+            && let Some(Type::Func(sig)) = symbol.ty.as_ref().map(|ty| self.types.get(*ty))
+        {
+            return sig.ret;
+        }
+        // Builtin registration attaches a function signature. Retain a scalar fallback
+        // for recovery if that metadata cannot be recovered, rather than stopping checking.
+        self.types
+            .sized_numeric(Primitive::Numerus, NumericWidth::U32)
+    }
+
+    /// Check a call to a directly declared function with symbol-keyed contextual checks.
+    fn check_direct_function_call(
+        &mut self,
+        def_id: DefId,
+        sig: &FuncSig,
+        site: &mut CallSite<'_>,
+    ) -> TypeId {
+        let Some(name) = self.resolver.get_symbol(def_id).map(|symbol| symbol.name) else {
+            return self.check_instantiated_call_for_callee(
+                def_id,
+                sig,
+                site.explicit_type_args,
+                site.args,
+                site.span,
+                site.expected,
+            );
+        };
+        let ret = self.with_chorda_scalar_closure_context(name, |tc| {
+            tc.check_instantiated_call_for_callee(
+                def_id,
+                sig,
+                site.explicit_type_args,
+                site.args,
+                site.span,
+                site.expected,
+            )
+        });
+        self.validate_interval_bound_call_args(name, sig, site.args);
+        ret
+    }
+
+    /// Check an enum variant constructor call, substituting parent witnesses into field types.
+    fn check_variant_constructor_call(
+        &mut self,
+        def_id: DefId,
+        parent: DefId,
+        site: &mut CallSite<'_>,
+    ) -> TypeId {
+        if !site.explicit_type_args.is_empty() && !self.nominal_is_generic(parent) {
+            self.invalid_operand_types(ISSUE_VARIANT_CONSTRUCTOR_TYPE_ARGS, site.span);
+        }
+        let (Some(fields), Some(field_names)) = (
+            self.variant_fields.get(&def_id).cloned(),
+            self.variant_field_names.get(&def_id).cloned(),
+        ) else {
+            self.error_issue(
+                SemanticErrorKind::VariableUndefined,
+                "unknown_variant_fields",
+                site.span,
+            );
+            self.typecheck_call_arg_exprs(site.args);
+            return self.error_type;
+        };
+        if site.args.len() != fields.len() {
+            self.wrong_arity("wrong_number_of_arguments", site.span);
+        }
+        // Payloads must see this construction's witnesses, not the enum declaration's
+        // raw type parameters. The same witnesses form the resulting applied enum.
+        let witnesses =
+            self.constructor_witnesses(parent, site.explicit_type_args, site.expected, site.span);
+        let mut vars: FxHashMap<Symbol, TypeId> = self
+            .type_params_by_def
+            .get(&parent)
+            .map_or_default(|params| {
+                params
+                    .iter()
+                    .copied()
+                    .zip(witnesses.iter().copied())
+                    .collect()
+            });
+        let field_types: Vec<TypeId> = fields
+            .iter()
+            .map(|field_ty| self.substitute_type_params(*field_ty, &mut vars, None))
+            .collect();
+        // Any named payload selects name-based field matching for the whole constructor;
+        // positional recovery below is intentionally a separate path, not a reordering.
+        if site.args.iter().any(|arg| arg.name.is_some()) {
+            self.check_named_variant_args(site.args, &field_names, &field_types);
+        } else {
+            self.check_positional_variant_args(site.args, &field_types);
+        }
+        if self.nominal_is_generic(parent) {
+            let base = self.types.intern(Type::Enum(parent));
+            let witnesses = witnesses
+                .into_iter()
+                .map(radix_types::AppliedArg::Type)
+                .collect();
+            self.types.intern(Type::Applied(base, witnesses))
+        } else {
+            self.types.intern(Type::Enum(parent))
+        }
+    }
+
+    /// Check variant constructor arguments by declared field name.
+    fn check_named_variant_args(
+        &mut self,
+        args: &mut [HirCallArg],
+        field_names: &[Symbol],
+        field_types: &[TypeId],
+    ) {
+        let mut seen = FxHashSet::default();
+        for arg in args {
+            let Some(name) = arg.name else {
+                let arg_ty = self.check_expr(&mut arg.expr);
+                self.unify_assign_issue(
+                    arg_ty,
+                    self.error_type,
+                    arg.span,
+                    ISSUE_ARGUMENT_TYPE_MISMATCH,
+                );
+                self.undefined_member("missing_variant_field_name", arg.span);
+                continue;
+            };
+            if !seen.insert(name) {
+                self.undefined_member("duplicate_variant_field", arg.span);
+            }
+            let Some(index) = field_names.iter().position(|field| *field == name) else {
+                self.check_expr(&mut arg.expr);
+                self.undefined_member("unknown_variant_field", arg.span);
+                continue;
+            };
+            if let Some(field_ty) = field_types.get(index).copied() {
+                let arg_ty = self.check_store_expr(
+                    &mut arg.expr,
+                    field_ty,
+                    StoreSite::new(HirStoreKind::Field).named(name),
+                );
+                self.unify_assign_issue(arg_ty, field_ty, arg.span, ISSUE_ARGUMENT_TYPE_MISMATCH);
+            }
+        }
+    }
+
+    /// Check positional variant constructor arguments in declared field order.
+    fn check_positional_variant_args(&mut self, args: &mut [HirCallArg], field_types: &[TypeId]) {
+        for (arg, field_ty) in args.iter_mut().zip(field_types.iter()) {
+            let arg_ty = self.check_store_expr(
+                &mut arg.expr,
+                *field_ty,
+                StoreSite::new(HirStoreKind::Field),
+            );
+            self.unify_assign_issue(arg_ty, *field_ty, arg.span, ISSUE_ARGUMENT_TYPE_MISMATCH);
+        }
+    }
+
+    /// Validate and record a call through a selectively imported field-walk template binding.
+    ///
+    /// Returns `Some(self.error_type)` after visiting arguments if the imported template cannot be
+    /// resolved. Otherwise records the call site when applicable and returns `None` so path
+    /// dispatch continues.
+    fn check_selective_field_walk_call(
+        &mut self,
+        def_id: DefId,
+        args: &mut [HirCallArg],
+        span: radix_lexer::Span,
+    ) -> Option<TypeId> {
+        let (namespace, exported) = self.resolver.selective_field_walk_template(def_id)?;
+        if self
+            .resolver
+            .namespace_file_field_walk_template(namespace, exported)
+            .is_none()
+        {
+            self.error_issue(
+                SemanticErrorKind::TypeMismatch,
+                super::itera_campi::ISSUE_ITERA_CAMPI_TEMPLATE_CALL_UNRESOLVED,
+                span,
+            );
+            self.typecheck_call_arg_exprs(args);
+            return Some(self.error_type);
+        }
+        self.imported_field_walk_calls.push(ImportedFieldWalkCall {
+            call_span: span,
+            namespace,
+            member: exported,
+            is_selective: true,
+        });
+        None
     }
 
     /// Report an unavailable error-channel conversion with source and destination spellings.
