@@ -1,0 +1,25 @@
++++ toml
+term = "liber"
+kind = "reject"
+grammar = ["fab_file", "program"]
+category = "function"
+canonical = false
+summary = "A free closure cannot capture self."
+syntax = "() free → int ∴ self.value"
+related = ["liber"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "SEM010:free_closure_capture_forbidden"
+
+[case.expect]
+check_only = true
+
++++ faber
+class Holder {
+    let int value
+
+    fn make() → () free → int {
+        return () free → int ∴ self.value
+    }
+}
+main {}

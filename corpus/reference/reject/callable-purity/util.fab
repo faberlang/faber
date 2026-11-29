@@ -1,0 +1,21 @@
++++ toml
+term = "purus"
+kind = "keyword"
+grammar = ["fab_file", "program"]
+category = "function"
+canonical = false
+summary = "A sibling module exports a class with an impure method."
+syntax = "class Widget { fn impure_method(int x) → int }"
+related = ["purus"]
+locale = "en"
+no_expected = "prints-nothing"
+
++++ faber
+@ public
+class Widget {
+    fn impure_method(int x) → int {
+        print x
+        return x + 1
+    }
+}
+main {}

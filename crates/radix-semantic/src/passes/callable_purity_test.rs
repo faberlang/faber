@@ -23,6 +23,16 @@ fn assert_issue_la(source: &str, expected_issue: &str) {
     );
 }
 
+fn assert_only_issue_la(source: &str, expected_issue: &str) {
+    let result = analyze_source_la(source);
+    let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
+    assert!(!errors.is_empty(), "expected issue {expected_issue}");
+    assert!(
+        errors.iter().all(|d| has_issue(d, expected_issue)),
+        "unexpected errors: {errors:?}"
+    );
+}
+
 fn has_issue(diag: &SemanticError, expected: &str) -> bool {
     diag.args
         .iter()
@@ -217,4 +227,160 @@ incipit {
             .any(|d| d.is_error()),
         "assigning impure function type to pure type alias must fail"
     );
+}
+
+#[test]
+fn free_closure_rejects_ego_even_through_nested_closure() {
+    assert_only_issue_la(
+        r"
+genus Capsa {
+    sit numerus valor
+    functio fac() → () liber → numerus {
+        redde () liber → numerus ∴ ego.valor
+    }
+}
+",
+        "free_closure_capture_forbidden",
+    );
+    assert_only_issue_la(
+        r"
+genus Capsa {
+    sit numerus valor
+    functio fac() → () liber → () → numerus {
+        redde () liber → () → numerus ∴ () → numerus ∴ ego.valor
+    }
+}
+",
+        "free_closure_capture_forbidden",
+    );
+    assert_ok_la(
+        r"
+genus Capsa {
+    sit numerus valor
+    functio fac() → () → numerus {
+        redde () → numerus ∴ ego.valor
+    }
+}
+",
+    );
+}
+
+#[test]
+fn pure_rejects_impure_callable_field() {
+    assert_only_issue_la(
+        r"
+genus Capsa { sit (numerus) → numerus cb }
+functio voca(Capsa c) purus → numerus {
+    redde c.cb(1)
+}
+",
+        "pure_impure_call_forbidden",
+    );
+    assert_ok_la(
+        r"
+genus Capsa { sit (numerus) purus → numerus cb }
+functio voca(Capsa c) purus → numerus {
+    redde c.cb(1)
+}
+",
+    );
+}
+
+#[test]
+fn pure_checks_imported_method_contracts() {
+    use crate::file_interface::{
+        FileExport, FileExportKind, FileInterface, InterfaceCallable, InterfaceMethodExport,
+        InterfaceNominalExport, InterfaceStructExport, InterfaceTypeSnapshot,
+    };
+    use crate::passes::visibility_annotation::VisibilityTier;
+    use crate::test_support::analyze_source_with_config;
+    use crate::{PassConfig, Primitive};
+    use std::collections::BTreeMap;
+
+    for is_pure in [false, true] {
+        let method = InterfaceMethodExport {
+            name: "read".into(),
+            callable: InterfaceCallable {
+                type_params: vec![],
+                tensor_edge_policy_requirements: vec![],
+                params: vec![],
+                ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Numerus)),
+                err: None,
+                is_async: false,
+                is_generator: false,
+                eligibility: None,
+                device: None,
+                is_free: false,
+                is_pure,
+            },
+            visibility: radix_syntax::MemberVisibility::Publica,
+            unavailable: vec![],
+        };
+        let mut interface = FileInterface::new();
+        interface.insert(FileExport {
+            name: "Widget".into(),
+            kind: FileExportKind::Struct(InterfaceStructExport {
+                name: "Widget".into(),
+                is_json: false,
+                implements: vec![],
+                params: vec![],
+                fields: vec![],
+                methods: vec![method.clone()],
+                annotation_contract: None,
+            }),
+        });
+        interface.insert(FileExport {
+            name: "Contract".into(),
+            kind: FileExportKind::Interface(InterfaceNominalExport {
+                name: "Contract".into(),
+                params: vec![],
+                methods: vec![method],
+                variants: vec![],
+                shared_fields: vec![],
+                radix_contract: None,
+            }),
+        });
+        let mut config = PassConfig::for_target(radix_target::Target::HirRust);
+        config.locale_pack = Some(
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
+                "en",
+            ))
+            .unwrap(),
+        );
+        config.namespace_exports = BTreeMap::from([(
+            "lib".into(),
+            BTreeMap::from([
+                ("Widget".into(), VisibilityTier::Publica),
+                ("Contract".into(), VisibilityTier::Publica),
+            ]),
+        )]);
+        config.file_interfaces = BTreeMap::from([("lib".into(), interface)]);
+        let result = analyze_source_with_config(
+            r#"import from "./lib" lib
+fn first(lib.Widget w) pure → int { return w.read() }
+fn second(lib.Contract w) pure → int { return w.read() }
+main {}"#,
+            config,
+        );
+        let issues = result
+            .diagnostics
+            .iter()
+            .filter(|d| has_issue(d, "pure_impure_call_forbidden"))
+            .count();
+        assert_eq!(
+            issues,
+            if is_pure { 0 } else { 2 },
+            "{:?}",
+            result.diagnostics
+        );
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .filter(|d| d.is_error())
+                .all(|d| has_issue(d, "pure_impure_call_forbidden")),
+            "{:?}",
+            result.diagnostics
+        );
+    }
 }

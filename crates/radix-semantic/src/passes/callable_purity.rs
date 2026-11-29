@@ -33,6 +33,23 @@ pub fn check(hir: &HirModule, resolver: &Resolver, types: &TypeTable) -> Vec<Sem
     let mut func_purity: FxHashMap<DefId, bool> = FxHashMap::default();
     let mut method_purity: FxHashMap<(DefId, Symbol), bool> = FxHashMap::default();
     let mut interface_method_purity: FxHashMap<(DefId, Symbol), bool> = FxHashMap::default();
+    let mut field_types: FxHashMap<(DefId, Symbol), TypeId> = FxHashMap::default();
+
+    for (def, fields, methods, _) in resolver.imported_file_structs() {
+        for field in fields {
+            field_types.insert((def, field.name), field.ty);
+        }
+        for method in methods {
+            method_purity.insert((def, method.name), method.sig.is_pure);
+            method_purity.insert((def, method.surface_name), method.sig.is_pure);
+        }
+    }
+    for (def, methods) in resolver.imported_file_interfaces() {
+        for method in methods {
+            interface_method_purity.insert((def, method.name), method.sig.is_pure);
+            interface_method_purity.insert((def, method.surface_name), method.sig.is_pure);
+        }
+    }
 
     for item in &hir.items {
         match &item.kind {
@@ -40,6 +57,9 @@ pub fn check(hir: &HirModule, resolver: &Resolver, types: &TypeTable) -> Vec<Sem
                 func_purity.insert(item.def_id, func.is_pure);
             }
             HirItemKind::Struct(struct_item) => {
+                for field in &struct_item.fields {
+                    field_types.insert((item.def_id, field.name), field.ty);
+                }
                 for method in &struct_item.methods {
                     method_purity.insert((item.def_id, method.func.name), method.func.is_pure);
                 }
@@ -59,6 +79,7 @@ pub fn check(hir: &HirModule, resolver: &Resolver, types: &TypeTable) -> Vec<Sem
         func_purity,
         method_purity,
         interface_method_purity,
+        field_types,
         diagnostics: Vec::new(),
         declared: FxHashMap::default(),
         closure_depth: 0,
@@ -69,11 +90,11 @@ pub fn check(hir: &HirModule, resolver: &Resolver, types: &TypeTable) -> Vec<Sem
     for item in &hir.items {
         match &item.kind {
             HirItemKind::Function(func) => {
-                checker.check_function(func, item.span);
+                checker.check_function(func, item.span, None);
             }
             HirItemKind::Struct(struct_item) => {
                 for method in &struct_item.methods {
-                    checker.check_function(&method.func, method.span);
+                    checker.check_function(&method.func, method.span, Some(item.def_id));
                 }
             }
             HirItemKind::Interface(iface) => {
@@ -101,6 +122,7 @@ struct PurityChecker<'a> {
     func_purity: FxHashMap<DefId, bool>,
     method_purity: FxHashMap<(DefId, Symbol), bool>,
     interface_method_purity: FxHashMap<(DefId, Symbol), bool>,
+    field_types: FxHashMap<(DefId, Symbol), TypeId>,
     diagnostics: Vec<SemanticError>,
     declared: FxHashMap<DefId, u32>,
     closure_depth: u32,
@@ -116,7 +138,7 @@ impl PurityChecker<'_> {
         self.in_pure = in_pure;
     }
 
-    fn check_function(&mut self, func: &HirFunction, span: Span) {
+    fn check_function(&mut self, func: &HirFunction, span: Span, receiver: Option<DefId>) {
         if func.is_pure && (func.is_async || func.is_generator) {
             self.report(ISSUE_PURE_ASYNC_FORBIDDEN, span);
         }
@@ -124,6 +146,9 @@ impl PurityChecker<'_> {
             return;
         };
         self.reset_body_state(func.is_pure);
+        if let Some(receiver) = receiver {
+            self.declared.insert(receiver, 0);
+        }
         for param in &func.params {
             self.declared.insert(param.def_id, 0);
         }
@@ -226,8 +251,13 @@ impl PurityChecker<'_> {
             return;
         };
         if let Some(struct_def) = self.struct_def_from_type(receiver_ty) {
-            if let Some(&is_pure) = self.method_purity.get(&(struct_def, method))
-                && !is_pure
+            if let Some(&is_pure) = self.method_purity.get(&(struct_def, method)) {
+                if !is_pure {
+                    self.report(ISSUE_PURE_IMPURE_CALL_FORBIDDEN, call_span);
+                }
+            } else if let Some(&ty) = self.field_types.get(&(struct_def, method))
+                && let Some(sig) = self.func_sig_from_type(ty)
+                && !sig.is_pure
             {
                 self.report(ISSUE_PURE_IMPURE_CALL_FORBIDDEN, call_span);
             }

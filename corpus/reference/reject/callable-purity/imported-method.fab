@@ -1,0 +1,20 @@
++++ toml
+term = "purus"
+kind = "reject"
+grammar = ["fab_file", "program"]
+category = "function"
+canonical = false
+summary = "A pure function cannot call an imported impure method."
+syntax = "fn invoke(util.Widget w) pure → int { return w.impure_method(1) }"
+related = ["purus"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "SEM010:pure_impure_call_forbidden"
+
+[case.expect]
+check_only = true
+
++++ faber
+import from "./util" let util
+fn invoke(util.Widget w) pure → int { return w.impure_method(1) }
+main {}
