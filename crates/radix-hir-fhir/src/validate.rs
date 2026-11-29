@@ -60,6 +60,9 @@ use type_form_validation::{
 fn collect_def_registry(artifact: &HirArtifact) -> FxHashSet<radix_types::DefId> {
     let mut registry =
         collect_def_registry_for_parts(&artifact.hir, &artifact.libraries, &artifact.resolver);
+    for hook in &artifact.presentation.test_hooks {
+        collect_block_defs(&hook.body, &mut registry);
+    }
     collect_carried_provider_defs(&artifact.provider_units, &mut registry);
     for entry in &artifact.radix_lanes {
         if let Some(backward) = &entry.backward {
@@ -518,6 +521,7 @@ fn collect_expr_defs(
             walk_coordinates,
             group,
             binding,
+            filter,
             body,
             identity,
             prelude,
@@ -546,6 +550,9 @@ fn collect_expr_defs(
             }
             if let Some(group) = group {
                 collect_expr_defs(group, registry);
+            }
+            if let Some(filter) = filter {
+                collect_expr_defs(filter, registry);
             }
             if let Some(body) = body {
                 collect_block_defs(body, registry);
@@ -999,6 +1006,7 @@ fn collect_hir_registry_for_hir<'a>(
                 source,
                 lockstep,
                 group,
+                filter,
                 body,
                 identity,
                 prelude,
@@ -1013,6 +1021,9 @@ fn collect_hir_registry_for_hir<'a>(
                 }
                 if let Some(group) = group {
                     collect_expr(group, registry);
+                }
+                if let Some(filter) = filter {
+                    collect_expr(filter, registry);
                 }
                 if let Some(body) = body {
                     collect_block(body, registry);
@@ -2289,6 +2300,7 @@ pub(crate) fn validate_referential_integrity(
                 walk_coordinates,
                 group,
                 binding,
+                filter,
                 body,
                 identity,
                 prelude,
@@ -2318,6 +2330,9 @@ pub(crate) fn validate_referential_integrity(
                 }
                 if let Some(group) = group {
                     validate_expr(group, checks)?;
+                }
+                if let Some(filter) = filter {
+                    validate_expr(filter, checks)?;
                 }
                 if let Some(body) = body {
                     validate_block(body, checks)?;
@@ -4131,6 +4146,9 @@ pub(crate) fn validate_referential_integrity(
 
     // Presentation matching follows type-chain validation because authored
     // named forms may follow alias, reference, and application chains.
+    for hook in &artifact.presentation.test_hooks {
+        validate_block(&hook.body, &checks)?;
+    }
     validate_presentation(artifact, &artifact.presentation, &checks)?;
 
     // Provenance identities must survive loading; these checks do not rerun

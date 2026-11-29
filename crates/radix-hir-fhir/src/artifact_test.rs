@@ -164,6 +164,126 @@ fn reduction_node_round_trips_through_fhir_validation() {
             && prelude.len() == 1
             && raw_binding == &Some((radix_types::DefId(47), radix_lexer::Symbol(1)))
     ));
+
+    // A reduction nested in a filter contributes its own definitions and nodes.
+    let mut nested = expression.clone();
+    nested.id = HirId(20);
+    let HirExpressionKind::Reduction {
+        binding,
+        raw_binding,
+        prelude,
+        body,
+        ..
+    } = &mut nested.kind
+    else {
+        unreachable!();
+    };
+    *binding = Some((radix_types::DefId(146), radix_lexer::Symbol(1)));
+    *raw_binding = Some((radix_types::DefId(147), radix_lexer::Symbol(1)));
+    let HirStatementKind::Local(local) = &mut prelude[0].kind else {
+        unreachable!()
+    };
+    local.def_id = radix_types::DefId(146);
+    local.init.as_mut().unwrap().kind = HirExpressionKind::Path(radix_types::DefId(147));
+    let HirStatementKind::Redde(Some(value)) = &mut body.as_mut().unwrap().statements[0].kind
+    else {
+        unreachable!()
+    };
+    value.kind = HirExpressionKind::Path(radix_types::DefId(146));
+    let radix_hir::HirItemKind::Function(function) = &mut artifact.hir.items[0].kind else {
+        unreachable!()
+    };
+    let HirStatementKind::Expr(outer) = &mut function.body.as_mut().unwrap().statements[0].kind
+    else {
+        unreachable!()
+    };
+    let HirExpressionKind::Reduction { filter, .. } = &mut outer.kind else {
+        unreachable!()
+    };
+    *filter = Some(Box::new(nested));
+    let bytes = crate::encode(&artifact).unwrap();
+    crate::decode(&bytes).expect("nested filter reduction must validate");
+
+    // The same serialized tree can live exclusively in a test hook.
+    let mut hook_artifact = artifact.clone();
+    let radix_hir::HirItemKind::Function(function) = &mut hook_artifact.hir.items[0].kind else {
+        unreachable!()
+    };
+    let hook_body = function.body.take().unwrap();
+    function.body = Some(HirBlock::default());
+    function.test = Some(radix_hir::HirTestMetadata {
+        name: radix_lexer::Symbol(1),
+        suite_path: vec![radix_lexer::Symbol(1)],
+        modifiers: Vec::new(),
+        case_body: Some(radix_hir::HirTestBodyBoundary { start: 0, end: 0 }),
+        span: Span::default(),
+    });
+    hook_artifact
+        .presentation
+        .test_hooks
+        .push(radix_hir::HirTestHook {
+            suite_path: vec![radix_lexer::Symbol(1)],
+            kind: radix_hir::HirTestHookKind::Postparabit,
+            all: true,
+            body: hook_body,
+            span: Span::default(),
+        });
+    let bytes = crate::encode(&hook_artifact).unwrap();
+    crate::decode(&bytes).expect("test hook reduction must validate");
+    let HirStatementKind::Expr(hook_expr) =
+        &mut hook_artifact.presentation.test_hooks[0].body.statements[0].kind
+    else {
+        unreachable!()
+    };
+    let HirExpressionKind::Reduction {
+        raw_binding: Some((_, name)),
+        ..
+    } = &mut hook_expr.kind
+    else {
+        unreachable!()
+    };
+    *name = radix_lexer::Symbol(999);
+    let bytes = crate::encode(&hook_artifact).unwrap();
+    assert!(matches!(
+        crate::decode(&bytes),
+        Err(crate::HirArtifactError::DanglingIndex {
+            kind: "Symbol",
+            index: 999,
+            ..
+        })
+    ));
+
+    let radix_hir::HirItemKind::Function(function) = &mut artifact.hir.items[0].kind else {
+        unreachable!()
+    };
+    let HirStatementKind::Expr(outer) = &mut function.body.as_mut().unwrap().statements[0].kind
+    else {
+        unreachable!()
+    };
+    let HirExpressionKind::Reduction {
+        filter: Some(nested),
+        ..
+    } = &mut outer.kind
+    else {
+        unreachable!()
+    };
+    let HirExpressionKind::Reduction {
+        raw_binding: Some((_, name)),
+        ..
+    } = &mut nested.kind
+    else {
+        unreachable!()
+    };
+    *name = radix_lexer::Symbol(999);
+    let bytes = crate::encode(&artifact).unwrap();
+    assert!(matches!(
+        crate::decode(&bytes),
+        Err(crate::HirArtifactError::DanglingIndex {
+            kind: "Symbol",
+            index: 999,
+            ..
+        })
+    ));
 }
 
 /// IL-3 FHIR inventory row: this crate owns binary postcard/MessagePack
