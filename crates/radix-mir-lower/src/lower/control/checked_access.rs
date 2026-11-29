@@ -77,13 +77,11 @@ impl FunctionBuilder<'_> {
         Some(MirOperand::Temp(destination_temp))
     }
 
-    /// Lower one kernel tensor-read default to a bounds branch, without `TryCall`.
-    /// The receiver and coordinates are first lowered for the bounds test. On the
-    /// in-range arm, device lowering lowers the coordinate HIR again for a linear
-    /// projection; host-kernel lowering re-lowers `body` with the function error
-    /// channel removed. Thus this helper does not ensure single evaluation of the
-    /// source expressions. Only the out-of-range arm evaluates `default`.
-    /// Unrecognized call/rank shapes, missing types, or failed lowering yield `None`.
+    /// Lower one kernel call default. Total floating `power` lowers the body once
+    /// with its ordinary operand order; only the checked tensor-read form emits a
+    /// bounds branch and evaluates `default` on its alternate arm. The tensor path
+    /// re-lowers coordinates for the device linear projection, so its source
+    /// expressions are not guaranteed single evaluation. Unrecognized shapes yield `None`.
     pub(super) fn lower_kernel_call_default(
         &mut self,
         body: &HirBlock,
@@ -92,11 +90,18 @@ impl FunctionBuilder<'_> {
     ) -> Option<MirOperand> {
         let span = expr.span;
         let ty = self.expr_ty(expr)?;
+        if let Some(call) = self.kernel_handled_float_power(body) {
+            // Floating `power` is total in MIR: exceptional inputs produce their IEEE
+            // result (NaN or infinity), not an alternate error exit. Lower the whole
+            // call once so receiver and exponent retain their normal evaluation order.
+            // The fallback is therefore lazy and is not emitted for this admitted form.
+            let destination_temp = self.push_temp(ty, span);
+            self.lower_expr_to_destination(call, MirPlace::temp(destination_temp), ty)?;
+            return Some(MirOperand::Temp(destination_temp));
+        }
         let Some((receiver, index)) = self.kernel_default_tensor_read(body) else {
             self.errors.push(MirError {
-                message: "device lowering of `⊥` is pending for this call: a kernel admits only the checked \
-                          tensor read `t.get([i, ..]) ⊥ d`"
-                    .to_owned(),
+                message: "device lowering of `⊥` is pending for this call: a kernel admits only a total floating `power` call or the checked tensor read `t.get([i, ..]) ⊥ d`".to_owned(),
                 issue: crate::lower::lane_form::KERNEL_CALL_DEFAULT_PENDING_ISSUE.to_owned(),
                 span,
                 definition_span: None,
@@ -165,6 +170,61 @@ impl FunctionBuilder<'_> {
 
         self.switch_to(join);
         Some(MirOperand::Temp(destination_temp))
+    }
+
+    /// Recognize only floating `power` as a total handled method in a kernel.
+    /// Integer power has a genuine negative-exponent alternate exit and unrelated
+    /// failable calls remain outside this specialization.
+    fn kernel_handled_float_power<'h>(&self, body: &'h HirBlock) -> Option<&'h HirExpression> {
+        if !body.statements.is_empty() || body.breakable.is_some() {
+            return None;
+        }
+        let call = body.expr.as_deref()?;
+        let HirExpressionKind::MethodCall(receiver, method, generic_args, args, conversion) = &call.kind else {
+            return None;
+        };
+        if !generic_args.is_empty() || conversion.is_some() {
+            return None;
+        }
+        let [argument] = args.as_slice() else {
+            return None;
+        };
+        // No device trap surrounds operand evaluation here. Admit only operands
+        // whose evaluation cannot itself take the handled alternate exit.
+        if !self.kernel_power_operand_is_total(receiver) || !self.kernel_power_operand_is_total(&argument.expr) {
+            return None;
+        }
+        if self.resolve_method_name(*method)? != "power" {
+            return None;
+        }
+        let receiver_ty = self.method_receiver_payload_id(receiver.ty?);
+        let receiver_type = self.normalized_type(receiver_ty);
+        if !matches!(
+            receiver_type,
+            Type::Primitive(Primitive::Fractus)
+                | Type::SizedNumeric(Primitive::Fractus, _)
+                | Type::PolicyFloat(_, _)
+                | Type::RangedFloat { .. }
+        ) {
+            return None;
+        }
+        let entry = radix_intrinsics::lookup_method_for_type(receiver_type, "power", 1)?;
+        (entry.failable && matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Numeric)).then_some(call)
+    }
+
+    /// Restrict calls to locally defined, parameterless literal-return functions.
+    /// Unknown callees and all compound expressions may have an alternate exit.
+    fn kernel_power_operand_is_total(&self, operand: &HirExpression) -> bool {
+        match &operand.kind {
+            HirExpressionKind::Literal(_) => true,
+            HirExpressionKind::Path(id) => self.bindings.contains_key(id) || self.captured_bindings.contains_key(id),
+            HirExpressionKind::Call(callee, type_args, args, conversion)
+                if type_args.is_empty() && args.is_empty() && conversion.is_none() =>
+            {
+                matches!(&callee.kind, HirExpressionKind::Path(id) if self.context.literal_return_functions.contains(id))
+            }
+            _ => false,
+        }
     }
 
     /// Produce `rank` constant or `TensorExtent` operands for a tensor.

@@ -79,6 +79,120 @@ fn kernel_call_default_selects_by_range_on_device_and_host() {
     }
 }
 
+#[test]
+fn kernel_call_default_handles_float_power_once_and_keeps_the_default_lazy() {
+    let source = r"
+@ kernel
+@ public
+fn k(f32 base, f32 exponent, mut tensor<f32, [1]> out) → void {
+    out[[0]] ← base.power(exponent) ⊥ 987654.0
+}
+main {}
+";
+    let dump = lower(source, KernelLowering::Device).unwrap_or_else(|errors| panic!("{errors:?}"));
+    assert!(
+        dump.contains("branch"),
+        "the float power special cases form CFG branches:\n{dump}"
+    );
+    assert!(
+        dump.contains("log"),
+        "the general finite path retains the MIR log/exp recipe:\n{dump}"
+    );
+    assert!(
+        dump.contains("const float NaN"),
+        "unordered operands retain IEEE NaN results:\n{dump}"
+    );
+    assert!(
+        dump.contains("const float inf"),
+        "overflow paths retain IEEE infinity results:\n{dump}"
+    );
+    assert!(
+        !dump.contains("987654"),
+        "the total float-power path does not lower its lazy default:\n{dump}"
+    );
+}
+
+#[test]
+fn kernel_call_default_evaluates_float_power_operands_in_receiver_order_once() {
+    let source = r"
+@ kernel
+fn base_value() → f32 { return 2.125 }
+@ kernel
+fn exponent_value() → f32 { return 3.25 }
+@ kernel
+@ public
+fn k() → f32 {
+    return base_value().power(exponent_value()) ⊥ 987654.0
+}
+main {}
+";
+    let dump = lower(source, KernelLowering::Device).unwrap_or_else(|errors| panic!("{errors:?}"));
+    let base = dump
+        .find("const float 2.125")
+        .expect("receiver value in MIR");
+    let exponent = dump
+        .find("const float 3.25")
+        .expect("argument value in MIR");
+    assert!(base < exponent, "receiver is evaluated before argument:\n{dump}");
+    assert_eq!(
+        dump.matches("const float 2.125").count(),
+        1,
+        "receiver is lowered once:\n{dump}"
+    );
+    assert_eq!(dump.matches("const float 3.25").count(), 1, "argument is lowered once:\n{dump}");
+    assert!(!dump.contains("987654"), "default is lazy:\n{dump}");
+}
+
+#[test]
+fn kernel_call_default_still_refuses_unrelated_handled_calls() {
+    let source = r"
+@ kernel
+@ public
+fn k(i32 base, i32 exponent) → i32 {
+    return base.power(exponent) ⊥ 17
+}
+main {}
+";
+    let errors = lower(source, KernelLowering::Device).expect_err("integer power has a real alternate exit");
+    assert!(issues(&errors).contains(&"kernel_call_default_pending"), "{errors:?}");
+}
+
+#[test]
+fn kernel_call_default_refuses_fallible_power_operands() {
+    for expression in ["bad().power(exponent)", "base.power(bad())"] {
+        let source = format!(
+            r#"
+@ kernel
+fn bad() → f32 ⇥ string {{ throw "bad" }}
+@ kernel
+@ public
+fn k(f32 base, f32 exponent) → f32 ⇥ string {{
+    return {expression} ⊥ 17.0
+}}
+main {{}}
+"#
+        );
+        let errors = lower(&source, KernelLowering::Device).expect_err("fallible operand must not escape its default");
+        assert!(issues(&errors).contains(&"kernel_call_default_pending"), "{errors:?}");
+    }
+}
+
+#[test]
+fn kernel_call_default_refuses_unproven_power_operand_calls() {
+    let source = r"
+@ kernel
+fn computed(f32 v) → f32 { return v + 2.0 }
+@ kernel
+@ public
+fn k(f32 base, f32 exponent) → f32 {
+    return computed(base).power(exponent) ⊥ 17.0
+}
+main {}
+";
+    let errors = lower(source, KernelLowering::Device).expect_err("compound function body is not proven total");
+    assert!(issues(&errors).contains(&"kernel_call_default_pending"), "{errors:?}");
+}
+
 const GROUPED_KERNEL: &str = r"
 @ kernel
 @ public

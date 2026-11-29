@@ -3074,6 +3074,7 @@ pub struct FunctionBuilderContext<'a> {
     /// A `⇥` kernel exists in the unit: handled blocks emit the device fault-delivery markers.
     fault_delivery: bool,
     function_errors: Arc<FxHashMap<DefId, MirType>>,
+    literal_return_functions: Arc<FxHashSet<DefId>>,
     function_async: Arc<FxHashMap<DefId, bool>>,
     function_generator: Arc<FxHashMap<DefId, bool>>,
     function_access_params: Arc<FxHashMap<DefId, Vec<Option<TypeId>>>>,
@@ -3200,6 +3201,7 @@ impl<'a> FunctionBuilderContext<'a> {
             diagnostic_rounding_hints: [Symbol(0); 4],
             fault_delivery: false,
             function_errors: Arc::new(FxHashMap::default()),
+            literal_return_functions: Arc::new(FxHashSet::default()),
             function_async: Arc::new(FxHashMap::default()),
             function_generator: Arc::new(FxHashMap::default()),
             function_access_params: Arc::new(FxHashMap::default()),

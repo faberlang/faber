@@ -84,6 +84,8 @@ struct FrozenMaps<'a> {
     fault_delivery: bool,
     /// Callable definition → alternate-exit type; absent entries have no recorded error channel.
     function_errors: Arc<FxHashMap<DefId, MirType>>,
+    /// Local zero-argument functions whose sole statement returns a same-typed float literal.
+    literal_return_functions: Arc<FxHashSet<DefId>>,
     /// Local callable definition → async posture, including explicit `false` entries.
     function_async: Arc<FxHashMap<DefId, bool>>,
     /// Local callable definition → generator posture, including explicit `false` entries.
@@ -301,6 +303,7 @@ impl<'a> LoweringContextMaps<'a> {
             frozen: FrozenMaps {
                 fault_delivery: false,
                 function_errors: Arc::new(FxHashMap::default()),
+                literal_return_functions: Arc::new(FxHashSet::default()),
                 function_async: Arc::new(FxHashMap::default()),
                 function_generator: Arc::new(FxHashMap::default()),
                 function_access_params: Arc::new(FxHashMap::default()),
@@ -431,9 +434,48 @@ impl<'a> LoweringContextMaps<'a> {
         }
         // No declaration writes may follow this handoff: builders only read
         // `frozen`, and subsequent writes to the emptied scratch maps would be lost.
+        let literal_return_functions = unit
+            .hir
+            .items
+            .iter()
+            .filter_map(|item| {
+                let HirItemKind::Function(function) = &item.kind else {
+                    return None;
+                };
+                if !function.params.is_empty()
+                    || !function.type_params.is_empty()
+                    || function.err_ty.is_some()
+                    || function.is_async
+                    || function.is_generator
+                    || function.cli_args.is_some()
+                {
+                    return None;
+                }
+                let body = function.body.as_ref()?;
+                if body.breakable.is_some() || body.expr.is_some() {
+                    return None;
+                }
+                let [statement] = body.statements.as_slice() else {
+                    return None;
+                };
+                let HirStatementKind::Redde(Some(value)) = &statement.kind else {
+                    return None;
+                };
+                (value.ty.is_some()
+                    && value.ty == function.ret_ty
+                    && matches!(
+                        value.kind,
+                        HirExpressionKind::Literal(
+                            radix_hir::HirLiteral::Float(_) | radix_hir::HirLiteral::FloatText { .. }
+                        )
+                    ))
+                .then_some(item.def_id)
+            })
+            .collect();
         maps.frozen = FrozenMaps {
             fault_delivery: maps.fault_delivery,
             function_errors: Arc::new(core::mem::take(&mut maps.function_errors)),
+            literal_return_functions: Arc::new(literal_return_functions),
             function_async: Arc::new(core::mem::take(&mut maps.function_async)),
             function_generator: Arc::new(core::mem::take(&mut maps.function_generator)),
             function_access_params: Arc::new(function_access_params),
@@ -551,6 +593,7 @@ impl<'a> LoweringContextMaps<'a> {
             meus_def: self.meus_def,
             tuus_def: self.tuus_def,
             scrinium_def: self.scrinium_def,
+            literal_return_functions: Arc::clone(&self.frozen.literal_return_functions),
             top_level_consts: Arc::clone(&self.frozen.top_level_consts),
             static_fields: Arc::clone(&self.frozen.static_fields),
             imported_static_fields: Arc::clone(&self.frozen.imported_static_fields),

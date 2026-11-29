@@ -676,6 +676,7 @@ impl FunctionBuilder<'_> {
             diagnostic_rounding_hints: context.diagnostic_rounding_hints,
             fault_delivery: context.fault_delivery,
             function_errors: Arc::clone(&context.function_errors),
+            literal_return_functions: Arc::clone(&context.literal_return_functions),
             function_params: Arc::clone(&context.function_params),
             imported_function_params: Arc::clone(&context.imported_function_params),
             tensor_edge_policies: Arc::clone(&context.tensor_edge_policies),
