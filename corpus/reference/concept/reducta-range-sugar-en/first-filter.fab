@@ -1,0 +1,24 @@
++++ toml
+locale = "en"
+term = "reducta-range-sugar-en"
+kind = "concept"
+category = "reduction"
+grammar = ["reducta_expr", "reducta_body", "implied_range"]
+canonical = false
+summary = "First range reductions select elements after filtering and predicate evaluation."
+syntax = "reduce via first inclusive <end> let <binder> if <filter> { return <predicate> }"
+related = ["reduce", "inclusive"]
+
++++ faber
+main {
+    print reduce via first inclusive 6 let k if k > 1 { return k > 3 }
+    print reduce via first inclusive 3 let k if k > 3 { return true }
+    print reduce via first from 5 … 0 let k if k < 4 { return k < 2 }
+    print reduce via first from 3 … 0 let k { return false }
+}
+
++++ text stdout
+4
+none
+1
+none

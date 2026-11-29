@@ -2949,7 +2949,7 @@ fn range_first_lowering_builds_optional_counter_for_both_forms() {
     let boolean = types.primitive(Primitive::Bivalens);
     let interval = types.intervallum(integer);
     let optional = types.option(integer);
-    for body_present in [false, true] {
+    for (body_present, filter_present) in [(false, false), (true, false), (true, true)] {
         for implied_start in [false, true] {
             let source = HirExpression {
                 id: HirId(3),
@@ -2984,6 +2984,12 @@ fn range_first_lowering_builds_optional_counter_for_both_forms() {
                 Span::default(),
             );
             let binding = (BINDER, ITEM);
+            let filter = HirExpression {
+                id: HirId(7),
+                kind: HirExpressionKind::Literal(HirLiteral::Bool(true)),
+                ty: Some(boolean),
+                span: Span::default(),
+            };
             let mut builder = FunctionBuilder::new(&types);
             let entry = builder.fresh_block(Span::default());
             builder.switch_to(entry);
@@ -2996,7 +3002,7 @@ fn range_first_lowering_builds_optional_counter_for_both_forms() {
                     None,
                     false,
                     body_present.then_some(&binding),
-                    None,
+                    filter_present.then_some(&filter),
                     body_present.then_some(&body),
                     None,
                     &result,
@@ -3004,6 +3010,52 @@ fn range_first_lowering_builds_optional_counter_for_both_forms() {
                 .expect("first range lowering");
             assert!(builder.errors.is_empty(), "{:?}", builder.errors);
             let (_, counter, _) = advance_block(&builder);
+            if filter_present {
+                assert!(
+                    builder.blocks.iter().any(|block| {
+                        let Some(MirTerminator {
+                            kind:
+                                MirTerminatorKind::Branch {
+                                    condition: MirOperand::Constant(MirConstant::Bool(true)),
+                                    then_block,
+                                    else_block,
+                                },
+                            ..
+                        }) = &block.terminator
+                        else {
+                            return false;
+                        };
+                        let predicate_block = &builder.blocks[then_block.0 as usize];
+                        let Some(MirTerminator { kind: MirTerminatorKind::Branch { else_block: join, .. }, .. }) =
+                            &predicate_block.terminator
+                        else {
+                            return false;
+                        };
+                        let skips_to_increment = matches!(
+                            &builder.blocks[join.0 as usize].terminator,
+                            Some(MirTerminator { kind: MirTerminatorKind::Goto(target), .. }) if target == else_block
+                        );
+                        skips_to_increment
+                            && predicate_block.statements.iter().any(|s| {
+                                matches!(
+                                    &s.kind,
+                                    MirStatementKind::Assign {
+                                        value: MirValue {
+                                            kind: MirValueKind::Binary {
+                                                op: MirBinOp::And,
+                                                lhs: MirOperand::Constant(MirConstant::Bool(false)),
+                                                ..
+                                            },
+                                            ..
+                                        },
+                                        ..
+                                    }
+                                )
+                            })
+                    }),
+                    "the filter branches around predicate evaluation"
+                );
+            }
             let statements = || builder.blocks.iter().flat_map(|block| &block.statements);
             assert!(
                 statements().any(|s| matches!(&s.kind,
