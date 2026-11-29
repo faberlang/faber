@@ -235,7 +235,16 @@ impl HirVisitor for FieldWalkMethodCollector {
                 .entry((expr.span.start, expr.span.end))
                 .or_insert(*name);
         }
-        walk_expr(self, expr);
+        if let HirExpressionKind::IteraCampi { source, steps, .. } = &expr.kind {
+            // Skip `authored_body` (which is untyped and retains authored
+            // spellings) so checked `steps` win for nested field walks.
+            self.visit_expr(source);
+            for step in steps {
+                self.visit_block(&step.body);
+            }
+        } else {
+            walk_expr(self, expr);
+        }
     }
 }
 

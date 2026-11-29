@@ -288,8 +288,8 @@ const STANDARD_NAME_UNTRANSLATED: &[&str] = &[
     "materialize",
 ];
 
-/// Every non-la pack spells the standard math names as themselves: a pack may
-/// not translate `sqrt`, `cbrt`, `exp`, `ln`, `log10`, `abs`, `rank` or `norm`.
+/// Every non-la pack spells the standard math names as themselves: the
+/// allowed set is `STANDARD_NAME_UNTRANSLATED`.
 #[test]
 fn locale_pack_standard_math_names_are_untranslated_in_every_pack() {
     for locale in ["en", "th-TH", "ar", "zh-Hans", "zh-Hant", "vi", "hi"] {
