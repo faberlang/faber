@@ -2778,7 +2778,7 @@ fn run_report(args: &PerfArgs) -> Result<(), String> {
     }
     let (rows, not_attempted, failed) = build_report(&receipts);
     let markdown = render_report(&rows, &not_attempted);
-    if let Some(out) = &args.out {
+    if let Some(out) = &args.output {
         if let Some(parent) = out.parent().filter(|parent| !parent.as_os_str().is_empty()) {
             fs::create_dir_all(parent).map_err(|error| format!("{}: {error}", parent.display()))?;
         }

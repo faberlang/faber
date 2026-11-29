@@ -201,9 +201,8 @@ fn cli_parses_test_subcommand_selection_and_harness_flags() {
         "slow",
         "--exact",
         "--nocapture",
-        "--test-threads",
-        "4",
         "--include-ignored",
+        "--json",
         "--include",
         "math*",
         "--exclude",
@@ -220,8 +219,7 @@ fn cli_parses_test_subcommand_selection_and_harness_flags() {
     assert_eq!(args.tag, vec!["slow".to_owned()]);
     assert!(args.exact);
     assert!(args.nocapture);
-    assert_eq!(args.test_threads, Some(4));
-    assert!(!args.ignored);
+    assert!(args.json);
     assert!(args.include_ignored);
     assert_eq!(args.include, vec!["math*".to_owned()]);
     assert_eq!(args.exclude, vec!["*edge*".to_owned()]);
@@ -1306,7 +1304,7 @@ fn cli_test_defaults_to_current_directory() {
     assert!(test_args.filter.is_none());
     assert!(!test_args.exact);
     assert!(!test_args.nocapture);
-    assert!(!test_args.ignored);
+    assert!(!test_args.json);
     assert!(!test_args.include_ignored);
 }
 
@@ -1381,12 +1379,38 @@ fn verify_library_missing_manifest_names_sought_faber_toml_path() {
 }
 
 #[test]
-fn cli_test_rejects_conflicting_ignored_modes() {
-    let error = Cli::try_parse_from(["faber", "test", "pkg", "--ignored", "--include-ignored"])
-        .expect_err("test ignored mode conflict");
-    let rendered = error.to_string();
-    assert!(rendered.contains("--ignored"));
-    assert!(rendered.contains("--include-ignored"));
+fn cli_standardized_options_accept_unified_spellings_and_reject_retired_flags() {
+    // `-t` short flag on `corpus` and `library verify`.
+    let corpus = Cli::try_parse_from(["faber", "corpus", "corpus/reference", "-t", "clif-jit"])
+        .expect("parse corpus -t");
+    let Some(crate::cli::Command::Corpus(corpus_args)) = corpus.command else {
+        panic!("expected corpus subcommand");
+    };
+    assert_eq!(corpus_args.target, "clif-jit");
+
+    let verify = Cli::try_parse_from(["faber", "library", "verify", "-t", "wgsl-text"])
+        .expect("parse library verify -t");
+    let Some(crate::cli::Command::Library(crate::cli::LibraryArgs {
+        command: crate::cli::LibraryCommand::Verify(verify_args),
+    })) = verify.command
+    else {
+        panic!("expected library verify subcommand");
+    };
+    assert_eq!(verify_args.target, "wgsl-text");
+
+    // Retired `test` flags: `--format`, `--test-threads`, `--ignored`.
+    assert!(Cli::try_parse_from(["faber", "test", "pkg", "--format", "json"]).is_err());
+    assert!(Cli::try_parse_from(["faber", "test", "pkg", "--test-threads", "4"]).is_err());
+    assert!(Cli::try_parse_from(["faber", "test", "pkg", "--ignored"]).is_err());
+
+    // `--include-ignored` and `--json` remain supported.
+    let test = Cli::try_parse_from(["faber", "test", "pkg", "--json", "--include-ignored"])
+        .expect("parse test --json --include-ignored");
+    let Some(crate::cli::Command::Test(test_args)) = test.command else {
+        panic!("expected test subcommand");
+    };
+    assert!(test_args.json);
+    assert!(test_args.include_ignored);
 }
 
 #[test]

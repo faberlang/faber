@@ -840,8 +840,8 @@ pub struct PerfArgs {
     pub report: Vec<PathBuf>,
 
     /// Write the gap report to this Markdown file instead of stdout (requires --report)
-    #[arg(long, value_name = "FILE", requires = "report")]
-    pub out: Option<PathBuf>,
+    #[arg(short = 'o', long = "output", value_name = "FILE", requires = "report")]
+    pub output: Option<PathBuf>,
 
     /// Compare two performance receipt JSON files (`--compare <BASE> <CAND>`)
     #[arg(long, num_args = 2, value_names = ["BASE", "CAND"], conflicts_with = "directory")]
@@ -884,7 +884,7 @@ pub struct CorpusArgs {
     pub library: LibraryHomeArgs,
 
     /// Target to verify (clif-jit, interpreter, rust, or a target named in corpus.toml)
-    #[arg(long, default_value = "clif-jit")]
+    #[arg(short = 't', long = "target", default_value = "clif-jit")]
     pub target: String,
 
     /// Only run suite cases whose id contains this substring. Selectors
@@ -1151,7 +1151,7 @@ pub struct InitArgs {
 #[derive(clap::Args, Debug)]
 pub struct VerifyLibraryArgs {
     /// Target binding surface to verify.
-    #[arg(long, default_value = "rust")]
+    #[arg(short = 't', long = "target", default_value = "rust")]
     pub target: String,
 
     /// Library package root or faber.toml path (default: current directory). Requires a faber.toml at the library root.
@@ -1434,22 +1434,12 @@ pub struct FmirRunArgs {
     pub args: Vec<String>,
 }
 
-/// Output format for `faber test` reports.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, ValueEnum)]
-pub enum TestOutputFormat {
-    /// Human-readable one-line-per-case output.
-    #[default]
-    Text,
-    /// Machine-readable JSON report.
-    Json,
-}
-
 /// Arguments for `faber test`, whose handler runs each selected case on the Cranelift JIT.
 ///
 /// Package/source discovery, filtering, lowering, and execution effects occur in the handler;
 /// this grammar does not launch Cargo or rustc on the tested package. Empty selection options add
-/// no constraint. Clap rejects zero timeouts and `ignored`/`include_ignored` together, but other
-/// unsupported harness options are refused later by the runner adapter.
+/// no constraint. Clap rejects zero timeouts; unsupported device or harness options are refused
+/// later by the runner adapter.
 #[derive(clap::Args, Debug)]
 pub struct TestArgs {
     /// Use compact diagnostics instead of the default message and help
@@ -1547,9 +1537,9 @@ pub struct TestArgs {
     #[arg(long)]
     pub list: bool,
 
-    /// Report format
-    #[arg(long, value_enum, default_value_t = TestOutputFormat::Text)]
-    pub format: TestOutputFormat,
+    /// Emit machine-readable JSON report on stdout instead of human-readable text
+    #[arg(long)]
+    pub json: bool,
 
     /// Stop after the first failed or blocked case
     #[arg(long = "fail-fast")]
@@ -1567,16 +1557,8 @@ pub struct TestArgs {
     #[arg(long)]
     pub nocapture: bool,
 
-    /// Reserved (cases run serially; ignored)
-    #[arg(long, value_name = "N")]
-    pub test_threads: Option<usize>,
-
-    /// Not supported (exits with an error)
-    #[arg(long, conflicts_with = "include_ignored")]
-    pub ignored: bool,
-
     /// Include selection-filtered cases as skips in the report
-    #[arg(long, conflicts_with = "ignored")]
+    #[arg(long)]
     pub include_ignored: bool,
 
     /// Test a single `.fab` / `.proba` file without package analysis

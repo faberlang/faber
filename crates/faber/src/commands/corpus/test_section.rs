@@ -33,8 +33,7 @@ fn test_args(case: &Case) -> Vec<String> {
     vec![
         "test".to_owned(),
         case.input.display().to_string(),
-        "--format".to_owned(),
-        "json".to_owned(),
+        "--json".to_owned(),
         "--forbid-only".to_owned(),
         "--device".to_owned(),
         "cpu".to_owned(),

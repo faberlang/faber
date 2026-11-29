@@ -28,7 +28,7 @@
 //! `package::test_route` for source filtering/analysis, `radix::program::mir` for package
 //! linking/validation, `proba` for per-attempt planning, and `package::clif_cases` for execution.
 
-use crate::cli::{TestArgs, TestOutputFormat};
+use crate::cli::TestArgs;
 use faber_cli::exit_status;
 use faber_cli::input_shape::locale_without_package_error;
 use faber_cli::package;
@@ -216,15 +216,6 @@ pub(super) fn cmd_test(args: &TestArgs) {
         args.exclude.clone(),
     );
 
-    // `--ignored` alone means “only source-skipped (omitte/futurum) cases” —
-    // not yet supported as a positive suite; document via fail-closed message.
-    if args.ignored {
-        eprintln!(
-            "error: --ignored is not supported by faber test; use omitte/futurum cases with default run (they skip) or --include-ignored to list them"
-        );
-        exit_status::exit_usage();
-    }
-
     let warn_policy = radix::module::driver::WarnPolicy {
         deny_all_warnings: args.deny_warnings,
         deny_codes: args.deny.clone(),
@@ -294,14 +285,14 @@ pub(super) fn cmd_test(args: &TestArgs) {
         let code = empty_run_exit_code(args.allow_no_tests);
         if code == 0 {
             eprintln!("warning: {detail}");
-            print_report(&report, args.nocapture, args.format, &metadata, args.list);
+            print_report(&report, args.nocapture, args.json, &metadata, args.list);
         } else {
             eprintln!("error: {detail}");
         }
         std::process::exit(code);
     }
 
-    print_report(&report, args.nocapture, args.format, &metadata, args.list);
+    print_report(&report, args.nocapture, args.json, &metadata, args.list);
     std::process::exit(i32::from(!report.success()));
 }
 
@@ -1008,11 +999,11 @@ fn list_report(unit_path: &Path, cases: &[ProbaCase]) -> ProbaReport {
 fn print_report(
     report: &ProbaReport,
     nocapture: bool,
-    format: TestOutputFormat,
+    json: bool,
     metadata: &RunMetadata,
     list: bool,
 ) {
-    if format == TestOutputFormat::Json {
+    if json {
         print_json_report(report, metadata, list);
         return;
     }

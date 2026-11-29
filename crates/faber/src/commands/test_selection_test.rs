@@ -256,8 +256,7 @@ fn cli_parses_selection_and_reporting_flags() {
         "--tag",
         "gpu",
         "--list",
-        "--format",
-        "json",
+        "--json",
         "--fail-fast",
     ])
     .expect("parse selection flags");
@@ -269,7 +268,7 @@ fn cli_parses_selection_and_reporting_flags() {
     assert_eq!(args.suite, ["unit", "integration"]);
     assert_eq!(args.tag, ["fast", "gpu"]);
     assert!(args.list);
-    assert_eq!(args.format, crate::cli::TestOutputFormat::Json);
+    assert!(args.json);
     assert!(args.fail_fast);
 }
 

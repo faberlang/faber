@@ -871,13 +871,24 @@ fn cli_parses_require_host_report_and_out() {
         "rows.jsonl",
     ]);
     assert_eq!(args.require_host.as_deref(), Some("mini-m1"));
-    let report_args = perf_args(&["perf", "--report", "a.jsonl", "b.jsonl", "--out", "g.md"]);
+    let report_args = perf_args(&["perf", "--report", "a.jsonl", "b.jsonl", "--output", "g.md"]);
     assert_eq!(report_args.report.len(), 2);
-    assert_eq!(report_args.out, Some(std::path::PathBuf::from("g.md")));
+    assert_eq!(report_args.output, Some(std::path::PathBuf::from("g.md")));
     assert_eq!(report_args.directory, None);
+    let short_out = perf_args(&["perf", "--report", "a.jsonl", "-o", "short.md"]);
+    assert_eq!(short_out.output, Some(std::path::PathBuf::from("short.md")));
     assert!(
-        crate::cli::Cli::try_parse_from(["faber", "perf", "--out", "g.md"]).is_err(),
-        "--out requires --report"
+        crate::cli::Cli::try_parse_from(["faber", "perf", "--output", "g.md"]).is_err(),
+        "--output requires --report"
+    );
+    assert!(
+        crate::cli::Cli::try_parse_from(["faber", "perf", "-o", "g.md"]).is_err(),
+        "-o requires --report"
+    );
+    assert!(
+        crate::cli::Cli::try_parse_from(["faber", "perf", "--report", "a.jsonl", "--out", "g.md"])
+            .is_err(),
+        "retired --out must be rejected"
     );
     assert!(
         crate::cli::Cli::try_parse_from(["faber", "perf", "dir", "--report", "a.jsonl"]).is_err(),
@@ -925,7 +936,7 @@ fn report_renders_baseline_and_twin_tiers_and_a_slow_ratio_exits_zero() {
         "perf",
         "--report",
         receipts.to_str().expect("utf8 path"),
-        "--out",
+        "--output",
         out.to_str().expect("utf8 path"),
     ]);
     assert!(
@@ -975,7 +986,7 @@ fn report_not_attempted_row_is_carried_through_and_exits_nonzero() {
         "perf",
         "--report",
         receipts.to_str().expect("utf8 path"),
-        "--out",
+        "--output",
         out.to_str().expect("utf8 path"),
     ]);
     assert!(
@@ -996,7 +1007,7 @@ fn report_always_lists_case_08_blocked() {
         "perf",
         "--report",
         receipts.to_str().expect("utf8 path"),
-        "--out",
+        "--output",
         out.to_str().expect("utf8 path"),
     ]);
     assert!(run_report(&args).is_ok());
@@ -1024,7 +1035,7 @@ fn report_placement_rows_are_relative_to_p1() {
         "perf",
         "--report",
         receipts.to_str().expect("utf8 path"),
-        "--out",
+        "--output",
         out.to_str().expect("utf8 path"),
     ]);
     assert!(run_report(&args).is_ok());
@@ -1055,7 +1066,7 @@ fn report_launch_bound_rows_sort_with_case_07_ranking_within_it() {
         "perf",
         "--report",
         receipts.to_str().expect("utf8 path"),
-        "--out",
+        "--output",
         out.to_str().expect("utf8 path"),
     ]);
     assert!(run_report(&args).is_ok());
