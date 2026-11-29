@@ -1483,23 +1483,79 @@ fn an_empty_text_section_expects_an_exactly_empty_stream_on_both_streams() {
 #[test]
 fn manifest_backed_euler_suites_discover_named_cases() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus");
-    for (suite, expected) in [
-        (
-            "behavior/euler-identifier",
-            &["en/main.fab", "la/main.fab", "ar-unbound/main.fab"][..],
-        ),
-        ("reference/operator-group/math-atom", &["math-atom.fab"][..]),
-    ] {
-        let path = root.join(suite);
-        assert!(path.join("corpus.toml").is_file(), "{suite}: manifest");
-        let loaded =
-            super::load_suite(&path, "clif-jit").unwrap_or_else(|error| panic!("{suite}: {error}"));
-        let ids: Vec<_> = loaded.cases.iter().map(|case| case.id.as_str()).collect();
-        assert!(!ids.is_empty(), "{suite}: no cases discovered");
-        for id in expected {
-            assert!(ids.contains(id), "{suite}: missing {id}; got {ids:?}");
+    // The whole authored inventory, not a spot check: every reader locale binds
+    // `ℯ` and leaves it unbound, en and la also run it, and the reference
+    // exemplar keeps the π and exp oracle. The reopened failure mode was a
+    // silent no-case discovery, so an under-discovery must fail here.
+    let euler = [
+        "ar/main.fab",
+        "ar-unbound/main.fab",
+        "en/main.fab",
+        "en-runtime/main.fab",
+        "en-unbound/main.fab",
+        "hi/main.fab",
+        "hi-unbound/main.fab",
+        "la/main.fab",
+        "la-runtime/main.fab",
+        "la-unbound/main.fab",
+        "th-TH/main.fab",
+        "th-TH-unbound/main.fab",
+        "vi/main.fab",
+        "vi-unbound/main.fab",
+        "zh-Hans/main.fab",
+        "zh-Hans-unbound/main.fab",
+        "zh-Hant/main.fab",
+        "zh-Hant-unbound/main.fab",
+    ];
+    let path = root.join("behavior/euler-identifier");
+    assert!(path.join("corpus.toml").is_file(), "euler suite: manifest");
+    let loaded =
+        super::load_suite(&path, "clif-jit").unwrap_or_else(|error| panic!("euler suite: {error}"));
+    let mut ids: Vec<_> = loaded.cases.iter().map(|case| case.id.as_str()).collect();
+    ids.sort_unstable();
+    let mut expected = euler.to_vec();
+    expected.sort_unstable();
+    assert_eq!(
+        ids, expected,
+        "euler suite: every authored case is discovered"
+    );
+    // An unbound `ℯ` refuses as an ordinary identifier, in every locale pack.
+    for case in &loaded.cases {
+        if case.id.ends_with("-unbound/main.fab") {
+            assert_eq!(
+                case.target.reject_tokens,
+                ["SEM001:unknown_identifier"],
+                "{}: unbound ℯ reports the ordinary unknown identifier",
+                case.id
+            );
         }
     }
+
+    let path = root.join("reference/operator-group/math-atom");
+    assert!(
+        path.join("corpus.toml").is_file(),
+        "math-atom suite: manifest"
+    );
+    let loaded = super::load_suite(&path, "clif-jit")
+        .unwrap_or_else(|error| panic!("math-atom suite: {error}"));
+    let ids: Vec<_> = loaded.cases.iter().map(|case| case.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        ["math-atom.fab"],
+        "math-atom suite: exactly the exemplar"
+    );
+
+    // A nested suite manifest must not hide the exemplar from the parent
+    // reference walk: `faber corpus corpus/reference` still runs it.
+    let mut walked = Vec::new();
+    super::find_cases(&root.join("reference"), &mut walked)
+        .unwrap_or_else(|error| panic!("reference walk: {error}"));
+    assert!(
+        walked
+            .iter()
+            .any(|path| path.ends_with("operator-group/math-atom/math-atom.fab")),
+        "reference walk still discovers the math-atom exemplar"
+    );
 }
 
 /// A minimal suite directory — `corpus.toml` with no `[targets]` tables plus one
