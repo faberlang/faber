@@ -4,15 +4,15 @@ exclude_path_suffixes = []
 
 [budgets]
 unwrap = 0
-# WHY: minted at #970 baseline; ratchet down only.
-expect = 90
+# WHY: minted at #970 baseline, minus 8 transferred to radix-kir-clif (#2744); ratchet down only.
+expect = 82
 panic = 0
 # WHY: minted at #970 baseline; ratchet down only.
 unreachable = 1
 todo = 0
 unimplemented = 0
-# WHY: minted at #970 baseline; ratchet down only.
-let_underscore = 3
+# WHY: minted at #970 baseline, minus 1 transferred to radix-kir-clif (#2744); ratchet down only.
+let_underscore = 2
 # WHY: minted at #970 baseline; ratchet down only.
 inline_test_modules = 3
 # WHY: minted at #970 baseline; ratchet down only.

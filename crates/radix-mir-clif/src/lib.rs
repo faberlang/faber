@@ -34,9 +34,6 @@ pub mod capability;
 mod emit;
 /// Cranelift lane kernels for the CPU device (native chunk executors).
 pub mod kernel;
-/// The KIR printer for the CPU device: kernel programs to native lane-chunk
-/// executors, plus the CLIF text they were printed to.
-pub mod kir;
 mod lower;
 
 /// Emission entry points and their owned object/error carriers, implemented in `emit`.
@@ -56,9 +53,6 @@ pub use lower::{JitProgram, StructMeta};
 
 #[cfg(test)]
 mod capability_test;
-#[cfg(test)]
-#[path = "kir_test.rs"]
-mod kir_test;
 #[cfg(test)]
 #[path = "shape_projection_test.rs"]
 mod shape_projection_test;

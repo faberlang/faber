@@ -22,8 +22,6 @@ use cranelift_codegen::ir::condcodes::FloatCC;
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::types;
 use cranelift_codegen::ir::{AbiParam, Block, InstBuilder, MemFlagsData, Value};
-use cranelift_codegen::isa::TargetIsa;
-use cranelift_codegen::settings::{self, Configurable};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::{Linkage, Module, default_libcall_names};
@@ -52,7 +50,10 @@ mod scan_lower;
 mod tensor_lower;
 
 use super::abi::{self, PackedArgRepr};
-use super::{BindingFact, CellCodec, GatherSite, LaneKernelJit, LaneKernelRequest, ParamSeed};
+use super::{
+    BindingFact, CellCodec, GatherSite, LaneKernelJit, LaneKernelRequest, ParamSeed, define_error,
+    descriptor_flags, host_isa, libm_symbols,
+};
 
 /// The compiled entry's declared name inside its module.
 const ENTRY_NAME: &str = "faber_clif_lane_chunk";
@@ -133,22 +134,6 @@ struct Guarded {
     safe: Value,
 }
 
-/// Host ISA flags shared with the JIT route: speed-optimized, non-PIC, no
-/// colocated libcalls. Kernel bodies emit no imports; the libcall table keeps
-/// Cranelift's internal fallback honest if that ever changes.
-pub(crate) fn host_isa() -> Result<std::sync::Arc<dyn TargetIsa>, String> {
-    let mut flags = settings::builder();
-    flags.set("opt_level", "speed").map_err(|e| e.to_string())?;
-    flags.set("is_pic", "false").map_err(|e| e.to_string())?;
-    flags
-        .set("use_colocated_libcalls", "false")
-        .map_err(|error| std::string::ToString::to_string(&error))?;
-    cranelift_native::builder_with_options(false)
-        .map_err(std::string::ToString::to_string)?
-        .finish(settings::Flags::new(flags))
-        .map_err(|e| e.to_string())
-}
-
 /// The libm entry points a kernel body may call. The interpreter evaluates
 /// the same math through the platform libm (`f64::exp` and friends), so the
 /// native call returns the same bits.
@@ -225,79 +210,6 @@ fn declare_grouped(
     })
 }
 
-extern "C" fn faber_kernel_half_to_f32(word: u32) -> f32 {
-    radix_kir::semantics::half_to_f32(u16::try_from(word & 0xffff).unwrap_or(0))
-}
-
-extern "C" fn faber_kernel_f32_to_half(value: f32) -> u32 {
-    u32::from(radix_kir::semantics::f32_to_f16(
-        value,
-        radix_kir::ir::Rounding::NearestEven,
-    ))
-}
-
-/// Addresses of the libm functions a kernel body imports.
-pub(crate) fn libm_symbols() -> Vec<(&'static str, *const u8)> {
-    unsafe extern "C" {
-        fn exp(value: f64) -> f64;
-        fn log(value: f64) -> f64;
-        fn log10(value: f64) -> f64;
-        fn sin(value: f64) -> f64;
-        fn cos(value: f64) -> f64;
-        fn tan(value: f64) -> f64;
-        fn cbrt(value: f64) -> f64;
-        fn asin(value: f64) -> f64;
-        fn acos(value: f64) -> f64;
-        fn atan(value: f64) -> f64;
-        fn sinh(value: f64) -> f64;
-        fn cosh(value: f64) -> f64;
-        fn tanh(value: f64) -> f64;
-        fn asinh(value: f64) -> f64;
-        fn acosh(value: f64) -> f64;
-        fn atanh(value: f64) -> f64;
-        fn exp2(value: f64) -> f64;
-        fn log2(value: f64) -> f64;
-        fn expm1(value: f64) -> f64;
-        fn log1p(value: f64) -> f64;
-        fn hypot(y: f64, x: f64) -> f64;
-        fn fmod(left: f64, right: f64) -> f64;
-        fn atan2(y: f64, x: f64) -> f64;
-    }
-    vec![
-        ("exp", exp as *const u8),
-        ("log", log as *const u8),
-        ("log10", log10 as *const u8),
-        ("sin", sin as *const u8),
-        ("cos", cos as *const u8),
-        ("tan", tan as *const u8),
-        ("cbrt", cbrt as *const u8),
-        ("asin", asin as *const u8),
-        ("acos", acos as *const u8),
-        ("atan", atan as *const u8),
-        ("sinh", sinh as *const u8),
-        ("cosh", cosh as *const u8),
-        ("tanh", tanh as *const u8),
-        ("asinh", asinh as *const u8),
-        ("acosh", acosh as *const u8),
-        ("atanh", atanh as *const u8),
-        ("exp2", exp2 as *const u8),
-        ("log2", log2 as *const u8),
-        ("expm1", expm1 as *const u8),
-        ("log1p", log1p as *const u8),
-        ("hypot", hypot as *const u8),
-        ("fmod", fmod as *const u8),
-        ("atan2", atan2 as *const u8),
-        (
-            "faber_kernel_half_to_f32",
-            faber_kernel_half_to_f32 as *const u8,
-        ),
-        (
-            "faber_kernel_f32_to_half",
-            faber_kernel_f32_to_half as *const u8,
-        ),
-    ]
-}
-
 /// Declare the libm imports in the module and bring them into `func`.
 fn declare_libm(
     module: &mut JITModule,
@@ -349,30 +261,6 @@ fn declare_libm(
         half_to_f32: import("faber_kernel_half_to_f32", &half_to_f32)?,
         f32_to_half: import("faber_kernel_f32_to_half", &f32_to_half)?,
     })
-}
-
-/// Dependency error text for a failed definition. Cranelift's `Display` for a
-/// verifier failure is only "Verifier errors"; the decline reason must carry
-/// the findings, since a verifier error is a lowering bug that otherwise
-/// vanishes into a silent interpreted fallback.
-pub(crate) fn define_error(error: cranelift_module::ModuleError) -> String {
-    match error {
-        cranelift_module::ModuleError::Compilation(cranelift_codegen::CodegenError::Verifier(
-            errors,
-        )) => format!("verifier: {errors}"),
-        other => other.to_string(),
-    }
-}
-
-/// Flags for loads of launch-invariant data: the argument descriptor rows and
-/// the extent words they point at. The caller keeps them valid and unchanged
-/// for the whole call, so the loads cannot trap, never alias a store and may be
-/// merged or hoisted out of the lane loop.
-pub(crate) fn descriptor_flags() -> MemFlagsData {
-    MemFlagsData::new()
-        .with_readonly()
-        .with_notrap()
-        .with_can_move()
 }
 
 /// usize widening of a u32 count (usize is at least 32 bits).
@@ -504,11 +392,8 @@ pub(super) fn compile(request: &LaneKernelRequest<'_>) -> Result<LaneKernelJit, 
     // host C convention; the image stays alive in `module` for as long as
     // the returned handle exists.
     let entry: abi::ChunkEntry = unsafe { std::mem::transmute::<*const u8, abi::ChunkEntry>(code) };
-    Ok(LaneKernelJit {
-        image: super::SyncFrozenImage(Box::new(module)),
-        entry,
-        gather: gather_sites,
-    })
+    // SAFETY: `entry` comes directly from `module.get_finalized_function(entry_id)` above.
+    Ok(unsafe { LaneKernelJit::from_finalized(module, entry, gather_sites) })
 }
 
 /// Compile one internal scalar helper (a grid-reduce term function).

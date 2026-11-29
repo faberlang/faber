@@ -53,7 +53,7 @@ or `rg` before relying on it.
 | HIR source naming and generated-code readability | `skills/faberlang/references/hir-source-naming.md`, then the owning `crates/radix-hir-*` emitter |
 | Faber source emitter | `crates/radix-hir-faber/src/`, entry `radix-module/src/driver/faber_format/compile.rs`; trivia: `trivia.rs` (`TriviaIndex`, comment runs plus the blank-line-before fact, written by `write_stmts`) |
 | C emitter | `crates/radix-hir-c/src/` |
-| Cranelift backend | `crates/radix-mir-clif/src/`, runtime `runtime/clif/src/` |
+| Cranelift backend | `crates/radix-mir-clif/src/`, CPU KIR printer `crates/radix-kir-clif/src/`, runtime `runtime/clif/src/` |
 | package analysis | `crates/radix-program/src/` |
 | proba (`faber test`) | `crates/proba/src/` |
 

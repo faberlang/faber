@@ -100,7 +100,7 @@ the root, and clippy pedantic is denied workspace-wide.
 | `radix-hir-fhir` | the portable analyzed-HIR artifact (FHIR) |
 | `radix-hir-faber` | the HIR-backed Faber source emitter used by `format` and `convert` |
 | `radix-hir-rust`, `radix-hir-ts`, `radix-hir-go`, `radix-hir-swift`, `radix-hir-python`, `radix-hir-haskell`, `radix-hir-odin`, `radix-hir-cobol`, `radix-hir-pascal`, `radix-hir-fortran`, `radix-hir-c` | HIR source emitters for the listed target languages |
-| `radix-mir-clif`, `runtime/clif` (package `faber-host-clif`) | the Cranelift backend and the runtime a CLIF-compiled program links |
+| `radix-mir-clif`, `radix-kir-clif`, `runtime/clif` (package `faber-host-clif`) | the Cranelift MIR host backend, the private Cranelift KIR CPU printer + lane-chunk ABI, and the runtime a CLIF-compiled program links |
 | `radix-target` | compilation-target identity, spelling, feature gating |
 | `radix-codegen-shared` | shared text-emit utilities |
 | `radix-runtime-contract`, `radix-abi` | the runtime contract and host ABI table |

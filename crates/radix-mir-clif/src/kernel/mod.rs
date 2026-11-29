@@ -23,60 +23,19 @@
 //! TARGET: this module serves the CPU device engine; GPU lane paths (KIR on
 //! Metal and NVPTX) are separate backends with their own fault channels.
 
-pub mod abi;
 mod grouped;
 mod lower;
-pub(crate) mod matmul;
 
 use radix_lexer::{Interner, Symbol};
 use radix_mir::{MirFunctionId, MirLocalId, ValidatedMir};
 use radix_types::TypeTable;
 
-pub use abi::ChunkEntry;
-pub(crate) use lower::{define_error, descriptor_flags, host_isa, libm_symbols};
-
-/// Byte codec of one scalar tensor cell or inline scalar parameter, mirroring
-/// the CPU device's `ElementKind` scalar members. Register-vector lanes use
-/// the same packed scalar-cell layout and lower through literal `VectorLane`
-/// projections.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CellCodec {
-    /// Boolean cell: one 0/1 byte at the start of a four-byte cell.
-    Bool,
-    /// Binary16 (`f16`) cell, widened exactly on load.
-    F16,
-    /// Bfloat16 cell, widened exactly on load.
-    Bf16,
-    /// Binary32 cell.
-    F32,
-    /// Binary64 cell.
-    F64,
-    /// Signed 8-bit cell.
-    I8,
-    /// Signed 32-bit cell.
-    I32,
-    /// Signed 64-bit cell.
-    I64,
-    /// Unsigned 8-bit cell.
-    U8,
-    /// Unsigned 32-bit cell.
-    U32,
-    /// Unsigned 64-bit cell.
-    U64,
-}
-
-impl CellCodec {
-    /// Cell width in bytes.
-    #[must_use]
-    pub const fn width(self) -> u32 {
-        match self {
-            Self::Bool | Self::F32 | Self::I32 | Self::U32 => 4,
-            Self::F64 | Self::I64 | Self::U64 => 8,
-            Self::F16 | Self::Bf16 => 2,
-            Self::I8 | Self::U8 => 1,
-        }
-    }
-}
+pub use radix_kir_clif::abi;
+pub(crate) use radix_kir_clif::matmul;
+pub use radix_kir_clif::{
+    CellCodec, ChunkEntry, GatherSite, LaneKernelJit, define_error, descriptor_flags, host_isa,
+    jit_libcall_symbols, libm_symbols,
+};
 
 /// One scalar field of a by-value genus parameter.
 #[derive(Clone, Copy, Debug)]
@@ -125,18 +84,6 @@ pub enum BindingFact {
     Opaque,
 }
 
-/// Where one gather site keeps the bindings a gather-bounds fault names: the
-/// ids vector and the table's leading-axis extent.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct GatherSite {
-    /// The launch binding of the gather's ids vector.
-    pub ids: usize,
-    /// The launch binding of the table's leading-axis (row) extent scalar.
-    pub rows: usize,
-    /// The cell codec of one id.
-    pub id_codec: CellCodec,
-}
-
 /// How one MIR parameter of the kernel body is fed, in parameter order.
 #[derive(Clone, Debug)]
 pub enum ParamSeed {
@@ -172,77 +119,6 @@ pub struct LaneKernelRequest<'a> {
     /// The fault-record word index of each checked run-time site, in
     /// `radix_mir::checked_sites` order.
     pub checked_slots: Vec<u32>,
-}
-
-/// A compiled lane-kernel chunk executor. Keep the value alive as long as the
-/// entry pointer may be called: dropping it releases the executable mapping.
-///
-/// The image is frozen at construction (definitions are finalized before the
-/// value is returned), so sharing the handle across threads is sound; the
-/// owner must still outlive every call of [`LaneKernelJit::entry`].
-pub struct LaneKernelJit {
-    /// Finalized executable image owning the entry's code.
-    #[expect(
-        dead_code,
-        reason = "keeps the executable mapping behind `entry` alive"
-    )]
-    image: SyncFrozenImage,
-    /// The finalized chunk entry inside `image`.
-    entry: ChunkEntry,
-    /// The body's gather sites, in lowering order, so a gather-bounds fault can
-    /// name the id and row extent.
-    gather: Vec<GatherSite>,
-}
-
-/// The finalized JIT image, shareable across worker threads.
-///
-/// # Safety
-///
-/// `JITModule` is `Send` but not `Sync` because building it uses interior
-/// mutability. Construction finalizes all definitions before the wrapper is
-/// formed, and nothing touches the module again until drop; concurrent users
-/// only call the plain function pointer in generated, immutable code. The
-/// owner must drop the wrapper only after every entry call has returned.
-struct SyncFrozenImage(
-    #[expect(dead_code, reason = "dropped last, releasing the mapping")]
-    Box<cranelift_jit::JITModule>,
-);
-
-unsafe impl Send for SyncFrozenImage {}
-unsafe impl Sync for SyncFrozenImage {}
-
-impl LaneKernelJit {
-    /// Wrap a finalized module and the chunk entry inside it (the KIR printer's
-    /// compiled stage).
-    ///
-    /// # Safety
-    ///
-    /// `entry` must point into `module`'s finalized code and have the
-    /// [`ChunkEntry`] signature.
-    pub(crate) unsafe fn from_finalized(
-        module: cranelift_jit::JITModule,
-        entry: ChunkEntry,
-    ) -> Self {
-        Self {
-            image: SyncFrozenImage(Box::new(module)),
-            entry,
-            gather: Vec::new(),
-        }
-    }
-
-    /// The body's gather sites, in lowering order.
-    #[must_use]
-    pub fn gather_sites(&self) -> &[GatherSite] {
-        &self.gather
-    }
-
-    /// The compiled chunk entry. Calling it is subject to the native-boundary
-    /// contract in `radix-device-cpu/src/native.rs`: live descriptor views for
-    /// the whole call, writes only through scratch pointers.
-    #[must_use]
-    pub fn entry(&self) -> ChunkEntry {
-        self.entry
-    }
 }
 
 /// Compile one lane-grid kernel into a native chunk executor.

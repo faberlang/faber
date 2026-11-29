@@ -232,51 +232,7 @@ impl JitProgram {
     }
 }
 
-/// Supply known libc/libm addresses for Cranelift's lowered memory and floating-point operations.
-///
-/// These addresses avoid relying on dynamic lookup for the listed helpers and also satisfy
-/// the explicit import-name check. `JITBuilder::with_isa` still retains its platform lookup fallback;
-/// registering this table does not constrain all compiler-generated relocation targets.
-pub(crate) fn jit_libcall_symbols() -> Vec<(&'static str, *const u8)> {
-    use std::ffi::c_void;
-    unsafe extern "C" {
-        fn memcpy(dest: *mut c_void, src: *const c_void, count: usize) -> *mut c_void;
-        fn memmove(dest: *mut c_void, src: *const c_void, count: usize) -> *mut c_void;
-        fn memset(dest: *mut c_void, byte: i32, count: usize) -> *mut c_void;
-        fn memcmp(left: *const c_void, right: *const c_void, count: usize) -> i32;
-        fn ceil(value: f64) -> f64;
-        fn ceilf(value: f32) -> f32;
-        fn floor(value: f64) -> f64;
-        fn floorf(value: f32) -> f32;
-        fn trunc(value: f64) -> f64;
-        fn truncf(value: f32) -> f32;
-        fn nearbyint(value: f64) -> f64;
-        fn nearbyintf(value: f32) -> f32;
-        fn fma(a: f64, b: f64, c: f64) -> f64;
-        fn fmaf(a: f32, b: f32, c: f32) -> f32;
-    }
-    let mut symbols = vec![
-        ("memcpy", memcpy as *const u8),
-        ("memmove", memmove as *const u8),
-        ("memset", memset as *const u8),
-        ("memcmp", memcmp as *const u8),
-        ("ceil", ceil as *const u8),
-        ("ceilf", ceilf as *const u8),
-        ("floor", floor as *const u8),
-        ("floorf", floorf as *const u8),
-        ("trunc", trunc as *const u8),
-        ("truncf", truncf as *const u8),
-        ("nearbyint", nearbyint as *const u8),
-        ("nearbyintf", nearbyintf as *const u8),
-        ("fma", fma as *const u8),
-        ("fmaf", fmaf as *const u8),
-    ];
-    // The kernel body's libm imports are the same plain C functions; sharing
-    // this extern block gives host program lowering the addresses and lets the
-    // import-name check accept the names host bodies declare.
-    symbols.extend(crate::kernel::libm_symbols());
-    symbols
-}
+pub(crate) use radix_kir_clif::jit_libcall_symbols;
 
 /// Compile prepared MIR into a finalized image for the running host, without invoking its entry.
 ///

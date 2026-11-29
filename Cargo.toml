@@ -39,7 +39,7 @@ resolver = "2"
 # radix-hir-* other than radix-hir and radix-hir-faber,
 # radix-mir-{llvm,wgsl,wasm,fmir,sexp},
 # radix-kir-msl, radix-kir-ptx, and the GPU device runtimes (metal, cuda, amd).
-# The CPU route keeps radix-device-core, -cpu and -cluster. Re-derive after
+# The CPU route keeps radix-kir-clif, radix-device-core, -cpu and -cluster. Re-derive after
 # changing a feature or dependency. `cargo test` at the root then exercises this set;
 # `cargo test --workspace` still covers every member.
 default-members = [
@@ -111,6 +111,9 @@ opt-level = 1
 [profile.dev.package.cranelift-codegen]
 # This optimizer runs on every JIT invocation, even in a development build.
 # Leave debug assertions enabled, as for the compiler pipeline below.
+opt-level = 1
+
+[profile.dev.package.radix-kir-clif]
 opt-level = 1
 
 [profile.dev.package.radix-mir-clif]
