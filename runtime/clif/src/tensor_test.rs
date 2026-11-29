@@ -235,6 +235,103 @@ fn tensor_lift_widens_int_tensor_by_float_scalar() {
     assert_eq!(element(arena, sum, &[0]), 3.5);
 }
 
+/// A scalar broadcasts over each domain: binary64, binary32 and exact integer,
+/// from either side.
+#[test]
+fn tensor_lift_broadcasts_a_scalar_in_each_domain() {
+    let arena = arena();
+    let scalar = 0.5_f64.to_bits() as i64;
+    let doubles = float_tensor(arena, 1, &[1.5, 2.5], &[2]);
+    // SAFETY: live arena; the handle names a registry tensor.
+    let widened =
+        unsafe { __faber_clif_v1_tensor_lift(arena, 0, 19, doubles, TAG_FLOAT, scalar, 1) };
+    assert_eq!(element(arena, widened, &[0]), 2.0);
+    assert_eq!(element(arena, widened, &[1]), 3.0);
+
+    let singles = float_tensor(arena, 0, &[1.5, 2.5], &[2]);
+    // SAFETY: live arena; the handle names a registry tensor.
+    let rounded =
+        unsafe { __faber_clif_v1_tensor_lift(arena, 0, 19, singles, TAG_FLOAT, scalar, 0) };
+    assert_eq!(element(arena, rounded, &[0]), 2.0);
+    assert_eq!(element(arena, rounded, &[1]), 3.0);
+
+    let integers = int_tensor(arena, 3, &[3, 4], &[2]);
+    // SAFETY: live arena; the handle names a registry tensor.
+    let sums = unsafe { __faber_clif_v1_tensor_lift(arena, 0, 19, integers, TAG_INT, 4, 3) };
+    assert_eq!(int_element(arena, sums, 0), 7);
+    assert_eq!(int_element(arena, sums, 1), 8);
+
+    // The scalar on the left broadcasts the same product.
+    let factor = 3.0_f64.to_bits() as i64;
+    // SAFETY: live arena; the handle names a registry tensor.
+    let scaled =
+        unsafe { __faber_clif_v1_tensor_lift(arena, 2, TAG_FLOAT, factor, 19, doubles, 1) };
+    assert_eq!(element(arena, scaled, &[0]), 4.5);
+    assert_eq!(element(arena, scaled, &[1]), 7.5);
+}
+
+/// A binary32 result rounds once at its store, from the value the wider domain
+/// produced.
+#[test]
+fn tensor_lift_f32_result_rounds_once() {
+    let arena = arena();
+    let tensor = float_tensor(arena, 1, &[16_777_217.0], &[1]);
+    let zero = 0.0_f64.to_bits() as i64;
+    // SAFETY: live arena; the handle names a registry tensor.
+    let narrowed = unsafe { __faber_clif_v1_tensor_lift(arena, 0, 19, tensor, TAG_FLOAT, zero, 0) };
+    assert_eq!(element(arena, narrowed, &[0]), 16_777_216.0);
+}
+
+/// One tensor of `kind` filled from binary64 cells in row-major order.
+fn float_tensor(arena: *const Arena, kind: i64, values: &[f64], shape: &[i64]) -> i64 {
+    // SAFETY: live arena; the shape list is a live handle.
+    let tensor = unsafe {
+        __faber_clif_v1_tensor_create(arena, TAG_FLOAT, 0, shape_list(arena, shape), kind)
+    };
+    for (index, value) in values.iter().enumerate() {
+        let index = coordinate(arena, shape, index);
+        // SAFETY: live arena and handles; the store is a float cell.
+        unsafe {
+            __faber_clif_v1_tensor_set(arena, tensor, index, TAG_FLOAT, value.to_bits() as i64)
+        };
+    }
+    tensor
+}
+
+/// One tensor of `kind` filled from exact integer cells in row-major order.
+fn int_tensor(arena: *const Arena, kind: i64, values: &[i64], shape: &[i64]) -> i64 {
+    // SAFETY: live arena; the shape list is a live handle.
+    let tensor =
+        unsafe { __faber_clif_v1_tensor_create(arena, TAG_INT, 0, shape_list(arena, shape), kind) };
+    for (index, value) in values.iter().enumerate() {
+        let index = coordinate(arena, shape, index);
+        // SAFETY: live arena and handles; the store is an integer cell.
+        unsafe { __faber_clif_v1_tensor_set(arena, tensor, index, TAG_INT, *value) };
+    }
+    tensor
+}
+
+/// The coordinate list of one flat position under `shape`.
+fn coordinate(arena: *const Arena, shape: &[i64], flat: usize) -> *mut List {
+    let mut cells: Vec<(i32, i64)> = vec![(TAG_INT, 0); shape.len()];
+    let mut remaining = flat;
+    for axis in (0..shape.len()).rev() {
+        let extent = usize::try_from(shape[axis]).unwrap();
+        cells[axis].1 = i64::try_from(remaining % extent).unwrap();
+        remaining /= extent;
+    }
+    list_new_from(arena, &cells)
+}
+
+/// One element as its exact integer carrier.
+fn int_element(arena: *const Arena, handle: i64, offset: usize) -> i128 {
+    // SAFETY: live arena; the handle names a registry tensor.
+    unsafe { host(arena) }
+        .get(handle)
+        .int_at(offset)
+        .expect("an integer cell")
+}
+
 /// One i64-kind tensor filled from integer cells.
 fn f64_tensor_of_ints(arena: *const Arena, values: &[i64]) -> i64 {
     // SAFETY: live arena; the shape list is a live handle.
@@ -267,6 +364,99 @@ fn tensor_matmul_multiplies_rank_two() {
     let product = unsafe { __faber_clif_v1_tensor_matmul(arena, left, right, 1) };
     assert_eq!(element(arena, product, &[0, 0]), 12.0);
     assert_eq!(element(arena, product, &[1, 1]), 12.0);
+}
+
+/// A contracted sum whose terms cancel keeps the interpreter's per-cell order:
+/// one-plus-a-huge term loses the one and lands on exactly zero.
+#[test]
+fn tensor_matmul_keeps_the_contracted_order_under_cancellation() {
+    let arena = arena();
+    let left = float_tensor(arena, 1, &[1.0e16, 1.0, -1.0e16], &[1, 3]);
+    let right = float_tensor(arena, 1, &[1.0, 1.0, 1.0], &[3, 1]);
+    // SAFETY: live arena; both handles name registry tensors.
+    let product = unsafe { __faber_clif_v1_tensor_matmul(arena, left, right, 1) };
+    assert_eq!(element(arena, product, &[0, 0]), 0.0);
+}
+
+/// A binary32 product accumulates in binary64 and rounds once: the one survives
+/// where a binary32 accumulator would have lost it.
+#[test]
+fn tensor_matmul_f32_accumulates_in_f64_and_rounds_once() {
+    let arena = arena();
+    let left = float_tensor(arena, 0, &[1.0e8, 1.0, -1.0e8], &[1, 3]);
+    let right = float_tensor(arena, 0, &[1.0, 1.0, 1.0], &[3, 1]);
+    // SAFETY: live arena; both handles name registry tensors.
+    let product = unsafe { __faber_clif_v1_tensor_matmul(arena, left, right, 0) };
+    assert_eq!(element(arena, product, &[0, 0]), 1.0);
+}
+
+/// An exact integer product checks every partial and stores each finished cell.
+#[test]
+fn tensor_matmul_multiplies_exact_integers() {
+    let arena = arena();
+    let left = int_tensor(arena, 3, &[2, 3, 4, 5], &[2, 2]);
+    let right = int_tensor(arena, 3, &[1, 2, 3, 4], &[2, 2]);
+    // SAFETY: live arena; both handles name registry tensors.
+    let product = unsafe { __faber_clif_v1_tensor_matmul(arena, left, right, 3) };
+    assert_eq!(int_element(arena, product, 0), 11);
+    assert_eq!(int_element(arena, product, 1), 16);
+    assert_eq!(int_element(arena, product, 2), 19);
+    assert_eq!(int_element(arena, product, 3), 28);
+}
+
+/// A product whose extents cross both tile widths keeps every cell.
+#[test]
+fn tensor_matmul_tiles_rows_and_columns() {
+    let arena = arena();
+    let (rows, columns) = (70_i64, 65_i64);
+    let left = float_tensor(arena, 1, &vec![2.0; 140], &[rows, 2]);
+    let right = float_tensor(arena, 1, &vec![3.0; 130], &[2, columns]);
+    // SAFETY: live arena; both handles name registry tensors.
+    let product = unsafe { __faber_clif_v1_tensor_matmul(arena, left, right, 1) };
+    for row in 0..rows {
+        for column in 0..columns {
+            assert_eq!(element(arena, product, &[row, column]), 12.0);
+        }
+    }
+}
+
+/// The matrix-vector and matrix-matrix kernels agree on the same product.
+#[test]
+fn tensor_matmul_vector_and_matrix_kernels_agree() {
+    let arena = arena();
+    let left = float_tensor(arena, 1, &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0], &[2, 3]);
+    let vector = float_tensor(arena, 1, &[1.0, 2.0, 3.0], &[3]);
+    let column = float_tensor(arena, 1, &[1.0, 2.0, 3.0], &[3, 1]);
+    // SAFETY: live arena; the handles name registry tensors.
+    let by_vector = unsafe { __faber_clif_v1_tensor_matmul(arena, left, vector, 1) };
+    // SAFETY: live arena; the handles name registry tensors.
+    let by_matrix = unsafe { __faber_clif_v1_tensor_matmul(arena, left, column, 1) };
+    for row in 0..2 {
+        let expected = 14.0 + 18.0 * row as f64;
+        assert_eq!(element(arena, by_vector, &[row]), expected);
+        assert_eq!(element(arena, by_matrix, &[row, 0]), expected);
+    }
+}
+
+/// A batched product agrees with the same matrix product computed one batch at
+/// a time.
+#[test]
+fn tensor_matmul_batched_and_single_batches_agree() {
+    let arena = arena();
+    let flat = [1.0, 1.0, 1.0, 1.0, 2.0, 1.0];
+    let batched = float_tensor(arena, 1, &flat, &[2, 1, 3]);
+    let single = float_tensor(arena, 1, &flat[..3], &[1, 3]);
+    let right = float_tensor(arena, 1, &[1.0, 1.0, 1.0], &[3, 1]);
+    // SAFETY: live arena; the handles name registry tensors.
+    let product = unsafe { __faber_clif_v1_tensor_matmul(arena, batched, right, 1) };
+    // SAFETY: live arena; the handles name registry tensors.
+    let one = unsafe { __faber_clif_v1_tensor_matmul(arena, single, right, 1) };
+    assert_eq!(element(arena, product, &[0, 0, 0]), 3.0);
+    assert_eq!(element(arena, product, &[1, 0, 0]), 4.0);
+    assert_eq!(
+        element(arena, product, &[0, 0, 0]),
+        element(arena, one, &[0, 0])
+    );
 }
 
 /// The float sum is the exact dyadic sum rounded once, not the naive left fold:
@@ -785,31 +975,6 @@ fn collectible_tensor_storage_plateaus_and_live_payloads_stay_independent() {
             assert_eq!(arena.allocations(), plateau);
         }
     }
-}
-
-#[test]
-fn decoded_tensor_series_borrow_existing_operand_storage() {
-    let floats = super::Operand::Tensor {
-        shape: collect(allocator(), [2]),
-        floats: Some(vec![1.0, 2.0]),
-        ints: None,
-    };
-    assert!(matches!(
-        super::float_series(&floats, 2),
-        std::borrow::Cow::Borrowed(_)
-    ));
-    let ints = super::Operand::Tensor {
-        shape: collect(allocator(), [2]),
-        floats: None,
-        ints: Some(vec![1, 2]),
-    };
-    assert!(matches!(
-        super::int_series(&ints, 2),
-        std::borrow::Cow::Borrowed(_)
-    ));
-    let widened = super::float_series(&ints, 2);
-    assert_eq!(widened[0].to_bits(), 1.0_f64.to_bits());
-    assert_eq!(widened[1].to_bits(), 2.0_f64.to_bits());
 }
 
 #[test]
@@ -2427,5 +2592,84 @@ fn packed_operations_reject_dense_handles() {
             "error: tensor store element kind\n",
             "packed on dense {case}"
         );
+    }
+}
+
+/// Matrix kernels must visit adjacent RHS columns together, not stream a
+/// strided column for each finished dot product.
+#[test]
+fn tensor_matmul_matrix_streams_rhs_across_columns() {
+    use std::cell::RefCell;
+
+    struct Traced<'a> {
+        value: i64,
+        reads: &'a RefCell<Vec<usize>>,
+    }
+    macro_rules! traced_read {
+        ($kind:ty) => {
+            impl super::Read<$kind> for [Traced<'_>] {
+                fn read(&self, index: usize) -> $kind {
+                    self[index].reads.borrow_mut().push(index);
+                    self[index].value as $kind
+                }
+            }
+        };
+    }
+    traced_read!(f64);
+    traced_read!(i128);
+    traced_read!(u128);
+
+    let reads = RefCell::new(Vec::new());
+    let right: Vec<_> = (1..=6)
+        .map(|value| Traced {
+            value,
+            reads: &reads,
+        })
+        .collect();
+    let mut floats = [0.0_f64; 3];
+    super::matmul_float_matrix(&[2.0_f64, 3.0], &right, &mut floats, 1, 2, 3);
+    assert_eq!(floats, [14.0, 19.0, 24.0]);
+    assert_eq!(*reads.borrow(), [0, 1, 2, 3, 4, 5]);
+    reads.borrow_mut().clear();
+    let mut signed = [0_i64; 3];
+    super::matmul_signed_matrix(&[2_i64, 3], &right, &mut signed, 1, 2, 3);
+    assert_eq!(signed, [14, 19, 24]);
+    assert_eq!(*reads.borrow(), [0, 1, 2, 3, 4, 5]);
+    reads.borrow_mut().clear();
+    let mut unsigned = [0_u64; 3];
+    super::matmul_unsigned_matrix(&[2_u64, 3], &right, &mut unsigned, 1, 2, 3);
+    assert_eq!(unsigned, [14, 19, 24]);
+    assert_eq!(*reads.borrow(), [0, 1, 2, 3, 4, 5]);
+}
+
+/// Integer tiles on both sides of the boundary retain their independent sums.
+#[test]
+fn tensor_matmul_integer_tiles_cross_both_boundaries() {
+    let rows = 65;
+    let columns = 66;
+    let left: Vec<i64> = (0..rows).flat_map(|row| [row as i64, 2]).collect();
+    let right: Vec<i64> = (0..columns)
+        .map(|column| column as i64)
+        .chain(std::iter::repeat_n(3, columns))
+        .collect();
+    let mut signed = vec![0_i64; rows * columns];
+    super::matmul_signed_matrix(&left, &right, &mut signed, rows, 2, columns);
+    let left_unsigned: Vec<u64> = left.iter().map(|&v| v as u64).collect();
+    let right_unsigned: Vec<u64> = right.iter().map(|&v| v as u64).collect();
+    let mut unsigned = vec![0_u64; rows * columns];
+    super::matmul_unsigned_matrix(
+        &left_unsigned,
+        &right_unsigned,
+        &mut unsigned,
+        rows,
+        2,
+        columns,
+    );
+    for row in 0..rows {
+        for column in 0..columns {
+            let expected = (row * column + 6) as i64;
+            assert_eq!(signed[row * columns + column], expected);
+            assert_eq!(unsigned[row * columns + column], expected as u64);
+        }
     }
 }

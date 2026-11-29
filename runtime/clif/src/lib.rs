@@ -83,6 +83,7 @@ pub use interval::*;
 pub use list::*;
 pub use map::*;
 pub use numeric::*;
+pub use tensor::{__faber_clif_v1_tensor_create, __faber_clif_v1_tensor_lift};
 pub use text::*;
 pub use values::*;
 

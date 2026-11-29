@@ -21,8 +21,8 @@
 //! (`radix-runtime-contract::tensor`), so a run prints what the interpreter
 //! prints. Float sums use the exact dyadic accumulator (`float_sum`,
 //! path-included from `radix-mir` so the two routes cannot drift), and the
-//! matrix product accumulates in the interpreter's i/k/j order, which the
-//! checksum oracle observes.
+//! matrix product adds every output cell's contracted terms in the
+//! interpreter's ascending `k` order, which the checksum oracle observes.
 
 // These paths cast raw cell carriers between signed and unsigned bit forms,
 // binary64 cells down to their stored binary32 width, and host sizes to
@@ -53,7 +53,6 @@ use crate::arena_region::{
     RegionAllocator, RegionVec, append_copy, clone_copy, collect, from_fn, repeated,
 };
 use allocator_api2::boxed::Box as RegionBox;
-use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -769,6 +768,20 @@ impl Cells {
     fn raw_vec(&self) -> Vec<u64> {
         (0..self.len()).map(|i| self.raw(i)).collect()
     }
+    /// The cells borrowed at the width their kind stores, so a kernel reads the
+    /// registry's storage instead of copying it into a widened buffer.
+    fn view(&self) -> CellsView<'_> {
+        match self {
+            Self::F32(values, _) => CellsView::F32(&values[..]),
+            Self::F64(values, _) => CellsView::F64(&values[..]),
+            Self::I32(values, _) => CellsView::I32(&values[..]),
+            Self::I64(values, _) => CellsView::I64(&values[..]),
+            Self::U8(values, _) => CellsView::U8(&values[..]),
+            Self::U32(values, _) => CellsView::U32(&values[..]),
+            Self::U64(values) => CellsView::U64(&values[..]),
+            Self::Bool(..) => CellsView::Bool,
+        }
+    }
     fn checked_sum_raw(&self) -> Option<u128> {
         let mut total = 0_u128;
         macro_rules! add_narrow {
@@ -1175,17 +1188,9 @@ impl Tensor {
         }
     }
 
-    /// One element as a float, or `None` for a non-float kind.
-    fn float_at(&self, offset: usize) -> Option<f64> {
-        match &self.cells {
-            Cells::F32(values, _) => Some(f64::from(values[offset])),
-            Cells::F64(values, _) => Some(values[offset]),
-            _ => None,
-        }
-    }
-
     /// One element as a signed 128-bit integer (unsigned kinds zero-extend), or
     /// `None` for float and boolean kinds.
+    #[cfg(test)]
     fn int_at(&self, offset: usize) -> Option<i128> {
         match &self.cells {
             Cells::I32(values, _) => Some(i128::from(values[offset])),
@@ -2778,75 +2783,354 @@ const LIFT_SUB: i64 = 1;
 const LIFT_MUL: i64 = 2;
 const LIFT_DIV: i64 = 3;
 
-/// One lift operand: a broadcast scalar cell, or a tensor's owned data.
-enum Operand {
-    Scalar((i32, i64)),
-    Tensor {
-        shape: RegionVec<i64>,
-        floats: Option<Vec<f64>>,
-        ints: Option<Vec<i128>>,
-    },
+/// One lift operand as the run sees it: a scalar in a domain, or a live tensor's
+/// cells borrowed in place.
+enum Series<'a> {
+    /// A binary64 scalar, repeated across the result shape.
+    Float(f64),
+    /// An integer scalar, repeated; it converts by value in the float domain.
+    Int(i128),
+    /// A registered tensor, borrowed for the operation.
+    Tensor(&'a Tensor),
 }
 
-/// Read one lift operand cell.
+impl Series<'_> {
+    /// Whether the operand carries float values, which selects the domain.
+    fn is_float(&self) -> bool {
+        match self {
+            Self::Float(_) => true,
+            Self::Int(_) => false,
+            Self::Tensor(tensor) => DenseKind::is_float(tensor.cells.kind()),
+        }
+    }
+}
+
+/// Read one operand cell in a domain. A broadcast scalar ignores the index; a
+/// typed slice reads its stored width and widens by value, so no operand copy
+/// stands between the registry's storage and the loop.
+trait Read<T> {
+    fn read(&self, index: usize) -> T;
+}
+
+/// A broadcast scalar, repeated at every index.
+#[derive(Clone, Copy)]
+struct Repeated<T>(T);
+
+impl Read<f64> for Repeated<f64> {
+    fn read(&self, _index: usize) -> f64 {
+        self.0
+    }
+}
+
+impl Read<f64> for Repeated<i128> {
+    fn read(&self, _index: usize) -> f64 {
+        #[allow(clippy::cast_precision_loss)]
+        let widened = self.0 as f64;
+        widened
+    }
+}
+
+impl Read<i128> for Repeated<i128> {
+    fn read(&self, _index: usize) -> i128 {
+        self.0
+    }
+}
+
+impl Read<f64> for [f32] {
+    fn read(&self, index: usize) -> f64 {
+        f64::from(self[index])
+    }
+}
+
+impl Read<f64> for [f64] {
+    fn read(&self, index: usize) -> f64 {
+        self[index]
+    }
+}
+
+impl Read<f64> for [i32] {
+    fn read(&self, index: usize) -> f64 {
+        f64::from(self[index])
+    }
+}
+
+impl Read<f64> for [i64] {
+    fn read(&self, index: usize) -> f64 {
+        #[allow(clippy::cast_precision_loss)]
+        let widened = self[index] as f64;
+        widened
+    }
+}
+
+impl Read<f64> for [u8] {
+    fn read(&self, index: usize) -> f64 {
+        f64::from(self[index])
+    }
+}
+
+impl Read<f64> for [u32] {
+    fn read(&self, index: usize) -> f64 {
+        f64::from(self[index])
+    }
+}
+
+impl Read<f64> for [u64] {
+    fn read(&self, index: usize) -> f64 {
+        #[allow(clippy::cast_precision_loss)]
+        let widened = self[index] as f64;
+        widened
+    }
+}
+
+impl Read<i128> for [i32] {
+    fn read(&self, index: usize) -> i128 {
+        i128::from(self[index])
+    }
+}
+
+impl Read<i128> for [i64] {
+    fn read(&self, index: usize) -> i128 {
+        i128::from(self[index])
+    }
+}
+
+impl Read<i128> for [u8] {
+    fn read(&self, index: usize) -> i128 {
+        i128::from(self[index])
+    }
+}
+
+impl Read<i128> for [u32] {
+    fn read(&self, index: usize) -> i128 {
+        i128::from(self[index])
+    }
+}
+
+impl Read<i128> for [u64] {
+    fn read(&self, index: usize) -> i128 {
+        i128::from(self[index])
+    }
+}
+
+impl Read<u128> for [u64] {
+    fn read(&self, index: usize) -> u128 {
+        u128::from(self[index])
+    }
+}
+
+impl Read<u128> for [i64] {
+    fn read(&self, index: usize) -> u128 {
+        u128::from(self[index] as u64)
+    }
+}
+
+impl Read<u128> for [i32] {
+    fn read(&self, index: usize) -> u128 {
+        u128::from(u64::from(self[index] as u32))
+    }
+}
+
+impl Read<u128> for [u32] {
+    fn read(&self, index: usize) -> u128 {
+        u128::from(self[index])
+    }
+}
+
+impl Read<u128> for [u8] {
+    fn read(&self, index: usize) -> u128 {
+        u128::from(self[index])
+    }
+}
+
+/// Store one lifted float under a result kind's width; binary32 rounds once here.
+trait StoreFloat {
+    fn store_float(&mut self, value: f64);
+}
+
+impl StoreFloat for f32 {
+    fn store_float(&mut self, value: f64) {
+        *self = value as f32;
+    }
+}
+
+impl StoreFloat for f64 {
+    fn store_float(&mut self, value: f64) {
+        *self = value;
+    }
+}
+
+/// Store one exact integer under a result kind's width; the store is where a
+/// width applies, as the replaced cell store narrowed a finished element.
+trait StoreInt {
+    fn store_int(&mut self, value: i128);
+}
+
+impl StoreInt for i64 {
+    fn store_int(&mut self, value: i128) {
+        *self = value as i64;
+    }
+}
+
+impl StoreInt for u64 {
+    fn store_int(&mut self, value: i128) {
+        *self = u64::try_from(value)
+            .unwrap_or_else(|_| exit_trap(NUMERUS_OVERFLOW, TrapKind::ProgramLogic));
+    }
+}
+
+impl StoreInt for i32 {
+    fn store_int(&mut self, value: i128) {
+        *self = i32::try_from(value)
+            .unwrap_or_else(|_| exit_trap(NUMERUS_OVERFLOW, TrapKind::ProgramLogic));
+    }
+}
+
+impl StoreInt for u32 {
+    fn store_int(&mut self, value: i128) {
+        *self = u32::try_from(value)
+            .unwrap_or_else(|_| exit_trap(NUMERUS_OVERFLOW, TrapKind::ProgramLogic));
+    }
+}
+
+impl StoreInt for u8 {
+    fn store_int(&mut self, value: i128) {
+        *self = u8::try_from(value)
+            .unwrap_or_else(|_| exit_trap(NUMERUS_OVERFLOW, TrapKind::ProgramLogic));
+    }
+}
+
+/// Read one lift operand cell of a scalar or tensor operand.
 ///
 /// # Safety
 ///
 /// A tensor tag names a live registry tensor for the call.
-unsafe fn operand(arena: *const Arena, tag: i32, bits: i64) -> Operand {
-    if tag != TAG_TENSOR {
-        return Operand::Scalar((tag, bits));
-    }
-    // SAFETY: live arena; the handle names a registry tensor.
-    let tensor = unsafe { host(arena) }.get(bits);
-    if DenseKind::is_float(tensor.cells.kind()) {
-        Operand::Tensor {
-            shape: clone_copy(&tensor.shape),
-            floats: Some(
-                (0..tensor.cells.len())
-                    .map(|offset| {
-                        tensor.float_at(offset).unwrap_or_else(|| {
-                            exit_trap(trap_text::TENSOR_LIFT_ELEMENT_TYPE, TrapKind::ProgramLogic)
-                        })
-                    })
-                    .collect(),
-            ),
-            ints: None,
-        }
-    } else {
-        Operand::Tensor {
-            shape: clone_copy(&tensor.shape),
-            floats: None,
-            ints: Some(
-                (0..tensor.cells.len())
-                    .map(|offset| {
-                        tensor.int_at(offset).unwrap_or_else(|| {
-                            exit_trap(trap_text::TENSOR_LIFT_ELEMENT_TYPE, TrapKind::ProgramLogic)
-                        })
-                    })
-                    .collect(),
-            ),
-        }
+unsafe fn series(host: &TensorHost, tag: i32, bits: i64) -> Series<'_> {
+    match tag {
+        TAG_TENSOR => Series::Tensor(host.get(bits)),
+        TAG_FLOAT | TAG_FLOAT32 => Series::Float(f64::from_bits(bits as u64)),
+        TAG_INT | TAG_U64 => Series::Int(i128::from(bits)),
+        _ => exit_trap(trap_text::TENSOR_LIFT_ELEMENT_TYPE, TrapKind::ProgramLogic),
     }
 }
 
-/// Select a floating operator once, then walk the cells without per-cell opcode dispatch.
-fn lift_float_cells(
-    alloc: RegionAllocator,
-    kind: DenseKind,
-    left: &[f64],
-    right: &[f64],
-    count: usize,
-    operator: impl Fn(f64, f64) -> f64,
-) -> RegionVec<u64> {
-    from_fn(alloc, count, |index| {
-        let value = operator(left[index], right[index]);
-        match kind {
-            DenseKind::F32 => u64::from((value as f32).to_bits()),
-            DenseKind::F64 => value.to_bits(),
-            _ => exit_trap(trap_text::TENSOR_LIFT_RESULT_KIND, TrapKind::ProgramLogic),
-        }
-    })
+/// Lift two float-domain operand series into the output cells in one loop.
+fn lift_into<L, R, O>(left: &L, right: &R, out: &mut [O], operator: fn(f64, f64) -> f64)
+where
+    L: Read<f64> + ?Sized,
+    R: Read<f64> + ?Sized,
+    O: StoreFloat,
+{
+    for (index, cell) in out.iter_mut().enumerate() {
+        cell.store_float(operator(left.read(index), right.read(index)));
+    }
+}
+
+/// Lift two integer-domain operand series into the output cells in one loop.
+fn lift_into_ints<L, R, O>(
+    left: &L,
+    right: &R,
+    out: &mut [O],
+    operator: fn(i128, i128) -> Option<i128>,
+) where
+    L: Read<i128> + ?Sized,
+    R: Read<i128> + ?Sized,
+    O: StoreInt,
+{
+    for (index, cell) in out.iter_mut().enumerate() {
+        let product = operator(left.read(index), right.read(index));
+        let value = product.unwrap_or_else(|| exit_trap(NUMERUS_OVERFLOW, TrapKind::ProgramLogic));
+        cell.store_int(value);
+    }
+}
+
+/// Apply one operator over a float-domain operand pair, choosing each operand's
+/// typed slice once per call.
+fn lift_float_series<O: StoreFloat>(
+    left: &Series<'_>,
+    right: &Series<'_>,
+    out: &mut [O],
+    operator: fn(f64, f64) -> f64,
+) {
+    macro_rules! against_right {
+        ($left:expr) => {
+            match right {
+                Series::Float(value) => lift_into($left, &Repeated(*value), out, operator),
+                Series::Int(value) => lift_into($left, &Repeated(*value), out, operator),
+                Series::Tensor(tensor) => match tensor.cells.view() {
+                    CellsView::F32(values) => lift_into($left, values, out, operator),
+                    CellsView::F64(values) => lift_into($left, values, out, operator),
+                    CellsView::I32(values) => lift_into($left, values, out, operator),
+                    CellsView::I64(values) => lift_into($left, values, out, operator),
+                    CellsView::U8(values) => lift_into($left, values, out, operator),
+                    CellsView::U32(values) => lift_into($left, values, out, operator),
+                    CellsView::U64(values) => lift_into($left, values, out, operator),
+                    CellsView::Bool => {
+                        exit_trap(trap_text::TENSOR_LIFT_ELEMENT_TYPE, TrapKind::ProgramLogic)
+                    }
+                },
+            }
+        };
+    }
+    match left {
+        Series::Float(value) => against_right!(&Repeated(*value)),
+        Series::Int(value) => against_right!(&Repeated(*value)),
+        Series::Tensor(tensor) => match tensor.cells.view() {
+            CellsView::F32(values) => against_right!(values),
+            CellsView::F64(values) => against_right!(values),
+            CellsView::I32(values) => against_right!(values),
+            CellsView::I64(values) => against_right!(values),
+            CellsView::U8(values) => against_right!(values),
+            CellsView::U32(values) => against_right!(values),
+            CellsView::U64(values) => against_right!(values),
+            CellsView::Bool => {
+                exit_trap(trap_text::TENSOR_LIFT_ELEMENT_TYPE, TrapKind::ProgramLogic)
+            }
+        },
+    }
+}
+
+/// Apply one of the exact integer operators over an integer-domain pair; a float
+/// operand ends the run, as the integer domain was chosen and a float arrived.
+fn lift_int_series<O: StoreInt>(
+    left: &Series<'_>,
+    right: &Series<'_>,
+    out: &mut [O],
+    operator: fn(i128, i128) -> Option<i128>,
+) {
+    macro_rules! against_right {
+        ($left:expr) => {
+            match right {
+                Series::Float(_) => {
+                    exit_trap(trap_text::TENSOR_LIFT_ELEMENT_TYPE, TrapKind::ProgramLogic)
+                }
+                Series::Int(value) => lift_into_ints($left, &Repeated(*value), out, operator),
+                Series::Tensor(tensor) => match tensor.cells.view() {
+                    CellsView::I32(values) => lift_into_ints($left, values, out, operator),
+                    CellsView::I64(values) => lift_into_ints($left, values, out, operator),
+                    CellsView::U8(values) => lift_into_ints($left, values, out, operator),
+                    CellsView::U32(values) => lift_into_ints($left, values, out, operator),
+                    CellsView::U64(values) => lift_into_ints($left, values, out, operator),
+                    CellsView::F32(_) | CellsView::F64(_) | CellsView::Bool => {
+                        exit_trap(trap_text::TENSOR_LIFT_ELEMENT_TYPE, TrapKind::ProgramLogic)
+                    }
+                },
+            }
+        };
+    }
+    match left {
+        Series::Float(_) => exit_trap(trap_text::TENSOR_LIFT_ELEMENT_TYPE, TrapKind::ProgramLogic),
+        Series::Int(value) => against_right!(&Repeated(*value)),
+        Series::Tensor(tensor) => match tensor.cells.view() {
+            CellsView::I32(values) => against_right!(values),
+            CellsView::I64(values) => against_right!(values),
+            CellsView::U8(values) => against_right!(values),
+            CellsView::U32(values) => against_right!(values),
+            CellsView::U64(values) => against_right!(values),
+            CellsView::F32(_) | CellsView::F64(_) | CellsView::Bool => {
+                exit_trap(trap_text::TENSOR_LIFT_ELEMENT_TYPE, TrapKind::ProgramLogic)
+            }
+        },
+    }
 }
 
 /// Apply one elementwise operator over a tensor and a tensor or broadcast scalar.
@@ -2875,56 +3159,71 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_lift(
     {
         exit_trap(trap_text::TENSOR_LIFT_OPERATOR, TrapKind::ProgramLogic);
     }
-    // SAFETY: operand cells name live tensors for the call.
-    let left = unsafe { operand(arena, left_tag, left_bits) };
-    // SAFETY: operand cells name live tensors for the call.
-    let right = unsafe { operand(arena, right_tag, right_bits) };
-    let (shape, roots) = match (&left, &right) {
-        (Operand::Tensor { shape: left, .. }, Operand::Tensor { shape: right, .. }) => {
-            if left != right {
-                exit_trap(trap_text::TENSOR_LIFT_SHAPE, TrapKind::ProgramLogic);
-            }
-            (clone_copy(left), vec![left_bits, right_bits])
-        }
-        (Operand::Tensor { shape, .. }, Operand::Scalar(_)) => {
-            let roots = vec![left_bits];
-            (clone_copy(shape), roots)
-        }
-        (Operand::Scalar(_), Operand::Tensor { shape, .. }) => {
-            let roots = vec![right_bits];
-            (clone_copy(shape), roots)
-        }
-        (Operand::Scalar(_), Operand::Scalar(_)) => {
-            exit_trap(trap_text::TENSOR_LIFT_OPERANDS, TrapKind::ProgramLogic)
-        }
-    };
-    let count = tensor_shape_element_count(&shape)
-        .unwrap_or_else(|| exit_trap(ERR_ELEMENT_COUNT_OVERFLOW, TrapKind::ProgramLogic));
-    let float_domain = DenseKind::is_float(kind) || float_operand(&left) || float_operand(&right);
     let alloc = unsafe { allocator(arena) };
-    let cells = if float_domain {
-        let left = float_series(&left, count);
-        let right = float_series(&right, count);
-        match op {
-            LIFT_ADD => lift_float_cells(alloc, kind, &left, &right, count, |a, b| a + b),
-            LIFT_SUB => lift_float_cells(alloc, kind, &left, &right, count, |a, b| a - b),
-            LIFT_MUL => lift_float_cells(alloc, kind, &left, &right, count, |a, b| a * b),
-            _ => lift_float_cells(alloc, kind, &left, &right, count, |a, b| a / b),
-        }
-    } else {
-        let left = int_series(&left, count);
-        let right = int_series(&right, count);
-        from_fn(alloc, count, |index| {
-            let (a, b) = (left[index], right[index]);
-            let product = match op {
-                LIFT_ADD => a.checked_add(b),
-                LIFT_SUB => a.checked_sub(b),
-                _ => a.checked_mul(b),
+    let (shape, cells, roots) = {
+        // SAFETY: live arena; operand cells name live tensors for the call.
+        let host = unsafe { host(arena) };
+        // SAFETY: operand cells name live tensors for the call.
+        let left = unsafe { series(host, left_tag, left_bits) };
+        let right = unsafe { series(host, right_tag, right_bits) };
+        let (shape, roots) = match (&left, &right) {
+            (Series::Tensor(left), Series::Tensor(right)) => {
+                if left.shape != right.shape {
+                    exit_trap(trap_text::TENSOR_LIFT_SHAPE, TrapKind::ProgramLogic);
+                }
+                (&left.shape[..], vec![left_bits, right_bits])
+            }
+            (Series::Tensor(tensor), _) => (&tensor.shape[..], vec![left_bits]),
+            (_, Series::Tensor(tensor)) => (&tensor.shape[..], vec![right_bits]),
+            _ => exit_trap(trap_text::TENSOR_LIFT_OPERANDS, TrapKind::ProgramLogic),
+        };
+        let count = tensor_shape_element_count(shape)
+            .unwrap_or_else(|| exit_trap(ERR_ELEMENT_COUNT_OVERFLOW, TrapKind::ProgramLogic));
+        let shape = collect(alloc, shape.iter().copied());
+        let float_domain = DenseKind::is_float(kind) || left.is_float() || right.is_float();
+        let mut cells = Cells::filled(kind, alloc, count, 0);
+        if float_domain {
+            let operator: fn(f64, f64) -> f64 = match op {
+                LIFT_ADD => |a, b| a + b,
+                LIFT_SUB => |a, b| a - b,
+                LIFT_MUL => |a, b| a * b,
+                _ => |a, b| a / b,
             };
-            let value =
-                product.unwrap_or_else(|| exit_trap(NUMERUS_OVERFLOW, TrapKind::ProgramLogic));
-            store_int_cell(kind, value)
-        })
+            match &mut cells {
+                Cells::F32(values, _) => {
+                    lift_float_series(&left, &right, &mut values[..], operator);
+                }
+                Cells::F64(values, _) => {
+                    lift_float_series(&left, &right, &mut values[..], operator);
+                }
+                _ => exit_trap(trap_text::TENSOR_LIFT_RESULT_KIND, TrapKind::ProgramLogic),
+            }
+        } else {
+            let operator: fn(i128, i128) -> Option<i128> = match op {
+                LIFT_ADD => i128::checked_add,
+                LIFT_SUB => i128::checked_sub,
+                _ => i128::checked_mul,
+            };
+            match &mut cells {
+                Cells::I64(values, _) => {
+                    lift_int_series(&left, &right, &mut values[..], operator);
+                }
+                Cells::U64(values) => {
+                    lift_int_series(&left, &right, &mut values[..], operator);
+                }
+                Cells::I32(values, _) => {
+                    lift_int_series(&left, &right, &mut values[..], operator);
+                }
+                Cells::U32(values, _) => {
+                    lift_int_series(&left, &right, &mut values[..], operator);
+                }
+                Cells::U8(values, _) => {
+                    lift_int_series(&left, &right, &mut values[..], operator);
+                }
+                _ => exit_trap(trap_text::TENSOR_LIFT_RESULT_KIND, TrapKind::ProgramLogic),
+            }
+        }
+        (shape, cells, roots)
     };
     // SAFETY: live arena; the operand handles are extra roots for the collection.
     unsafe {
@@ -2932,7 +3231,7 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_lift(
             arena,
             Tensor {
                 shape,
-                cells: Cells::from_raw(kind, alloc, cells),
+                cells,
                 lanes: None,
             },
             &roots,
@@ -2940,85 +3239,9 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_lift(
     }
 }
 
-/// Whether a lift operand carries float values.
-fn float_operand(operand: &Operand) -> bool {
-    match operand {
-        Operand::Scalar((tag, _)) => *tag == TAG_FLOAT || *tag == TAG_FLOAT32,
-        Operand::Tensor { floats, .. } => floats.is_some(),
-    }
-}
-
-/// One operand's float series over `count` cells: a scalar repeats (an integer
-/// scalar converts by value into the float domain), a tensor borrows the
-/// already decoded operand cells instead of allocating and copying them again.
-fn float_series(operand: &Operand, count: usize) -> Cow<'_, [f64]> {
-    match operand {
-        Operand::Scalar((tag, bits)) => {
-            let value = match *tag {
-                TAG_FLOAT | TAG_FLOAT32 => f64::from_bits(u64::from_ne_bytes(bits.to_ne_bytes())),
-                TAG_INT => {
-                    #[allow(clippy::cast_precision_loss)]
-                    let widened = *bits as f64;
-                    widened
-                }
-                _ => exit_trap(trap_text::TENSOR_LIFT_ELEMENT_TYPE, TrapKind::ProgramLogic),
-            };
-            Cow::Owned(vec![value; count])
-        }
-        Operand::Tensor { floats, ints, .. } => match (floats, ints) {
-            (Some(values), _) => Cow::Borrowed(values),
-            // An integer tensor computing in the float domain converts each
-            // element by value, as the numeric tower does.
-            #[allow(clippy::cast_precision_loss)]
-            (None, Some(values)) => Cow::Owned(values.iter().map(|&value| value as f64).collect()),
-            (None, None) => Cow::Borrowed(&[]),
-        },
-    }
-}
-
-/// One operand's integer series over `count` cells; a float scalar ends the run
-/// (the integer domain was chosen and a float arrived).
-fn int_series(operand: &Operand, count: usize) -> Cow<'_, [i128]> {
-    match operand {
-        Operand::Scalar((tag, bits)) => {
-            if *tag == TAG_FLOAT || *tag == TAG_FLOAT32 {
-                exit_trap(trap_text::TENSOR_LIFT_ELEMENT_TYPE, TrapKind::ProgramLogic)
-            }
-            Cow::Owned(vec![i128::from(*bits); count])
-        }
-        Operand::Tensor { ints, .. } => Cow::Borrowed(ints.as_deref().unwrap_or_default()),
-    }
-}
-
-/// Store one exact integer under a kind's width; the store is where a width applies.
-fn store_int_cell(kind: DenseKind, value: i128) -> u64 {
-    match kind {
-        DenseKind::I64 => (value as i64) as u64,
-        DenseKind::U64 => u64::try_from(value)
-            .unwrap_or_else(|_| exit_trap(NUMERUS_OVERFLOW, TrapKind::ProgramLogic)),
-        DenseKind::I32 => {
-            let narrow = i32::try_from(value)
-                .unwrap_or_else(|_| exit_trap(NUMERUS_OVERFLOW, TrapKind::ProgramLogic));
-            u64::from(narrow as u32)
-        }
-        DenseKind::U32 => {
-            let narrow = u32::try_from(value)
-                .unwrap_or_else(|_| exit_trap(NUMERUS_OVERFLOW, TrapKind::ProgramLogic));
-            u64::from(narrow)
-        }
-        DenseKind::U8 => {
-            let narrow = u8::try_from(value)
-                .unwrap_or_else(|_| exit_trap(NUMERUS_OVERFLOW, TrapKind::ProgramLogic));
-            u64::from(narrow)
-        }
-        DenseKind::F32 | DenseKind::F64 | DenseKind::Bool => {
-            exit_trap(trap_text::TENSOR_LIFT_RESULT_KIND, TrapKind::ProgramLogic)
-        }
-    }
-}
-
 /// Multiply a rank-two tensor by a rank-two tensor or a vector, in the
-/// interpreter's i/k/j accumulation order.
+/// interpreter's accumulation order: for every output cell its contracted terms
+/// are added ascending in `k`.
 ///
 /// # Safety
 ///
@@ -3039,156 +3262,177 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_matmul(
     } else {
         kind_from_code(kind)
     };
-    let (left_shape, right_shape, left_values, right_values) = {
+    let alloc = unsafe { allocator(arena) };
+    let (shape, cells) = {
         // SAFETY: live arena; both handles name registry tensors.
         let host = unsafe { host(arena) };
-        let left = host.get(left);
-        let right = host.get(right);
-        let values = |tensor: &Tensor| {
-            if DenseKind::is_float(tensor.cells.kind()) || DenseKind::is_float(kind) {
-                Either::Float(
-                    (0..tensor.cells.len())
-                        .map(|offset| {
-                            tensor
-                                .float_at(offset)
-                                .or_else(|| {
-                                    // An integer tensor computing in the float domain
-                                    // converts each element by value.
-                                    #[allow(clippy::cast_precision_loss)]
-                                    tensor.int_at(offset).map(|value| value as f64)
-                                })
-                                .unwrap_or_else(|| {
-                                    exit_trap(
-                                        trap_text::TENSOR_MATMUL_ELEMENT_TYPE,
-                                        TrapKind::ProgramLogic,
-                                    )
-                                })
-                        })
-                        .collect(),
-                )
-            } else if kind == DenseKind::U64 || tensor.cells.kind() == DenseKind::U64 {
-                Either::Unsigned(
-                    (0..tensor.cells.len())
-                        .map(|offset| u128::from(tensor.cells.raw(offset)))
-                        .collect(),
-                )
-            } else {
-                Either::Signed(
-                    (0..tensor.cells.len())
-                        .map(|offset| {
-                            tensor.int_at(offset).unwrap_or_else(|| {
-                                exit_trap(
-                                    trap_text::TENSOR_MATMUL_ELEMENT_TYPE,
-                                    TrapKind::ProgramLogic,
-                                )
-                            })
-                        })
-                        .collect(),
-                )
-            }
-        };
-        (
-            clone_copy(&left.shape),
-            clone_copy(&right.shape),
-            values(left),
-            values(right),
-        )
-    };
-    // The interpreter's batched rules: a rank-two-to-four receiver, an argument
-    // whose batch axes are a receiver prefix (a vector only beside rank two),
-    // and agreeing contracted extents.
-    if !(2..=4).contains(&left_shape.len()) {
-        exit_trap(ERR_MATMUL_RECEIVER_RANK, TrapKind::ProgramLogic);
-    }
-    let vector_rhs = right_shape.len() == 1 && left_shape.len() == 2;
-    if !vector_rhs && !(2..=left_shape.len()).contains(&right_shape.len()) {
-        exit_trap(ERR_MATMUL_ARGUMENT_RANK, TrapKind::ProgramLogic);
-    }
-    let left_batch = &left_shape[..left_shape.len() - 2];
-    let right_batch: &[i64] = if vector_rhs {
-        &[]
-    } else {
-        &right_shape[..right_shape.len() - 2]
-    };
-    if right_batch.len() > left_batch.len() || left_batch[..right_batch.len()] != *right_batch {
-        exit_trap(ERR_MATMUL_BATCH_DIMENSION, TrapKind::ProgramLogic);
-    }
-    let rows = left_shape[left_shape.len() - 2];
-    let inner = left_shape[left_shape.len() - 1];
-    let inner_right = if vector_rhs {
-        right_shape[0]
-    } else {
-        right_shape[right_shape.len() - 2]
-    };
-    if inner != inner_right {
-        exit_trap(ERR_MATMUL_INNER_DIMENSION, TrapKind::ProgramLogic);
-    }
-    let columns = if vector_rhs {
-        1
-    } else {
-        right_shape[right_shape.len() - 1]
-    };
-    let matrices = left_batch
-        .iter()
-        .try_fold(1_i64, |count, extent| count.checked_mul(*extent))
-        .unwrap_or_else(|| exit_trap(ERR_ELEMENT_COUNT_OVERFLOW, TrapKind::ProgramLogic));
-    // The right's batch axes are a prefix: its matrices broadcast across the
-    // left's remaining trailing axes, so one right matrix serves a block of
-    // `trailing_repeat` left batches.
-    let trailing_repeat = left_batch[right_batch.len()..]
-        .iter()
-        .try_fold(1_i64, |count, extent| count.checked_mul(*extent))
-        .unwrap_or_else(|| exit_trap(ERR_ELEMENT_COUNT_OVERFLOW, TrapKind::ProgramLogic));
-    let (rows, inner, columns) = (rows.max(0), inner.max(0), columns.max(0));
-    let plan = BatchPlan {
-        matrices,
-        trailing_repeat,
-        rows,
-        inner,
-        columns,
-        vector_rhs,
-        left_stride: (rows * inner) as usize,
-        right_stride: if vector_rhs {
-            inner as usize
+        let left_tensor = host.get(left);
+        let right_tensor = host.get(right);
+        let left_shape = &left_tensor.shape[..];
+        let right_shape = &right_tensor.shape[..];
+        // The interpreter's batched rules: a rank-two-to-four receiver, an argument
+        // whose batch axes are a receiver prefix (a vector only beside rank two),
+        // and agreeing contracted extents.
+        if !(2..=4).contains(&left_shape.len()) {
+            exit_trap(ERR_MATMUL_RECEIVER_RANK, TrapKind::ProgramLogic);
+        }
+        let vector_rhs = right_shape.len() == 1 && left_shape.len() == 2;
+        if !vector_rhs && !(2..=left_shape.len()).contains(&right_shape.len()) {
+            exit_trap(ERR_MATMUL_ARGUMENT_RANK, TrapKind::ProgramLogic);
+        }
+        let left_batch = &left_shape[..left_shape.len() - 2];
+        let right_batch: &[i64] = if vector_rhs {
+            &[]
         } else {
-            (inner * columns) as usize
-        },
-    };
-    let cells = match (&left_values, &right_values) {
-        (Either::Float(left), Either::Float(right)) => batched(
-            unsafe { allocator(arena) },
-            left,
-            right,
-            &plan,
-            kind,
-            matmul_float,
-        ),
-        (Either::Signed(left), Either::Signed(right)) => batched(
-            unsafe { allocator(arena) },
-            left,
-            right,
-            &plan,
-            kind,
-            matmul_signed,
-        ),
-        (Either::Unsigned(left), Either::Unsigned(right)) => batched(
-            unsafe { allocator(arena) },
-            left,
-            right,
-            &plan,
-            kind,
-            matmul_unsigned,
-        ),
-        _ => exit_trap(
-            trap_text::TENSOR_MATMUL_ELEMENT_TYPE,
-            TrapKind::ProgramLogic,
-        ),
+            &right_shape[..right_shape.len() - 2]
+        };
+        if right_batch.len() > left_batch.len() || left_batch[..right_batch.len()] != *right_batch {
+            exit_trap(ERR_MATMUL_BATCH_DIMENSION, TrapKind::ProgramLogic);
+        }
+        let rows = left_shape[left_shape.len() - 2];
+        let inner = left_shape[left_shape.len() - 1];
+        let inner_right = if vector_rhs {
+            right_shape[0]
+        } else {
+            right_shape[right_shape.len() - 2]
+        };
+        if inner != inner_right {
+            exit_trap(ERR_MATMUL_INNER_DIMENSION, TrapKind::ProgramLogic);
+        }
+        let columns = if vector_rhs {
+            1
+        } else {
+            right_shape[right_shape.len() - 1]
+        };
+        let matrices = left_batch
+            .iter()
+            .try_fold(1_i64, |count, extent| count.checked_mul(*extent))
+            .unwrap_or_else(|| exit_trap(ERR_ELEMENT_COUNT_OVERFLOW, TrapKind::ProgramLogic));
+        // The right's batch axes are a prefix: its matrices broadcast across the
+        // left's remaining trailing axes, so one right matrix serves a block of
+        // `trailing_repeat` left batches.
+        let trailing_repeat = left_batch[right_batch.len()..]
+            .iter()
+            .try_fold(1_i64, |count, extent| count.checked_mul(*extent))
+            .unwrap_or_else(|| exit_trap(ERR_ELEMENT_COUNT_OVERFLOW, TrapKind::ProgramLogic));
+        let (rows, inner, columns) = (rows.max(0), inner.max(0), columns.max(0));
+        let plan = BatchPlan {
+            trailing_repeat,
+            rows,
+            inner,
+            columns,
+            vector_rhs,
+            left_stride: (rows * inner) as usize,
+            right_stride: if vector_rhs {
+                inner as usize
+            } else {
+                (inner * columns) as usize
+            },
+        };
+        let total = rows
+            .checked_mul(columns)
+            .and_then(|cells| cells.checked_mul(matrices))
+            .unwrap_or_else(|| exit_trap(ERR_ELEMENT_COUNT_OVERFLOW, TrapKind::ProgramLogic));
+        let mut cells = Cells::filled(kind, alloc, total as usize, 0);
+        let left_kind = left_tensor.cells.kind();
+        let right_kind = right_tensor.cells.kind();
+        if DenseKind::is_float(kind) {
+            match &mut cells {
+                Cells::F32(values, _) => matmul_float_series(
+                    &left_tensor.cells.view(),
+                    &right_tensor.cells.view(),
+                    &mut values[..],
+                    &plan,
+                ),
+                Cells::F64(values, _) => matmul_float_series(
+                    &left_tensor.cells.view(),
+                    &right_tensor.cells.view(),
+                    &mut values[..],
+                    &plan,
+                ),
+                _ => exit_trap(
+                    trap_text::TENSOR_MATMUL_ELEMENT_TYPE,
+                    TrapKind::ProgramLogic,
+                ),
+            }
+        } else if kind == DenseKind::U64
+            || (left_kind == DenseKind::U64 && right_kind == DenseKind::U64)
+        {
+            match &mut cells {
+                Cells::U64(values) => matmul_unsigned_series(
+                    &left_tensor.cells.view(),
+                    &right_tensor.cells.view(),
+                    &mut values[..],
+                    &plan,
+                ),
+                _ => exit_trap(
+                    trap_text::TENSOR_MATMUL_ELEMENT_TYPE,
+                    TrapKind::ProgramLogic,
+                ),
+            }
+        } else if left_kind.is_float()
+            || right_kind.is_float()
+            || left_kind == DenseKind::U64
+            || right_kind == DenseKind::U64
+        {
+            // A float operand beside an integer one, or one unsigned operand
+            // beside a signed one, has no single domain to multiply in.
+            exit_trap(
+                trap_text::TENSOR_MATMUL_ELEMENT_TYPE,
+                TrapKind::ProgramLogic,
+            )
+        } else {
+            match &mut cells {
+                Cells::I64(values, _) => matmul_signed_series(
+                    &left_tensor.cells.view(),
+                    &right_tensor.cells.view(),
+                    &mut values[..],
+                    &plan,
+                ),
+                Cells::I32(values, _) => matmul_signed_series(
+                    &left_tensor.cells.view(),
+                    &right_tensor.cells.view(),
+                    &mut values[..],
+                    &plan,
+                ),
+                Cells::U32(values, _) => matmul_signed_series(
+                    &left_tensor.cells.view(),
+                    &right_tensor.cells.view(),
+                    &mut values[..],
+                    &plan,
+                ),
+                Cells::U8(values, _) => matmul_signed_series(
+                    &left_tensor.cells.view(),
+                    &right_tensor.cells.view(),
+                    &mut values[..],
+                    &plan,
+                ),
+                _ => exit_trap(
+                    trap_text::TENSOR_MATMUL_ELEMENT_TYPE,
+                    TrapKind::ProgramLogic,
+                ),
+            }
+        }
+        let mut shape = collect(alloc, left_batch.iter().copied());
+        if vector_rhs {
+            shape.push(rows);
+        } else {
+            shape.push(rows);
+            shape.push(columns);
+        }
+        (shape, cells)
     };
     if let Some(narrow) = narrow {
         // EDGE: the exact dot is checked only at its store, never per partial, so
         // an intermediate past the width stays exact until the finished cell lands.
-        for &cell in &cells {
-            let value = i128::from(cell as i64);
+        let Cells::I64(values, _) = &cells else {
+            exit_trap(
+                trap_text::TENSOR_MATMUL_ELEMENT_TYPE,
+                TrapKind::ProgramLogic,
+            );
+        };
+        for &cell in values.iter() {
+            let value = i128::from(cell);
             if !(narrow.low..=narrow.high).contains(&value) {
                 exit_trap(
                     &trap_text::tensor_element_does_not_fit(value, narrow.name),
@@ -3197,20 +3441,13 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_matmul(
             }
         }
     }
-    let mut shape = collect(unsafe { allocator(arena) }, left_batch.iter().copied());
-    if vector_rhs {
-        shape.push(rows);
-    } else {
-        shape.push(rows);
-        shape.push(columns);
-    }
     // SAFETY: live arena; the operand handles are extra roots for the collection.
     unsafe {
         register(
             arena,
             Tensor {
                 shape,
-                cells: Cells::from_raw(kind, allocator(arena), cells),
+                cells,
                 lanes: None,
             },
             &[left, right],
@@ -3218,23 +3455,22 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_matmul(
     }
 }
 
-/// One operand's cells in the matmul domain.
-enum Either {
-    Float(Vec<f64>),
-    Signed(Vec<i128>),
-    Unsigned(Vec<u128>),
+/// One dense tensor's cells borrowed at the width its kind stores.
+enum CellsView<'a> {
+    F32(&'a [f32]),
+    F64(&'a [f64]),
+    I32(&'a [i32]),
+    I64(&'a [i64]),
+    U8(&'a [u8]),
+    U32(&'a [u32]),
+    U64(&'a [u64]),
+    Bool,
 }
-
-/// One matrix kernel: (left matrix, right matrix, rows, inner, columns,
-/// vector right, result kind) -> raw result cells.
-type MatrixKernel<T> = fn(&[T], &[T], i64, i64, i64, bool, DenseKind) -> Vec<u64>;
 
 /// The batch geometry one product runs over: the matrix count, how the right
 /// operand's matrices broadcast across the left's trailing batch axes, the
 /// matrix extents, and each operand's per-matrix stride.
 struct BatchPlan {
-    /// Left-batch matrix count.
-    matrices: i64,
     /// Left batches served by one right matrix.
     trailing_repeat: i64,
     /// Receiver rows.
@@ -3251,156 +3487,424 @@ struct BatchPlan {
     right_stride: usize,
 }
 
-/// Run one matrix kernel over each batch slice and concatenate the results.
-fn batched<T>(
-    alloc: RegionAllocator,
-    left: &[T],
-    right: &[T],
+/// Both operands' borrowed slices for one batch matrix, with the argument's
+/// per-matrix bound check.
+fn batch_slices<'a, L, R>(
+    left: &'a [L],
+    right: &'a [R],
     plan: &BatchPlan,
-    kind: DenseKind,
-    kernel: MatrixKernel<T>,
-) -> RegionVec<u64> {
-    let BatchPlan {
-        matrices,
-        trailing_repeat,
-        rows,
-        inner,
-        columns,
-        vector_rhs,
-        left_stride,
-        right_stride,
-    } = *plan;
-    let cells = rows
-        .checked_mul(columns)
-        .and_then(|cells| cells.checked_mul(matrices))
-        .unwrap_or_else(|| exit_trap(ERR_ELEMENT_COUNT_OVERFLOW, TrapKind::ProgramLogic));
-    let mut out = RegionVec::with_capacity_in(cells as usize, alloc);
-    for matrix in 0..matrices {
-        let left_base = matrix as usize * left_stride;
-        let rhs_matrix = matrix / trailing_repeat.max(1);
-        let right_base = rhs_matrix as usize * right_stride;
-        if right_base + right_stride > right.len() {
-            exit_trap(ERR_MATMUL_INNER_DIMENSION, TrapKind::ProgramLogic);
-        }
-        let result = kernel(
-            &left[left_base..left_base + left_stride],
-            &right[right_base..right_base + right_stride],
-            rows,
-            inner,
-            columns,
-            vector_rhs,
-            kind,
-        );
-        append_copy(&mut out, &result);
+    matrix: usize,
+) -> (&'a [L], &'a [R]) {
+    let left_base = matrix * plan.left_stride;
+    let right_base = (matrix / plan.trailing_repeat.max(1) as usize) * plan.right_stride;
+    if right_base + plan.right_stride > right.len() {
+        exit_trap(ERR_MATMUL_INNER_DIMENSION, TrapKind::ProgramLogic);
     }
-    out
+    (
+        &left[left_base..left_base + plan.left_stride],
+        &right[right_base..right_base + plan.right_stride],
+    )
 }
 
-/// Float product in i/k/j order; a binary32 result rounds from the accumulated dot.
-fn matmul_float(
-    left: &[f64],
-    right: &[f64],
-    rows: i64,
-    inner: i64,
-    columns: i64,
-    vector_rhs: bool,
-    kind: DenseKind,
-) -> Vec<u64> {
-    let mut out = vec![0.0_f64; (rows * columns) as usize];
-    for i in 0..rows {
-        for kk in 0..inner {
-            let a = left[(i * inner + kk) as usize];
-            for j in 0..columns {
-                let b = if vector_rhs {
-                    right[kk as usize]
-                } else {
-                    right[(kk * columns + j) as usize]
-                };
-                out[(i * columns + j) as usize] += a * b;
+/// Run one float product over each batch, writing that batch's chunk of the
+/// single output buffer.
+fn batched_float<L, R, O>(left: &[L], right: &[R], out: &mut [O], plan: &BatchPlan)
+where
+    [L]: Read<f64>,
+    [R]: Read<f64>,
+    O: StoreFloat,
+{
+    let rows = plan.rows as usize;
+    let inner = plan.inner as usize;
+    let columns = plan.columns as usize;
+    let chunk = rows * columns;
+    if chunk == 0 {
+        return;
+    }
+    for (matrix, out_chunk) in out.chunks_mut(chunk).enumerate() {
+        let (left_slice, right_slice) = batch_slices(left, right, plan, matrix);
+        if plan.vector_rhs {
+            matmul_float_vector(left_slice, right_slice, out_chunk, rows, inner);
+        } else {
+            matmul_float_matrix(left_slice, right_slice, out_chunk, rows, inner, columns);
+        }
+    }
+}
+
+/// Run one signed product over each batch, writing that batch's chunk.
+fn batched_signed<L, R, O>(left: &[L], right: &[R], out: &mut [O], plan: &BatchPlan)
+where
+    [L]: Read<i128>,
+    [R]: Read<i128>,
+    O: StoreInt,
+{
+    let rows = plan.rows as usize;
+    let inner = plan.inner as usize;
+    let columns = plan.columns as usize;
+    let chunk = rows * columns;
+    if chunk == 0 {
+        return;
+    }
+    for (matrix, out_chunk) in out.chunks_mut(chunk).enumerate() {
+        let (left_slice, right_slice) = batch_slices(left, right, plan, matrix);
+        if plan.vector_rhs {
+            matmul_signed_vector(left_slice, right_slice, out_chunk, rows, inner);
+        } else {
+            matmul_signed_matrix(left_slice, right_slice, out_chunk, rows, inner, columns);
+        }
+    }
+}
+
+/// Run one unsigned product over each batch, writing that batch's chunk.
+fn batched_unsigned<L, R, O>(left: &[L], right: &[R], out: &mut [O], plan: &BatchPlan)
+where
+    [L]: Read<u128>,
+    [R]: Read<u128>,
+    O: StoreInt,
+{
+    let rows = plan.rows as usize;
+    let inner = plan.inner as usize;
+    let columns = plan.columns as usize;
+    let chunk = rows * columns;
+    if chunk == 0 {
+        return;
+    }
+    for (matrix, out_chunk) in out.chunks_mut(chunk).enumerate() {
+        let (left_slice, right_slice) = batch_slices(left, right, plan, matrix);
+        if plan.vector_rhs {
+            matmul_unsigned_vector(left_slice, right_slice, out_chunk, rows, inner);
+        } else {
+            matmul_unsigned_matrix(left_slice, right_slice, out_chunk, rows, inner, columns);
+        }
+    }
+}
+
+/// Run a float product over the operands' stored widths and the output kind,
+/// choosing each typed slice once per call.
+fn matmul_float_series<O: StoreFloat>(
+    left: &CellsView<'_>,
+    right: &CellsView<'_>,
+    out: &mut [O],
+    plan: &BatchPlan,
+) {
+    macro_rules! against_right {
+        ($left:expr) => {
+            match right {
+                CellsView::F32(values) => batched_float($left, values, out, plan),
+                CellsView::F64(values) => batched_float($left, values, out, plan),
+                CellsView::I32(values) => batched_float($left, values, out, plan),
+                CellsView::I64(values) => batched_float($left, values, out, plan),
+                CellsView::U8(values) => batched_float($left, values, out, plan),
+                CellsView::U32(values) => batched_float($left, values, out, plan),
+                CellsView::U64(values) => batched_float($left, values, out, plan),
+                CellsView::Bool => exit_trap(
+                    trap_text::TENSOR_MATMUL_ELEMENT_TYPE,
+                    TrapKind::ProgramLogic,
+                ),
             }
-        }
+        };
     }
-    out.into_iter()
-        .map(|value| match kind {
-            DenseKind::F32 => u64::from((value as f32).to_bits()),
-            _ => value.to_bits(),
-        })
-        .collect()
+    match left {
+        CellsView::F32(values) => against_right!(values),
+        CellsView::F64(values) => against_right!(values),
+        CellsView::I32(values) => against_right!(values),
+        CellsView::I64(values) => against_right!(values),
+        CellsView::U8(values) => against_right!(values),
+        CellsView::U32(values) => against_right!(values),
+        CellsView::U64(values) => against_right!(values),
+        CellsView::Bool => exit_trap(
+            trap_text::TENSOR_MATMUL_ELEMENT_TYPE,
+            TrapKind::ProgramLogic,
+        ),
+    }
 }
 
-/// Signed exact product in i/k/j order; every partial checks the 64-bit
-/// intermediate range (ruling 17) before the element store applies its width.
-fn matmul_signed(
-    left: &[i128],
-    right: &[i128],
-    rows: i64,
-    inner: i64,
-    columns: i64,
-    vector_rhs: bool,
-    kind: DenseKind,
-) -> Vec<u64> {
-    let mut out = vec![0_i128; (rows * columns) as usize];
-    for i in 0..rows {
-        for kk in 0..inner {
-            let a = left[(i * inner + kk) as usize];
-            for j in 0..columns {
-                let b = if vector_rhs {
-                    right[kk as usize]
-                } else {
-                    right[(kk * columns + j) as usize]
-                };
-                let product = a
-                    .checked_mul(b)
-                    .unwrap_or_else(|| exit_trap(NUMERUS_OVERFLOW, TrapKind::ProgramLogic));
-                let next = out[(i * columns + j) as usize]
-                    .checked_add(product)
-                    .unwrap_or_else(|| exit_trap(NUMERUS_OVERFLOW, TrapKind::ProgramLogic));
-                if !(i128::from(i64::MIN)..=i128::from(i64::MAX)).contains(&next) {
-                    exit_trap(NUMERUS_OVERFLOW, TrapKind::ProgramLogic);
+/// Run a signed product over the operands' stored widths.
+fn matmul_signed_series<O: StoreInt>(
+    left: &CellsView<'_>,
+    right: &CellsView<'_>,
+    out: &mut [O],
+    plan: &BatchPlan,
+) {
+    macro_rules! against_right {
+        ($left:expr) => {
+            match right {
+                CellsView::I32(values) => batched_signed($left, values, out, plan),
+                CellsView::I64(values) => batched_signed($left, values, out, plan),
+                CellsView::U8(values) => batched_signed($left, values, out, plan),
+                CellsView::U32(values) => batched_signed($left, values, out, plan),
+                CellsView::U64(values) => batched_signed($left, values, out, plan),
+                CellsView::F32(_) | CellsView::F64(_) | CellsView::Bool => exit_trap(
+                    trap_text::TENSOR_MATMUL_ELEMENT_TYPE,
+                    TrapKind::ProgramLogic,
+                ),
+            }
+        };
+    }
+    match left {
+        CellsView::I32(values) => against_right!(values),
+        CellsView::I64(values) => against_right!(values),
+        CellsView::U8(values) => against_right!(values),
+        CellsView::U32(values) => against_right!(values),
+        CellsView::U64(values) => against_right!(values),
+        CellsView::F32(_) | CellsView::F64(_) | CellsView::Bool => exit_trap(
+            trap_text::TENSOR_MATMUL_ELEMENT_TYPE,
+            TrapKind::ProgramLogic,
+        ),
+    }
+}
+
+/// Run an unsigned product over the operands' stored widths.
+fn matmul_unsigned_series<O: StoreInt>(
+    left: &CellsView<'_>,
+    right: &CellsView<'_>,
+    out: &mut [O],
+    plan: &BatchPlan,
+) {
+    macro_rules! against_right {
+        ($left:expr) => {
+            match right {
+                CellsView::I32(values) => batched_unsigned($left, values, out, plan),
+                CellsView::I64(values) => batched_unsigned($left, values, out, plan),
+                CellsView::U8(values) => batched_unsigned($left, values, out, plan),
+                CellsView::U32(values) => batched_unsigned($left, values, out, plan),
+                CellsView::U64(values) => batched_unsigned($left, values, out, plan),
+                CellsView::F32(_) | CellsView::F64(_) | CellsView::Bool => exit_trap(
+                    trap_text::TENSOR_MATMUL_ELEMENT_TYPE,
+                    TrapKind::ProgramLogic,
+                ),
+            }
+        };
+    }
+    match left {
+        CellsView::I32(values) => against_right!(values),
+        CellsView::I64(values) => against_right!(values),
+        CellsView::U8(values) => against_right!(values),
+        CellsView::U32(values) => against_right!(values),
+        CellsView::U64(values) => against_right!(values),
+        CellsView::F32(_) | CellsView::F64(_) | CellsView::Bool => exit_trap(
+            trap_text::TENSOR_MATMUL_ELEMENT_TYPE,
+            TrapKind::ProgramLogic,
+        ),
+    }
+}
+
+/// Row and column block width: one block of finished output cells at a time
+/// while its rows' and columns' terms stream past.
+const MATMUL_TILE: usize = 64;
+
+/// Float matrix product: for every output cell its terms are added ascending in
+/// `k` as `acc += a * b` (no fused multiply-add, no reassociation), and a
+/// binary32 result rounds once at its store.
+fn matmul_float_matrix<L, R, O>(
+    left: &[L],
+    right: &[R],
+    out: &mut [O],
+    rows: usize,
+    inner: usize,
+    columns: usize,
+) where
+    [L]: Read<f64>,
+    [R]: Read<f64>,
+    O: StoreFloat,
+{
+    for row_start in (0..rows).step_by(MATMUL_TILE) {
+        for column_start in (0..columns).step_by(MATMUL_TILE) {
+            let row_end = (row_start + MATMUL_TILE).min(rows);
+            let column_end = (column_start + MATMUL_TILE).min(columns);
+            let mut acc = [0_f64; MATMUL_TILE * MATMUL_TILE];
+            for step in 0..inner {
+                for row in row_start..row_end {
+                    let a = left.read(row * inner + step);
+                    for column in column_start..column_end {
+                        let slot = (row - row_start) * MATMUL_TILE + column - column_start;
+                        acc[slot] += a * right.read(step * columns + column);
+                    }
                 }
-                out[(i * columns + j) as usize] = next;
+            }
+            for row in row_start..row_end {
+                for column in column_start..column_end {
+                    let slot = (row - row_start) * MATMUL_TILE + column - column_start;
+                    out[row * columns + column].store_float(acc[slot]);
+                }
             }
         }
     }
-    out.into_iter()
-        .map(|value| store_int_cell(kind, value))
-        .collect()
 }
 
-/// Unsigned exact product in i/k/j order over the `u64` range.
-fn matmul_unsigned(
-    left: &[u128],
-    right: &[u128],
-    rows: i64,
-    inner: i64,
-    columns: i64,
-    vector_rhs: bool,
-    _kind: DenseKind,
-) -> Vec<u64> {
-    let mut out = vec![0_u128; (rows * columns) as usize];
-    for i in 0..rows {
-        for kk in 0..inner {
-            let a = left[(i * inner + kk) as usize];
-            for j in 0..columns {
-                let b = if vector_rhs {
-                    right[kk as usize]
-                } else {
-                    right[(kk * columns + j) as usize]
-                };
-                let product = a
-                    .checked_mul(b)
-                    .unwrap_or_else(|| exit_trap(NUMERUS_OVERFLOW, TrapKind::ProgramLogic));
-                let next = out[(i * columns + j) as usize]
-                    .checked_add(product)
-                    .unwrap_or_else(|| exit_trap(NUMERUS_OVERFLOW, TrapKind::ProgramLogic));
-                if next > u128::from(u64::MAX) {
-                    exit_trap(NUMERUS_OVERFLOW, TrapKind::ProgramLogic);
+/// Float matrix-vector product, ascending in `k` with no column loop.
+fn matmul_float_vector<L, R, O>(left: &[L], right: &[R], out: &mut [O], rows: usize, inner: usize)
+where
+    [L]: Read<f64>,
+    [R]: Read<f64>,
+    O: StoreFloat,
+{
+    for row in 0..rows {
+        let mut acc = 0.0_f64;
+        for step in 0..inner {
+            acc += left.read(row * inner + step) * right.read(step);
+        }
+        out[row].store_float(acc);
+    }
+}
+
+/// Check one signed partial against the 64-bit intermediate range (ruling 17).
+fn checked_signed_partial(acc: i128, product: i128) -> i128 {
+    let next = acc
+        .checked_add(product)
+        .unwrap_or_else(|| exit_trap(NUMERUS_OVERFLOW, TrapKind::ProgramLogic));
+    if !(i128::from(i64::MIN)..=i128::from(i64::MAX)).contains(&next) {
+        exit_trap(NUMERUS_OVERFLOW, TrapKind::ProgramLogic);
+    }
+    next
+}
+
+/// One exact signed product term, checked in the 128-bit intermediate.
+fn checked_signed_product(a: i128, b: i128) -> i128 {
+    a.checked_mul(b)
+        .unwrap_or_else(|| exit_trap(NUMERUS_OVERFLOW, TrapKind::ProgramLogic))
+}
+
+/// Check one unsigned partial against the `u64` range.
+fn checked_unsigned_partial(acc: u128, product: u128) -> u128 {
+    let next = acc
+        .checked_add(product)
+        .unwrap_or_else(|| exit_trap(NUMERUS_OVERFLOW, TrapKind::ProgramLogic));
+    if next > u128::from(u64::MAX) {
+        exit_trap(NUMERUS_OVERFLOW, TrapKind::ProgramLogic);
+    }
+    next
+}
+
+/// One exact unsigned product term, checked in the 128-bit intermediate.
+fn checked_unsigned_product(a: u128, b: u128) -> u128 {
+    a.checked_mul(b)
+        .unwrap_or_else(|| exit_trap(NUMERUS_OVERFLOW, TrapKind::ProgramLogic))
+}
+
+/// Signed exact matrix product; every partial checks the 64-bit intermediate
+/// range before the finished cell's store applies the result width.
+fn matmul_signed_matrix<L, R, O>(
+    left: &[L],
+    right: &[R],
+    out: &mut [O],
+    rows: usize,
+    inner: usize,
+    columns: usize,
+) where
+    [L]: Read<i128>,
+    [R]: Read<i128>,
+    O: StoreInt,
+{
+    for row_start in (0..rows).step_by(MATMUL_TILE) {
+        for column_start in (0..columns).step_by(MATMUL_TILE) {
+            let row_end = (row_start + MATMUL_TILE).min(rows);
+            let column_end = (column_start + MATMUL_TILE).min(columns);
+            let mut acc = [0_i128; MATMUL_TILE * MATMUL_TILE];
+            for step in 0..inner {
+                for row in row_start..row_end {
+                    let a = left.read(row * inner + step);
+                    for column in column_start..column_end {
+                        let slot = (row - row_start) * MATMUL_TILE + column - column_start;
+                        let product =
+                            checked_signed_product(a, right.read(step * columns + column));
+                        acc[slot] = checked_signed_partial(acc[slot], product);
+                    }
                 }
-                out[(i * columns + j) as usize] = next;
+            }
+            for row in row_start..row_end {
+                for column in column_start..column_end {
+                    let slot = (row - row_start) * MATMUL_TILE + column - column_start;
+                    out[row * columns + column].store_int(acc[slot]);
+                }
             }
         }
     }
-    out.into_iter().map(|value| value as u64).collect()
+}
+
+/// Signed exact matrix-vector product with no column loop.
+fn matmul_signed_vector<L, R, O>(left: &[L], right: &[R], out: &mut [O], rows: usize, inner: usize)
+where
+    [L]: Read<i128>,
+    [R]: Read<i128>,
+    O: StoreInt,
+{
+    for row in 0..rows {
+        let mut acc = 0_i128;
+        for step in 0..inner {
+            let product = checked_signed_product(left.read(row * inner + step), right.read(step));
+            acc = checked_signed_partial(acc, product);
+        }
+        out[row].store_int(acc);
+    }
+}
+
+/// Unsigned exact matrix product over the `u64` range.
+fn matmul_unsigned_matrix<L, R, O>(
+    left: &[L],
+    right: &[R],
+    out: &mut [O],
+    rows: usize,
+    inner: usize,
+    columns: usize,
+) where
+    [L]: Read<u128>,
+    [R]: Read<u128>,
+    O: StoreInt,
+{
+    for row_start in (0..rows).step_by(MATMUL_TILE) {
+        for column_start in (0..columns).step_by(MATMUL_TILE) {
+            let row_end = (row_start + MATMUL_TILE).min(rows);
+            let column_end = (column_start + MATMUL_TILE).min(columns);
+            let mut acc = [0_u128; MATMUL_TILE * MATMUL_TILE];
+            for step in 0..inner {
+                for row in row_start..row_end {
+                    let a = left.read(row * inner + step);
+                    for column in column_start..column_end {
+                        let slot = (row - row_start) * MATMUL_TILE + column - column_start;
+                        let product =
+                            checked_unsigned_product(a, right.read(step * columns + column));
+                        acc[slot] = checked_unsigned_partial(acc[slot], product);
+                    }
+                }
+            }
+            for row in row_start..row_end {
+                for column in column_start..column_end {
+                    let slot = (row - row_start) * MATMUL_TILE + column - column_start;
+                    store_unsigned(out, row * columns + column, acc[slot]);
+                }
+            }
+        }
+    }
+}
+
+/// Unsigned exact matrix-vector product with no column loop.
+fn matmul_unsigned_vector<L, R, O>(
+    left: &[L],
+    right: &[R],
+    out: &mut [O],
+    rows: usize,
+    inner: usize,
+) where
+    [L]: Read<u128>,
+    [R]: Read<u128>,
+    O: StoreInt,
+{
+    for row in 0..rows {
+        let mut acc = 0_u128;
+        for step in 0..inner {
+            let product = checked_unsigned_product(left.read(row * inner + step), right.read(step));
+            acc = checked_unsigned_partial(acc, product);
+        }
+        store_unsigned(out, row, acc);
+    }
+}
+
+/// Store one finished unsigned cell, which the `u64` bound keeps inside `i128`.
+fn store_unsigned<O: StoreInt>(out: &mut [O], index: usize, value: u128) {
+    let value = i128::try_from(value)
+        .unwrap_or_else(|_| exit_trap(NUMERUS_OVERFLOW, TrapKind::ProgramLogic));
+    out[index].store_int(value);
 }
 
 /// Create a vector-element tensor by repeating one fill vector: every logical
