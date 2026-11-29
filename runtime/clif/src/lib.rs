@@ -80,7 +80,7 @@ use radix_runtime_contract::display::{display_bivalens, display_fractus};
 use radix_runtime_contract::display_tokens::DisplayTokens;
 use radix_runtime_contract::trap::text::{self as trap_text, window_inside};
 use radix_runtime_contract::trap::{
-    ABORT_LINE_PREFIX, TrapKind, abort_exit_status, exit_status, trap_line,
+    ABORT_LINE_PREFIX, Trap, TrapKind, abort_exit_status, exit_status, trap_line,
 };
 
 use crate::arena::{ArenaBuf, ArenaPointer, out_of_memory};
@@ -378,8 +378,16 @@ fn return_wide(value: i128) -> i64 {
 /// End the run with the one trap line `error: <message>` and the failure
 /// kind's sysexits class (`radix_runtime_contract::trap`).
 pub(crate) fn exit_trap(message: &str, kind: TrapKind) -> ! {
+    exit_trap_line(&trap_line(message), kind)
+}
+
+/// End the run with a structured contract trap and its existing exit class.
+pub(crate) fn exit_contract_trap(trap: Trap, kind: TrapKind) -> ! {
+    exit_trap_line(&trap.line(), kind)
+}
+
+fn exit_trap_line(line: &str, kind: TrapKind) -> ! {
     flush();
-    let line = trap_line(message);
     let mut stderr = std::io::stderr().lock();
     let _ = stderr.write_all(line.as_bytes());
     let _ = stderr.write_all(b"\n");
@@ -1394,7 +1402,7 @@ pub unsafe extern "C" fn __faber_clif_v1_map_get(
     let map = unsafe { &*map };
     match map_find(map, key_tag, key) {
         Some(at) => map.entries[at].3,
-        None => exact_trap(trap_text::MAP_MISSING_KEY),
+        None => exit_contract_trap(Trap::MapMissingKey, TrapKind::ProgramLogic),
     }
 }
 
@@ -1878,22 +1886,25 @@ pub unsafe extern "C" fn __faber_clif_v1_list_len(_arena: *const Arena, list: *c
 
 /// End the run on a failed index read: a negative index is the negative index
 /// failure, any other is the collection's own out-of-bounds failure.
-fn index_trap(index: i64, out_of_bounds: &str) -> ! {
-    exact_trap(if index < 0 {
-        trap_text::NEGATIVE_INDEX
-    } else {
-        out_of_bounds
-    })
+fn index_trap(index: i64, out_of_bounds: Trap) -> ! {
+    exit_contract_trap(
+        if index < 0 {
+            Trap::NegativeIndex
+        } else {
+            out_of_bounds
+        },
+        TrapKind::ProgramLogic,
+    )
 }
 
 fn index_out_of_bounds(index: i64) -> ! {
-    index_trap(index, trap_text::LIST_INDEX_OUT_OF_BOUNDS)
+    index_trap(index, Trap::ListIndexOutOfBounds)
 }
 
 /// End the run on a window with a negative bound.
 fn window_trap_if_negative(start: i64, end: i64) {
     if start < 0 || end < 0 {
-        exact_trap(trap_text::NEGATIVE_INDEX);
+        exit_contract_trap(Trap::NegativeIndex, TrapKind::ProgramLogic);
     }
 }
 
@@ -2981,7 +2992,7 @@ pub unsafe extern "C" fn __faber_clif_v1_text_index(
                 let mut buffer = [0_u8; 4];
                 text_new(arena, (byte as char).encode_utf8(&mut buffer).as_bytes())
             }
-            None => index_trap(index, trap_text::TEXT_INDEX_OUT_OF_BOUNDS),
+            None => index_trap(index, Trap::TextIndexOutOfBounds),
         };
     }
     let text = text_str(bytes);
@@ -2993,7 +3004,7 @@ pub unsafe extern "C" fn __faber_clif_v1_text_index(
             let mut buffer = [0_u8; 4];
             text_new(arena, found.encode_utf8(&mut buffer).as_bytes())
         }
-        None => index_trap(index, trap_text::TEXT_INDEX_OUT_OF_BOUNDS),
+        None => index_trap(index, Trap::TextIndexOutOfBounds),
     }
 }
 
@@ -3183,7 +3194,14 @@ pub unsafe extern "C" fn __faber_clif_v1_text_slice(
     };
     let (start_i, end_i) = (i128::from(start), i128::from(end));
     if window_inside(start_i, end_i, char_len).is_none() {
-        exact_trap(&trap_text::text_window_outside(start_i, end_i, char_len));
+        exit_contract_trap(
+            Trap::TextWindowOutOfBounds {
+                start: start_i,
+                end: end_i,
+                len: char_len,
+            },
+            TrapKind::ProgramLogic,
+        );
     }
     let sliced = slice_text_byte_window(bytes, start, end);
     text_new(arena, &sliced)
@@ -4501,7 +4519,14 @@ pub unsafe extern "C" fn __faber_clif_v1_text_range(
             let window: String = chars[start..end].iter().step_by(stride).collect();
             text_new(arena, window.as_bytes())
         }
-        None => exact_trap(&trap_text::text_window_outside(start, end, chars.len())),
+        None => exit_contract_trap(
+            Trap::TextWindowOutOfBounds {
+                start,
+                end,
+                len: chars.len(),
+            },
+            TrapKind::ProgramLogic,
+        ),
     }
 }
 
@@ -4527,7 +4552,14 @@ pub unsafe extern "C" fn __faber_clif_v1_list_range(
             let selected: Vec<_> = items[start..end].iter().step_by(stride).copied().collect();
             list_new_from(arena, &selected)
         }
-        None => exact_trap(&trap_text::list_window_outside(start, end, items.len())),
+        None => exit_contract_trap(
+            Trap::ListWindowOutOfBounds {
+                start,
+                end,
+                len: items.len(),
+            },
+            TrapKind::ProgramLogic,
+        ),
     }
 }
 

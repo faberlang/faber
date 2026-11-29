@@ -19,10 +19,9 @@
 //! same value whatever computed it.
 
 use super::magnus::{Magnus, Radix};
-use super::{exact_trap, exit_trap, flush, text_new};
+use super::{exit_contract_trap, exit_trap, flush, text_new};
 use crate::arena::ArenaPointer;
-use radix_runtime_contract::trap::TrapKind;
-use radix_runtime_contract::trap::text as trap_text;
+use radix_runtime_contract::trap::{Trap, TrapKind};
 use std::cmp::Ordering;
 
 /// Fraction digits of a stored `d64`.
@@ -95,11 +94,11 @@ impl Num {
 }
 
 fn overflow<T>() -> T {
-    exact_trap(trap_text::NUMERUS_OVERFLOW)
+    exit_contract_trap(Trap::NumerusOverflow, TrapKind::ProgramLogic)
 }
 
 fn division<T>() -> T {
-    exact_trap(trap_text::NUMERUS_DIVISION_FAILED)
+    exit_contract_trap(Trap::NumerusDivisionByZero, TrapKind::ProgramLogic)
 }
 
 fn pow10(digits: u32) -> Option<i128> {

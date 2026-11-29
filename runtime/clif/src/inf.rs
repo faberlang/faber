@@ -7,7 +7,7 @@
 //! only a zero divisor fails.
 
 use super::magnus::{Magnus, Radix};
-use super::{exact_trap, exit_trap, text_new};
+use super::{exact_trap, exit_contract_trap, exit_trap, text_new};
 use crate::arena::ArenaPointer;
 use radix_runtime_contract::trap::{TrapKind, text as trap_text};
 use std::cmp::Ordering;
@@ -273,7 +273,10 @@ pub unsafe extern "C" fn __faber_clif_v1_inf_shift(
 ) -> *const u8 {
     let (value, count) = unsafe { (big(value), big(count)) };
     if count.is_negative() {
-        exact_trap(trap_text::NEGATIVE_SHIFT_COUNT);
+        exit_contract_trap(
+            radix_runtime_contract::trap::Trap::NegativeShiftCount,
+            TrapKind::ProgramLogic,
+        );
     }
     let shifted = match direction {
         0 => {

@@ -1,7 +1,7 @@
 use std::ffi::c_void;
 
 use faber_rt_clif::{Arena, run_program, sermo};
-use radix_runtime_contract::trap::{text::LIST_INDEX_OUT_OF_BOUNDS, trap_line};
+use radix_runtime_contract::trap::Trap;
 
 unsafe extern "C" fn open_conversation(arena: *const c_void) -> i32 {
     let route = b"tempus:monotonicum";
@@ -44,7 +44,7 @@ fn runtime_trap_flushes_stderr_before_process_exit() {
         .expect("spawn trap child");
 
     assert_eq!(child.status.code(), Some(70));
-    let expected = format!("{}\n", trap_line(LIST_INDEX_OUT_OF_BOUNDS));
+    let expected = format!("{}\n", Trap::ListIndexOutOfBounds.line());
     assert_eq!(child.stderr, expected.as_bytes());
 }
 
@@ -92,7 +92,6 @@ fn byte_list_trap_child() {
 
 #[test]
 fn byte_list_traps_match_list_index_failures() {
-    use radix_runtime_contract::trap::text::NEGATIVE_INDEX;
     for text in [false, true] {
         for negative in [false, true] {
             let mut command = std::process::Command::new(std::env::current_exe().unwrap());
@@ -107,12 +106,77 @@ fn byte_list_traps_match_list_index_failures() {
             }
             let child = command.output().expect("spawn byte-list trap child");
             assert_eq!(child.status.code(), Some(70));
-            let expected = trap_line(if negative {
-                NEGATIVE_INDEX
+            let expected = if negative {
+                Trap::NegativeIndex
             } else {
-                LIST_INDEX_OUT_OF_BOUNDS
-            });
+                Trap::ListIndexOutOfBounds
+            }
+            .line();
             assert_eq!(child.stderr, format!("{expected}\n").as_bytes());
         }
+    }
+}
+
+unsafe extern "C" fn contract_trap_route(arena: *const c_void) -> i32 {
+    let arena = arena.cast::<Arena>();
+    match std::env::var("FABER_CONTRACT_ROUTE").unwrap().as_str() {
+        "window" => {
+            let text = faber_rt_clif::text_from_utf8(unsafe { &*arena }, "é".as_bytes());
+            unsafe { faber_rt_clif::__faber_clif_v1_text_slice(arena, text, 0, 2) };
+        }
+        "negative-window" => {
+            let text = faber_rt_clif::text_from_utf8(unsafe { &*arena }, b"");
+            unsafe { faber_rt_clif::__faber_clif_v1_text_slice(arena, text, -1, 0) };
+        }
+        "map" => {
+            let map = faber_rt_clif::__faber_clif_v1_map_new(arena, 0);
+            unsafe { faber_rt_clif::__faber_clif_v1_map_get(arena, map, 0, 0) };
+        }
+        "lookalike" => {
+            let message = Trap::MapMissingKey.text();
+            unsafe {
+                faber_rt_clif::__faber_clif_v1_trap(arena, message.as_ptr(), message.len() as i64)
+            };
+        }
+        _ => unreachable!(),
+    }
+    0
+}
+
+#[test]
+fn contract_trap_route_child() {
+    if std::env::var_os("FABER_CONTRACT_ROUTE").is_some() {
+        unsafe { run_program(Vec::new(), contract_trap_route) };
+        panic!("contract trap must terminate the process");
+    }
+}
+
+#[test]
+fn contract_trap_routes_keep_details_and_plain_user_text() {
+    let cases = [
+        (
+            "window",
+            Trap::TextWindowOutOfBounds {
+                start: 0,
+                end: 2,
+                len: 1,
+            }
+            .line(),
+        ),
+        ("negative-window", Trap::NegativeIndex.line()),
+        ("map", Trap::MapMissingKey.line()),
+        (
+            "lookalike",
+            radix_runtime_contract::trap::trap_line(&Trap::MapMissingKey.text()),
+        ),
+    ];
+    for (route, expected) in cases {
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "contract_trap_route_child", "--nocapture"])
+            .env("FABER_CONTRACT_ROUTE", route)
+            .output()
+            .unwrap();
+        assert_eq!(child.status.code(), Some(70), "{route}");
+        assert_eq!(child.stderr, format!("{expected}\n").as_bytes(), "{route}");
     }
 }
