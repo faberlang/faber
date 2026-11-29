@@ -8,8 +8,10 @@
 
 use crate::Emitter;
 use crate::error::{not_yet, unsupported};
+use crate::expr::{Operand, Value};
+use crate::helpers::{Helper, ListOp};
 use crate::items::Returns;
-use crate::ty::Ty;
+use crate::ty::{Elem, Inner, Ty};
 use handroll::FxHashMap;
 use radix_codegen_shared::CodegenError;
 use radix_hir::HirExpression;
@@ -26,6 +28,33 @@ pub(crate) struct GeneratorFrame {
     pub(crate) initializers: Vec<String>,
     /// Frame typedef names this frame embeds as a field (consumed generators).
     pub(crate) embeds: Vec<String>,
+}
+
+/// Map a generator's yielded storage class to its collection element family.
+///
+/// This is the inverse of [`Elem::ty`] for the classes a C list carrier admits;
+/// an optional genus shares the genus pointer cell family, as an ordinary list
+/// does. Other classes have no list carrier and keep a named refusal.
+fn generator_elem(class: Ty) -> Result<Elem, CodegenError> {
+    match class {
+        Ty::Int => Ok(Elem::Int),
+        Ty::Text => Ok(Elem::Text),
+        Ty::Bool => Ok(Elem::Bool),
+        Ty::Float => Ok(Elem::Float),
+        Ty::Float32 => Ok(Elem::Float32),
+        Ty::Decimal => Ok(Elem::Decimal),
+        Ty::Inf => Ok(Elem::Inf),
+        Ty::Match => Ok(Elem::Match),
+        Ty::Sized(width) => Ok(Elem::Sized(width)),
+        Ty::Modular(width) => Ok(Elem::Modular(width)),
+        Ty::Saturating(width) => Ok(Elem::Saturating(width)),
+        Ty::Bits(width) => Ok(Elem::Bits(width)),
+        Ty::Opt(Inner::Int) => Ok(Elem::OptionalInt),
+        Ty::Genus(def_id) | Ty::Opt(Inner::Genus(def_id)) => Ok(Elem::Genus(def_id)),
+        Ty::Tensor(element) => Ok(Elem::Tensor(element)),
+        Ty::List(inner) => Elem::nested(inner),
+        _ => Err(not_yet("generator element outside the C list carrier")),
+    }
 }
 
 /// One completed frame typedef and the frame typedefs its fields embed.
@@ -98,6 +127,58 @@ fn visit_frame(
 }
 
 impl Emitter<'_> {
+    /// Drain a direct local sync-generator call into a fresh list of its element class.
+    ///
+    /// Returns `None` for any other expression, so the caller keeps its ordinary
+    /// cursor refusal. The frame, output cell, and list are scoped to one GNU
+    /// statement expression and the frame is advanced until resume reports the end.
+    /// The collected list is marked effectful because draining calls user code.
+    ///
+    /// # Errors
+    /// Rejects a missing generator signature or element class, a list helper spelling
+    /// failure, and initializer-argument emission errors.
+    pub(crate) fn collect_generator_call(
+        &mut self,
+        expr: &HirExpression,
+    ) -> Result<Option<Operand>, CodegenError> {
+        let Some((def_id, args)) = self.local_sync_generator_call(expr) else {
+            return Ok(None);
+        };
+        self.called.insert(def_id);
+        let function = self
+            .functions
+            .get(&def_id)
+            .ok_or_else(|| unsupported("generator without a collected signature"))?;
+        let frame_type = format!("{}_frame", function.name);
+        let resume = format!("{}_resume", function.name);
+        let element = function
+            .ret
+            .ok_or_else(|| unsupported("generator without an element class"))?;
+        let element_type = self.c_type(element)?;
+        let elem = generator_elem(element)?;
+        let suffix = self.elem_suffix(elem)?;
+        let list_type = self.elem_list_c_pointer(elem)?;
+        self.support.need(Helper::List(elem, ListOp::New));
+        self.support.need(Helper::List(elem, ListOp::Push));
+        let serial = self.temps;
+        self.temps += 1;
+        let frame = format!("faber_k{serial}");
+        let output = format!("faber_o{serial}");
+        let list = format!("faber_l{serial}");
+        let init = self.generator_init_call(def_id, &args, &frame)?;
+        let arena = if self.arena { "faber_a, " } else { "" };
+        let text = format!(
+            "(__extension__ ({{ {frame_type} {frame} = {{0}}; {element_type} {output}; \
+             {list_type} {list} = faber_list_{suffix}_new(faber_a, 0); \
+             {init}; while ({resume}({arena}&{frame}, &{output})) {{ \
+             faber_list_{suffix}_push(faber_a, {list}, {output}); }} {list}; }}))",
+            init = init.text,
+        );
+        Ok(Some(
+            Operand::new(text, Value::List(elem)).with_effect(true),
+        ))
+    }
+
     /// Declare a local or resumable temporary, recording a struct member in frame mode.
     ///
     /// Outside a generator this preserves ordinary block-local declarations. In a generator the

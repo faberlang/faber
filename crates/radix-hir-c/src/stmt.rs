@@ -1425,7 +1425,7 @@ impl Emitter<'_> {
     }
 
     /// Return a direct call to a local sync-generator function, if this is that call shape.
-    fn local_sync_generator_call(
+    pub(crate) fn local_sync_generator_call(
         &self,
         expr: &HirExpression,
     ) -> Option<(radix_hir::DefId, Vec<radix_hir::HirCallArg>)> {
@@ -2464,7 +2464,10 @@ impl Emitter<'_> {
         }
         let mut operands = Vec::with_capacity(args.len());
         for arg in args {
-            operands.push(self.checked_expr(arg)?);
+            match self.collect_generator_call(arg)? {
+                Some(collected) => operands.push(collected),
+                None => operands.push(self.checked_expr(arg)?),
+            }
         }
         let prelude = self.sequence(&mut operands)?;
         let tokens = self.names.display_tokens();

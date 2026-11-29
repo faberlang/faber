@@ -380,6 +380,21 @@ impl Emitter<'_> {
         params: &[Symbol],
         recovery: Option<&HirExpression>,
     ) -> Result<Operand, CodegenError> {
+        // A direct sync-generator call materializes before the ordinary list
+        // conversion path: drain its frame into a list of the yielded element
+        // class, then reuse that path. Every other cursor-valued expression keeps
+        // its cursor-type refusal.
+        if let Ok(Ty::List(target_elem)) = classify(self.type_view(), target)
+            && let Some(collected) = self.collect_generator_call(source)?
+        {
+            let Value::List(element) = collected.value else {
+                return Err(unsupported("misclassified collected generator value"));
+            };
+            if element == target_elem {
+                return Ok(collected);
+            }
+            return self.collection_conversion(collected, Ty::List(target_elem), params, recovery);
+        }
         let source_precision = source
             .ty
             .and_then(|ty| crate::ty::instans_precision(self.types, ty));

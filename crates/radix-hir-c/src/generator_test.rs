@@ -259,6 +259,53 @@ fn ordinary_cursor_value_binding_stays_refused() {
 }
 
 #[test]
+fn cursor_argument_to_a_call_stays_refused() {
+    let construct = rejected_construct(
+        "cursor-argument.fab",
+        "fn consume(iterator<int> values) → int { return 0 }\nfn values() generator → int { yield 1 }\nmain { consume(values()) }",
+    );
+    assert_eq!(construct, "async or generator type");
+}
+
+#[test]
+fn direct_generator_call_prints_its_yields_as_a_list() {
+    assert_eq!(
+        run_c("fn pair() generator → int {\n    yield 1\n    yield 2\n}\nmain { print pair() }"),
+        "[1, 2]\n",
+    );
+}
+
+#[test]
+fn direct_generator_call_with_arguments_prints_its_yields_as_a_list() {
+    assert_eq!(
+        run_c(
+            "fn scaled(int base) generator → int {\n    yield base\n    yield base + 1\n}\nmain { print scaled(10) }"
+        ),
+        "[10, 11]\n",
+    );
+}
+
+#[test]
+fn direct_generator_call_converts_to_a_list() {
+    assert_eq!(
+        run_c(
+            "fn pair() generator → int {\n    yield 1\n    yield 2\n}\nmain {\n    let list<int> all ← pair() ↦ list<int>\n    print all.length()\n}"
+        ),
+        "2\n",
+    );
+}
+
+#[test]
+fn materialized_cursor_still_collects_every_yield_on_c() {
+    assert_eq!(
+        run_c(
+            "fn pair() generator → int {\n    yield 1\n    yield 2\n}\nmain {\n    print pair()\n    let list<int> all ← pair() ↦ list<int>\n    print all.length()\n    mut int total ← 0\n    for from pair() let n {\n        total ← total + n\n    }\n    print total\n}"
+        ),
+        "[1, 2]\n2\n3\n",
+    );
+}
+
+#[test]
 fn generator_emits_persistent_frame_fields_and_resume_switch() {
     let code = program(
         "generator-frame.fab",
