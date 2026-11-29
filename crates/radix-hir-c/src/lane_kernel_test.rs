@@ -201,6 +201,16 @@ fn two_mut_outputs_are_written_independently_at_fixed_1_2_and_7() {
 }
 
 #[test]
+fn host_lane_production_checkpoint_and_dispatch() {
+    assert_eq!(
+        crate::test_support::run_c_code(include_str!(
+            "../../../runtime/c/tests/host_lane_policy_test.c"
+        )),
+        ""
+    );
+}
+
+#[test]
 fn admitted_host_lane_loop_runs_through_exact_shared_chunks() {
     let body = r#"
 main {
