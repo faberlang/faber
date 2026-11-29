@@ -3566,3 +3566,49 @@ fn range_reduction_filter_return_does_not_lower_the_term() {
         );
     }
 }
+
+#[test]
+fn bodyless_range_count_folds_true_boolean_predicate() {
+    let mut types = TypeTable::new();
+    let integer = types.primitive(Primitive::Numerus);
+    let interval = types.intervallum(integer);
+    let source = HirExpression {
+        id: HirId(1),
+        kind: HirExpressionKind::Intervallum {
+            start: Box::new(int_literal(0, integer, HirId(2))),
+            end: Box::new(neg_int_literal(3, integer, HirId(3))),
+            step: None,
+            kind: HirRangeKind::Exclusive,
+            implied_start: true,
+        },
+        ty: Some(interval),
+        span: Span::default(),
+    };
+    let expr = HirExpression { id: HirId(4), kind: HirExpressionKind::Vacua, ty: Some(integer), span: Span::default() };
+    let mut builder = FunctionBuilder::new(&types);
+    let entry = builder.fresh_block(Span::default());
+    builder.switch_to(entry);
+    builder
+        .lower_reduction_expr(
+            radix_hir::HirReductionOp::Count,
+            &source,
+            &[],
+            &[],
+            None,
+            false,
+            None,
+            None,
+            None,
+            None,
+            &expr,
+        )
+        .expect("bodyless range count lowers");
+    assert!(builder.errors.is_empty(), "{:?}", builder.errors);
+    assert!(
+        builder.blocks.iter().any(|block| matches!(
+            block.terminator.as_ref().map(|t| &t.kind),
+            Some(MirTerminatorKind::Branch { condition: MirOperand::Constant(MirConstant::Bool(true)), .. })
+        )),
+        "bodyless range count must branch on a true boolean predicate"
+    );
+}

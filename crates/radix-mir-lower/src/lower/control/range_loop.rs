@@ -186,11 +186,9 @@ impl FunctionBuilder<'_> {
                 }
             }
             (None, None) if range.fold_counter => {
-                let value = if self
-                    .reduction_fold
-                    .as_ref()
-                    .is_some_and(|fold| fold.op == radix_hir::HirReductionOp::First)
-                {
+                let value = if self.reduction_fold.as_ref().is_some_and(|fold| {
+                    matches!(fold.op, radix_hir::HirReductionOp::First | radix_hir::HirReductionOp::Count)
+                }) {
                     MirOperand::Constant(MirConstant::Bool(true))
                 } else {
                     MirOperand::Place(MirPlace::local(index))
