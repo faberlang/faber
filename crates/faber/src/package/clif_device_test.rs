@@ -349,6 +349,8 @@ fn a_host_declined_kernel_package_is_prepared_exactly_once() {
             CpuDeviceShape::default(),
             Route::Default {
                 debug_note: false,
+                banner: crate::package::EngineBanner::Show,
+                pre_exec_cleanup: None,
                 rendering: &FailureRendering {
                     mode: radix::services::DiagnosticMode::Normal,
                     pack: None,

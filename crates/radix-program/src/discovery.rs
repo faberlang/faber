@@ -63,6 +63,9 @@ pub struct PackageSpec {
     /// inputs are `false`; consumers use this bit to distinguish an optional
     /// manifest from one whose disappearance must be diagnosed.
     pub manifest_backed: bool,
+    /// Optional anchor directory for relative imports (`./...`) authored in [`Self::entry`],
+    /// used when a staged inline/stdin shell snippet lives outside the caller's working directory.
+    pub entry_import_dir: Option<PathBuf>,
 }
 
 /// Layout for a package build: generated Rust crate under `target/faber/`,
@@ -285,6 +288,7 @@ pub fn discover_package_with_base(input: &Path, base: &Path) -> PackageDiscovery
             source_root: root,
             templates: std::collections::BTreeMap::new(),
             manifest_backed: false,
+            entry_import_dir: None,
         });
     }
 
@@ -302,6 +306,7 @@ pub fn discover_package_with_base(input: &Path, base: &Path) -> PackageDiscovery
         entry,
         templates: std::collections::BTreeMap::new(),
         manifest_backed: false,
+        entry_import_dir: None,
     })
 }
 
@@ -323,6 +328,7 @@ fn parse_manifest(path: &Path) -> PackageDiscoveryResult {
         entry,
         templates,
         manifest_backed: true,
+        entry_import_dir: None,
     })
 }
 
@@ -337,6 +343,7 @@ fn parse_manifest_with_entry(path: &Path, entry: PathBuf) -> PackageDiscoveryRes
         entry,
         templates,
         manifest_backed: true,
+        entry_import_dir: None,
     })
 }
 

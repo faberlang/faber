@@ -1177,6 +1177,14 @@ fn relabel_legacy_header_prefix(prefix: &str, frontmatter_text: Option<&str>) ->
 /// before the program — and both read the splitter's frontmatter slice as the header's source of
 /// truth.
 fn rewrite_header_prefix(prefix: &str, frontmatter_text: Option<&str>) -> String {
+    if prefix.starts_with("#!") {
+        let shebang_end = prefix.find('\n').map_or(prefix.len(), |index| index + 1);
+        let rest = canonical_header_prefix(
+            &relabel_legacy_header_prefix(&prefix[shebang_end..], frontmatter_text),
+            frontmatter_text,
+        );
+        return format!("{}{rest}", &prefix[..shebang_end]);
+    }
     canonical_header_prefix(
         &relabel_legacy_header_prefix(prefix, frontmatter_text),
         frontmatter_text,
@@ -1569,14 +1577,18 @@ pub(super) fn converted_source_for_write(
 /// unterminated opening-delimiter message.
 fn rewrite_frontmatter_locale(source: &str, locale: &str) -> Result<String, String> {
     let split = split_frontmatter(source).map_err(|error| error.to_string())?;
+    let shebang = split.shebang.unwrap_or("");
+    let after_shebang = &source[shebang.len()..];
     let Some(frontmatter) = split.frontmatter_text else {
         // EDGE: a file that opens with a section marker already labels its program, so the new
         // header goes in front of it; a marker-free file gets the header and a `+++ faber` marker.
-        if source.starts_with("+++ ") {
-            return Ok(format!("+++ toml\nlocale = \"{locale}\"\n\n{source}"));
+        if after_shebang.starts_with("+++ ") {
+            return Ok(format!(
+                "{shebang}+++ toml\nlocale = \"{locale}\"\n\n{after_shebang}"
+            ));
         }
         return Ok(format!(
-            "+++ toml\nlocale = \"{locale}\"\n\n+++ faber\n{source}"
+            "{shebang}+++ toml\nlocale = \"{locale}\"\n\n+++ faber\n{after_shebang}"
         ));
     };
 
@@ -1618,9 +1630,9 @@ fn rewrite_frontmatter_locale(source: &str, locale: &str) -> Result<String, Stri
         updated.push_str("\"\n");
     }
 
-    let frontmatter_start = source
+    let frontmatter_start = after_shebang
         .find('\n')
-        .map(|index| index + 1)
+        .map(|index| shebang.len() + index + 1)
         .ok_or_else(|| "frontmatter opening delimiter is unterminated".to_owned())?;
     let frontmatter_end = frontmatter_start + frontmatter.len();
     let body_start = split.body_byte_offset as usize;

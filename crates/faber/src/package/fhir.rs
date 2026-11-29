@@ -111,6 +111,7 @@ pub(crate) fn loaded_package_to_analyzed(
         entry: package_root.join(&loaded.entry_path),
         templates: BTreeMap::new(),
         manifest_backed: true,
+        entry_import_dir: None,
     };
 
     let entry_frontmatter = loaded

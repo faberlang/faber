@@ -636,6 +636,16 @@ pub fn resolve_import(
         Err(err) => return ImportResolution::Error(library_resolve_diagnostic(from_file, err)),
     }
 
+    // A synthesized `::test` section's implicit self-import (`./<stem>`) addresses its companion
+    // program file directly, even when that executable script carries no `.fab` extension.
+    if let Some(program_path) = crate::test_sections::program_path_of_test_unit(from_file)
+        && program_path.extension().is_none()
+        && crate::test_sections::self_import_path(&program_path).as_deref() == Some(import_path)
+        && program_path.is_file()
+    {
+        return ImportResolution::Local(normalize_path(&program_path));
+    }
+
     match resolve_local_import(spec, from_file, import_path) {
         Ok(Some(target)) => {
             if crate::source_files::is_proba_source_path(&target) {
@@ -752,7 +762,14 @@ fn resolve_local_import(
     }
 
     if import_path.starts_with('.') {
-        let Some(parent) = from_file.parent() else {
+        let parent = if from_file == spec.entry {
+            spec.entry_import_dir
+                .as_deref()
+                .or_else(|| from_file.parent())
+        } else {
+            from_file.parent()
+        };
+        let Some(parent) = parent else {
             return Ok(None);
         };
         let Some(target) = resolve_module_candidates(&parent.join(import_path)) else {

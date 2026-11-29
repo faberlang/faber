@@ -622,3 +622,55 @@ fn stream_format_corpus_fixtures_split_with_their_marker_rule() {
         Some("one  \ntwo\n")
     );
 }
+
+#[test]
+fn shebang_before_toml_header_and_test_section() {
+    let source = "#!/usr/bin/env fsh\n+++ toml\nlocale = \"la\"\n\n+++ faber\nincipit {\n    scribe \"salve\"\n}\n\n+++ faber test\nproba \"ok\" {\n    affirma verum\n}\n";
+    let split = split_frontmatter(source).expect("shebang + toml + faber + test");
+    assert_eq!(split.shebang, Some("#!/usr/bin/env fsh\n"));
+    assert_eq!(split.frontmatter_text, Some("locale = \"la\"\n"));
+    assert_eq!(split.body, "incipit {\n    scribe \"salve\"\n}\n");
+    assert_program_addresses_source(source, &split);
+    let test = split.test.expect("test section");
+    assert_eq!(test.content, "proba \"ok\" {\n    affirma verum\n}\n");
+    assert_eq!(test.line, 10);
+}
+
+#[test]
+fn shebang_before_markerless_program_peels_shebang_with_exact_offset() {
+    let source = "#!/usr/bin/env fsh\nmain {\n    print \"hi\"\n}\n";
+    let split = split_frontmatter(source).expect("shebang + plain program");
+    assert_eq!(split.shebang, Some("#!/usr/bin/env fsh\n"));
+    assert_eq!(split.frontmatter_text, None);
+    assert_eq!(split.body, "main {\n    print \"hi\"\n}\n");
+    assert_eq!(split.body_byte_offset, 19);
+    assert_program_addresses_source(source, &split);
+}
+
+#[test]
+fn shebang_before_code_first_program_and_test_section() {
+    let source =
+        "#!/usr/bin/env fsh\nmain {\n    print \"hi\"\n}\n\n+++ faber test\ntest \"ok\" {\n    assert true\n}\n";
+    let split = split_frontmatter(source).expect("shebang + code-first + test");
+    assert_eq!(split.shebang, Some("#!/usr/bin/env fsh\n"));
+    assert_eq!(split.frontmatter_text, None);
+    assert_eq!(split.body, "main {\n    print \"hi\"\n}\n");
+    assert_program_addresses_source(source, &split);
+    assert!(split.test.is_some());
+}
+
+#[test]
+fn shebang_before_legacy_bare_header_and_crlf() {
+    let source = "#!/usr/bin/env fsh\r\n+++\r\nlocale = \"en\"\r\n+++\r\nmain {}\r\n";
+    let split = split_frontmatter(source).expect("shebang + legacy header");
+    assert_eq!(split.shebang, Some("#!/usr/bin/env fsh\r\n"));
+    assert_eq!(split.frontmatter_text, Some("locale = \"en\"\r\n"));
+    assert_eq!(split.body, "main {}\r\n");
+    assert_program_addresses_source(source, &split);
+}
+
+#[test]
+fn shebang_followed_by_blank_line_rejects_toml_header_on_line_three() {
+    let source = "#!/usr/bin/env fsh\n\n+++ toml\nlocale = \"en\"\n\n+++ faber\nmain {}\n";
+    assert_eq!(split_error(source), FrontmatterError::TomlNotFirstLine { line: 3 });
+}

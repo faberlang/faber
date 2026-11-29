@@ -302,6 +302,7 @@ Package & Execution:
   check      Run semantic analysis on a file or package
   build      Compile a file or package and write output to disk
   run        Run Faber source (single file, package, or archive)
+  shell      Run Faber scripts and inline snippets (`fsh` entry point)
   test       Run test cases on the Cranelift JIT (no Cargo / rustc on the package)
   repl       Interactive runner REPL (requires `--device interpreter`)
 
@@ -419,6 +420,10 @@ pub enum Command {
 
     /// Run Faber source (single file, package, or archive)
     Run(RunArgs),
+
+    /// Run Faber scripts and inline snippets (`fsh` entry point)
+    #[command(disable_help_flag = true, disable_version_flag = true)]
+    Shell(ShellArgs),
 
     /// Execute prepared device entries as a worker using an explicit membership configuration
     Worker(WorkerArgs),
@@ -552,6 +557,7 @@ impl Command {
             Self::Emit(_)
             | Self::Format(_)
             | Self::Convert(_)
+            | Self::Shell(_)
             | Self::Test(_)
             | Self::Corpus(_) => true,
             Self::Build(args) => build_installs_embedded_library_fallback(args),
@@ -1466,6 +1472,17 @@ pub struct RunArgs {
     /// Arguments passed to the interpreted program (after --)
     #[arg(allow_hyphen_values = true, last = true)]
     pub args: Vec<String>,
+}
+
+/// Raw argument vector for `faber shell` (and the `fsh` multi-call symlink).
+///
+/// Option parsing stops at the first source selector (`<SCRIPT>`, `-c <VALUE>`, `-e <VALUE>`,
+/// `-`, or `--`), forwarding every remaining token verbatim to `norma:process.argv()`.
+#[derive(clap::Args, Debug)]
+pub struct ShellArgs {
+    /// Raw shell options, source selector, and trailing script arguments.
+    #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+    pub raw: Vec<std::ffi::OsString>,
 }
 
 impl RunArgs {

@@ -713,6 +713,7 @@ fn default_engine_route(
             host_routing,
             &args.args,
             args.debug,
+            package::EngineBanner::Show,
             Some(&routing),
         ) {
             package::DefaultDecline::Announce(reason) => Some(reason),
@@ -1562,7 +1563,7 @@ fn input_declares_cli_entry(input_path: &Path) -> bool {
 /// needs either is prepared by the package route instead, which does both. The reason names what
 /// the interpreter would have been left to do, for builds that cannot prepare that way.
 #[cfg(feature = "mir-clif")]
-fn package_prep_reason(
+pub(super) fn package_prep_reason(
     input_path: &Path,
     cli_locale: Option<&str>,
 ) -> Option<faber_cli::engine_route::HostFallback> {
@@ -1783,7 +1784,7 @@ fn print_run_source_error_with_mode(
 /// Errors with `E_DEVICE_`, `E_BACKEND_`, `E_THREADS_`, `E_PARTITIONS_`, or `E_NO_` issue prefixes
 /// display that issue before the message; other errors show only the message. Non-errors use the
 /// warning prefix. This renderer does not classify status or synthesize missing diagnostic facts.
-fn eprint_route_diagnostics(diagnostics: &[Diagnostic]) {
+pub(super) fn eprint_route_diagnostics(diagnostics: &[Diagnostic]) {
     for diag in diagnostics {
         if diag.is_error() {
             match diag.issue() {
@@ -2005,7 +2006,7 @@ mod run_device_hw_tests;
 /// mode; other expanded diagnostics use the selected pack or catalog templates when the pack is
 /// `None`. This prints only; callers own path remapping, guard cleanup, and status classification.
 /// Renderer failure can itself terminate the process with `SOFTWARE`.
-fn eprint_run_diagnostics(
+pub(super) fn eprint_run_diagnostics(
     diagnostics: &[Diagnostic],
     mode: radix::services::DiagnosticMode,
     diagnostics_locale_pack: Option<&radix::module::locale::LocalePack>,

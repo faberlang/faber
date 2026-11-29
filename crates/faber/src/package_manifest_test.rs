@@ -661,6 +661,7 @@ fn load_package_with_config_rejects_malformed_manifest() {
         entry: dir.join("src/main.fab"),
         templates: BTreeMap::default(),
         manifest_backed: true,
+        entry_import_dir: None,
     };
     let resolver = library_resolver_from_config(&Config::default());
     let Err(err) = load_with_faber_seams(&spec, &resolver, None, false, None) else {

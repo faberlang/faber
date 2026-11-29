@@ -121,6 +121,8 @@ kind = "bin"
             KernelEntry::Default {
                 routing: &route(true),
                 note: false,
+                banner: super::EngineBanner::Show,
+                pre_exec_cleanup: None,
             },
             &entry,
             &[],
@@ -138,7 +140,9 @@ kind = "bin"
             try_kernel_route(
                 KernelEntry::Default {
                     routing: &route(false),
-                    note: false
+                    note: false,
+                    banner: super::EngineBanner::Show,
+                    pre_exec_cleanup: None,
                 },
                 &entry,
                 &[]
@@ -152,7 +156,9 @@ kind = "bin"
         try_kernel_route(
             KernelEntry::Default {
                 routing: &route(true),
-                note: false
+                note: false,
+                banner: super::EngineBanner::Show,
+                pre_exec_cleanup: None,
             },
             &entry,
             &[]

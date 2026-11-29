@@ -101,8 +101,15 @@ rm -f "${PREFIX}/bin/.faber.link.tmp"
 ln -s "faber-${VERSION}" "${PREFIX}/bin/.faber.link.tmp"
 mv -f "${PREFIX}/bin/.faber.link.tmp" "${PREFIX}/bin/faber"
 
+if [ ! -e "${PREFIX}/bin/fsh" ] || [ -L "${PREFIX}/bin/fsh" ]; then
+    rm -f "${PREFIX}/bin/.fsh.link.tmp"
+    ln -s "faber" "${PREFIX}/bin/.fsh.link.tmp"
+    mv -f "${PREFIX}/bin/.fsh.link.tmp" "${PREFIX}/bin/fsh"
+fi
+
 echo "installed ${PREFIX}/bin/faber-${VERSION}"
 echo "active:    ${PREFIX}/bin/faber -> faber-${VERSION}"
+echo "shell:     ${PREFIX}/bin/fsh -> faber"
 case ":${PATH}:" in
     *":${PREFIX}/bin:"*) ;;
     *) echo "add to PATH: export PATH=\"${PREFIX}/bin:\$PATH\"" ;;

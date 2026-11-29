@@ -464,6 +464,20 @@ pub fn analyze_package(
     analyze_package_retaining_library_cache(config, input, seams).map(|(package, _)| package)
 }
 
+/// Redirect a staged inline/stdin entry's package and source roots to the caller's anchor
+/// directory so relative imports (`./helper`) resolve and contain against CWD even when CWD is
+/// read-only and the staged source lives in a temporary directory.
+fn apply_import_base_override(config: &Config, spec: &mut PackageSpec) {
+    if let Some((staged, anchor_dir)) = &config.import_base_override
+        && normalize_path(staged) == spec.entry
+    {
+        let anchor = normalize_path(anchor_dir);
+        spec.package_root.clone_from(&anchor);
+        spec.source_root.clone_from(&anchor);
+        spec.entry_import_dir = Some(anchor);
+    }
+}
+
 /// Analyze as `analyze_package`, retaining the library-analysis cache for MIR.
 ///
 /// Reuse requires the same analysis target, device mode, and locale-loader
@@ -477,7 +491,8 @@ pub(crate) fn analyze_package_retaining_library_cache(
     seams: &AnalysisSeams,
 ) -> Result<(AnalyzedProgram, LibraryInterfaceCache), Vec<Diagnostic>> {
     let config = effective_package_config(config, input, seams.locale_loader)?;
-    let spec = discover_package(input).map_err(|diag| vec![*diag])?;
+    let mut spec = discover_package(input).map_err(|diag| vec![*diag])?;
+    apply_import_base_override(&config, &mut spec);
     let package_root = package_root_for_input(input);
     let library_resolver = (seams.resolver_for_package)(&config, &package_root)?;
     analyze_package_spec_retaining_library_cache(
@@ -533,7 +548,8 @@ pub fn analyze_package_for_tests(
     seams: &AnalysisSeams,
 ) -> Result<AnalyzedProgram, Vec<Diagnostic>> {
     let config = effective_package_config(config, input, seams.locale_loader)?;
-    let spec = discover_package(input).map_err(|diag| vec![*diag])?;
+    let mut spec = discover_package(input).map_err(|diag| vec![*diag])?;
+    apply_import_base_override(&config, &mut spec);
     let owned_filter = explicit_proba_path_filter(&spec, input, proba_filter);
     let proba_filter = owned_filter.as_ref().or(proba_filter);
     let package_root = package_root_for_input(input);

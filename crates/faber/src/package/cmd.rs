@@ -1181,8 +1181,8 @@ pub fn use_package_compiler_with_locale(
     if path.is_dir() || path.file_name().and_then(|name| name.to_str()) == Some(MANIFEST_FILE) {
         return true;
     }
-    if path.extension().is_some_and(|ext| ext == "fab") {
-        if matches!(
+    if path.extension().is_some_and(|ext| ext == "fab")
+        && matches!(
             target,
             Target::HirRust
                 | Target::MirScena
@@ -1191,11 +1191,13 @@ pub fn use_package_compiler_with_locale(
                 | Target::HirFhir
                 | Target::MirWasm
                 | Target::MirMetal
-        ) {
-            return true;
-        }
-        // A lone file that imports a sibling module is package-shaped for
-        // the native `clif` lane: a single-file object carries no linked
+        )
+    {
+        return true;
+    }
+    if super::is_runnable_source_file(path) {
+        // A lone file (`.fab` or extensionless script) that imports a sibling module is
+        // package-shaped for the native `clif` lane: a single-file object carries no linked
         // sibling code, so the imported call would decline as CODEGEN001
         // (`external definition call`). The package emitter links the
         // import graph, the same route `faber run` already interprets such

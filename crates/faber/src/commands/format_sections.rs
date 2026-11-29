@@ -17,6 +17,18 @@ struct Block<'a> {
 /// empty physical line is removed from the preceding payload and reintroduced as the separator;
 /// all earlier blank lines remain payload. An initial code prefix is the implicit `faber` block.
 pub(super) fn canonicalize_sections(source: &str) -> (String, Vec<String>) {
+    if source.starts_with("#!") {
+        let shebang_end = source.find('\n').map_or(source.len(), |idx| idx + 1);
+        let (rest, unknown) = canonicalize_sections_body(&source[shebang_end..]);
+        let mut output = String::with_capacity(shebang_end + rest.len());
+        output.push_str(&source[..shebang_end]);
+        output.push_str(&rest);
+        return (output, unknown);
+    }
+    canonicalize_sections_body(source)
+}
+
+fn canonicalize_sections_body(source: &str) -> (String, Vec<String>) {
     let markers = marker_lines(source);
     if markers.is_empty() {
         return (source.to_owned(), Vec::new());

@@ -281,6 +281,12 @@ pub struct Config {
     /// half-core computation for Python, C, Swift, Go, and TypeScript targets.
     pub host_worker_count: Option<HostWorkerCount>,
 
+    /// Optional `(staged_file, anchor_dir)` override for inline or stdin shell sources.
+    /// When `staged_file` resolves a relative import (`./helper`), `anchor_dir` (the caller's
+    /// working directory) supplies both the relative import base and containment root, even when
+    /// `anchor_dir` is read-only and `staged_file` lives in a temporary directory.
+    pub import_base_override: Option<(PathBuf, PathBuf)>,
+
     /// How the `clif` target produces code: an object file for the linker
     /// (the default) or an in-memory image for `faber run --target clif-jit`.
     #[cfg(feature = "mir-clif")]
@@ -340,6 +346,7 @@ impl Default for Config {
             target_explicit: false,
             lint_annotation_bindings: BTreeMap::new(),
             host_worker_count: None,
+            import_base_override: None,
             #[cfg(feature = "mir-clif")]
             clif_engine: crate::ClifEngine::default(),
         }

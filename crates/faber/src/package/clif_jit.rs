@@ -72,6 +72,7 @@ fn compile_jit(
     diagnostics_locale: Option<&str>,
     kernel: crate::package::KernelPolicy,
     routing: crate::package::HostRunRouting,
+    import_base_override: Option<(PathBuf, PathBuf)>,
 ) -> JitCompile {
     let target = Target::MirClif;
     let is_package = !routing.no_package
@@ -90,7 +91,7 @@ fn compile_jit(
         Ok(pair) => pair,
         Err(diagnostic) => return JitCompile::ConfigFailed(diagnostic),
     };
-    let config = kernel
+    let mut config = kernel
         .apply(
             config,
             (!routing.no_package).then_some(input_path.as_path()),
@@ -98,6 +99,7 @@ fn compile_jit(
         .with_clif_engine(ClifEngine::Jit(ClifRuntimeTable::new(
             faber_rt_clif::runtime_symbols(),
         )));
+    config.import_base_override = import_base_override;
     let result: CompileResult = if is_package {
         package_compile_result(&config, &input_path, target)
     } else {
@@ -279,6 +281,7 @@ pub fn cmd_run_clif_jit(
         diagnostics_locale,
         kernel,
         routing,
+        None,
     );
     if routing.no_package {
         match &mut compiled {
@@ -430,6 +433,29 @@ fn combined_preparation_timing(
 #[path = "clif_jit_timing_test.rs"]
 mod timing_tests;
 
+/// Whether the default JIT engine announces its engine/device banner on stderr before execution.
+///
+/// `faber run` shows the banner so interactive/CI runs name the active engine; `faber shell` /
+/// `fsh` stays quiet so script stderr belongs exclusively to the script and real diagnostics.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EngineBanner {
+    /// Emit `engine: clif-jit` (and kernel receipt lines when a device session opens) on stderr.
+    Show,
+    /// Suppress engine and device-receipt banners on stderr.
+    Quiet,
+}
+
+/// Temporary backing storage for a staged single-file or inline shell source, released immediately
+/// before JIT execution begins so user code never sees or leaks the staging path.
+pub enum StagedScratch {
+    /// An isolated temporary directory (used by `--no-package` and staged inline/stdin runs).
+    Dir(tempfile::TempDir),
+}
+
+/// Shared handle that drops [`StagedScratch`] right before any `run_image` / `run_device_image`
+/// handoff that terminates the process via `std::process::exit`.
+pub(super) type PreExecCleanup = std::rc::Rc<std::cell::RefCell<Option<StagedScratch>>>;
+
 /// How the default engine left a run it did not execute on the JIT.
 ///
 /// Only a compile-time outcome produces one of these; an accepted image owns the process and never
@@ -509,6 +535,7 @@ pub struct KernelRouting<'a> {
 /// `cmd_run_clif_jit`. An accepted image discards compile diagnostics, including warnings,
 /// before execution. Declining can still read/analyze/compile inputs, but never executes
 /// program code.
+#[allow(clippy::too_many_arguments)]
 pub fn run_default_engine_or_decline(
     input: &Path,
     locale: Option<&str>,
@@ -517,6 +544,7 @@ pub fn run_default_engine_or_decline(
     routing: crate::package::HostRunRouting,
     program_args: &[String],
     note: bool,
+    banner: EngineBanner,
     kernels: Option<&KernelRouting<'_>>,
 ) -> DefaultDecline {
     let isolated_scratch = if routing.no_package {
@@ -544,9 +572,71 @@ pub fn run_default_engine_or_decline(
     } else {
         input.to_path_buf()
     };
+    run_default_engine_with_staged(
+        &effective_input,
+        routing.no_package.then_some(input),
+        isolated_scratch.map(StagedScratch::Dir),
+        locale,
+        diagnostics_locale,
+        kernel,
+        routing,
+        program_args,
+        note,
+        banner,
+        kernels,
+    )
+}
+
+/// Execute an already-staged temporary source file (such as `faber shell -c` / `-e` / `-`) on the
+/// default JIT engine, dropping `scratch` before process exit and remapping any pre-execution
+/// diagnostics back to `display_path`.
+#[allow(clippy::too_many_arguments)]
+pub fn run_staged_engine_or_decline(
+    staged_input: &Path,
+    display_path: &Path,
+    scratch: StagedScratch,
+    locale: Option<&str>,
+    diagnostics_locale: Option<&str>,
+    kernel: crate::package::KernelPolicy,
+    routing: crate::package::HostRunRouting,
+    program_args: &[String],
+    note: bool,
+    banner: EngineBanner,
+    kernels: Option<&KernelRouting<'_>>,
+) -> DefaultDecline {
+    run_default_engine_with_staged(
+        staged_input,
+        Some(display_path),
+        Some(scratch),
+        locale,
+        diagnostics_locale,
+        kernel,
+        routing,
+        program_args,
+        note,
+        banner,
+        kernels,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_default_engine_with_staged(
+    effective_input: &Path,
+    remap_display: Option<&Path>,
+    scratch: Option<StagedScratch>,
+    locale: Option<&str>,
+    diagnostics_locale: Option<&str>,
+    kernel: crate::package::KernelPolicy,
+    routing: crate::package::HostRunRouting,
+    program_args: &[String],
+    note: bool,
+    banner: EngineBanner,
+    kernels: Option<&KernelRouting<'_>>,
+) -> DefaultDecline {
+    let cleanup = scratch.map(|guard| std::rc::Rc::new(std::cell::RefCell::new(Some(guard))));
     exit_with_cli_help_if_requested(
         kernels.map(|routing| routing.config),
-        &effective_input,
+        effective_input,
         program_args,
     );
     if let Some(kernel_routing) = kernels
@@ -554,44 +644,57 @@ pub fn run_default_engine_or_decline(
             KernelEntry::Default {
                 routing: kernel_routing,
                 note,
+                banner,
+                pre_exec_cleanup: cleanup.clone(),
             },
-            &effective_input,
+            effective_input,
             program_args,
         )
     {
-        if routing.no_package
+        if let Some(display) = remap_display
             && let DefaultDecline::Refused(diagnostics) = &mut decline
         {
-            crate::package::remap_staged_diagnostic_paths(diagnostics, &effective_input, input);
+            crate::package::remap_staged_diagnostic_paths(diagnostics, effective_input, display);
         }
-        drop(isolated_scratch);
+        if let Some(guard) = &cleanup {
+            drop(guard.borrow_mut().take());
+        }
         return decline;
     }
     let mut compiled = compile_jit(
-        &effective_input,
+        effective_input,
         locale,
         diagnostics_locale,
         kernel,
         routing,
+        kernels.and_then(|k| k.config.import_base_override.clone()),
     );
-    if routing.no_package {
+    if let Some(display) = remap_display {
         match &mut compiled {
             JitCompile::ConfigFailed(diagnostic) => {
                 crate::package::remap_staged_diagnostic_paths(
                     std::slice::from_mut(&mut **diagnostic),
-                    &effective_input,
-                    input,
+                    effective_input,
+                    display,
                 );
             }
             JitCompile::Declined { diagnostics, .. } | JitCompile::Accepted { diagnostics, .. } => {
-                crate::package::remap_staged_diagnostic_paths(diagnostics, &effective_input, input);
+                crate::package::remap_staged_diagnostic_paths(
+                    diagnostics,
+                    effective_input,
+                    display,
+                );
             }
         }
     }
-    drop(isolated_scratch);
+    if let Some(guard) = &cleanup {
+        drop(guard.borrow_mut().take());
+    }
     let (diagnostics, locale_pack) = match compiled {
         JitCompile::Accepted { image, .. } => {
-            eprintln!("engine: clif-jit");
+            if banner == EngineBanner::Show {
+                eprintln!("engine: clif-jit");
+            }
             if note {
                 eprintln!("debug: engine: clif-jit (default)");
             }
@@ -674,6 +777,10 @@ enum KernelEntry<'a> {
         routing: &'a KernelRouting<'a>,
         /// The run `--debug` switch.
         note: bool,
+        /// Whether to emit the engine and device receipt banners on stderr.
+        banner: EngineBanner,
+        /// Optional staged temporary backing released before executing the JIT image.
+        pre_exec_cleanup: Option<PreExecCleanup>,
     },
 }
 
@@ -722,13 +829,20 @@ fn try_kernel_route(
                 }
                 Ok(())
             }
-            KernelEntry::Default { routing, note } => match run_default_kernel_package(
+            KernelEntry::Default {
+                routing,
+                note,
+                banner,
+                pre_exec_cleanup,
+            } => match run_default_kernel_package(
                 routing.config,
                 input,
                 program_args,
                 routing.selection,
                 routing.shape,
                 note,
+                banner,
+                pre_exec_cleanup,
                 routing.rendering,
                 routing.package_prep.is_some(),
                 routing.stats_reporter.clone(),

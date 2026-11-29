@@ -242,7 +242,14 @@ pub fn resolve_namespace_import(
         });
     }
 
-    let Some(base) = from_file.parent() else {
+    let base = session
+        .config
+        .import_base_override
+        .as_ref()
+        .filter(|(staged, _)| staged == from_file)
+        .map(|(_, anchor)| anchor.as_path())
+        .or_else(|| from_file.parent());
+    let Some(base) = base else {
         return Err(ImportResolveError {
             message: format!("no parent directory for '{}'", from_file.display()),
             issue: "import_resolve_no_parent",
@@ -273,15 +280,23 @@ fn contain_relative_import(
     import_path: &str,
     target: PathBuf,
 ) -> Result<PathBuf, ImportResolveError> {
-    let root = find_package_root_with_session(session, from_file).or_else(|| {
-        from_file.parent().map(|parent| {
-            if parent.as_os_str().is_empty() {
-                PathBuf::from(".")
-            } else {
-                parent.to_path_buf()
-            }
-        })
-    });
+    let root = session
+        .config
+        .import_base_override
+        .as_ref()
+        .filter(|(staged, _)| staged == from_file)
+        .map(|(_, anchor)| anchor.clone())
+        .or_else(|| {
+            find_package_root_with_session(session, from_file).or_else(|| {
+                from_file.parent().map(|parent| {
+                    if parent.as_os_str().is_empty() {
+                        PathBuf::from(".")
+                    } else {
+                        parent.to_path_buf()
+                    }
+                })
+            })
+        });
     let Some(root) = root else {
         return Ok(target);
     };

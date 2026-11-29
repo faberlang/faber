@@ -186,6 +186,10 @@ impl std::fmt::Display for SectionWarning {
 /// Borrowed slices and original-text offsets from [`split_frontmatter`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SplitFrontmatter<'a> {
+    /// Optional Unix `#!...` shebang on physical line 1, including its line ending when present.
+    /// Peeled before section recognition so `+++ toml` may open on line 2 and diagnostic offsets
+    /// stay exact.
+    pub shebang: Option<&'a str>,
     /// Unparsed TOML from the legacy pair or the `+++ toml` section, excluding the one separator
     /// line before the next marker; `None` means no header and `Some("")` is explicitly empty.
     pub frontmatter_text: Option<&'a str>,
@@ -499,11 +503,24 @@ struct Marker<'a> {
     line: usize,
 }
 
+/// Peel an optional `#!...` shebang on physical line 1, returning the borrowed line (including its
+/// line ending when present), the byte offset immediately after it, and the physical line on which
+/// a `+++ toml` or legacy `+++` header may open.
+fn shebang_prefix(source: &str) -> (Option<&str>, usize, usize) {
+    if !source.starts_with("#!") {
+        return (None, 0, 1);
+    }
+    let end = source.find('\n').map_or(source.len(), |index| index + 1);
+    (Some(&source[..end]), end, 2)
+}
+
 /// Split a source file into optional TOML metadata, one program slice, and stream sections.
 ///
 /// GRAMMAR: `fab_file` in `grammar/sources/source.fg`. Marker-free input is returned unchanged as
-/// the program. Markers are recognized on physical lines with LF or CRLF endings; payloads are
-/// never normalized or copied.
+/// the program. An optional `#!...` shebang on physical line 1 is peeled into
+/// [`SplitFrontmatter::shebang`] so `+++ toml` may open on line 2 while diagnostic offsets stay
+/// exact. Markers are recognized on physical lines with LF or CRLF endings; payloads are never
+/// normalized or copied.
 ///
 /// # Errors
 ///
@@ -514,25 +531,28 @@ pub fn split_frontmatter(source: &str) -> Result<SplitFrontmatter<'_>, Frontmatt
     if source.starts_with(BOM) {
         return Err(FrontmatterError::ByteOrderMark);
     }
+    let (shebang, content_start, first_header_line) = shebang_prefix(source);
     let markers = scan_markers(source)?;
     let Some(first) = markers.first().copied() else {
+        let body_byte_offset = u32::try_from(content_start).map_err(|_| FrontmatterError::SourceTooLarge)?;
         return Ok(SplitFrontmatter {
+            shebang,
             frontmatter_text: None,
-            body: source,
-            body_byte_offset: 0,
+            body: &source[content_start..],
+            body_byte_offset,
             test: None,
             sections: Vec::new(),
             warnings: Vec::new(),
         });
     };
 
-    let mut split = SectionCollector::new(source);
-    let rest = if first.kind == MarkerKind::Bare && first.line == 1 {
+    let mut split = SectionCollector::new(source, shebang, first_header_line);
+    let rest = if first.kind == MarkerKind::Bare && first.line == first_header_line {
         split.legacy_header(&markers)?
     } else {
-        if !source[..first.start].trim().is_empty() {
+        if !source[content_start..first.start].trim().is_empty() {
             // EDGE: code before the first marker is the program; a later `+++ faber` duplicates it.
-            split.program = Some((0, content_end(source, 0, first.start)));
+            split.program = Some((content_start, content_end(source, content_start, first.start)));
         }
         &markers[..]
     };
@@ -548,6 +568,8 @@ pub fn split_frontmatter(source: &str) -> Result<SplitFrontmatter<'_>, Frontmatt
 /// Accumulates sections while enforcing the at-most-once and placement rules.
 struct SectionCollector<'a> {
     source: &'a str,
+    shebang: Option<&'a str>,
+    first_header_line: usize,
     frontmatter_text: Option<&'a str>,
     /// Program start and end; the program may precede other sections.
     program: Option<(usize, usize)>,
@@ -557,8 +579,17 @@ struct SectionCollector<'a> {
 }
 
 impl<'a> SectionCollector<'a> {
-    const fn new(source: &'a str) -> Self {
-        Self { source, frontmatter_text: None, program: None, test: None, sections: Vec::new(), warnings: Vec::new() }
+    const fn new(source: &'a str, shebang: Option<&'a str>, first_header_line: usize) -> Self {
+        Self {
+            source,
+            shebang,
+            first_header_line,
+            frontmatter_text: None,
+            program: None,
+            test: None,
+            sections: Vec::new(),
+            warnings: Vec::new(),
+        }
     }
 
     /// Consume the line-1 bare pair, record its header and program, and return the markers after it.
@@ -589,7 +620,9 @@ impl<'a> SectionCollector<'a> {
                 Err(FrontmatterError::TomlClosedByBareMarker { line: marker.line })
             }
             MarkerKind::Bare => Err(FrontmatterError::StrayBareMarker { line: marker.line }),
-            MarkerKind::Toml if marker.line != 1 => Err(FrontmatterError::TomlNotFirstLine { line: marker.line }),
+            MarkerKind::Toml if marker.line != self.first_header_line => {
+                Err(FrontmatterError::TomlNotFirstLine { line: marker.line })
+            }
             MarkerKind::Toml => {
                 self.frontmatter_text = Some(&self.source[marker.after_line..end]);
                 Ok(())
@@ -677,6 +710,7 @@ impl<'a> SectionCollector<'a> {
             },
         };
         Ok(SplitFrontmatter {
+            shebang: self.shebang,
             frontmatter_text: self.frontmatter_text,
             body,
             body_byte_offset,

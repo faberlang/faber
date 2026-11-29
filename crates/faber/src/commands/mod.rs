@@ -103,6 +103,10 @@ mod run_stats;
 #[cfg(all(feature = "run", feature = "hir-faber", test))]
 #[path = "run_stats_test.rs"]
 mod run_stats_test;
+mod shell;
+#[cfg(test)]
+#[path = "shell_test.rs"]
+mod shell_test;
 mod source;
 #[cfg(all(
     feature = "interpreter",
@@ -359,6 +363,13 @@ pub(super) fn eprint_write_error(path: &std::path::Path, err: &std::io::Error) -
 /// streams, launch tools, or execute user code. No caller-supplied session or reusable result is
 /// returned; embedders should use the compiler or package services rather than this entry point.
 pub fn run() {
+    if shell::invoked_as_fsh() {
+        #[cfg(feature = "interpreter")]
+        run::close_interpreter();
+        let raw: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+        shell::cmd_shell_from_raw("fsh", &raw);
+        return;
+    }
     let cli = exit_status::parse_cli::<crate::cli::Cli>();
     #[cfg(feature = "interpreter")]
     {
@@ -511,6 +522,10 @@ fn reject_in_memory_engine(target: Option<crate::cli::FaberCliTarget>) {
 /// The embedded fallback is not installed here: only command paths that have admitted input and
 /// are about to use standalone import lookup may materialize the embedded runtime table.
 fn dispatch(command: Command) {
+    if let Command::Shell(args) = command {
+        shell::cmd_shell_from_raw("faber shell", &args.raw);
+        return;
+    }
     let (flag, probe) = command.library_home_inputs();
     faber_cli::library::configure_library_home(flag.as_deref(), probe.as_deref());
     match command {
@@ -587,6 +602,7 @@ fn dispatch(command: Command) {
         Command::Run(args) => cmd_run(&args),
         #[cfg(not(feature = "run"))]
         Command::Run(_) => exit_runner_feature_unavailable("run"),
+        Command::Shell(args) => shell::cmd_shell_from_raw("faber shell", &args.raw),
         #[cfg(feature = "device-runtime")]
         Command::Worker(args) => {
             if let Err(error) = package::cluster::run_worker_file(&args.config) {

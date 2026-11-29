@@ -1,0 +1,653 @@
+//! Script-runner entry point shared by `faber shell` and the `fsh` multi-call symlink.
+//!
+//! `faber shell` and `fsh` execute Faber scripts and inline snippets on the Cranelift JIT with
+//! Python-style argument termination, clean stderr (no engine or device-receipt banners), and
+//! locale-aware `-c` statement wrapping.
+//!
+//! Grammar:
+//! ```text
+//! fsh [OPTIONS] <SCRIPT> [ARGS...]
+//! fsh [OPTIONS] -c <STMTS|-> [ARGS...]
+//! fsh [OPTIONS] -e <PROGRAM|-> [ARGS...]
+//! fsh [OPTIONS] - [ARGS...]
+//! ```
+//!
+//! Pre-source options stop at the first source selector (`<SCRIPT>`, `-c <VALUE>`, `-e <VALUE>`,
+//! `-`, or `--`); every subsequent token passes verbatim to `norma:process.argv()` without
+//! requiring `--`. Bare `fsh` / `faber shell` with piped stdin reads and executes raw stdin.
+
+use clap::ValueEnum;
+use faber_cli::exit_status;
+use faber_cli::package::{self, DeviceChoice};
+use radix::module::diagnostics::Diagnostic;
+use std::ffi::{OsStr, OsString};
+use std::path::{Path, PathBuf};
+
+/// What `faber shell` / `fsh` was asked to do once pre-source options are parsed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ShellAction {
+    /// Print shell usage to stdout and exit 0.
+    Help,
+    /// Print the binary version line to stdout and exit 0.
+    Version,
+    /// Execute a file, inline snippet, or stdin source.
+    Execute(ShellRequest),
+}
+
+/// Validated execution request produced by [`parse_shell_args`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ShellRequest {
+    /// Where the Faber source comes from and whether `-c` wraps it in the locale entry keyword.
+    pub source: ShellSource,
+    /// Explicit reader locale override (`-l` / `--locale`), or `None` for frontmatter/`en` default.
+    pub locale: Option<String>,
+    /// Explicit library-home override (`--library-home`).
+    pub library_home: Option<PathBuf>,
+    /// Explicit device override (`--device`), or `None` for automatic device policy.
+    pub device: Option<DeviceChoice>,
+    /// Verbatim arguments forwarded to `norma:process.argv()`.
+    pub args: Vec<String>,
+}
+
+/// Source selector for `faber shell` / `fsh`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ShellSource {
+    /// Execute a script file on disk (`.fab` or extensionless).
+    File(PathBuf),
+    /// Wrap inline statements in the resolved locale's entry keyword (`-c <STMTS>`).
+    InlineWrap(String),
+    /// Read stdin and wrap statements in the resolved locale's entry keyword (`-c -`).
+    StdinWrap,
+    /// Execute inline text verbatim as a full Faber program (`-e <PROGRAM>`).
+    InlineRaw(String),
+    /// Read stdin and execute verbatim as a full Faber program (`-e -` or `-`).
+    StdinRaw,
+    /// No source selector supplied: execute raw stdin if piped, otherwise report usage.
+    ImplicitStdinOrInteractive,
+}
+
+/// Whether process `argv[0]` invokes the `fsh` multi-call entry point.
+pub(crate) fn invoked_as_fsh() -> bool {
+    std::env::args_os()
+        .next()
+        .is_some_and(|arg0| is_fsh_program_name(&arg0))
+}
+
+/// Match `fsh` (including directory prefixes and `.exe`) by file stem.
+pub(crate) fn is_fsh_program_name(arg0: &OsStr) -> bool {
+    Path::new(arg0)
+        .file_stem()
+        .and_then(OsStr::to_str)
+        .is_some_and(|stem| stem == "fsh")
+}
+
+/// Render concise usage text using the active invocation name (`fsh` or `faber shell`).
+pub(crate) fn usage_text(program: &str) -> String {
+    format!(
+        "\
+Run Faber scripts and inline snippets on the Cranelift JIT
+
+Usage:
+  {program} [OPTIONS] <SCRIPT> [ARGS...]
+  {program} [OPTIONS] -c <STMTS|-> [ARGS...]
+  {program} [OPTIONS] -e <PROGRAM|-> [ARGS...]
+  {program} [OPTIONS] - [ARGS...]
+
+Options:
+  -c, --command <STMTS|->     Wrap statements in the locale entry point (`main`, `incipit`, ...) and run
+  -e, --eval <PROGRAM|->      Execute a complete Faber program verbatim
+  -l, --locale <LOCALE>       Reader locale override (`en`, `la`, `zh-Hans`, `ar`, `hi`, `th-TH`, `vi`, `zh-Hant`)
+      --library-home <DIR>    Library home directory override
+      --device <DEVICE>       Device selection for `@ kernel` programs (`auto`, `cpu`, `metal`, `cuda`, `amd`)
+  -h, --help                  Print help
+  -V, --version               Print version
+
+Arguments after <SCRIPT>, `-c <VALUE>`, `-e <VALUE>`, or `-` pass verbatim to `norma:process.argv()`."
+    )
+}
+
+/// Render the version line using the active invocation name (`fsh` or `faber shell`).
+pub(crate) fn version_text(program: &str) -> String {
+    format!("{program} {}", env!("CARGO_PKG_VERSION"))
+}
+
+/// Parse pre-source options with Python-style positional termination.
+///
+/// Every token after the first source selector (`<SCRIPT>`, `-c <VALUE>`, `-e <VALUE>`, `-`, or
+/// `-- <SCRIPT>`) is returned verbatim in `ShellRequest::args`.
+///
+/// # Errors
+///
+/// Returns a human-readable usage error when a pre-source option is unknown, missing its value,
+/// or carries an invalid value.
+pub(crate) fn parse_shell_args(raw: &[OsString]) -> Result<ShellAction, String> {
+    let mut locale: Option<String> = None;
+    let mut library_home: Option<PathBuf> = None;
+    let mut device: Option<DeviceChoice> = None;
+    let mut index = 0;
+
+    while index < raw.len() {
+        let arg = &raw[index];
+        let Some(text) = arg.to_str() else {
+            return Ok(ShellAction::Execute(ShellRequest {
+                source: ShellSource::File(PathBuf::from(arg)),
+                locale,
+                library_home,
+                device,
+                args: remaining_args(&raw[index + 1..]),
+            }));
+        };
+
+        match text {
+            "-h" | "--help" => return Ok(ShellAction::Help),
+            "-V" | "--version" => return Ok(ShellAction::Version),
+            "-l" | "--locale" => {
+                let value = next_utf8_value(raw, index, text)?;
+                locale = Some(value);
+                index += 2;
+            }
+            "--library-home" => {
+                let value = raw
+                    .get(index + 1)
+                    .ok_or_else(|| format!("option `{text}` requires a directory path"))?;
+                library_home = Some(PathBuf::from(value));
+                index += 2;
+            }
+            "--device" => {
+                let value = next_utf8_value(raw, index, text)?;
+                device = Some(parse_device_choice(&value)?);
+                index += 2;
+            }
+            "-c" | "--command" => {
+                let value = next_utf8_value(raw, index, text)?;
+                let source = if value == "-" {
+                    ShellSource::StdinWrap
+                } else {
+                    ShellSource::InlineWrap(value)
+                };
+                return Ok(ShellAction::Execute(ShellRequest {
+                    source,
+                    locale,
+                    library_home,
+                    device,
+                    args: remaining_args(&raw[index + 2..]),
+                }));
+            }
+            "-e" | "--eval" => {
+                let value = next_utf8_value(raw, index, text)?;
+                let source = if value == "-" {
+                    ShellSource::StdinRaw
+                } else {
+                    ShellSource::InlineRaw(value)
+                };
+                return Ok(ShellAction::Execute(ShellRequest {
+                    source,
+                    locale,
+                    library_home,
+                    device,
+                    args: remaining_args(&raw[index + 2..]),
+                }));
+            }
+            "--" => {
+                let target = raw
+                    .get(index + 1)
+                    .ok_or_else(|| "expected a script path after `--`".to_owned())?;
+                let source = if target == "-" {
+                    ShellSource::StdinRaw
+                } else {
+                    ShellSource::File(PathBuf::from(target))
+                };
+                return Ok(ShellAction::Execute(ShellRequest {
+                    source,
+                    locale,
+                    library_home,
+                    device,
+                    args: remaining_args(&raw[index + 2..]),
+                }));
+            }
+            "-" => {
+                return Ok(ShellAction::Execute(ShellRequest {
+                    source: ShellSource::StdinRaw,
+                    locale,
+                    library_home,
+                    device,
+                    args: remaining_args(&raw[index + 1..]),
+                }));
+            }
+            _ => {
+                if let Some(value) = text.strip_prefix("--locale=") {
+                    locale = Some(value.to_owned());
+                    index += 1;
+                } else if let Some(value) = text.strip_prefix("--library-home=") {
+                    library_home = Some(PathBuf::from(value));
+                    index += 1;
+                } else if let Some(value) = text.strip_prefix("--device=") {
+                    device = Some(parse_device_choice(value)?);
+                    index += 1;
+                } else if let Some(value) = text.strip_prefix("--command=") {
+                    let source = if value == "-" {
+                        ShellSource::StdinWrap
+                    } else {
+                        ShellSource::InlineWrap(value.to_owned())
+                    };
+                    return Ok(ShellAction::Execute(ShellRequest {
+                        source,
+                        locale,
+                        library_home,
+                        device,
+                        args: remaining_args(&raw[index + 1..]),
+                    }));
+                } else if let Some(value) = text.strip_prefix("--eval=") {
+                    let source = if value == "-" {
+                        ShellSource::StdinRaw
+                    } else {
+                        ShellSource::InlineRaw(value.to_owned())
+                    };
+                    return Ok(ShellAction::Execute(ShellRequest {
+                        source,
+                        locale,
+                        library_home,
+                        device,
+                        args: remaining_args(&raw[index + 1..]),
+                    }));
+                } else if text.starts_with('-') {
+                    return Err(format!(
+                        "unknown option `{text}`; pass script options after the script path"
+                    ));
+                } else {
+                    return Ok(ShellAction::Execute(ShellRequest {
+                        source: ShellSource::File(PathBuf::from(arg)),
+                        locale,
+                        library_home,
+                        device,
+                        args: remaining_args(&raw[index + 1..]),
+                    }));
+                }
+            }
+        }
+    }
+
+    Ok(ShellAction::Execute(ShellRequest {
+        source: ShellSource::ImplicitStdinOrInteractive,
+        locale,
+        library_home,
+        device,
+        args: Vec::new(),
+    }))
+}
+
+fn next_utf8_value(raw: &[OsString], index: usize, flag: &str) -> Result<String, String> {
+    let value = raw
+        .get(index + 1)
+        .ok_or_else(|| format!("option `{flag}` requires a value"))?;
+    value
+        .to_str()
+        .map(str::to_owned)
+        .ok_or_else(|| format!("option `{flag}` value must be valid UTF-8"))
+}
+
+fn parse_device_choice(raw: &str) -> Result<DeviceChoice, String> {
+    DeviceChoice::from_str(raw, false).map_err(|_| {
+        format!("invalid value `{raw}` for `--device` (expected auto, cpu, metal, cuda, or amd)")
+    })
+}
+
+fn remaining_args(slice: &[OsString]) -> Vec<String> {
+    slice
+        .iter()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect()
+}
+
+/// Wrap `-c` statements in the resolved locale pack's entry-point keyword (`main`, `incipit`,
+/// `入口`, `بداية`, `bắt_đầu`, ...).
+///
+/// # Errors
+///
+/// Returns the embedded locale-pack load diagnostic if `locale` is unknown or cannot be decoded.
+pub(crate) fn wrap_inline_statements(
+    code: &str,
+    locale: Option<&str>,
+) -> Result<String, Box<Diagnostic>> {
+    let locale_id = locale.map_or(package::DEFAULT_CODE_LOCALE, str::trim);
+    let pack = package::embedded_conversion_locale_pack(locale_id)?;
+    let entry_keyword = pack
+        .keywords
+        .get("incipit")
+        .map_or("incipit", |binding| binding.canonical.as_str());
+    Ok(format!("{entry_keyword} {{\n{code}\n}}\n"))
+}
+
+/// Entry point for both `faber shell <args...>` and direct `fsh <args...>` invocation.
+pub(super) fn cmd_shell_from_raw(program: &str, raw: &[OsString]) {
+    let request = match parse_shell_args(raw) {
+        Ok(ShellAction::Help) => {
+            println!("{}", usage_text(program));
+            return;
+        }
+        Ok(ShellAction::Version) => {
+            println!("{}", version_text(program));
+            return;
+        }
+        Ok(ShellAction::Execute(request)) => request,
+        Err(message) => {
+            eprintln!("error: {message}");
+            exit_status::exit_usage();
+        }
+    };
+    execute_shell(program, request);
+}
+
+#[cfg(not(feature = "run"))]
+fn execute_shell(_program: &str, _request: ShellRequest) {
+    super::exit_runner_feature_unavailable("shell");
+}
+
+#[cfg(feature = "run")]
+fn execute_shell(program: &str, request: ShellRequest) {
+    use std::io::IsTerminal;
+
+    if matches!(request.device, Some(DeviceChoice::Interpreter)) {
+        eprintln!(
+            "error: `{program}` executes on the Cranelift JIT; use `faber run --device interpreter` for the reference interpreter"
+        );
+        exit_status::exit_usage();
+    }
+
+    let source = match request.source {
+        ShellSource::ImplicitStdinOrInteractive => {
+            if std::io::stdin().is_terminal() {
+                eprintln!("{}", usage_text(program));
+                exit_status::exit_usage();
+            }
+            ShellSource::StdinRaw
+        }
+        other => other,
+    };
+
+    let probe = match &source {
+        ShellSource::File(path) => Some(path.as_path()),
+        _ => None,
+    };
+    faber_cli::library::configure_library_home(request.library_home.as_deref(), probe);
+    super::configure_embedded_library_fallback_if_needed(true);
+
+    #[cfg(feature = "mir-clif")]
+    execute_shell_clif(
+        program,
+        source,
+        request.locale.as_deref(),
+        request.device,
+        &request.args,
+    );
+
+    #[cfg(not(feature = "mir-clif"))]
+    {
+        let (_program, _source) = (program, source);
+        eprintln!("error: this faber build has no Cranelift JIT; rebuild with feature `mir-clif`");
+        exit_status::exit_unavailable();
+    }
+}
+
+#[cfg(all(feature = "run", feature = "mir-clif"))]
+fn execute_shell_clif(
+    program: &str,
+    source: ShellSource,
+    locale: Option<&str>,
+    device: Option<DeviceChoice>,
+    args: &[String],
+) {
+    use radix::module::codegen::Target;
+    use radix::program::mir::DeviceSelection;
+    use radix::services::DiagnosticMode;
+    use std::io::Read;
+
+    let selection = device.map_or(DeviceSelection::Auto, DeviceChoice::selection);
+    let kernel = package::KernelPolicy {
+        device_mode: crate::cli::DeviceMode::default().to_compiler(),
+        safe: false,
+        deterministic: false,
+    };
+    let host_routing = package::HostRunRouting {
+        package: false,
+        no_package: false,
+    };
+
+    match source {
+        ShellSource::File(raw_path) => {
+            let input_path = package::absolutize_path(&raw_path);
+            if input_path.is_dir() {
+                eprintln!(
+                    "error: `{program}` expects a script file, not a directory (use `faber run` to run a package)"
+                );
+                exit_status::exit_usage();
+            }
+            if package::manifestless_file_is_test_only(&input_path) {
+                if let Ok(source_text) = std::fs::read_to_string(&input_path) {
+                    super::refuse_test_only_source(&input_path.display().to_string(), &source_text);
+                }
+                exit_status::exit_usage();
+            }
+            let (config, diagnostics_locale_pack) =
+                match package::config_with_locale(Target::MirClif, &input_path, locale, None) {
+                    Ok(pair) => pair,
+                    Err(diagnostic) => {
+                        let status = exit_status::status_for_run_diagnostic(&diagnostic);
+                        super::run::eprint_run_diagnostics(
+                            std::slice::from_ref(diagnostic.as_ref()),
+                            DiagnosticMode::Diagnostics,
+                            None,
+                            super::run::eprint_route_diagnostics,
+                        );
+                        std::process::exit(status);
+                    }
+                };
+            let config = kernel.apply(config, Some(&input_path));
+            faber_cli::engine_route::configure(diagnostics_locale_pack.clone());
+            let rendering = package::FailureRendering {
+                mode: DiagnosticMode::Diagnostics,
+                pack: diagnostics_locale_pack.clone(),
+            };
+            let routing = package::KernelRouting {
+                config: &config,
+                selection,
+                shape: package::mir::CpuDeviceShape::default(),
+                package_prep: super::run::package_prep_reason(&input_path, locale),
+                rendering: &rendering,
+                stats: false,
+                #[cfg(feature = "device-runtime")]
+                stats_reporter: None,
+            };
+            let decline = package::run_default_engine_or_decline(
+                &input_path,
+                locale,
+                None,
+                kernel,
+                host_routing,
+                args,
+                false,
+                package::EngineBanner::Quiet,
+                Some(&routing),
+            );
+            handle_shell_decline(decline, diagnostics_locale_pack.as_ref());
+        }
+        ShellSource::InlineWrap(code) => {
+            let wrapped = wrap_or_exit(&code, locale);
+            let effective_locale = locale.map_or(package::DEFAULT_CODE_LOCALE, str::trim);
+            run_staged_shell_source(
+                &wrapped,
+                Path::new("<command>"),
+                Some(effective_locale),
+                selection,
+                kernel,
+                host_routing,
+                args,
+            );
+        }
+        ShellSource::StdinWrap => {
+            let mut input = String::new();
+            if let Err(err) = std::io::stdin().read_to_string(&mut input) {
+                eprintln!("error: cannot read stdin: {err}");
+                exit_status::exit_no_input();
+            }
+            let wrapped = wrap_or_exit(&input, locale);
+            let effective_locale = locale.map_or(package::DEFAULT_CODE_LOCALE, str::trim);
+            run_staged_shell_source(
+                &wrapped,
+                Path::new("<stdin>"),
+                Some(effective_locale),
+                selection,
+                kernel,
+                host_routing,
+                args,
+            );
+        }
+        ShellSource::InlineRaw(code) => {
+            run_staged_shell_source(
+                &code,
+                Path::new("<command>"),
+                locale,
+                selection,
+                kernel,
+                host_routing,
+                args,
+            );
+        }
+        ShellSource::StdinRaw | ShellSource::ImplicitStdinOrInteractive => {
+            let mut input = String::new();
+            if let Err(err) = std::io::stdin().read_to_string(&mut input) {
+                eprintln!("error: cannot read stdin: {err}");
+                exit_status::exit_no_input();
+            }
+            run_staged_shell_source(
+                &input,
+                Path::new("<stdin>"),
+                locale,
+                selection,
+                kernel,
+                host_routing,
+                args,
+            );
+        }
+    }
+}
+
+#[cfg(all(feature = "run", feature = "mir-clif"))]
+fn wrap_or_exit(code: &str, locale: Option<&str>) -> String {
+    match wrap_inline_statements(code, locale) {
+        Ok(wrapped) => wrapped,
+        Err(diagnostic) => {
+            let status = exit_status::status_for_run_diagnostic(&diagnostic);
+            super::run::eprint_run_diagnostics(
+                std::slice::from_ref(diagnostic.as_ref()),
+                radix::services::DiagnosticMode::Diagnostics,
+                None,
+                super::run::eprint_route_diagnostics,
+            );
+            std::process::exit(status);
+        }
+    }
+}
+
+#[cfg(all(feature = "run", feature = "mir-clif"))]
+fn stage_inline_source(source: &str) -> Result<(PathBuf, package::StagedScratch), std::io::Error> {
+    // Always stage inline and stdin sources in a temporary directory (never writing to the
+    // caller's working directory, which may be read-only); relative imports are anchored to CWD
+    // via `Config::import_base_override`.
+    let dir = tempfile::Builder::new().prefix("faber-shell-").tempdir()?;
+    let path = dir.path().join("script.fab");
+    std::fs::write(&path, source)?;
+    Ok((path, package::StagedScratch::Dir(dir)))
+}
+
+#[cfg(all(feature = "run", feature = "mir-clif"))]
+fn run_staged_shell_source(
+    source: &str,
+    display_path: &Path,
+    locale: Option<&str>,
+    selection: radix::program::mir::DeviceSelection,
+    kernel: package::KernelPolicy,
+    host_routing: package::HostRunRouting,
+    args: &[String],
+) {
+    use radix::module::codegen::Target;
+    use radix::services::DiagnosticMode;
+
+    let (staged_path, scratch) = match stage_inline_source(source) {
+        Ok(pair) => pair,
+        Err(error) => {
+            eprintln!("error: cannot stage temporary script: {error}");
+            exit_status::exit_cant_create();
+        }
+    };
+
+    let (config, diagnostics_locale_pack) =
+        match package::no_package_config_with_locale(Target::MirClif, locale, None) {
+            Ok(pair) => pair,
+            Err(diagnostic) => {
+                drop(scratch);
+                let status = exit_status::status_for_run_diagnostic(&diagnostic);
+                super::run::eprint_run_diagnostics(
+                    std::slice::from_ref(diagnostic.as_ref()),
+                    DiagnosticMode::Diagnostics,
+                    None,
+                    super::run::eprint_route_diagnostics,
+                );
+                std::process::exit(status);
+            }
+        };
+    let mut config = kernel.apply(config, None);
+    if let Ok(cwd) = std::env::current_dir() {
+        config.import_base_override = Some((staged_path.clone(), cwd));
+    }
+    faber_cli::engine_route::configure(diagnostics_locale_pack.clone());
+    let rendering = package::FailureRendering {
+        mode: DiagnosticMode::Diagnostics,
+        pack: diagnostics_locale_pack.clone(),
+    };
+    let routing = package::KernelRouting {
+        config: &config,
+        selection,
+        shape: package::mir::CpuDeviceShape::default(),
+        package_prep: super::run::package_prep_reason(&staged_path, locale),
+        rendering: &rendering,
+        stats: false,
+        #[cfg(feature = "device-runtime")]
+        stats_reporter: None,
+    };
+    let decline = package::run_staged_engine_or_decline(
+        &staged_path,
+        display_path,
+        scratch,
+        locale,
+        None,
+        kernel,
+        host_routing,
+        args,
+        false,
+        package::EngineBanner::Quiet,
+        Some(&routing),
+    );
+    handle_shell_decline(decline, diagnostics_locale_pack.as_ref());
+}
+
+#[cfg(all(feature = "run", feature = "mir-clif"))]
+fn handle_shell_decline(
+    decline: package::DefaultDecline,
+    diagnostics_locale_pack: Option<&radix::module::locale::LocalePack>,
+) -> ! {
+    match decline {
+        package::DefaultDecline::Announce(reason) => {
+            faber_cli::engine_route::refuse_host_interpreter(&reason);
+        }
+        package::DefaultDecline::Refused(diagnostics) => {
+            super::run::eprint_run_diagnostics(
+                &diagnostics,
+                radix::services::DiagnosticMode::Diagnostics,
+                diagnostics_locale_pack,
+                super::run::eprint_route_diagnostics,
+            );
+            exit_status::exit_for_run_diagnostics(&diagnostics);
+        }
+    }
+}

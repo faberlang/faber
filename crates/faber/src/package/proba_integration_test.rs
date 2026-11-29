@@ -285,6 +285,7 @@ fn single_file_test_entry_fails_closed_outside_test_path() {
         entry: proba.clone(),
         templates: BTreeMap::default(),
         manifest_backed: false,
+        entry_import_dir: None,
     };
     let resolver = library_resolver_from_config(&Config::default());
     let Err(err) = load_with_faber_seams(&spec, &resolver, None, false, None) else {

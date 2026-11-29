@@ -181,8 +181,8 @@ pub use clif_cases::{JitCaseExecutor, run_image_or_refuse};
 #[cfg(all(feature = "mir-clif", feature = "run"))]
 /// JIT execution and pre-execution fallback policy owned by `clif_jit`.
 pub use clif_jit::{
-    DefaultDecline, FailureRendering, KernelRouting, cmd_run_clif_jit,
-    run_default_engine_or_decline,
+    DefaultDecline, EngineBanner, FailureRendering, KernelRouting, StagedScratch, cmd_run_clif_jit,
+    run_default_engine_or_decline, run_staged_engine_or_decline,
 };
 #[cfg(feature = "mir-clif")]
 /// Cranelift package compilation entry point owned by `cmd`.
@@ -590,13 +590,22 @@ pub enum TestInputRoute {
 pub const MANIFEST_LESS_TEST_MESSAGE: &str =
     "no faber.toml found; testing a library requires a package root";
 
-/// Recognize an existing `.fab` or `.proba` regular-file input by extension.
+/// Recognize an existing `.fab` file or an extensionless regular script file.
+pub(crate) fn is_runnable_source_file(path: &Path) -> bool {
+    path.is_file()
+        && matches!(
+            path.extension().and_then(std::ffi::OsStr::to_str),
+            Some("fab") | None
+        )
+}
+
+/// Recognize an existing `.fab`, `.proba`, or extensionless regular-file input.
 fn is_test_source_file(path: &Path) -> bool {
     path.is_file()
-        && path
-            .extension()
-            .and_then(|ext| ext.to_str())
-            .is_some_and(|ext| ext == "fab" || ext == "proba")
+        && matches!(
+            path.extension().and_then(std::ffi::OsStr::to_str),
+            Some("fab" | "proba") | None
+        )
 }
 
 /// Recognize a standalone legacy `.proba` source, which has no embedded Faber section.
@@ -679,7 +688,7 @@ pub fn is_manifest_backed_or_directory_package_input(input: &Path) -> bool {
 /// existence checks. Read, peel, or split failure returns false so the actual
 /// command path reports the error; this probe never diagnoses.
 pub fn manifestless_file_is_test_only(path: &Path) -> bool {
-    if !path.is_file() || path.extension().and_then(|ext| ext.to_str()) != Some("fab") {
+    if !is_runnable_source_file(path) {
         return false;
     }
     let Ok(raw_source) = std::fs::read_to_string(path) else {
@@ -731,7 +740,7 @@ fn manifestless_file_declares_import_matching_with_locale(
     cli_locale: Option<&str>,
     include: impl Fn(&str) -> bool,
 ) -> bool {
-    if !path.is_file() || path.extension().and_then(|ext| ext.to_str()) != Some("fab") {
+    if !is_runnable_source_file(path) {
         return false;
     }
     let Ok(raw_source) = std::fs::read_to_string(path) else {

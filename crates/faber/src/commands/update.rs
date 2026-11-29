@@ -334,6 +334,7 @@ fn run_update(args: &UpdateArgs) -> Result<(), UpdateError> {
     }
 
     if active.as_deref() == Some(target_name.as_str()) {
+        ensure_fsh_symlink(&bin_dir)?;
         println!("active:     {target_name} (already active)");
         return Ok(());
     }
@@ -414,6 +415,20 @@ pub(crate) fn run_uninstall(args: &UninstallArgs) -> Result<(), UpdateError> {
             Ok(_) => {}
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
             Err(err) => return Err(format!("cannot inspect {}: {err}", link.display()).into()),
+        }
+    }
+
+    if args.all {
+        let fsh_link = bin_dir.join("fsh");
+        match fs::symlink_metadata(&fsh_link) {
+            Ok(metadata) if metadata.file_type().is_symlink() => {
+                fs::remove_file(&fsh_link)
+                    .map_err(|err| format!("cannot remove {}: {err}", fsh_link.display()))?;
+                println!("removed {}", fsh_link.display());
+            }
+            Ok(_) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => return Err(format!("cannot inspect {}: {err}", fsh_link.display()).into()),
         }
     }
 
@@ -708,6 +723,42 @@ pub(crate) fn point_symlink(bin_dir: &Path, version: &Version) -> Result<(), Upd
             link.display()
         )));
     }
+    ensure_fsh_symlink(bin_dir)?;
+    Ok(())
+}
+
+/// Ensure `<bin_dir>/fsh` points at `faber` with a relative symlink so switching `faber` switches
+/// `fsh` in lockstep. Leaves an unrelated non-symlink file named `fsh` untouched.
+#[cfg(unix)]
+pub(crate) fn ensure_fsh_symlink(bin_dir: &Path) -> Result<(), UpdateError> {
+    let link = bin_dir.join("fsh");
+    match fs::symlink_metadata(&link) {
+        Ok(metadata) if !metadata.file_type().is_symlink() => return Ok(()),
+        Ok(_) => {}
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(err) => {
+            return Err(UpdateError::cant_create(format!(
+                "cannot inspect {}: {err}",
+                link.display()
+            )));
+        }
+    }
+    let staged = bin_dir.join(".fsh.link.tmp");
+    fs::remove_file(&staged).ok();
+    std::os::unix::fs::symlink("faber", &staged)
+        .map_err(|err| UpdateError::cant_create(format!("cannot create the fsh symlink: {err}")))?;
+    if let Err(err) = fs::rename(&staged, &link) {
+        fs::remove_file(&staged).ok();
+        return Err(UpdateError::cant_create(format!(
+            "cannot point {} at faber: {err}",
+            link.display()
+        )));
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+pub(crate) fn ensure_fsh_symlink(_bin_dir: &Path) -> Result<(), UpdateError> {
     Ok(())
 }
 

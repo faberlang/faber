@@ -214,6 +214,7 @@ pub(super) enum DefaultKernelRoute {
 ///
 /// The package is prepared once. When the JIT refuses the host half, `ENGINE001` ends the run
 /// before any program effects begin; the host program is never retried on the interpreter.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn run_default_kernel_package(
     config: &radix::module::driver::Config,
     input: &Path,
@@ -221,6 +222,8 @@ pub(super) fn run_default_kernel_package(
     selection: DeviceSelection,
     shape: CpuDeviceShape,
     debug_note: bool,
+    banner: super::clif_jit::EngineBanner,
+    pre_exec_cleanup: Option<super::clif_jit::PreExecCleanup>,
     rendering: &FailureRendering,
     package_prep: bool,
     stats_reporter: Option<JitStatsReporter>,
@@ -233,6 +236,8 @@ pub(super) fn run_default_kernel_package(
         shape,
         Route::Default {
             debug_note,
+            banner,
+            pre_exec_cleanup,
             rendering,
             stats_reporter,
         },
@@ -296,6 +301,10 @@ enum Route<'a> {
     Default {
         /// The run `--debug` switch: name the engine on stderr when the image is accepted.
         debug_note: bool,
+        /// Whether to emit the engine and device receipt banners on stderr.
+        banner: super::clif_jit::EngineBanner,
+        /// Optional staged temporary backing released before executing the JIT image.
+        pre_exec_cleanup: Option<super::clif_jit::PreExecCleanup>,
         /// How a device failure the running program raises is rendered.
         rendering: &'a FailureRendering,
         /// Optional device report emitted after the JIT host completes its final flush.
@@ -308,6 +317,27 @@ impl Route<'_> {
     fn rendering(&self) -> &FailureRendering {
         match self {
             Self::Explicit { rendering, .. } | Self::Default { rendering, .. } => rendering,
+        }
+    }
+
+    /// Whether this route emits the engine and device-receipt banners on stderr.
+    const fn shows_banner(&self) -> bool {
+        match self {
+            Self::Explicit { .. } => true,
+            Self::Default { banner, .. } => {
+                matches!(banner, super::clif_jit::EngineBanner::Show)
+            }
+        }
+    }
+
+    /// Release any staged temporary file/directory before transferring control to user code.
+    fn release_staged_cleanup(&self) {
+        if let Self::Default {
+            pre_exec_cleanup: Some(cleanup),
+            ..
+        } = self
+        {
+            drop(cleanup.borrow_mut().take());
         }
     }
 }
@@ -760,16 +790,23 @@ fn run_bound_clif_jit_on_device(
     let host_compile_ns = wall_nanoseconds(host_compile_started);
     build_phases.host_compile_ns = host_compile_ns;
     let image = radix::module::ClifJitOutput { program };
-    if let Route::Default { debug_note, .. } = &route {
-        eprintln!("engine: clif-jit");
-        // The interpreted route prints this at admission; the default route holds it back until
-        // the image is accepted, so a refused run prints no device receipt.
-        eprintln!("{receipt}");
+    if let Route::Default {
+        debug_note, banner, ..
+    } = &route
+    {
+        if *banner == super::clif_jit::EngineBanner::Show {
+            eprintln!("engine: clif-jit");
+            // The interpreted route prints this at admission; the default route holds it back until
+            // the image is accepted, so a refused run prints no device receipt.
+            eprintln!("{receipt}");
+        }
         if *debug_note {
             eprintln!("debug: engine: clif-jit (default, device bridge)");
         }
     }
-    eprintln!("kernels: {kernel_engine}, {workers} workers, {partitions} partitions");
+    if route.shows_banner() {
+        eprintln!("kernels: {kernel_engine}, {workers} workers, {partitions} partitions");
+    }
     let report = matches!(
         &route,
         Route::Default {
@@ -804,6 +841,7 @@ fn run_bound_clif_jit_on_device(
             });
         }
     });
+    route.release_staged_cleanup();
     // `run_image` never returns; `Ok` gives the closure its `Infallible` shape.
     #[allow(unreachable_code)]
     Ok(run_device_image(&image, args))
@@ -1113,7 +1151,13 @@ fn run_bound_host_tensors(
                 ]);
             }
         };
-    if matches!(route, Route::Default { .. }) {
+    if matches!(
+        route,
+        Route::Default {
+            banner: super::clif_jit::EngineBanner::Show,
+            ..
+        }
+    ) {
         eprintln!("engine: clif-jit");
     }
     if let Route::Default {
@@ -1129,6 +1173,7 @@ fn run_bound_host_tensors(
         input.to_path_buf(),
         route.rendering().clone(),
     );
+    route.release_staged_cleanup();
     run_device_image(&radix::module::ClifJitOutput { program }, args)
 }
 
@@ -1172,7 +1217,13 @@ fn run_bound_cli_host(
             }
         };
     let image = radix::module::ClifJitOutput { program };
-    if matches!(&route, Route::Default { .. }) {
+    if matches!(
+        &route,
+        Route::Default {
+            banner: super::clif_jit::EngineBanner::Show,
+            ..
+        }
+    ) {
         eprintln!("engine: clif-jit");
     }
     if let Route::Default {
@@ -1181,6 +1232,7 @@ fn run_bound_cli_host(
     {
         eprintln!("debug: engine: clif-jit (default)");
     }
+    route.release_staged_cleanup();
     // `run_image` never returns, so no `Ran` outcome is ever built.
     run_device_image(&image, args)
 }

@@ -121,6 +121,10 @@ fn markerless_code_is_unchanged_and_code_section_set_is_sorted() {
     let sectioned = "+++ faber test\ntest \"case\" {}\n\n+++ faber\nmain { print 1 }\n\n+++ toml\nlocale = \"en\"\n";
     let expected = "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain { print 1 }\n\n+++ faber test\ntest \"case\" {}\n";
     assert_eq!(format_twice(sectioned), expected);
+
+    let shebang_sectioned = "#!/usr/bin/env fsh\n+++ faber test\ntest \"case\" {}\n\n+++ faber\nmain { print 1 }\n\n+++ toml\nlocale = \"en\"\n";
+    let shebang_expected = "#!/usr/bin/env fsh\n+++ toml\nlocale = \"en\"\n\n+++ faber\nmain { print 1 }\n\n+++ faber test\ntest \"case\" {}\n";
+    assert_eq!(format_twice(shebang_sectioned), shebang_expected);
 }
 
 #[test]

@@ -250,3 +250,46 @@ fn uninstall_all_removes_every_version_and_link() {
     assert_eq!(installed_versions(&bin_dir), [] as [Version; 0]);
     assert!(fs::symlink_metadata(bin_dir.join("faber")).is_err());
 }
+
+#[cfg(unix)]
+#[test]
+fn point_symlink_creates_fsh_link_and_uninstall_all_removes_it() {
+    let temp = tempfile::tempdir().expect("tmp");
+    let bin_dir = temp.path().join("bin");
+    fs::create_dir_all(&bin_dir).expect("bin dir");
+    fs::write(bin_dir.join("faber-1.2.0"), b"binary").expect("1.2.0");
+
+    point_symlink(&bin_dir, &Version::new(1, 2, 0)).expect("point symlink");
+    assert_eq!(
+        fs::read_link(bin_dir.join("faber")).expect("faber link"),
+        std::path::Path::new("faber-1.2.0")
+    );
+    assert_eq!(
+        fs::read_link(bin_dir.join("fsh")).expect("fsh link"),
+        std::path::Path::new("faber")
+    );
+
+    run_uninstall(&UninstallArgs {
+        version: None,
+        all: true,
+        prefix: Some(temp.path().to_path_buf()),
+    })
+    .expect("uninstall all");
+    assert!(fs::symlink_metadata(bin_dir.join("faber")).is_err());
+    assert!(fs::symlink_metadata(bin_dir.join("fsh")).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn ensure_fsh_symlink_preserves_unrelated_regular_file() {
+    let temp = tempfile::tempdir().expect("tmp");
+    let bin_dir = temp.path().join("bin");
+    fs::create_dir_all(&bin_dir).expect("bin dir");
+    fs::write(bin_dir.join("fsh"), b"custom tool").expect("regular file");
+
+    point_symlink(&bin_dir, &Version::new(1, 2, 0)).expect("point symlink");
+    assert_eq!(
+        fs::read(bin_dir.join("fsh")).expect("regular file intact"),
+        b"custom tool"
+    );
+}
