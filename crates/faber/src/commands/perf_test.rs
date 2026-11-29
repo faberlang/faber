@@ -1483,3 +1483,35 @@ fn source_policy_remote_perf_rejects_explicit_home_before_launch() {
         );
     }
 }
+
+#[test]
+fn strip_auxiliary_entry_sections_preserves_leading_toml_and_strips_test_sections() {
+    let temp = tempfile::tempdir().expect("temp directory");
+    let source = temp.path().join("src_pkg");
+    let dest = temp.path().join("dst_pkg");
+    std::fs::create_dir_all(source.join("src")).expect("create source dir");
+    std::fs::create_dir_all(dest.join("src")).expect("create dest dir");
+    std::fs::write(
+        source.join("faber.toml"),
+        "[package]\nname = \"demo\"\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n",
+    )
+    .expect("write manifest");
+    std::fs::write(
+        dest.join("src/main.fab"),
+        "+++ toml\nlocale = \"la\"\n\n+++ faber\nincipit { nota 1 }\n\n+++ faber test\nprobatio \"t\" { nota 2 }\n",
+    )
+    .expect("write entry");
+
+    super::strip_auxiliary_entry_sections(&source, &dest).expect("leading toml + faber admitted");
+    let stripped = std::fs::read_to_string(dest.join("src/main.fab")).expect("read stripped");
+    assert_eq!(
+        stripped,
+        "+++ toml\nlocale = \"la\"\n\n+++ faber\nincipit { nota 1 }\n\n"
+    );
+
+    std::fs::write(dest.join("src/main.fab"), "+++ toml\nlocale = \"la\"\n")
+        .expect("write toml only");
+    let err = super::strip_auxiliary_entry_sections(&source, &dest)
+        .expect_err("toml without faber section must fail");
+    assert!(err.contains("does not start with a Faber source section"));
+}

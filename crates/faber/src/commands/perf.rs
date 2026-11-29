@@ -1593,20 +1593,52 @@ fn strip_auxiliary_entry_sections(source: &Path, destination: &Path) -> Result<(
     if !header.starts_with("+++") {
         return Ok(());
     }
-    if !header.starts_with("+++ faber") {
+    let mut kept = Vec::new();
+    let mut current_header = header;
+    let mut saw_faber = false;
+    loop {
+        if current_header.starts_with("+++ toml") {
+            kept.push(current_header);
+            let mut next_header = None;
+            for line in lines.by_ref() {
+                if line.starts_with("+++") {
+                    next_header = Some(line);
+                    break;
+                }
+                kept.push(line);
+            }
+            let Some(next) = next_header else {
+                break;
+            };
+            current_header = next;
+            continue;
+        }
+        if current_header == "+++ faber"
+            || current_header.starts_with("+++ faber ")
+                && !current_header.starts_with("+++ faber test")
+        {
+            saw_faber = true;
+            kept.push(current_header);
+            for line in lines.by_ref() {
+                if line.starts_with("+++") {
+                    break;
+                }
+                kept.push(line);
+            }
+            break;
+        }
         return Err(format!(
             "{} does not start with a Faber source section",
             path.display()
         ));
     }
-    let mut source_only = vec![header];
-    for line in lines {
-        if line.starts_with("+++") {
-            break;
-        }
-        source_only.push(line);
+    if !saw_faber {
+        return Err(format!(
+            "{} does not start with a Faber source section",
+            path.display()
+        ));
     }
-    fs::write(&path, format!("{}\n", source_only.join("\n")))
+    fs::write(&path, format!("{}\n", kept.join("\n")))
         .map_err(|error| format!("{}: {error}", path.display()))
 }
 
