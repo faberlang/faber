@@ -705,6 +705,88 @@ pub unsafe extern "C" fn __faber_clif_v1_byte_list_slice(
     view.slice(arena, start, end)
 }
 
+/// Test membership in a non-owning byte-list carrier.
+///
+/// # Safety
+/// `kind` and `handle` must identify a live immutable byte-list backing.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_byte_list_contains(
+    _arena: *const Arena,
+    kind: i64,
+    handle: *const u8,
+    byte: i64,
+) -> i8 {
+    let Some(view) = (unsafe { ByteListCarrier { kind, handle }.view() }) else {
+        exact_trap("invalid byte-list carrier");
+    };
+    i8::from(view.contains(byte))
+}
+
+/// Compare two byte-list carriers lexicographically.
+///
+/// # Safety
+/// Both kind and handle pairs must identify live immutable byte-list backings.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_byte_list_compare(
+    _arena: *const Arena,
+    left_kind: i64,
+    left: *const u8,
+    right_kind: i64,
+    right: *const u8,
+) -> i64 {
+    let Some(left) = (unsafe {
+        ByteListCarrier {
+            kind: left_kind,
+            handle: left,
+        }
+        .view()
+    }) else {
+        exact_trap("invalid byte-list carrier");
+    };
+    let Some(right) = (unsafe {
+        ByteListCarrier {
+            kind: right_kind,
+            handle: right,
+        }
+        .view()
+    }) else {
+        exact_trap("invalid byte-list carrier");
+    };
+    left.compare(&right) as i64
+}
+
+/// Materialize a reversed byte-list carrier.
+///
+/// # Safety
+/// `kind` and `handle` must identify a live immutable byte-list backing.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_byte_list_reversed(
+    arena: *const Arena,
+    kind: i64,
+    handle: *const u8,
+) -> *mut List {
+    let Some(view) = (unsafe { ByteListCarrier { kind, handle }.view() }) else {
+        exact_trap("invalid byte-list carrier");
+    };
+    view.ordered_copy(arena, false)
+}
+
+/// Materialize a sorted byte-list carrier.
+///
+/// # Safety
+/// `kind` and `handle` must identify a live immutable byte-list backing.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_byte_list_sorted(
+    arena: *const Arena,
+    kind: i64,
+    handle: *const u8,
+) -> *mut List {
+    let Some(view) = (unsafe { ByteListCarrier { kind, handle }.view() }) else {
+        exact_trap("invalid byte-list carrier");
+    };
+    view.ordered_copy(arena, true)
+}
+
 const TAG_INT: i32 = 0;
 const TAG_U64: i32 = 24;
 const TAG_FLOAT: i32 = 1;

@@ -571,6 +571,30 @@ pub const BYTE_LIST_SLICE: RuntimeSymbol = RuntimeSymbol {
     params: &[I64, Ptr, I64, I64],
     ret: Some(Ptr),
 };
+/// Test a byte-list carrier for a byte.
+pub const BYTE_LIST_CONTAINS: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_byte_list_contains",
+    params: &[I64, Ptr, I64],
+    ret: Some(I8),
+};
+/// Compare two byte-list carriers.
+pub const BYTE_LIST_COMPARE: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_byte_list_compare",
+    params: &[I64, Ptr, I64, Ptr],
+    ret: Some(I64),
+};
+/// Materialize a reversed byte-list carrier.
+pub const BYTE_LIST_REVERSED: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_byte_list_reversed",
+    params: &[I64, Ptr],
+    ret: Some(Ptr),
+};
+/// Materialize a sorted byte-list carrier.
+pub const BYTE_LIST_SORTED: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_byte_list_sorted",
+    params: &[I64, Ptr],
+    ret: Some(Ptr),
+};
 /// Number of list elements, saturated at `i64::MAX`.
 pub const LIST_LEN: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_list_len",
@@ -3600,6 +3624,10 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     BYTE_LIST_GET,
     BYTE_LIST_GET_OPT,
     BYTE_LIST_SLICE,
+    BYTE_LIST_CONTAINS,
+    BYTE_LIST_COMPARE,
+    BYTE_LIST_REVERSED,
+    BYTE_LIST_SORTED,
     LIST_LEN,
     LIST_GET,
     LIST_F64_CELL,

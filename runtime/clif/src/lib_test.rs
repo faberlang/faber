@@ -166,6 +166,85 @@ fn byte_list_runtime_reads_and_slices_both_backings() {
 }
 
 #[test]
+fn byte_list_runtime_queries_and_copies() {
+    let arena = crate::test_arena_ptr();
+    let list = list_new_from(arena, &[(TAG_BITS, 255), (TAG_BITS, 0), (TAG_BITS, 1)]);
+    let text = text_new(arena, &[255, 0, 1]);
+    let empty = text_new(arena, &[]);
+    let carriers = [
+        (ByteListCarrier::LIST, list.cast_const().cast::<u8>()),
+        (ByteListCarrier::TEXT, text),
+    ];
+    unsafe {
+        for (kind, handle) in carriers {
+            assert_eq!(
+                __faber_clif_v1_byte_list_contains(arena, kind, handle, 255),
+                1
+            );
+            assert_eq!(
+                __faber_clif_v1_byte_list_contains(arena, kind, handle, 256),
+                0
+            );
+            for (other_kind, other) in carriers {
+                assert_eq!(
+                    __faber_clif_v1_byte_list_compare(arena, kind, handle, other_kind, other),
+                    0
+                );
+            }
+            assert_eq!(
+                __faber_clif_v1_byte_list_compare(
+                    arena,
+                    kind,
+                    handle,
+                    ByteListCarrier::TEXT,
+                    empty
+                ),
+                1
+            );
+            assert_eq!(
+                __faber_clif_v1_byte_list_compare(
+                    arena,
+                    ByteListCarrier::TEXT,
+                    empty,
+                    kind,
+                    handle
+                ),
+                -1
+            );
+            let reversed = __faber_clif_v1_byte_list_reversed(arena, kind, handle);
+            assert_eq!(
+                list_ref(reversed).items.as_slice(),
+                &[(TAG_BITS, 1), (TAG_BITS, 0), (TAG_BITS, 255)]
+            );
+            let sorted = __faber_clif_v1_byte_list_sorted(arena, kind, handle);
+            assert_eq!(
+                list_ref(sorted).items.as_slice(),
+                &[(TAG_BITS, 0), (TAG_BITS, 1), (TAG_BITS, 255)]
+            );
+        }
+        assert_eq!(
+            __faber_clif_v1_byte_list_contains(arena, ByteListCarrier::TEXT, empty, 0),
+            0
+        );
+        assert!(
+            list_ref(__faber_clif_v1_byte_list_sorted(
+                arena,
+                ByteListCarrier::TEXT,
+                empty
+            ))
+            .items
+            .as_slice()
+            .is_empty()
+        );
+        assert_eq!(
+            list_ref(list).items.as_slice(),
+            &[(TAG_BITS, 255), (TAG_BITS, 0), (TAG_BITS, 1)]
+        );
+        assert_eq!(text_bytes(text), &[255, 0, 1]);
+    }
+}
+
+#[test]
 fn inf_runtime_does_not_allow_possible_truncation() {
     assert!(!include_str!("inf.rs").contains("clippy::cast_possible_truncation"));
 }
