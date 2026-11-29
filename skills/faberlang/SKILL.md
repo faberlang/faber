@@ -20,9 +20,11 @@ pull requests.
 
 The repository contains the HIR source emitters present in this checkout
 (Rust, TypeScript, Go, Swift, Python, Haskell, Odin, COBOL, Pascal, Fortran and
-C), alongside the Faber source emitter listed in the crate map below. LLVM,
-WebAssembly and GPU source emitters belong to the separate official-release
-codebase; do not infer their implementation or support from this checkout.
+C), alongside the Faber source emitter listed in the crate map below. LLVM
+and GPU source emitters belong to the separate official-release codebase; do
+not infer their implementation or support from this checkout. The in-tree
+experimental WebAssembly WAT lane (`mir-wasm` in `full-targets`) is described
+below in Pipeline.
 
 ## First decision
 
@@ -159,6 +161,19 @@ enum variants are prefixed by lowering family (`Hir…` for HIR source backends,
 separate spellings. The compiler lowers and serializes target artifacts; it
 never runs target formatters, linters, build tools, host launchers or package
 execution. Those belong to `faber`.
+
+### Wasm and browser backend (operator ruling 2026-11-25)
+
+Radix emits `.wasm` binary modules directly as a compiler-owned product
+artifact; the product path has no external text-to-binary tool step. Browser
+imports use opaque `i32` handles and linear-memory `(ptr, len)` slices through
+`faber_rt_v1`. Browser-app WebAssembly is opt-in beside TypeScript, which
+remains a first-class controller emit.
+
+Implementation status, not policy: the current experimental lane emits WAT
+text only (`wasm-text`, with `wasm` and `wat` spellings), and browser-app
+`emit` accepts `typescript` only. Check live support with `faber targets` and
+corpus runs, not this policy paragraph.
 
 ## Grammar, locales, Norma
 
