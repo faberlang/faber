@@ -722,10 +722,8 @@ impl<'a> Lexer<'a> {
                 TokenKind::Error
             }
 
-            // The math constants are atoms, never names; `ℯ` would otherwise
-            // normalize to the identifier `e`.
+            // Pi is a literal atom, claimed before identifier scanning.
             'π' => return self.emit_token(TokenKind::MathAtom(crate::MathAtom::Pi), start),
-            'ℯ' => return self.emit_token(TokenKind::MathAtom(crate::MathAtom::E), start),
             c if is_ident_start(c) => return self.scan_identifier(start),
             c => {
                 if let Some(kind) = self.scan_operator(c) {

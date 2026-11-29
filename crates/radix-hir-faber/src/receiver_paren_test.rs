@@ -201,3 +201,15 @@ fn receiver_rounding_call_heading_output_prints_glyph() {
     let bare = expr(HirExpressionKind::Scribe(HirScribeKind::Nota, vec![floor]));
     assert_eq!(ctx.render(&bare), "nota x.floor()");
 }
+
+#[test]
+fn math_atom_glyph_requires_authored_marker() {
+    let mut ctx = Ctx::new();
+    let text = ctx.interner.intern(radix_lexer::MathAtom::Pi.digits());
+    let literal = expr(HirExpressionKind::Literal(HirLiteral::FloatText {
+        value: std::f64::consts::PI,
+        text,
+    }));
+    assert_eq!(ctx.render_with_glyph_ids(&literal, &[HirId(1)]), "π");
+    assert_ne!(ctx.render(&literal), "π");
+}

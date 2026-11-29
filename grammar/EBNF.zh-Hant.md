@@ -473,7 +473,7 @@ call_marker ::= '從' | '變值' | '擁有' | '拷貝'
 # [231] template_argument
 template_argument ::= '展開'? IDENTIFIER ':' expression
 # [232] literal
-literal ::= NUMBER | STRING | ASCII_STRING | BACKTICK_STRING | OCTETI_STRING | '真' | '假' | '缺失' | '∞' | 'nan' | 'π' | 'ℯ'
+literal ::= NUMBER | STRING | ASCII_STRING | BACKTICK_STRING | OCTETI_STRING | '真' | '假' | '缺失' | '∞' | 'nan' | 'π'
 # [233] regex_literal
 regex_literal ::= REGEX_TYPE_WORD REGEX_BODY | '_' REGEX_BODY
 # [234] primary
@@ -2852,15 +2852,12 @@ suffix is consumed before the selection suffix. `ᵗ` and `⊤` are refused as l
 companion of `⊙`. It binds at the multiplicative tier with `*` and the other
 glyph products, left-associative.
 
-**Math constants (`π` `ℯ`):** `π` and `ℯ` are literal atoms, the exact real
-numbers, not binary floats: each store rounds them once into the receiving
-width, like a decimal literal. `π` is `3.141592653589793` in an `f64`,
-`3.1415927` in an `f32` and `3.14159265` in a `d64`; `ℯ` is
-`2.718281828459045`, `2.7182817` and `2.71828183`. A store with no expected
-type is `f64`. The glyphs are always these atoms, never names: `ℯ` is claimed
-before identifier normalization, which would otherwise read it as `e`, so a
-binding named `e` is unaffected. There is no implicit multiplication:
-`2 * π * r`, never `2πr`. Faber re-emission keeps the glyph.
+**Math constant (`π`):** `π` is an exact real literal, rounded once into
+its receiving width: `3.141592653589793` in `f64`, `3.1415927` in `f32`,
+and `3.14159265` in `d64`. Without an expected type it is `f64`. The glyph
+`ℯ` is an ordinary identifier normalized to `e`; use `exp 1.0`, `exp x`,
+or `x.exp()` for natural exponentials. There is no implicit multiplication:
+`2 * π * r`, never `2πr`. Faber re-emission keeps the π glyph.
 
 **Prefix math words (`否則若 x`):** the twelve trigonometric functions read as
 prefix words that bind like the radicals, so `否則若 x * y` is `(否則若 x) * y` and

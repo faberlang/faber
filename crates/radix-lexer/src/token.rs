@@ -97,14 +97,11 @@ pub struct Symbol(pub u32);
 ///
 /// The parser reads it as a literal carrying [`Self::digits`], so each store
 /// rounds it once into the receiving width, like any decimal literal; a `d64`
-/// store rounds it to eight places. The glyphs are claimed before the
-/// identifier scan, so `ℯ` never normalizes to the name `e`.
+/// store rounds it to eight places.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum MathAtom {
     /// `π` (U+03C0), the circle constant.
     Pi,
-    /// `ℯ` (U+212F), Euler's number.
-    E,
 }
 
 impl MathAtom {
@@ -113,7 +110,6 @@ impl MathAtom {
     pub const fn glyph(self) -> char {
         match self {
             Self::Pi => 'π',
-            Self::E => 'ℯ',
         }
     }
 
@@ -122,7 +118,6 @@ impl MathAtom {
     pub const fn value(self) -> f64 {
         match self {
             Self::Pi => std::f64::consts::PI,
-            Self::E => std::f64::consts::E,
         }
     }
 
@@ -133,7 +128,6 @@ impl MathAtom {
     pub const fn digits(self) -> &'static str {
         match self {
             Self::Pi => "3.14159265358979323846264338328",
-            Self::E => "2.71828182845904523536028747135",
         }
     }
 }
@@ -158,7 +152,7 @@ pub enum TokenKind {
     BigInteger(Symbol),
     /// Floating value without a digit-text companion; the scanner uses this for the `∞` glyph.
     Float(f64),
-    /// A math constant glyph (`π`, `ℯ`), always this token and never a name.
+    /// A math constant glyph (`π`), always this token and never a name.
     MathAtom(MathAtom),
     /// Decimal float carrying both an `f64` approximation and exact cleaned source text.
     ///

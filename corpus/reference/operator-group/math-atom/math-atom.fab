@@ -3,23 +3,23 @@ term = "π"
 kind = "operator-group"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "type_annotation", "owned_type", "base_type", "incipit_stmt", "literal", "unary_expr", "additive_expr", "multiplicative_expr", "expression", "nota_stmt"]
 category = "arithmetic"
-summary = "The math constants π and ℯ: exact reals that round once into the width that stores them."
-syntax = "π | ℯ"
+summary = "The math constant π: an exact real that rounds once into the width that stores it."
+syntax = "π"
 related = ["math-word", "fractus-trig", "∞"]
 locale = "en"
 
 +++ faber
 # =============================================================================
-# π — The math constants π and ℯ
+# π — The math constant π
 # =============================================================================
 #
 # What this teaches:
-#   • `π` and `ℯ` are literal atoms, the exact real numbers, not f64 values
+#   • `π` is a literal atom, the exact real number, not an f64 value
 #   • Each store rounds the atom once into its own width: an `f32` gets the
 #     nearest `f32` to π, not π rounded to `f64` and then to `f32`, and a
 #     `d64` gets eight decimal places, rounded half to even
 #   • With no expected type the atom is an `f64`
-#   • The glyphs are always the atoms: a binding named `e` is a different name
+#   • `ℯ` is an identifier normalized to `e`; use `exp` for exponentials
 #
 # Common mistakes:
 #   • `2πr` — there is no implicit multiplication; write `2.0 * π * r`
@@ -30,33 +30,36 @@ locale = "en"
 
 main {
     print π
-    print ℯ
 
     let f32 narrow_pi ← π
-    let f32 narrow_e ← ℯ
     print narrow_pi
-    print narrow_e
 
     let d64 decimal_pi ← π
-    let d64 decimal_e ← ℯ
     print decimal_pi
-    print decimal_e
 
     let f64 r ← 2.0
     print 2.0 * π * r
     print -π
 
-    let f64 e ← 5.0
+    let f64 ℯ ← 5.0
     print e + 1.0
+    let f64 expected ← 2.718281828459045
+    let f64 x ← 1.0
+    let f64 literal_exp ← exp 1.0
+    let f64 prefix_exp ← exp x
+    let f64 method_exp ← x.exp()
+    print (literal_exp - expected).abs() < 0.000000000001
+    print (prefix_exp - expected).abs() < 0.000000000001
+    print (method_exp - expected).abs() < 0.000000000001
 }
 
 +++ text stdout
 3.141592653589793
-2.718281828459045
 3.1415927
-2.7182817
 3.14159265
-2.71828183
 12.566370614359172
 -3.141592653589793
 6.0
+true
+true
+true

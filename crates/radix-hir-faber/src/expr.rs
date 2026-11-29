@@ -365,11 +365,11 @@ impl super::FaberCodegen<'_> {
             }
             HirExpressionKind::Literal(HirLiteral::FloatText { text, .. })
                 if self.glyph_ids.contains(&expr.id)
-                    && let Some(atom) = [radix_lexer::MathAtom::Pi, radix_lexer::MathAtom::E]
+                    && let Some(atom) = [radix_lexer::MathAtom::Pi]
                         .into_iter()
                         .find(|atom| atom.digits() == self.interner.resolve(*text)) =>
             {
-                // Authored `π` / `ℯ`: lowering gave it the atom's digits and
+                // Authored `π`: lowering gave it the atom's digits and
                 // recorded the node id; the glyph is the authored surface.
                 writer.write(&atom.glyph().to_string());
             }

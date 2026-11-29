@@ -1929,7 +1929,7 @@ pub enum Literal {
     BigInt(Symbol),
     /// Floating value stored only as the lexer's `f64` result.
     Float(f64),
-    /// A math constant glyph (`π`, `ℯ`) with its thirty-digit decimal text in the
+    /// A math constant glyph (`π`) with its thirty-digit decimal text in the
     /// interner; it lowers as a decimal literal, so each store rounds it once.
     MathAtom {
         /// The authored constant.

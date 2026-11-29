@@ -142,7 +142,7 @@ pub fn lower_expr(lowerer: &mut Lowerer, expr: &Expr) -> HirExpression {
 
     let kind = match &expr.kind {
         ExprKind::Literal(lit) => {
-            // An authored `π` / `ℯ` is recorded so Faber re-emission prints the
+            // An authored `π` is recorded so Faber re-emission prints the
             // glyph instead of its digits.
             if matches!(lit, Literal::MathAtom { .. }) {
                 lowerer.presentation.glyph_ids.push(id);

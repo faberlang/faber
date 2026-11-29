@@ -678,7 +678,7 @@ pub(crate) struct TypeChecker<'a> {
     /// position, a compile-time store.
     compile_time_locals: FxHashSet<DefId>,
     /// Authored glyph node ids from lowering. On a decimal literal the only
-    /// glyph is a math atom (`π`, `ℯ`), whose digits round into a `d64`.
+    /// glyph is a math atom (`π`), whose digits round into a `d64`.
     glyph_ids: FxHashSet<HirId>,
     /// `Coalesce` node ids authored as `coalesce each`: the element-wise fill.
     pub(super) coalesce_each_ids: FxHashSet<HirId>,

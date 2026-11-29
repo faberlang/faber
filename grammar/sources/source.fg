@@ -197,13 +197,6 @@ role = "range"
 claiming_slots = ["range_tail", "vel_range_tail"]
 
 [[glyphs]]
-glyph = "ℯ"
-codepoint = "U+212F"
-unicode_name = "SCRIPT SMALL E"
-role = "literal"
-claiming_slots = ["literal"]
-
-[[glyphs]]
 glyph = "←"
 codepoint = "U+2190"
 unicode_name = "LEFTWARDS ARROW"
@@ -1677,7 +1670,7 @@ template_argument := 'sparge'? IDENTIFIER ':' expression
 # `∞` and `nonnumerus` are non-finite floating-point literals; `nonnumerus`
 # is claimed only in the literal slot (a following `(` keeps it a call).
 literal := NUMBER | STRING | ASCII_STRING | BACKTICK_STRING | OCTETI_STRING
-         | 'verum' | 'falsum' | 'nulla' | '∞' | 'nonnumerus' | 'π' | 'ℯ'
+         | 'verum' | 'falsum' | 'nulla' | '∞' | 'nonnumerus' | 'π'
 # The inline regex literal (ruling d381ae56): the file locale's regex type
 # word followed by a slash-delimited raw body, or `_` followed by the body
 # when the expected slot supplies the type. A bare `/pattern/` is not legal:
