@@ -37,6 +37,7 @@ const KNOWN_VARIANTS: &[&str] = &[
     "RmsNormalization",
     "Rope",
     "CausalMaskedSoftmax",
+    "CruxEntropia",
     "QuantizedMatMul",
     "GroupedMatMul",
     "BatchedAttention",
@@ -238,6 +239,10 @@ fn representative_plans() -> [CollectionKernelPlan; KNOWN_VARIANTS.len()] {
             dims: RowOpDims::Literal { rows: 1, width: 1 },
             rows: 1,
             cols: 1,
+        }),
+        CollectionKernelPlan::CruxEntropia(CruxEntropiaPlan {
+            dims: RowOpDims::Literal { rows: 1, width: 1 },
+            epsilon: PlanEpsilon::F32(1),
         }),
         CollectionKernelPlan::QuantizedMatMul(dummy_quantized_matmul()),
         CollectionKernelPlan::GroupedMatMul(dummy_grouped_matmul()),
