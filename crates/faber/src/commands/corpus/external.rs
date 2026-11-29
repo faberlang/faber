@@ -696,12 +696,12 @@ fn run_case(
     // file-shaped emit and the recipe build are both replaced by that command.
     let package_build = (case.input.is_dir()
         || recipe.product
-        || (target == "ts"
-            && faber_cli::package::use_package_compiler_for_build(
-                radix::module::Target::HirTypeScript,
-                &case.input,
-                false,
-            )))
+        || api_target.is_some_and(|api_target| {
+            matches!(
+                api_target,
+                radix::module::Target::HirC | radix::module::Target::HirTypeScript
+            ) && faber_cli::package::use_package_compiler_for_build(api_target, &case.input, false)
+        }))
         && matches!(mode, "external" | "build");
     // What the package build produced decides which recipe steps still apply: a
     // linked artifact replaces them, an emitted source file or a module set goes

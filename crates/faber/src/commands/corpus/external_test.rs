@@ -1854,3 +1854,80 @@ fn source_policy_corpus_mir_forwards_only_explicit_home() {
     assert!(mir[0].contains(&format!("--library-home {}", home.display())));
     assert!(!mir[1].contains("--library-home"));
 }
+
+#[cfg(unix)]
+#[test]
+fn sibling_importing_c_corpus_case_routes_through_package_build() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().expect("temporary c corpus directory");
+    let numeri = dir.path().join("numeri.fab");
+    let entry = dir.path().join("cross-module.fab");
+    fs::write(
+        &numeri,
+        "@ public\nconst int BASE = 5\n\n@ public\nfn septem() → int {\n    return 7\n}\n",
+    )
+    .expect("write numeri.fab");
+    fs::write(
+        &entry,
+        "import from \"./numeri\"\n\nconst int A = comptime {\n    return numeri.BASE + 1\n}\n\nconst int B = comptime {\n    return numeri.septem()\n}\n\nmain {\n    print A\n    print B\n}\n",
+    )
+    .expect("write cross-module.fab");
+
+    let recorded = dir.path().join("build-args.txt");
+    let faber = dir.path().join("fake-faber");
+    let script = format!(
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\nprintf '#!/bin/sh\\nprintf \"6\\\\n7\\\\n\"\\n' > program\nchmod +x program\nprintf '%s/program\\n' \"$PWD\"\n",
+        recorded.display()
+    );
+    fs::write(&faber, script).expect("write stand-in faber");
+    fs::set_permissions(&faber, fs::Permissions::from_mode(0o755)).expect("chmod stand-in faber");
+
+    let mut test_case = case(Outcome::Pass, None);
+    test_case.dir = dir.path().to_path_buf();
+    test_case.input = entry.clone();
+    test_case.expect = Some(Expected {
+        exit: 0,
+        exit_nonzero: false,
+        stdout: Some(Fixture::text("6\n7\n")),
+        stderr: None,
+        stdout_contains: None,
+        stderr_contains: None,
+        check_only: false,
+    });
+    let mut recipe = external_recipe();
+    recipe.emit = Some("c".to_owned());
+    recipe.run = vec!["{artifact}".to_owned()];
+
+    let workspace = dir.path().join("workspace");
+    let mut build_ms = 0.0;
+    let row = super::run_case(
+        &test_case,
+        0,
+        "c",
+        "external",
+        &recipe,
+        &faber,
+        dir.path(),
+        &workspace,
+        std::time::Instant::now(),
+        &mut build_ms,
+        None,
+    );
+    assert_eq!(row["status"], "pass", "{row}");
+
+    let args: Vec<String> = fs::read_to_string(&recorded)
+        .expect("read recorded build args")
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(
+        args.get(0..4),
+        Some(
+            ["build", "-t", "c", &entry.display().to_string()]
+                .map(str::to_owned)
+                .as_slice()
+        ),
+        "sibling-importing C corpus case must route through `faber build -t c`: {args:?}"
+    );
+}
