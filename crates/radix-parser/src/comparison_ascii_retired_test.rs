@@ -97,4 +97,5 @@ fn generic_angle_brackets_are_untouched() {
 fn comparison_inside_a_generic_argument_list_still_reports() {
     // The comparison sits in the call's argument, not between the angle brackets.
     assert_eq!(retired("sit _ n ← f<numerus>(a < b)"), vec![pair("<", "≺")]);
+    assert_eq!(retired("sit _ n ← f<numerus>(a > b)"), vec![pair(">", "≻")]);
 }
