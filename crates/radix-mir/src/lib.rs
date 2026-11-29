@@ -11,9 +11,8 @@
 //!
 //! It deliberately does not own HIR→MIR lowering (`radix-mir-lower`),
 //! execution (`radix-mir-interpreter`), portable images (`radix-mir-fmir`), or
-//! target text emission (`radix-mir-wgsl`, `radix-mir-llvm`,
-//! `radix-mir-clif`); those crates consume the model defined here. The
-//! `radix` façade package re-exports part of this surface for library
+//! target text emission (`radix-mir-wgsl`, `radix-mir-clif`); those crates
+//! consume the model defined here. The `radix` façade package re-exports part of this surface for library
 //! consumers.
 //!
 //! Boundary and effects: the crate reads `radix-types` type tables and

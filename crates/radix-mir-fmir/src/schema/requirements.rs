@@ -66,8 +66,7 @@ pub struct ArtifactCompatibilityRow {
 }
 
 /// The declarative artifact-compatibility table: the rows the caller
-/// assembles from the compiled-in leaves (for example
-/// `radix_mir_llvm::compat::cuda_compatibility_rows`) and passes into
+/// assembles from the compiled-in leaves and passes into
 /// [`admit_device_section_with_compat`](crate::schema::admit_device_section_with_compat).
 /// A caller that does not assemble a leaf-owned table uses
 /// [`default_compatibility_table`] instead.
