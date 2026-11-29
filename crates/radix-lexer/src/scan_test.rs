@@ -800,6 +800,8 @@ fn transpose_lookalikes_get_the_canonical_suffix_advice() {
     assert_homoglyph_did_you_mean("xᵗ", "ᵗ", "⊺");
     assert_homoglyph_did_you_mean("x ᵗ", "ᵗ", "⊺");
     assert_homoglyph_did_you_mean("⊤", "⊤", "⊺");
+    assert_homoglyph_did_you_mean("x⊤", "⊤", "⊺");
+    assert_homoglyph_did_you_mean("x ⊤", "⊤", "⊺");
     let attached = lex("xᵗy");
     assert_eq!(attached.errors.len(), 1);
     assert_eq!(attached.errors[0].span, crate::Span::new(1, 4));
