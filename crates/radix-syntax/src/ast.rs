@@ -401,6 +401,9 @@ pub struct TypeParam {
     /// Contract bounds written `T implet C<T> ∩ D<T>`.
     /// Empty when the parameter is unbounded.
     pub bounds: Vec<ContractRefExpr>,
+    /// Scoped policy domain written `via P ∈ MyEnum` or `via P ∈ [a, b]`.
+    /// `None` leaves the parameter's policy words unrestricted.
+    pub domain: Option<TypeParamDomain>,
     /// Source byte span covering this construct.
     pub span: Span,
 }
@@ -444,6 +447,15 @@ pub struct ContractRefExpr {
     pub args: Vec<TypeExpr>,
     /// Source byte span covering this construct.
     pub span: Span,
+}
+
+/// Written scoped policy domain of one `via` parameter.
+#[derive(Debug)]
+pub enum TypeParamDomain {
+    /// `via P ∈ MyEnum`: a named enum whose variants are the domain's members.
+    Named(Ident),
+    /// `via P ∈ [a, b]`: an anonymous member list in declaration order.
+    Members(Vec<Ident>),
 }
 
 /// Source-shaped default on one generic parameter.

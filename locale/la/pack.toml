@@ -1685,6 +1685,10 @@ help = "fix the AST construct for lowering"
 message = "atomic requires compiler-owned syntax; use atomic<T>"
 help = "fix the AST construct for lowering"
 
+[diagnostics.SEM008.issues.generic_policy_domain_unsupported]
+message = "fines consilii per `∈` nondum deducuntur"
+help = "finem `∈` tolle et consilium in vocatione explicite da"
+
 [diagnostics.SEM008.issues.implet_bound_on_type_declaration]
 message = "an {implet} bound is allowed only on a function's type parameter"
 help = "move the bound to the functions that use the type, or remove it"

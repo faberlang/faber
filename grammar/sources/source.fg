@@ -1202,8 +1202,11 @@ page_param     := 'pagina' IDENTIFIER generic_type_default?
 size_param     := 'magnitudo' IDENTIFIER generic_size_default?
 # `via` is claimed here only when an IDENTIFIER follows (`<via>` stays an
 # ordinary type parameter named `via`). A policy parameter carries a compile-time
-# policy name bound at specialization and may carry a bare-member default.
-policy_param   := 'via' IDENTIFIER generic_policy_default?
+# policy name bound at specialization, may scope that name to a policy domain
+# (`∈` a named enum or an anonymous `[...]` member list), and may carry a
+# bare-member default.
+policy_param   := 'via' IDENTIFIER generic_policy_domain? generic_policy_default?
+generic_policy_domain := '∈' (IDENTIFIER | '[' IDENTIFIER (',' IDENTIFIER)* ']')
 generic_policy_default := '=' IDENTIFIER
 # defaults are declaration-time facts; once one parameter defaults, every following parameter must default (`generic_default_not_trailing`)
 # `generic_bound` (D1.1-D1.3, C1): a type parameter may name the contracts its

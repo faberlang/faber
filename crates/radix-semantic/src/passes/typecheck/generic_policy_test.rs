@@ -29,6 +29,31 @@ fn rejects_with_issue(fixture: &AnalyzedFixture, issue: &str) {
 }
 
 #[test]
+fn refuses_a_scoped_policy_domain_by_name() {
+    let named = crate::test_support::analyze_source_la(
+        r"functio tag<via V ∈ Strategy>(numerus x) → numerus {
+    redde x
+}
+
+incipit {
+    sit numerus y ← tag<via summa>(7)
+}",
+    );
+    rejects_with_issue(&named, "generic_policy_domain_unsupported");
+
+    let listed = crate::test_support::analyze_source_la(
+        r"functio tag<via V ∈ [par, impar] = par>(numerus x) → numerus {
+    redde x
+}
+
+incipit {
+    sit numerus y ← tag(7)
+}",
+    );
+    rejects_with_issue(&listed, "generic_policy_domain_unsupported");
+}
+
+#[test]
 fn binds_concrete_policy_and_records_witness() {
     let fixture = crate::test_support::analyze_source_la(
         r"functio tag<via V>(numerus x) → numerus {

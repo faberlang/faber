@@ -177,38 +177,58 @@ impl Lowerer<'_> {
     fn lower_type_params(&mut self, params: &[TypeParam]) -> Vec<HirTypeParam> {
         params
             .iter()
-            .map(|param| HirTypeParam {
-                def_id: self.next_def_id(),
-                kind: param.kind,
-                name: param.name.name,
-                span: param.span,
-                constraint: match param.numeric_marker.map(|marker| marker.kind) {
-                    Some(radix_syntax::NumericParamKind::Float) => HirTypeParamConstraint::Float,
-                    Some(radix_syntax::NumericParamKind::Signed) => HirTypeParamConstraint::Signed,
-                    Some(radix_syntax::NumericParamKind::Unsigned) => {
-                        HirTypeParamConstraint::Unsigned
-                    }
-                    Some(radix_syntax::NumericParamKind::Bits) => HirTypeParamConstraint::Bits,
-                    Some(radix_syntax::NumericParamKind::Word) => HirTypeParamConstraint::Word,
-                    Some(radix_syntax::NumericParamKind::Page) => HirTypeParamConstraint::Page,
-                    None => HirTypeParamConstraint::Any,
-                },
-                // The parser guarantees the default variant matches the
-                // declared sort, so lowering maps the payload without
-                // re-checking the pairing.
-                default: param.default.as_ref().map(|default| match default {
-                    radix_syntax::GenericParamDefault::Typus(ty) => {
-                        radix_types::SemanticGenericParamDefault::Typus(
-                            self.lower_parameter_type(ty),
-                        )
-                    }
-                    radix_syntax::GenericParamDefault::Magnitudo { value, .. } => {
-                        radix_types::SemanticGenericParamDefault::Magnitudo(*value)
-                    }
-                    radix_syntax::GenericParamDefault::Via(member, _) => {
-                        radix_types::SemanticGenericParamDefault::Via(member.name)
-                    }
-                }),
+            .map(|param| {
+                // A scoped policy domain (`via P ∈ MyEnum` / `via P ∈ [a, b]`)
+                // is parsed and carried by the syntax tree, but its member
+                // resolution and admission checks are not lowered yet. Refuse
+                // it by name instead of silently letting the parameter widen
+                // to every policy word.
+                if let Some(domain) = &param.domain {
+                    self.current_span = match domain {
+                        radix_syntax::TypeParamDomain::Named(ident) => ident.span,
+                        radix_syntax::TypeParamDomain::Members(members) => {
+                            members.first().map_or(param.span, |first| first.span)
+                        }
+                    };
+                    self.error("generic_policy_domain_unsupported");
+                }
+                HirTypeParam {
+                    def_id: self.next_def_id(),
+                    kind: param.kind,
+                    name: param.name.name,
+                    span: param.span,
+                    constraint: match param.numeric_marker.map(|marker| marker.kind) {
+                        Some(radix_syntax::NumericParamKind::Float) => {
+                            HirTypeParamConstraint::Float
+                        }
+                        Some(radix_syntax::NumericParamKind::Signed) => {
+                            HirTypeParamConstraint::Signed
+                        }
+                        Some(radix_syntax::NumericParamKind::Unsigned) => {
+                            HirTypeParamConstraint::Unsigned
+                        }
+                        Some(radix_syntax::NumericParamKind::Bits) => HirTypeParamConstraint::Bits,
+                        Some(radix_syntax::NumericParamKind::Word) => HirTypeParamConstraint::Word,
+                        Some(radix_syntax::NumericParamKind::Page) => HirTypeParamConstraint::Page,
+                        None => HirTypeParamConstraint::Any,
+                    },
+                    // The parser guarantees the default variant matches the
+                    // declared sort, so lowering maps the payload without
+                    // re-checking the pairing.
+                    default: param.default.as_ref().map(|default| match default {
+                        radix_syntax::GenericParamDefault::Typus(ty) => {
+                            radix_types::SemanticGenericParamDefault::Typus(
+                                self.lower_parameter_type(ty),
+                            )
+                        }
+                        radix_syntax::GenericParamDefault::Magnitudo { value, .. } => {
+                            radix_types::SemanticGenericParamDefault::Magnitudo(*value)
+                        }
+                        radix_syntax::GenericParamDefault::Via(member, _) => {
+                            radix_types::SemanticGenericParamDefault::Via(member.name)
+                        }
+                    }),
+                }
             })
             .collect()
     }

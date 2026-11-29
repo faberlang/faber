@@ -93,570 +93,572 @@ page_param ::= '頁' IDENTIFIER generic_type_default?
 # [041] size_param
 size_param ::= '尺寸' IDENTIFIER generic_size_default?
 # [042] policy_param
-policy_param ::= '經由' IDENTIFIER generic_policy_default?
-# [043] generic_policy_default
+policy_param ::= '經由' IDENTIFIER generic_policy_domain? generic_policy_default?
+# [043] generic_policy_domain
+generic_policy_domain ::= '∈' (IDENTIFIER | '[' IDENTIFIER (',' IDENTIFIER)* ']')
+# [044] generic_policy_default
 generic_policy_default ::= '=' IDENTIFIER
-# [044] generic_bound
+# [045] generic_bound
 generic_bound ::= '實作' contract_ref ('∩' contract_ref)*
-# [045] contract_ref
+# [046] contract_ref
 contract_ref ::= IDENTIFIER ('<' type_annotation (',' type_annotation)* '>')?
-# [046] generic_type_default
+# [047] generic_type_default
 generic_type_default ::= '=' type_annotation
-# [047] generic_size_default
+# [048] generic_size_default
 generic_size_default ::= '=' NATURAL
-# [048] call_type_args
+# [049] call_type_args
 call_type_args ::= '<' call_type_arg (',' call_type_arg)* '>'
-# [049] call_type_arg
+# [050] call_type_arg
 call_type_arg ::= policy_arg | type_annotation | call_size_arg
-# [050] policy_arg
+# [051] policy_arg
 policy_arg ::= '經由' IDENTIFIER
-# [051] call_size_arg
+# [052] call_size_arg
 call_size_arg ::= NATURAL dimension_tail? | IDENTIFIER dimension_tail | spelled_lift | '[' figura_list? ']'
-# [052] dimension_tail
+# [053] dimension_tail
 dimension_tail ::= ('/' NATURAL)+ (('+' | '-') NATURAL)* | (('+' | '-') NATURAL)+
-# [053] parameter
+# [054] parameter
 parameter ::= '其餘'? '軸'? type_annotation name_slot '可選'? ('作為' IDENTIFIER)? ('或取' expression)?
-# [054] func_modifier
+# [055] func_modifier
 func_modifier ::= '引數' IDENTIFIER | '錯誤' IDENTIFIER | '出口' (IDENTIFIER | NATURAL) | '不變' | '可拋' | '自由' | '可選項' IDENTIFIER | '純'
-# [055] callable_purity
+# [056] callable_purity
 callable_purity ::= ('自由' | '純')+
-# [056] callable_posture
+# [057] callable_posture
 callable_posture ::= ('異步' '流'?) | '流'
-# [057] return_clause
+# [058] return_clause
 return_clause ::= '→' type_annotation
-# [058] alternate_exit_clause
+# [059] alternate_exit_clause
 alternate_exit_clause ::= '⇥' type_annotation
-# [059] ergo_joint
+# [060] ergo_joint
 ergo_joint ::= '則'
-# [060] clausura_joint
+# [061] clausura_joint
 clausura_joint ::= '∴'
-# [061] clausura_expr
+# [062] clausura_expr
 clausura_expr ::= compact_clausura_expr | clausura_legacy_expr
-# [062] compact_clausura_expr
+# [063] compact_clausura_expr
 compact_clausura_expr ::= clausura_signature clausura_joint (expression | fac_block)
-# [063] clausura_signature
+# [064] clausura_signature
 clausura_signature ::= (clausura_param | '(' clausura_params? ')') callable_purity? return_clause? alternate_exit_clause?
-# [064] fac_block
+# [065] fac_block
 fac_block ::= '執行' fac_modifier? block_stmt cape_clause?
-# [065] clausura_legacy_expr
+# [066] clausura_legacy_expr
 clausura_legacy_expr ::= '閉包' clausura_params? callable_purity? ('→' type_annotation)? (':' expression | block_stmt)
-# [066] clausura_params
+# [067] clausura_params
 clausura_params ::= clausura_param (',' clausura_param)*
-# [067] clausura_param
+# [068] clausura_param
 clausura_param ::= type_annotation name_slot
-# [068] genus_decl
+# [069] genus_decl
 genus_decl ::= '類型' IDENTIFIER generic_params? ('實作' contract_ref ((',' | '∩') contract_ref)*)? '{' genus_member* '}'
-# [069] genus_member
+# [070] genus_member
 genus_member ::= annotation* (genus_field_decl | functio_method_decl) | kernel_decl | nondum_method_decl
-# [070] nondum_method_decl
+# [071] nondum_method_decl
 nondum_method_decl ::= annotation* nondum_annotation annotation* '函式' IDENTIFIER generic_params? '(' param_list ')' func_modifier* callable_posture? return_clause? alternate_exit_clause?
-# [071] genus_field_decl
+# [072] genus_field_decl
 genus_field_decl ::= (('設為' | '變值') type_annotation IDENTIFIER '可選'? ('=' const_init)?) | genus_const_decl
-# [072] genus_const_decl
+# [073] genus_const_decl
 genus_const_decl ::= '定值' type_annotation IDENTIFIER '=' const_init
-# [073] field_decl
+# [074] field_decl
 field_decl ::= (('設為' | '變值')? type_annotation IDENTIFIER '可選'? ('=' const_init)?) | genus_const_decl
-# [074] functio_method_decl
+# [075] functio_method_decl
 functio_method_decl ::= '函式' IDENTIFIER generic_params? '(' param_list ')' func_modifier* callable_posture? return_clause? alternate_exit_clause? block_stmt
-# [075] annotation
+# [076] annotation
 annotation ::= nucleum_annotation | radix_annotation | braced_annotation | annotation_sugar
-# [076] annotation_name
+# [077] annotation_name
 annotation_name ::= ANNOTATION_NAME | '片段'
-# [077] braced_annotation
+# [078] braced_annotation
 braced_annotation ::= '@' annotation_name '{' annotation_field_list? '}'
-# [078] annotation_field_list
+# [079] annotation_field_list
 annotation_field_list ::= annotation_field (',' annotation_field)*
-# [079] annotation_field
+# [080] annotation_field
 annotation_field ::= ANNOTATION_FIELD_NAME '=' (expression | concrete_type)
-# [080] annotation_sugar
+# [081] annotation_sugar
 annotation_sugar ::= '@' annotation_name NON_NEWLINE_TOKEN* NEWLINE
-# [081] nucleum_annotation
+# [082] nucleum_annotation
 nucleum_annotation ::= nucleum_sugar | nucleum_braced
-# [082] nucleum_sugar
+# [083] nucleum_sugar
 nucleum_sugar ::= '@' '內核' nucleum_modifier? NEWLINE
-# [083] nucleum_braced
+# [084] nucleum_braced
 nucleum_braced ::= '@' '內核' '{' '}'
-# [084] nucleum_modifier
+# [085] nucleum_modifier
 nucleum_modifier ::= nucleum_tier
-# [085] nucleum_tier
+# [086] nucleum_tier
 nucleum_tier ::= '寬鬆' | '不安全'
-# [086] radix_annotation
+# [087] radix_annotation
 radix_annotation ::= '@' 'radix' radix_directive NEWLINE
-# [087] radix_directive
+# [088] radix_directive
 radix_directive ::= 'lane' STRING | 'backward' STRING | 'contract' STRING | '型別' IDENTIFIER '傳入' concrete_type+
-# [088] ad_annotation
+# [089] ad_annotation
 ad_annotation ::= '@' '應答' ASCII_STRING NEWLINE
-# [089] nondum_annotation
+# [090] nondum_annotation
 nondum_annotation ::= '@' '不穩定' NON_NEWLINE_TOKEN* NEWLINE | '@' '不穩定' '{' annotation_field_list? '}'
-# [090] implendum_decl
+# [091] implendum_decl
 implendum_decl ::= '待實作介面' IDENTIFIER generic_params? '{' implendum_method_decl* '}'
-# [091] implendum_method_decl
+# [092] implendum_method_decl
 implendum_method_decl ::= annotation* '函式' IDENTIFIER '(' param_list ')' func_modifier* callable_posture? return_clause? alternate_exit_clause?
-# [092] typus_decl
+# [093] typus_decl
 typus_decl ::= '型別' IDENTIFIER generic_params? '=' type_annotation
-# [093] ordo_decl
+# [094] ordo_decl
 ordo_decl ::= '列舉' IDENTIFIER '{' enum_member (',' enum_member)* '}'
-# [094] enum_member
+# [095] enum_member
 enum_member ::= IDENTIFIER ('=' ('-'? NUMBER | STRING))?
-# [095] discretio_decl
+# [096] discretio_decl
 discretio_decl ::= '分支聯集' IDENTIFIER generic_params? '{' union_fields? variant (',' variant)* '}'
-# [096] union_fields
+# [097] union_fields
 union_fields ::= annotation+ field_decl union_member*
-# [097] union_member
+# [098] union_member
 union_member ::= annotation* field_decl
-# [098] variant
+# [099] variant
 variant ::= IDENTIFIER ('{' variant_fields '}')?
-# [099] variant_fields
+# [100] variant_fields
 variant_fields ::= (type_annotation IDENTIFIER)*
-# [100] schema_decl
+# [101] schema_decl
 schema_decl ::= '結構' IDENTIFIER '{' (schema_column (NEWLINE schema_column)*)? '}'
-# [101] schema_column
+# [102] schema_column
 schema_column ::= '欄位' type_annotation IDENTIFIER (':' IDENTIFIER)?
-# [102] importa_decl
+# [103] importa_decl
 importa_decl ::= importa_record | importa_sugar
-# [103] importa_record
+# [104] importa_record
 importa_record ::= '匯入' '{' import_field_list '}'
-# [104] import_field_list
+# [105] import_field_list
 import_field_list ::= import_field (',' import_field)*
-# [105] import_field
+# [106] import_field
 import_field ::= ex_field | visibilitas_field | nomen_field | ut_field | omnia_field
-# [106] ex_field
+# [107] ex_field
 ex_field ::= '取自' '=' STRING
-# [107] visibilitas_field
+# [108] visibilitas_field
 visibilitas_field ::= '可見性' '=' publica
-# [108] nomen_field
+# [109] nomen_field
 nomen_field ::= '名稱' '=' IDENTIFIER
-# [109] ut_field
+# [110] ut_field
 ut_field ::= '作為' '=' IDENTIFIER
-# [110] omnia_field
+# [111] omnia_field
 omnia_field ::= '全部' '=' IDENTIFIER
-# [111] importa_sugar
+# [112] importa_sugar
 importa_sugar ::= '匯入' '取自' STRING publica? (named_import | wildcard_import | selective_import)? | '匯入' import_target STRING publica? (named_import | wildcard_import | selective_import)?
-# [112] import_target
+# [113] import_target
 import_target ::= IDENTIFIER
-# [113] publica
+# [114] publica
 publica ::= '公開'
-# [114] named_import
+# [115] named_import
 named_import ::= '設為' IDENTIFIER | IDENTIFIER ('作為' IDENTIFIER)?
-# [115] wildcard_import
+# [116] wildcard_import
 wildcard_import ::= '*' '作為' IDENTIFIER
-# [116] selective_import
+# [117] selective_import
 selective_import ::= '設為' object_pattern | '定值' import_value_binding (',' import_value_binding)*
-# [117] import_value_binding
+# [118] import_value_binding
 import_value_binding ::= IDENTIFIER ('作為' IDENTIFIER)?
-# [118] type_annotation
+# [119] type_annotation
 type_annotation ::= union_hole_type | concrete_type
-# [119] concrete_type
+# [120] concrete_type
 concrete_type ::= intersection_type ('∪' intersection_type)*
-# [120] union_hole_type
+# [121] union_hole_type
 union_hole_type ::= ('從' | '變值' | '擁有' | '拷貝')? '∪'
-# [121] intersection_type
+# [122] intersection_type
 intersection_type ::= owned_type ('∩' owned_type)*
-# [122] owned_type
+# [123] owned_type
 owned_type ::= ('從' | '變值' | '擁有' | '拷貝')? base_type
-# [123] base_type
+# [124] base_type
 base_type ::= hole_type | function_type | param_float_type | width_type_sugar | ratio_type | failable_promissum_type | qualified_type type_arguments?
-# [124] param_float_type
+# [125] param_float_type
 param_float_type ::= '小數' '[' figura ',' figura (',' figura)? ']'
-# [125] failable_promissum_type
+# [126] failable_promissum_type
 failable_promissum_type ::= IDENTIFIER '<' type_annotation alternate_exit_clause '>'
-# [126] ratio_type
+# [127] ratio_type
 ratio_type ::= 'ratio' '<' ('*' | labeled_type_argument (',' labeled_type_argument)*) '>'
-# [127] hole_type
+# [128] hole_type
 hole_type ::= '_'
-# [128] qualified_type
+# [129] qualified_type
 qualified_type ::= type_head ('.' IDENTIFIER)*
-# [129] type_head
+# [130] type_head
 type_head ::= IDENTIFIER | '模數'
-# [130] type_arguments
+# [131] type_arguments
 type_arguments ::= '<' type_argument (',' type_argument)* '>'
-# [131] type_argument
+# [132] type_argument
 type_argument ::= labeled_type_argument | policy_arg | range_argument | sized_range_argument | spelled_lift | type_annotation | NATURAL | shape_suffix
-# [132] labeled_type_argument
+# [133] labeled_type_argument
 labeled_type_argument ::= IDENTIFIER ':' type_annotation
-# [133] range_argument
+# [134] range_argument
 range_argument ::= range_bound range_glyph range_bound
-# [134] sized_range_argument
+# [135] sized_range_argument
 sized_range_argument ::= '尺寸' range_argument
-# [135] range_glyph
+# [136] range_glyph
 range_glyph ::= '‥' | '…'
-# [136] range_bound
+# [137] range_bound
 range_bound ::= '-'? NATURAL | '-'? NUMBER | '-'? '∞' | '尺寸'? IDENTIFIER (('+' | '-') NATURAL)?
-# [137] width_type_sugar
+# [138] width_type_sugar
 width_type_sugar ::= WIDTH_MARKER | WORDS_SUGAR | PAGES_SUGAR | COMPLEX_WIDTH_SUGAR | LISTA_WIDTH_SUGAR | (TENSOR_WIDTH_SUGAR | SPARSA_WIDTH_SUGAR | VECTOR_WIDTH_SUGAR) shape_suffix? | MATRIX_WIDTH_SUGAR shape_suffix
-# [138] shape_suffix
+# [139] shape_suffix
 shape_suffix ::= '[' figura_list? ']'
-# [139] figura
+# [140] figura
 figura ::= spelled_lift | figura_product (('+' | '-') NATURAL)*
-# [140] spelled_lift
+# [141] spelled_lift
 spelled_lift ::= '尺寸' lift_extent
-# [141] lift_extent
+# [142] lift_extent
 lift_extent ::= '_' | NATURAL | '-' NATURAL | '(' figura ')' | IDENTIFIER | '[' figura_list? ']'
-# [142] figura_product
+# [143] figura_product
 figura_product ::= figura_primary ('/' NATURAL)*
-# [143] figura_primary
+# [144] figura_primary
 figura_primary ::= '_' | NATURAL | IDENTIFIER | '[' figura_list? ']' | '(' figura ')'
-# [144] figura_list
+# [145] figura_list
 figura_list ::= figura (',' (figura | range_argument))*
-# [145] function_type
+# [146] function_type
 function_type ::= '(' type_list? ')' callable_purity? '→' type_annotation alternate_exit_clause?
-# [146] type_list
+# [147] type_list
 type_list ::= type_annotation (',' type_annotation)*
-# [147] si_stmt
+# [148] si_stmt
 si_stmt ::= '若' si_tail
-# [148] si_tail
+# [149] si_tail
 si_tail ::= expression arm ('否則若' si_tail | secus_clause)?
-# [149] secus_clause
+# [150] secus_clause
 secus_clause ::= '否則' else_arm
-# [150] arm
+# [151] arm
 arm ::= (block_stmt | ergo_joint statement) cape_clause?
-# [151] else_arm
+# [152] else_arm
 else_arm ::= (block_stmt | ergo_joint statement) cape_clause?
-# [152] dum_stmt
+# [153] dum_stmt
 dum_stmt ::= '當' expression (block_stmt | ergo_joint statement) cape_clause?
-# [153] itera_stmt
+# [154] itera_stmt
 itera_stmt ::= '遍歷' (itera_clause (',' itera_clause)* | '從' expression) apud_clause? filum_clause? (('變值' | '設為') itera_binding)? ('若' expression)* (block_stmt | ergo_joint statement) cape_clause?
-# [154] itera_clause
+# [155] itera_clause
 itera_clause ::= ('取自' | '範圍') expression ('與' expression)* | implied_range ('與' (implied_range | expression))*
-# [155] implied_range
+# [156] implied_range
 implied_range ::= ('之前' | '直到') additive_expr ('每' additive_expr)?
-# [156] itera_binding
+# [157] itera_binding
 itera_binding ::= array_pattern | object_pattern | name_slot conversio_expr? (('與' name_slot conversio_expr?) | (',' name_slot conversio_expr?))*
-# [157] apud_clause
+# [158] apud_clause
 apud_clause ::= '在' '[' IDENTIFIER (',' IDENTIFIER)* ']'
-# [158] elige_stmt
+# [159] elige_stmt
 elige_stmt ::= '選擇' expression '{' casu_elige_clause* ceterum_clause? '}' cape_clause?
-# [159] casu_elige_clause
+# [160] casu_elige_clause
 casu_elige_clause ::= '分支' expression (block_stmt | ergo_joint statement)
-# [160] ceterum_clause
+# [161] ceterum_clause
 ceterum_clause ::= '預設' (block_stmt | ergo_joint statement)
-# [161] discerne_stmt
+# [162] discerne_stmt
 discerne_stmt ::= '比對' '全部'? discriminants '{' casu_variant_clause* ceterum_clause? '}'
-# [162] discriminants
+# [163] discriminants
 discriminants ::= subject_path ('與' subject_path)*
-# [163] subject_path
+# [164] subject_path
 subject_path ::= IDENTIFIER ('.' IDENTIFIER)*
-# [164] casu_variant_clause
+# [165] casu_variant_clause
 casu_variant_clause ::= '分支' patterns (block_stmt | ergo_joint statement)
-# [165] patterns
+# [166] patterns
 patterns ::= pattern ('與' pattern)*
-# [166] pattern
+# [167] pattern
 pattern ::= pattern_atom ('或' pattern_atom)*
-# [167] pattern_atom
+# [168] pattern_atom
 pattern_atom ::= '_' | negated_number | literal | type_pattern | (IDENTIFIER ut_pattern?)
-# [168] negated_number
+# [169] negated_number
 negated_number ::= '-' NUMBER
-# [169] type_pattern
+# [170] type_pattern
 type_pattern ::= IDENTIFIER type_arguments? ut_pattern?
-# [170] ut_pattern
+# [171] ut_pattern
 ut_pattern ::= ('作為' IDENTIFIER) | (('設為' | '變值') pattern_binding (',' pattern_binding)*)
-# [171] pattern_binding
+# [172] pattern_binding
 pattern_binding ::= (IDENTIFIER ('作為' IDENTIFIER)?) | '?'
-# [172] custodi_stmt
+# [173] custodi_stmt
 custodi_stmt ::= '守衛' '{' si_guard_clause+ '}'
-# [173] si_guard_clause
+# [174] si_guard_clause
 si_guard_clause ::= '若' expression (block_stmt | ergo_joint statement)
-# [174] ex_stmt
+# [175] ex_stmt
 ex_stmt ::= '取自' expression ('設為' | '變值') extract_fields
-# [175] extract_fields
+# [176] extract_fields
 extract_fields ::= extract_field (',' extract_field)* (',' ceteri_field)? | ceteri_field
-# [176] extract_field
+# [177] extract_field
 extract_field ::= IDENTIFIER ('作為' IDENTIFIER)?
-# [177] ceteri_field
+# [178] ceteri_field
 ceteri_field ::= '其餘' IDENTIFIER
-# [178] redde_stmt
+# [179] redde_stmt
 redde_stmt ::= '傳回' ('執行緒' expression? | '等棄' expression | expression?)
-# [179] tacebit_stmt
+# [180] tacebit_stmt
 tacebit_stmt ::= '等棄' expression
-# [180] cede_stmt
+# [181] cede_stmt
 cede_stmt ::= '讓出' expression
-# [181] rumpe_stmt
+# [182] rumpe_stmt
 rumpe_stmt ::= '中斷'
-# [182] perge_stmt
+# [183] perge_stmt
 perge_stmt ::= '繼續'
-# [183] tacet_stmt
+# [184] tacet_stmt
 tacet_stmt ::= '靜默'
-# [184] siste_stmt
+# [185] siste_stmt
 siste_stmt ::= '停止'
-# [185] iace_stmt
+# [186] iace_stmt
 iace_stmt ::= iace_expr | iace_guarded_expr
-# [186] iace_expr
+# [187] iace_expr
 iace_expr ::= ('拋出' | '崩潰') expression
-# [187] iace_guarded_expr
+# [188] iace_guarded_expr
 iace_guarded_expr ::= ('拋出' | '崩潰') expression NO_NEWLINE '若' expression
-# [188] cape_clause
+# [189] cape_clause
 cape_clause ::= '捕捉' IDENTIFIER block_stmt
-# [189] adfirma_stmt
+# [190] adfirma_stmt
 adfirma_stmt ::= '斷言' expression ('崩潰' expression)?
-# [190] requirit_stmt
+# [191] requirit_stmt
 requirit_stmt ::= '需要' expression '拋出' expression
-# [191] reice_stmt
+# [192] reice_stmt
 reice_stmt ::= '拒絕' expression '拋出' expression
-# [192] expression
+# [193] expression
 expression ::= assignment
-# [193] transfer
+# [194] transfer
 transfer ::= ternary ('⇇' ternary)?
-# [194] value_marker
+# [195] value_marker
 value_marker ::= '擁有' | '拷貝'
-# [195] assignment
+# [196] assignment
 assignment ::= transfer ('←' '拷貝'? assignment | ('↤' | '↞') assignment via_clause? inline_default?)?
-# [196] inc_dec_stmt
+# [197] inc_dec_stmt
 inc_dec_stmt ::= place ('↑' | '↓')
-# [197] place
+# [198] place
 place ::= call_expr
-# [198] ternary
+# [199] ternary
 ternary ::= aut_expr ('✓' expression '✗' aut_expr)?
-# [199] aut_expr
+# [200] aut_expr
 aut_expr ::= et_expr (('或') et_expr)*
-# [200] et_expr
+# [201] et_expr
 et_expr ::= equality (('且') equality)*
-# [201] equality
+# [202] equality
 equality ::= comparison equality_tail*
-# [202] equality_tail
+# [203] equality_tail
 equality_tail ::= ('≡' | '≢' | '≅' | '≇' | '≈' | '≉') comparison | ('是' | '非' '是') type_annotation
-# [203] comparison
+# [204] comparison
 comparison ::= format_expr (('≺' | '≻' | '≤' | '≥' | '∈' | '∉') format_expr)*
-# [204] format_expr
+# [205] format_expr
 format_expr ::= bitwise_or_expr ('¶' STRING)?
-# [205] bitwise_or_expr
+# [206] bitwise_or_expr
 bitwise_or_expr ::= bitwise_xor_expr ('∨' bitwise_xor_expr)*
-# [206] bitwise_xor_expr
+# [207] bitwise_xor_expr
 bitwise_xor_expr ::= bitwise_and_expr ('⊻' bitwise_and_expr)*
-# [207] bitwise_and_expr
+# [208] bitwise_and_expr
 bitwise_and_expr ::= shift_expr ('∧' shift_expr)*
-# [208] shift_expr
+# [209] shift_expr
 shift_expr ::= range_expr (('⇐' | '⇒') range_expr)*
-# [209] range_expr
+# [210] range_expr
 range_expr ::= additive_expr range_tail?
-# [210] range_tail
+# [211] range_tail
 range_tail ::= ('‥' | '…' | '之前' | '直到') additive_expr ('每' additive_expr)?
-# [211] additive_expr
+# [212] additive_expr
 additive_expr ::= multiplicative_expr (('+' | '-' | '⊔' | '⊓') multiplicative_expr)*
-# [212] multiplicative_expr
+# [213] multiplicative_expr
 multiplicative_expr ::= vel_expr (('*' | '/' | '÷' | '%' | '⋅' | '×' | '⊗' | '⊙' | '⊘') vel_expr)*
-# [213] vel_expr
+# [214] vel_expr
 vel_expr ::= unary_expr ('或取' '逐項'? vel_rhs)*
-# [214] vel_rhs
+# [215] vel_rhs
 vel_rhs ::= unary_expr vel_range_tail?
-# [215] vel_range_tail
+# [216] vel_range_tail
 vel_range_tail ::= ('‥' | '…' | '之前' | '直到') unary_expr ('每' unary_expr)?
-# [216] unary_expr
+# [217] unary_expr
 unary_expr ::= ('-' | '¬' | '非' | '√' | '∛' | '∜' | MATH_WORD) unary_expr | rounding_expr | finge_expr | cast_expr
-# [217] rounding_expr
+# [218] rounding_expr
 rounding_expr ::= '⌊' expression ('⌋' | '⌉') | '⌈' expression '⌉'
-# [218] gradient_expr
+# [219] gradient_expr
 gradient_expr ::= call_expr ('∇' gradient_selection?)?
-# [219] gradient_selection
+# [220] gradient_selection
 gradient_selection ::= '[' gradient_place (',' gradient_place)* ']'
-# [220] gradient_place
+# [221] gradient_place
 gradient_place ::= expression
-# [221] cast_expr
+# [222] cast_expr
 cast_expr ::= gradient_expr ('∷' type_annotation | conversio_expr | '↠' type_annotation via_clause? inline_default?)* inline_default?
-# [222] conversio_expr
+# [223] conversio_expr
 conversio_expr ::= conversio_tail
-# [223] conversio_tail
+# [224] conversio_tail
 conversio_tail ::= '↦' type_annotation via_clause? inline_default?
-# [224] via_clause
+# [225] via_clause
 via_clause ::= '經由' IDENTIFIER
-# [225] inline_default
+# [226] inline_default
 inline_default ::= '⊥' unary_expr
-# [226] call_expr
+# [227] call_expr
 call_expr ::= primary (call_suffix | member_suffix | transpose_suffix | optional_suffix | non_null_suffix)*
-# [227] call_suffix
+# [228] call_suffix
 call_suffix ::= call_type_args? '(' argument_list ')'
-# [228] member_suffix
+# [229] member_suffix
 member_suffix ::= '.' IDENTIFIER | '[' expression ']'
-# [229] transpose_suffix
+# [230] transpose_suffix
 transpose_suffix ::= '⊺'
-# [230] optional_suffix
+# [231] optional_suffix
 optional_suffix ::= '?.' IDENTIFIER | '?[' expression ']' | '?(' argument_list ')'
-# [231] non_null_suffix
+# [232] non_null_suffix
 non_null_suffix ::= '!.' IDENTIFIER | '![' expression ']' | '!(' argument_list ')'
-# [232] argument_list
+# [233] argument_list
 argument_list ::= (argument (',' argument)*)?
-# [233] argument
+# [234] argument
 argument ::= template_argument | (call_marker | '軸')? '展開'? expression
-# [234] call_marker
+# [235] call_marker
 call_marker ::= '從' | '變值' | '擁有' | '拷貝'
-# [235] template_argument
+# [236] template_argument
 template_argument ::= '展開'? IDENTIFIER ':' expression
-# [236] literal
+# [237] literal
 literal ::= NUMBER | STRING | ASCII_STRING | BACKTICK_STRING | OCTETI_STRING | '真' | '假' | '缺失' | '∞' | 'nan' | 'π'
-# [237] regex_literal
+# [238] regex_literal
 regex_literal ::= REGEX_TYPE_WORD REGEX_BODY | '_' REGEX_BODY
-# [238] primary
+# [239] primary
 primary ::= IDENTIFIER | literal | regex_literal | '自身' | array_literal | json_literal | typed_constructor | iuncta_expr | ad_expr | clausura_expr | praefixum_expr | scriptum_expr | lege_expr | reducta_expr | carried_reducta_expr | scan_expr | sort_expr | capta_expr | '(' expression ')'
-# [239] ad_expr
+# [240] ad_expr
 ad_expr ::= '端點' ASCII_STRING ad_opener?
-# [240] ad_opener
+# [241] ad_opener
 ad_opener ::= '(' expression ')'
-# [241] array_literal
+# [242] array_literal
 array_literal ::= '[' array_element_list? ']'
-# [242] array_element_list
+# [243] array_element_list
 array_element_list ::= array_element (',' array_element)*
-# [243] array_element
+# [244] array_element
 array_element ::= argument | '_'
-# [244] iuncta_expr
+# [245] iuncta_expr
 iuncta_expr ::= '元組' type_arguments '[' argument_list? ']'
-# [245] json_literal
+# [246] json_literal
 json_literal ::= '{' (json_member (',' json_member)*)? '}'
-# [246] json_member
+# [247] json_member
 json_member ::= STRING ':' json_value
-# [247] typed_constructor
+# [248] typed_constructor
 typed_constructor ::= type_annotation '{' field_list? '}' construction_source? | hole_type '{' field_list? '}' construction_source? | type_annotation json_literal | hole_type json_literal | '{' field_list '}' construction_source? | type_annotation '[' array_element_list? ']'
-# [248] field_list
+# [249] field_list
 field_list ::= field_init (',' field_init)*
-# [249] field_init
+# [250] field_init
 field_init ::= (field_key '=' expression) | IDENTIFIER
-# [250] field_key
+# [251] field_key
 field_key ::= IDENTIFIER | STRING | '[' expression ']'
-# [251] construction_source
+# [252] construction_source
 construction_source ::= '取自' call_expr
-# [252] json_value
+# [253] json_value
 json_value ::= json_object | json_array | json_string | json_number | 'true' | 'false' | 'null'
-# [253] json_object
+# [254] json_object
 json_object ::= '{' (json_member (',' json_member)*)? '}'
-# [254] json_array
+# [255] json_array
 json_array ::= '[' (json_value (',' json_value)*)? ']'
-# [255] json_string
+# [256] json_string
 json_string ::= STRING
-# [256] json_number
+# [257] json_number
 json_number ::= NUMBER
-# [257] finge_expr
+# [258] finge_expr
 finge_expr ::= '虛構' qualified_ident ('{' field_list? '}')? ('∷' type_annotation)?
-# [258] qualified_ident
+# [259] qualified_ident
 qualified_ident ::= IDENTIFIER ('.' IDENTIFIER)*
-# [259] praefixum_expr
+# [260] praefixum_expr
 praefixum_expr ::= '前綴' block_stmt
-# [260] scriptum_expr
+# [261] scriptum_expr
 scriptum_expr ::= '格式文字' '(' STRING (',' expression)* ')'
-# [261] lege_expr
+# [262] lege_expr
 lege_expr ::= '讀取' '行'?
-# [262] reducta_head
+# [263] reducta_head
 reducta_head ::= '歸約' '經由' reducta_op | '∑' | '∏' | '∀' | '∃'
-# [263] reducta_expr
+# [264] reducta_expr
 reducta_expr ::= reducta_head ('取自' reducta_source | implied_range_tight) ('且' reducta_source)* apud_clause? reducta_group? (filum_clause? reducta_body)?
-# [264] reducta_op
+# [265] reducta_op
 reducta_op ::= '求和' | '求積' | '最大' | '最小' | '最大值索引' | '最小值索引' | '全部' | '任一' | '計數' | '第一個'
-# [265] reducta_source
+# [266] reducta_source
 reducta_source ::= vel_rhs | implied_range_tight
-# [266] implied_range_tight
+# [267] implied_range_tight
 implied_range_tight ::= ('之前' | '直到') unary_expr ('每' unary_expr)?
-# [267] reducta_group
+# [268] reducta_group
 reducta_group ::= '按' (group_key | '[' expression (',' expression)* ']')
-# [268] group_key
+# [269] group_key
 group_key ::= unary_expr
-# [269] reducta_body
+# [270] reducta_body
 reducta_body ::= ('設為' | '變值') IDENTIFIER conversio_expr? ('且' IDENTIFIER conversio_expr?)* ('若' expression)* (block_stmt | '∴' expression)
-# [270] carried_reducta_expr
+# [271] carried_reducta_expr
 carried_reducta_expr ::= '歸約' (itera_clause (',' itera_clause)* | '從' expression) apud_clause? '攜帶' expression '作為' IDENTIFIER (('變值' | '設為') itera_binding)? ('若' expression)* (block_stmt | '∴' expression)
-# [271] scan_expr
+# [272] scan_expr
 scan_expr ::= 'scan' '經由' scan_op ('total' ('inclusive' | 'exclusive'))? '取自' expression apud_clause scan_group? scan_order_clause? filum_clause '設為' IDENTIFIER conversio_tail? block_stmt
-# [272] scan_op
+# [273] scan_op
 scan_op ::= '求和' | '求積' | '最大' | '最小' | '全部' | '任一' | '計數'
-# [273] scan_group
+# [274] scan_group
 scan_group ::= '按' expression
-# [274] scan_order_clause
+# [275] scan_order_clause
 scan_order_clause ::= 'order' ('升序' | '降序')
-# [275] sort_expr
+# [276] sort_expr
 sort_expr ::= '排序' '經由' sort_direction ('取自' | '從') expression sort_body?
-# [276] sort_direction
+# [277] sort_direction
 sort_direction ::= '升序' | '降序'
-# [277] sort_body
+# [278] sort_body
 sort_body ::= ('設為' | '變值') IDENTIFIER block_stmt
-# [278] filum_clause
+# [279] filum_clause
 filum_clause ::= '執行緒' 'lane'
-# [279] capta_expr
+# [280] capta_expr
 capta_expr ::= '陷阱' block_stmt
-# [280] object_pattern
+# [281] object_pattern
 object_pattern ::= '{' pattern_property (',' pattern_property)* '}'
-# [281] pattern_property
+# [282] pattern_property
 pattern_property ::= '其餘'? IDENTIFIER ('作為' IDENTIFIER)?
-# [282] array_pattern
+# [283] array_pattern
 array_pattern ::= '[' array_pattern_element (',' array_pattern_element)* ']'
-# [283] array_pattern_element
+# [284] array_pattern_element
 array_pattern_element ::= '?' | '其餘'? name_slot
-# [284] nota_stmt
+# [285] nota_stmt
 nota_stmt ::= ('註記' | '檢視' | '警告' | '寫出') expression (',' expression)*
-# [285] entry_header
+# [286] entry_header
 entry_header ::= ('引數' IDENTIFIER)? '異步'? ('出口' expression)?
-# [286] incipit_stmt
+# [287] incipit_stmt
 incipit_stmt ::= '入口' entry_header block_stmt
-# [287] probandum_decl
+# [288] probandum_decl
 probandum_decl ::= '測試規格' STRING proba_modifier* '{' probandum_body '}'
-# [288] probandum_body
+# [289] probandum_body
 probandum_body ::= (praepara_block | probandum_decl | proba_stmt)*
-# [289] proba_stmt
+# [290] proba_stmt
 proba_stmt ::= '測試' STRING proba_modifier* block_stmt
-# [290] proba_modifier
+# [291] proba_modifier
 proba_modifier ::= '預期失敗' | '略過' STRING | '預期' STRING | '僅限' | '標籤' STRING | '時限' NATURAL | '測量' | '重複' NATURAL | '脆弱' NATURAL | '僅限於' STRING
-# [291] praepara_block
+# [292] praepara_block
 praepara_block ::= ('準備' | '準備非同步' | '後置準備' | '後置準備非同步') '全部'? '異步'? block_stmt
-# [292] fac_stmt
+# [293] fac_stmt
 fac_stmt ::= '執行' fac_modifier? block_stmt cape_clause? ('當' expression)?
-# [293] fac_modifier
+# [294] fac_modifier
 fac_modifier ::= '全部' | 'gregatim' | '裝置' | '合格'
-# [294] IDENTIFIER
+# [295] IDENTIFIER
 IDENTIFIER ::=
-# [295] MATH_WORD
+# [296] MATH_WORD
 MATH_WORD ::=
-# [296] NUMBER
+# [297] NUMBER
 NUMBER ::=
-# [297] NATURAL
+# [298] NATURAL
 NATURAL ::=
-# [298] STRING
+# [299] STRING
 STRING ::=
-# [299] ASCII_STRING
+# [300] ASCII_STRING
 ASCII_STRING ::=
-# [300] BACKTICK_STRING
+# [301] BACKTICK_STRING
 BACKTICK_STRING ::=
-# [301] OCTETI_STRING
+# [302] OCTETI_STRING
 OCTETI_STRING ::=
-# [302] REGEX_TYPE_WORD
+# [303] REGEX_TYPE_WORD
 REGEX_TYPE_WORD ::=
-# [303] REGEX_BODY
+# [304] REGEX_BODY
 REGEX_BODY ::=
-# [304] NEWLINE
+# [305] NEWLINE
 NEWLINE ::=
-# [305] WIDTH_MARKER
+# [306] WIDTH_MARKER
 WIDTH_MARKER ::=
-# [306] WORDS_SUGAR
+# [307] WORDS_SUGAR
 WORDS_SUGAR ::=
-# [307] PAGES_SUGAR
+# [308] PAGES_SUGAR
 PAGES_SUGAR ::=
-# [308] COMPLEX_WIDTH_SUGAR
+# [309] COMPLEX_WIDTH_SUGAR
 COMPLEX_WIDTH_SUGAR ::=
-# [309] LISTA_WIDTH_SUGAR
+# [310] LISTA_WIDTH_SUGAR
 LISTA_WIDTH_SUGAR ::=
-# [310] TENSOR_WIDTH_SUGAR
+# [311] TENSOR_WIDTH_SUGAR
 TENSOR_WIDTH_SUGAR ::=
-# [311] SPARSA_WIDTH_SUGAR
+# [312] SPARSA_WIDTH_SUGAR
 SPARSA_WIDTH_SUGAR ::=
-# [312] VECTOR_WIDTH_SUGAR
+# [313] VECTOR_WIDTH_SUGAR
 VECTOR_WIDTH_SUGAR ::=
-# [313] MATRIX_WIDTH_SUGAR
+# [314] MATRIX_WIDTH_SUGAR
 MATRIX_WIDTH_SUGAR ::=
-# [314] FRONTMATTER_DELIMITER
+# [315] FRONTMATTER_DELIMITER
 FRONTMATTER_DELIMITER ::=
-# [315] TOML_LINES
+# [316] TOML_LINES
 TOML_LINES ::=
-# [316] TOML_MARKER
+# [317] TOML_MARKER
 TOML_MARKER ::=
-# [317] FABER_MARKER
+# [318] FABER_MARKER
 FABER_MARKER ::=
-# [318] FABER_TEST_MARKER
+# [319] FABER_TEST_MARKER
 FABER_TEST_MARKER ::=
-# [319] STREAM_MARKER
+# [320] STREAM_MARKER
 STREAM_MARKER ::=
-# [320] STREAM_LINES
+# [321] STREAM_LINES
 STREAM_LINES ::=
-# [321] ANNOTATION_NAME
+# [322] ANNOTATION_NAME
 ANNOTATION_NAME ::=
-# [322] ANNOTATION_FIELD_NAME
+# [323] ANNOTATION_FIELD_NAME
 ANNOTATION_FIELD_NAME ::=
-# [323] NON_NEWLINE_TOKEN
+# [324] NON_NEWLINE_TOKEN
 NON_NEWLINE_TOKEN ::=
-# [324] NO_NEWLINE
+# [325] NO_NEWLINE
 NO_NEWLINE ::=
 ```
 
@@ -737,6 +739,7 @@ NO_NEWLINE ::=
 | [`page_param`](#page-param) | `#page-param` | live |
 | [`size_param`](#size-param) | `#size-param` | live |
 | [`policy_param`](#policy-param) | `#policy-param` | live |
+| [`generic_policy_domain`](#generic-policy-domain) | `#generic-policy-domain` | live |
 | [`generic_policy_default`](#generic-policy-default) | `#generic-policy-default` | live |
 | [`generic_bound`](#generic-bound) | `#generic-bound` | live |
 | [`contract_ref`](#contract-ref) | `#contract-ref` | live |
@@ -1992,7 +1995,7 @@ into `faber.<module>.<verb>` calls. It is not a wildcard re-export and does not 
 
 - Declaration parameters (`genericParams`) and applied arguments (`typeArguments`) are distinct grammar categories. Applied arguments admit nested types and static `figura` values. `typeArguments` still admits `NATURAL`.
 - A call-site argument list (`callTypeArgs`) carries each explicit size argument behind the `size` marker (la `magnitudo`), the way the call echoes `軸` and `mut`/`擁有`/`拷貝`: `take<size 2, size 2>(a)`, `construct<int, size [4]>(xs)`, `f<size n>(x)`. The grammar still parses the bare forms (a natural, a bracketed shape, a dimension term such as `n + 1`) so the checker can name the missing marker: a bare natural, shape, dimension term or caller `size` name in a call list is `SEM057 size_marker_required`, and a `size` argument on a callee that declares no `size` parameter is `SEM057 size_marker_unexpected` (one past the declared `size` parameters is an arity miss, `wrong_number_of_type_arguments`). The list binds by marker: a `size` argument binds the next `size` parameter of the callee and an unmarked argument the next type parameter, the two cursors advancing independently, so `mk<int, size 4>(xs)` binds `fn mk<T, size N>` and a list of only `size` arguments (`construct<size [4]>(xs)`) leaves every type to inference. The operand decides the binding time: `size 4` and `size [2, 3]` are compile-time witnesses and a shape travels as one argument (`tensor.construct<int, size [4]>(xs)`, checked against its store as a scalar size is: `tensor<int, [5]>` is `SEM010 incompatible_tensor_index`); `size n` of an in-scope integer stays the run-time extent described above, checked at its store; `size D` of a caller `size` parameter forwards it. A shape inside a call list holds natural literals only: a `_` hole, a name, a run-time lift or a nested term in it is `size_shape_dimension_unsupported`, and `size [..]` outside a call's list is `size_shape_outside_call_args`. An unmarked name or `_` stays a type there; the callee decides which type parameter it binds.
-- **Generic policy arguments (`經由 V`).** A declaration may abstract a policy parameter (`policy_param ::= '經由' IDENTIFIER`) with an optional bare-member default (`經由 P = 求和`, mirroring `尺寸 N = 4`), and a call supplies it inside its angle list as `經由 <word>` (`policy_arg ::= '經由' IDENTIFIER`): `call<經由 sum>(...)`, `call<size K, 經由 asc>(...)`, `call<經由 V>(...)` forwarding a caller's policy parameter. A policy modifier is only ever an angle-list argument; the trailing form `call(...) 經由 sum` is `call_trailing_via_policy`, so trailing `經由` keeps its meanings on `↦` / `↤` / `↠` / `↞` conversions, `conversio_tail`, and the `reduce 經由` / `scan 經由` / `sort 經由` heads. Policy words are bare words: `<經由 ∑>` does not parse as a policy.
+- **Generic policy arguments (`經由 V`).** A declaration may abstract a policy parameter (`policy_param ::= '經由' IDENTIFIER`) with an optional scoped domain and an optional bare-member default (`經由 P ∈ MyEnum = 求和`, `經由 P ∈ [a, b] = a`, mirroring `尺寸 N = 4`). The syntax is parsed and held in the syntax tree, but its member resolution, the domain-default agreement, the call-site membership check and the forwarding subset check are not lowered yet, so a written `∈` domain is refused by name (`generic_policy_domain_unsupported`) rather than silently widened to every policy word. A call supplies the policy inside its angle list as `經由 <word>` (`policy_arg ::= '經由' IDENTIFIER`): `call<經由 sum>(...)`, `call<size K, 經由 asc>(...)`, `call<經由 V>(...)` forwarding a caller's policy parameter. A policy modifier is only ever an angle-list argument; the trailing form `call(...) 經由 sum` is `call_trailing_via_policy`, so trailing `經由` keeps its meanings on `↦` / `↤` / `↠` / `↞` conversions, `conversio_tail`, and the `reduce 經由` / `scan 經由` / `sort 經由` heads. Policy words are bare words: `<經由 ∑>` does not parse as a policy.
 - **Indexed operations.** `src.gather(ids)` keeps its one-argument form (row gather over a rank-one `tensor<u32, [n]>` ids operand, result `[n, ..]`). The ruled static-axis forms are `src.gather(軸 k, ids)` and `dst.scatter(軸 k, ids, src)`: `k` is a compile-time axis of the source or destination, the ids operand is a rank-one `tensor<i32, [n]>` or `tensor<u32, [n]>`, the gather result is the source shape with `dims[k] = n`, and the scatter result is the destination shape. Scatter's default is overwrite, written by omitting the policy (there is no `經由 replace` / `經由 set` word); the accumulation policies are the angle-list policy argument, `dst.scatter<經由 sum | product | max | min>(軸 k, ids, src)`. These calls parse; their semantic admission and the AIR-only indexed nodes that will carry them are not wired yet, so the planned axis-marker diagnostics (`SEM057 axis_marker_required` for a bare integer in the first argument and `axis_marker_unexpected` for an `軸` elsewhere) are not emitted until the static-axis signatures are registered and their diagnostic tests exist, and the MIR bridge's dispatch refusal (`air_to_mir_indexed_gather_dispatch_unsupported` / `air_to_mir_indexed_scatter_dispatch_unsupported`) is kept until the device lowering lands, so no program runs a partial kernel.
 - Applied `NATURAL` arguments are `尺寸` capacities, not width markers. Bounded `lista`, `queue`, `stack`, `textus` and `ascii` require `尺寸`; bare `queue<T, N>`, `stack<T, N>`, `textus<N>` and `ascii<N>` are `SEM008 capacity_needs_size`, and bare list counts are `SEM008 list_count_needs_size`. The count hole is `尺寸 _` (en `size _`); bare `_` is `SEM008 capacity_hole_requires_size`, while `_` in a type slot remains a type hole. Width markers such as `i32` and `f32` stay the separate `widthTypeSugar` production below.
 - **Convert hints are not type arguments (D11.9).** A hint (`hex` / `bin` / `oct` / `be` / `le` / `code`) is a `經由` clause on the `↦` conversion, never a further argument of the target type (see Runtime conversion). The retired spellings are parse errors with a pointer at the clause: a hint as a further type argument of a scalar head (`ascii<N, hex>`, `littera<code>`; the wrapped numeric heads `numerus<W, hex>` and `小數<f64, be>` are rejected whole as `numeric_wrapper_retired`, see Sized primitives) is `conversio_hint_type_argument`, and a bracketed hint tail after the target (`lista<b8, 16><le>`, `vector<u32, 尺寸 4><be>`) is `conversio_hint_tail_argument`. Only scalar heads are checked, so a user type named like a hint stays a legal argument of a collection target (`↦ lista<code>`).

@@ -483,6 +483,56 @@ fn parses_via_param_default_as_bare_member() {
 }
 
 #[test]
+fn parses_via_param_domain_as_named_enum_or_member_list() {
+    let named = parse_ok_la("functio a<via V ∈ Strategy>(numerus x) → numerus { redde x }");
+    let program = named.program.as_ref().expect("program");
+    let radix_syntax::StmtKind::Func(func) = &program.statements[0].kind else {
+        panic!("expected function declaration");
+    };
+    let param = func.type_params.last().expect("policy param");
+    match param.domain.as_ref().expect("domain") {
+        radix_syntax::TypeParamDomain::Named(ident) => assert_eq!(
+            crate::test_support::symbol_name(&named, ident.name),
+            "Strategy"
+        ),
+        other => panic!("expected named domain, got {other:?}"),
+    }
+
+    let list = parse_ok_la("functio b<via V ∈ [par, impar]>(numerus x) → numerus { redde x }");
+    let program = list.program.as_ref().expect("program");
+    let radix_syntax::StmtKind::Func(func) = &program.statements[0].kind else {
+        panic!("expected function declaration");
+    };
+    let param = func.type_params.last().expect("policy param");
+    match param.domain.as_ref().expect("domain") {
+        radix_syntax::TypeParamDomain::Members(members) => {
+            let names: Vec<_> = members
+                .iter()
+                .map(|member| crate::test_support::symbol_name(&list, member.name))
+                .collect();
+            assert_eq!(names, vec!["par", "impar"]);
+        }
+        other => panic!("expected member-list domain, got {other:?}"),
+    }
+
+    let defaulted =
+        parse_ok_la("functio c<via V ∈ [par, impar] = par>(numerus x) → numerus { redde x }");
+    let program = defaulted.program.as_ref().expect("program");
+    let radix_syntax::StmtKind::Func(func) = &program.statements[0].kind else {
+        panic!("expected function declaration");
+    };
+    let param = func.type_params.last().expect("policy param");
+    assert!(param.domain.is_some());
+    match param.default.as_ref().expect("default") {
+        radix_syntax::GenericParamDefault::Via(member, _) => assert_eq!(
+            crate::test_support::symbol_name(&defaulted, member.name),
+            "par"
+        ),
+        other => panic!("expected policy default, got {other:?}"),
+    }
+}
+
+#[test]
 fn rejects_non_member_via_param_defaults() {
     crate::test_support::assert_parse_error_issue_la(
         "functio bad<via V = 42>(numerus x) → numerus { redde x }",

@@ -40,7 +40,7 @@ use super::ast::{
     NonNullExpr, NonNullKind, ObjectExpr, OptionalChainExpr, OptionalChainKind, Pattern,
     PatternBind, Program, RangeBoundExpr, ReductaExpr, ScanExpr, ScriptumExpr, SecusClause,
     ShapedConversioExpr, SortExpr, Stmt, StmtKind, TernaryExpr, TypeCheckExpr, TypeExpr,
-    TypeExprKind, TypeParam, UnaryExpr, VerteExpr,
+    TypeExprKind, TypeParam, TypeParamDomain, UnaryExpr, VerteExpr,
 };
 
 /// Largest zero-based guarded entry depth accepted by the walkers.
@@ -1106,12 +1106,21 @@ fn walk_func_decl<V: Visitor>(visitor: &mut V, decl: &FuncDecl) {
     }
 }
 
-/// Walk one generic parameter's name, optional type default, and `implet` bounds.
+/// Walk one generic parameter's name, optional policy domain, optional type default, and `implet` bounds.
 ///
 /// A size default is a bare literal, so it has no child callback. Bounds visit
 /// the bound name and type arguments; the parameter kind is not visited.
 fn walk_type_param<V: Visitor>(visitor: &mut V, type_param: &TypeParam) {
     visitor.visit_ident(&type_param.name);
+    match &type_param.domain {
+        Some(TypeParamDomain::Named(ident)) => visitor.visit_ident(ident),
+        Some(TypeParamDomain::Members(members)) => {
+            for member in members {
+                visitor.visit_ident(member);
+            }
+        }
+        None => {}
+    }
     match &type_param.default {
         Some(GenericParamDefault::Typus(ty)) => visitor.visit_type_expr(ty),
         Some(GenericParamDefault::Via(member, _)) => visitor.visit_ident(member),

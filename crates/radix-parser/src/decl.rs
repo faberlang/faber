@@ -4596,6 +4596,23 @@ impl Parser {
                 }
             }
 
+            // A `via` parameter may scope its policy words to an explicit
+            // domain: a named enum (`via P ∈ MyEnum`) or an anonymous member
+            // list (`via P ∈ [a, b]`). The domain precedes the optional
+            // bare-member default, so `via P ∈ MyEnum = a` reads `<domain> = <default>`.
+            let mut domain = None;
+            let mut domain_end = name.span;
+            if kind == GenericParamKind::Via && self.eat(&TokenKind::ElementOf) {
+                domain = Some(self.parse_type_param_domain()?);
+                domain_end = match domain.as_ref() {
+                    Some(TypeParamDomain::Named(ident)) => ident.span,
+                    Some(TypeParamDomain::Members(members)) => members
+                        .last()
+                        .map_or(self.previous_span(), |last| last.span),
+                    None => name.span,
+                };
+            }
+
             if self.check_keyword_ident(TokenKind::Vel) {
                 return Err(self.vel_generic_default_error());
             }
@@ -4611,13 +4628,14 @@ impl Parser {
             };
             let span = bounds
                 .last()
-                .map_or(start.merge(name.span), |bound| start.merge(bound.span));
+                .map_or(start.merge(domain_end), |bound| start.merge(bound.span));
             params.push(TypeParam {
                 kind,
                 name,
                 numeric_marker,
                 default,
                 bounds,
+                domain,
                 span,
             });
 
@@ -4655,6 +4673,33 @@ impl Parser {
         }
         let span = name.span.merge(self.previous_span());
         Ok(ContractRefExpr { name, args, span })
+    }
+
+    /// Parse the right side of `via P ∈ <domain>`.
+    ///
+    /// Written as a named enum or a bracketed member list:
+    ///
+    /// ```text
+    /// domain := IDENTIFIER | '[' IDENTIFIER (',' IDENTIFIER)* ']'
+    /// ```
+    ///
+    /// Braces are object/block syntax and are never a policy domain, so a
+    /// `{` here is an expected-identifier error. A bracketed list must be
+    /// non-empty and holds bare identifiers only; semantic analysis resolves
+    /// the named enum's members and refuses unknown or duplicate members.
+    fn parse_type_param_domain(&mut self) -> Result<TypeParamDomain, ParseError> {
+        if self.eat(&TokenKind::LBracket) {
+            let mut members = Vec::new();
+            loop {
+                members.push(self.parse_ident()?);
+                if !self.consume_item_separator(&TokenKind::RBracket, "policy_domain_members")? {
+                    break;
+                }
+            }
+            self.expect_issue(&TokenKind::RBracket, "policy_domain_members_end")?;
+            return Ok(TypeParamDomain::Members(members));
+        }
+        Ok(TypeParamDomain::Named(self.parse_ident()?))
     }
 
     /// Parse the `=` default of one generic parameter, by declared sort.

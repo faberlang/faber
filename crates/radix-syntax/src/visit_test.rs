@@ -685,6 +685,7 @@ fn walk_func_decl_walks_type_params() {
         name: test_ident(20),
         numeric_marker: None,
         default: Some(GenericParamDefault::Typus(Box::new(named_type(21)))),
+        domain: None,
         bounds: vec![ContractRefExpr {
             name: test_ident(22),
             args: vec![named_type(23)],
