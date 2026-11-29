@@ -4004,7 +4004,9 @@ fn row_rope(
 }
 
 /// Sum one axis of a rank-two floating tensor, retaining the result element
-/// kind, in the bridge's accumulation order.
+/// kind, in the bridge's accumulation order. An empty tensor reads no element,
+/// so it keeps the vacuous positive-zero sums instead of the element
+/// rejection, as the empty-input reductions do.
 // WHY: arena, region, kind, shape, cells, axis, result code and handle arrive
 // as the dispatcher's explicit slots, as in every row operation here.
 #[allow(clippy::cast_precision_loss)]
@@ -4020,7 +4022,10 @@ fn row_sum_axis(
     result_code: i64,
     handle: i64,
 ) -> i64 {
-    if !matches!(kind, DenseKind::F32 | DenseKind::F64) {
+    // Empty cells cannot violate the float requirement: the sums below never
+    // read one, so they stay at their positive-zero start (the reductions'
+    // empty-input behavior) and only nonempty input traps here.
+    if cell_len != 0 && !matches!(kind, DenseKind::F32 | DenseKind::F64) {
         exit_trap(
             "tensor sum_axis requires f32 or f64 elements",
             TrapKind::ProgramLogic,
@@ -4050,7 +4055,11 @@ fn row_sum_axis(
     if !matches!(axis, 0 | 1) {
         exit_trap("tensor sum_axis axis out of range", TrapKind::ProgramLogic);
     }
-    let numbers = unsafe { host(arena) }.get(handle).cells.row_numbers();
+    let numbers = if cell_len == 0 {
+        Vec::new()
+    } else {
+        unsafe { host(arena) }.get(handle).cells.row_numbers()
+    };
     let number_at = |offset: usize| numbers[offset];
     let (result, output_shape) = match axis {
         0 => {

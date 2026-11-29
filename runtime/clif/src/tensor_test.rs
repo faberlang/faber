@@ -513,6 +513,74 @@ fn tensor_empty_bool_row_norm_remains_zero() {
     );
 }
 
+/// An empty sum_axis reads no element, so it keeps the reductions' vacuous
+/// result in both result kinds: the [0, n] axis-0 sums and the [n, 0] axis-1
+/// sums stay positive zero under the result shape, never trapping on Bool.
+#[test]
+fn tensor_empty_bool_sum_axis_keeps_zero_rows() {
+    let arena = arena();
+    for (shape, axis, result_len) in [(&[0_i64, 3][..], 0, 3_usize), (&[2, 0][..], 1, 2)] {
+        let empty = unsafe {
+            __faber_clif_v1_tensor_create(arena, super::TAG_BOOL, 0, shape_list(arena, shape), 7)
+        };
+        for beta in [0, 1] {
+            let summed =
+                unsafe { __faber_clif_v1_tensor_rows(arena, empty, 9, axis, 0.0, 0, beta) };
+            let result = unsafe { host(arena) }.get(summed);
+            let result_shape: Vec<i64> = result.shape.iter().copied().collect();
+            assert_eq!(
+                result_shape,
+                [i64::try_from(result_len).unwrap()],
+                "axis {axis} result kind {beta}"
+            );
+            let cells = &result.cells;
+            assert_eq!(
+                cells.kind(),
+                if beta == 0 {
+                    DenseKind::F32
+                } else {
+                    DenseKind::F64
+                },
+                "axis {axis} result kind {beta}"
+            );
+            assert_eq!(cells.len(), result_len, "axis {axis} result kind {beta}");
+            assert!(
+                (0..result_len).all(|index| cells.raw(index) == 0),
+                "axis {axis} result kind {beta} sums at positive zero"
+            );
+        }
+    }
+}
+
+/// The neighbouring case: a nonempty Bool tensor still ends the run with the
+/// element rejection (the traps exit).
+#[test]
+fn tensor_nonempty_bool_sum_axis_still_rejects_elements() {
+    const CHILD: &str = "FABER_TEST_BOOL_SUM_AXIS";
+    if std::env::var(CHILD).is_ok() {
+        let arena = arena();
+        let filled = unsafe {
+            __faber_clif_v1_tensor_create(arena, super::TAG_BOOL, 1, shape_list(arena, &[2, 3]), 7)
+        };
+        unsafe { __faber_clif_v1_tensor_rows(arena, filled, 9, 0, 0.0, 0, 0) };
+        panic!("nonempty Bool sum_axis returned");
+    }
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "tensor::tests::tensor_nonempty_bool_sum_axis_still_rejects_elements",
+        ])
+        .env(CHILD, "1")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(70), "nonempty Bool sum_axis");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        "error: tensor sum_axis requires f32 or f64 elements\n",
+        "nonempty Bool sum_axis"
+    );
+}
+
 #[test]
 fn tensor_row_fill_preserves_cross_kind_cells_in_typed_storage() {
     let arena = arena();
