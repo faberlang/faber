@@ -255,7 +255,13 @@ pub fn report_diagnostics_and_exit_mode(
 /// Invalid command shapes use the usage class, missing features the unavailable class, and direct
 /// output-write failures the cannot-create class. An unexpected Cranelift output variant is an
 /// internal software error. Generated files can remain after any later compilation/tool failure.
-pub fn cmd_build(command: radix::services::BuildCommand, format: bool, linter: bool, safe: bool) {
+pub fn cmd_build(
+    command: radix::services::BuildCommand,
+    format: bool,
+    linter: bool,
+    safe: bool,
+    deterministic: bool,
+) {
     if let Some(message) = locale_without_package_error(
         command.locale.as_deref(),
         std::slice::from_ref(&command.input),
@@ -325,6 +331,7 @@ pub fn cmd_build(command: radix::services::BuildCommand, format: bool, linter: b
         deny_codes: command.deny_codes,
     };
     let safe = super::resolve_safe_kernels(safe, &input_path);
+    let deterministic = super::resolve_deterministic_kernels(deterministic, &input_path);
     let (config, locale_pack) = if is_package {
         match config_with_locale(
             target,
@@ -362,6 +369,11 @@ pub fn cmd_build(command: radix::services::BuildCommand, format: bool, linter: b
     let config = config.with_device_mode(command.device_mode);
     let config = if safe {
         config.with_safe_kernels()
+    } else {
+        config
+    };
+    let config = if deterministic {
+        config.with_deterministic_kernels()
     } else {
         config
     };
@@ -1254,8 +1266,53 @@ pub fn should_treat_as_package_from_args(input: &[String]) -> bool {
 /// `cmd_check_package` invokes this only after analysis and requested lowering/advice succeed,
 /// before printing `ok`, and only for an explicit or qualifying manifest-declared target. Keeping
 /// printing and termination in the callback avoids making compiler analysis own CLI exit policy.
-pub type CheckTargetRefusalStep =
-    fn(Target, &radix::services::CheckCommand, &Path, Option<&radix::module::locale::LocalePack>);
+/// Shared kernel-execution policy flags threaded from CLI commands into compiler configs.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct KernelPolicy {
+    /// Device compilation mode (`explicit` vs `automatic`).
+    pub device_mode: radix::module::driver::DeviceMode,
+    /// Require the safe kernel tier (merged with manifest `[kernel].safe` when a path is present).
+    pub safe: bool,
+    /// Require deterministic kernel lowering (merged with manifest `[kernel].deterministic`).
+    pub deterministic: bool,
+}
+
+impl KernelPolicy {
+    /// Apply device mode, safe-kernel policy, and deterministic-kernel policy to `config`.
+    pub fn apply(
+        self,
+        config: radix::module::Config,
+        input_path: Option<&Path>,
+    ) -> radix::module::Config {
+        let safe = match input_path {
+            Some(path) => super::resolve_safe_kernels(self.safe, path),
+            None => self.safe,
+        };
+        let deterministic = match input_path {
+            Some(path) => super::resolve_deterministic_kernels(self.deterministic, path),
+            None => self.deterministic,
+        };
+        let config = config.with_device_mode(self.device_mode);
+        let config = if safe {
+            config.with_safe_kernels()
+        } else {
+            config
+        };
+        if deterministic {
+            config.with_deterministic_kernels()
+        } else {
+            config
+        }
+    }
+}
+
+pub type CheckTargetRefusalStep = fn(
+    Target,
+    &radix::services::CheckCommand,
+    &Path,
+    Option<&radix::module::locale::LocalePack>,
+    KernelPolicy,
+);
 
 /// Analyze a filesystem-backed package and report `ok` to stderr on success.
 ///
@@ -1305,6 +1362,7 @@ pub fn cmd_check_package(
     device: Option<DeviceAdviceRequest>,
     check_target: Option<Target>,
     refusal_step: Option<CheckTargetRefusalStep>,
+    kernel: KernelPolicy,
 ) {
     if command.input.is_empty() || command.input[0] == "-" {
         eprintln!("error: package checking requires a path input");
@@ -1386,7 +1444,7 @@ pub fn cmd_check_package(
                 Some(budget) => config.with_kernel_complexity_budget(budget),
                 None => config,
             };
-            (config.with_device_mode(command.device_mode), pack)
+            (kernel.apply(config, Some(&input_path)), pack)
         }
         Err(diag) => {
             let diag = super::attach_path_diagnostic_context(diag);
@@ -1503,7 +1561,7 @@ pub fn cmd_check_package(
         // The target-refusal step is command glue (it prints and exits), so
         // the command layer owns it and hands it in as a seam, in the style
         // of `EmissionSeams`.
-        step(target, &command, &input_path, locale_pack.as_ref());
+        step(target, &command, &input_path, locale_pack.as_ref(), kernel);
     }
 
     if fatal_errors == 0 {
@@ -2031,6 +2089,7 @@ pub fn cmd_emit_package(
     format: bool,
     linter: bool,
     warn_policy: &radix::module::driver::WarnPolicy,
+    kernel: KernelPolicy,
 ) {
     if command.target == Target::MirEvm {
         eprintln!(
@@ -2061,7 +2120,7 @@ pub fn cmd_emit_package(
                     fail_with_diagnostic(&diag)
                 }
             };
-            let config = config.with_warn_policy(warn_policy.clone());
+            let config = kernel.apply(config.with_warn_policy(warn_policy.clone()), Some(&path));
             let code = match compile_package_metal_text(&config, &path) {
                 Ok(code) => code,
                 Err(diagnostics) => report_diagnostics_and_exit(
@@ -2095,6 +2154,7 @@ pub fn cmd_emit_package(
             .and_then(std::num::NonZeroU32::new)
             .map(radix::module::driver::HostWorkerCount::Fixed),
         warn_policy,
+        kernel,
     );
 
     crate::postprocess::print_diagnostics(
@@ -2265,8 +2325,13 @@ pub fn compile_package_metal_text(
         // Check-mode planning: the emit command carries no runtime arguments, and the printed
         // artifact is kernels-only, so a required CLI operand stands in typed rather than refusing
         // a host surface this target never emits.
+        let determinism = if config.deterministic_kernels {
+            radix_kir::Determinism::Deterministic
+        } else {
+            radix_kir::Determinism::Bounded
+        };
         super::mir::with_check_lowered_package_mir(config, input_path, |lowered| {
-            metal_text_kir_source(lowered, input_path)
+            metal_text_kir_source(lowered, input_path, determinism)
         })?
     }
 }
@@ -2292,8 +2357,9 @@ pub(crate) struct MetalTextLibrary {
 fn metal_text_kir_source(
     lowered: &radix::module::mir::LoweredMirUnit<'_>,
     input_path: &Path,
+    determinism: radix_kir::Determinism,
 ) -> Result<String, Vec<radix::module::Diagnostic>> {
-    let library = metal_text_kir_library(lowered, input_path)?;
+    let library = metal_text_kir_library_with_determinism(lowered, input_path, determinism)?;
     if let Some((_, reason)) = library.refused.first() {
         return Err(vec![
             crate::package_diagnostic_error(reason.clone())
@@ -2313,6 +2379,15 @@ fn metal_text_kir_source(
 pub(crate) fn metal_text_kir_library(
     lowered: &radix::module::mir::LoweredMirUnit<'_>,
     input_path: &Path,
+) -> Result<MetalTextLibrary, Vec<radix::module::Diagnostic>> {
+    metal_text_kir_library_with_determinism(lowered, input_path, radix_kir::Determinism::Bounded)
+}
+
+#[cfg(feature = "run")]
+fn metal_text_kir_library_with_determinism(
+    lowered: &radix::module::mir::LoweredMirUnit<'_>,
+    input_path: &Path,
+    determinism: radix_kir::Determinism,
 ) -> Result<MetalTextLibrary, Vec<radix::module::Diagnostic>> {
     let diag = |message: String| {
         vec![crate::package_diagnostic_error(message).with_file(input_path.display().to_string())]
@@ -2401,7 +2476,7 @@ pub(crate) fn metal_text_kir_library(
             metadata: &lowered.device_function_metadata,
         },
         super::device::KirSelection {
-            determinism: radix_kir::Determinism::Bounded,
+            determinism,
             device: kir_device,
             spanned: false,
             gpu_library: None,
@@ -2468,6 +2543,7 @@ pub fn compile_package_input(
     diagnostics_locale: Option<&str>,
     host_worker_count: Option<radix::module::driver::HostWorkerCount>,
     warn_policy: &radix::module::driver::WarnPolicy,
+    kernel: KernelPolicy,
 ) -> (CompileResult, Option<radix::module::locale::LocalePack>) {
     if input.is_empty() || input[0] == "-" {
         eprintln!("error: package compilation requires a path input");
@@ -2493,7 +2569,7 @@ pub fn compile_package_input(
         Some(count) => config.with_host_worker_count(count),
         None => config,
     };
-    let config = config.with_warn_policy(warn_policy.clone());
+    let config = kernel.apply(config.with_warn_policy(warn_policy.clone()), Some(&path));
     // The package emitter owns target routing, including the `clif` object and
     // `sexp` merged-program lanes that have no plan-driven package assembly.
     (package_compile_result(&config, &path, target), locale_pack)

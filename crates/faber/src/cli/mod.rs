@@ -224,6 +224,49 @@ impl DiagnosticsArgs {
     }
 }
 
+/// Shared kernel admission and lowering policy (`--device-mode`, `--safe`, `--deterministic`).
+#[derive(clap::Args, Debug, Default, Clone)]
+pub struct KernelPolicyArgs {
+    /// Device admission policy applied while compiling source.
+    #[arg(long, value_enum, default_value = "explicit")]
+    pub device_mode: DeviceMode,
+
+    /// Run every kernel at the default tier, whatever its `@ kernel relaxed`
+    /// or `@ kernel unsafe` annotation says. It can only lower a tier. Use it
+    /// to check whether a relaxed or unsafe kernel changes answers, and for
+    /// release or verification builds. `[device] safe = true` in `faber.toml`
+    /// sets it for the package; no environment variable does.
+    #[arg(long)]
+    pub safe: bool,
+
+    /// Request deterministic floating-point evaluation in lowered kernels,
+    /// forbidding contraction and reduction reordering. `[device] deterministic = true`
+    /// in `faber.toml` sets it for the package.
+    #[arg(long)]
+    pub deterministic: bool,
+}
+
+impl KernelPolicyArgs {
+    /// Apply CLI and manifest kernel lowering policy to a compiler configuration.
+    pub fn apply_to_config(
+        &self,
+        config: radix::module::driver::Config,
+        input_path: &std::path::Path,
+    ) -> radix::module::driver::Config {
+        let config = config.with_device_mode(self.device_mode.to_compiler());
+        let config = if faber_cli::package::resolve_safe_kernels(self.safe, input_path) {
+            config.with_safe_kernels()
+        } else {
+            config
+        };
+        if faber_cli::package::resolve_deterministic_kernels(self.deterministic, input_path) {
+            config.with_deterministic_kernels()
+        } else {
+            config
+        }
+    }
+}
+
 /// Library home selection shared by commands that resolve provider checkouts.
 #[derive(clap::Args, Debug, Default, Clone)]
 pub struct LibraryHomeArgs {
@@ -738,9 +781,9 @@ pub struct ConvertArgs {
 /// during parsing; `package` requests routing rather than certifying a valid package.
 #[derive(clap::Args, Debug)]
 pub struct BuildArgs {
-    /// Device admission policy applied while compiling source.
-    #[arg(long, value_enum, default_value = "explicit")]
-    pub device_mode: DeviceMode,
+    /// Shared kernel admission and lowering policy.
+    #[command(flatten)]
+    pub kernel: KernelPolicyArgs,
 
     /// Shared diagnostic presentation, locale, and warning-promotion policy.
     #[command(flatten)]
@@ -750,14 +793,6 @@ pub struct BuildArgs {
     /// This selection does not establish backend availability.
     #[arg(short = 't', long = "target", value_enum)]
     pub target: Option<FaberCliTarget>,
-
-    /// Run every kernel at the default tier, whatever its `@ kernel relaxed`
-    /// or `@ kernel unsafe` annotation says. It can only lower a tier. Use it
-    /// to check whether a relaxed or unsafe kernel changes answers, and for
-    /// release or verification builds. `[device] safe = true` in `faber.toml`
-    /// sets it for the package; no environment variable does.
-    #[arg(long)]
-    pub safe: bool,
 
     /// Output directory for build artifacts; when supplied for a package Rust build, the final
     /// artifact is copied here while generated sources remain with the package.
@@ -1067,9 +1102,9 @@ pub struct CostArgs {
 #[derive(clap::Args, Debug)]
 #[command(group(clap::ArgGroup::new("check_report").args(["air", "check_device"]).multiple(false)))]
 pub struct CheckArgs {
-    /// Device admission policy applied while compiling source.
-    #[arg(long, value_enum, default_value = "explicit")]
-    pub device_mode: DeviceMode,
+    /// Shared kernel admission and lowering policy.
+    #[command(flatten)]
+    pub kernel: KernelPolicyArgs,
 
     /// Shared diagnostic presentation, locale, and warning-promotion policy.
     #[command(flatten)]
@@ -1298,9 +1333,10 @@ pub struct RunArgs {
     /// Explicit worker placement and budgets for the logical device
     #[arg(long, value_name = "TOPOLOGY")]
     pub cluster: Option<PathBuf>,
-    /// Device admission policy applied while compiling source.
-    #[arg(long, value_enum, default_value = "explicit")]
-    pub device_mode: DeviceMode,
+
+    /// Shared kernel admission and lowering policy.
+    #[command(flatten)]
+    pub kernel: KernelPolicyArgs,
 
     /// Shared diagnostic presentation, locale, and warning-promotion policy.
     #[command(flatten)]
@@ -1384,22 +1420,6 @@ pub struct RunArgs {
     #[arg(long = "partitions", value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
     pub partitions: Option<u32>,
 
-    /// Run every kernel at the default tier, whatever its `@ kernel relaxed`
-    /// or `@ kernel unsafe` annotation says. It can only lower a tier. Use it
-    /// to check whether a relaxed or unsafe kernel changes answers, and for
-    /// release or verification builds. `[device] safe = true` in `faber.toml`
-    /// sets it for the package; no environment variable does.
-    #[arg(long)]
-    pub safe: bool,
-
-    /// Make every kernel deterministic: bit-reproducible on one target, with
-    /// no floating-point contraction and each reduction in its defined
-    /// order. Without it a kernel is checked within the tolerance bound.
-    /// `[device] deterministic = true` in `faber.toml` sets it for the
-    /// package; no environment variable does.
-    #[arg(long)]
-    pub deterministic: bool,
-
     /// Request the host/device streaming chunk size, in bytes.
     /// `[device] stream_chunk_bytes` in `faber.toml` sets it for the package; no environment variable does.
     #[arg(long = "stream-chunk-bytes", value_name = "BYTES")]
@@ -1469,6 +1489,10 @@ pub struct FmirRunArgs {
 /// later by the runner adapter.
 #[derive(clap::Args, Debug)]
 pub struct TestArgs {
+    /// Shared kernel admission and lowering policy.
+    #[command(flatten)]
+    pub kernel: KernelPolicyArgs,
+
     /// Shared diagnostic presentation, locale, and warning-promotion policy.
     #[command(flatten)]
     pub diagnostics: DiagnosticsArgs,

@@ -674,6 +674,9 @@ fn config_for_target(
             .locale_pack_loader
             .clone_from(&base.locale_pack_loader);
         config.warn_policy.clone_from(&base.warn_policy);
+        config.device_mode = base.device_mode;
+        config.deny_kernel_tiers = base.deny_kernel_tiers;
+        config.deterministic_kernels = base.deterministic_kernels;
     }
     let config = match module_name {
         Some(name) => config.with_module_name(Some(name.to_owned())),

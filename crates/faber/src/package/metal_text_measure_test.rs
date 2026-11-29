@@ -122,3 +122,26 @@ fn metal_text_measure_package() {
         println!("// refused: {name}: {reason}");
     }
 }
+
+#[test]
+fn metal_text_deterministic_kernels_disables_fp_contraction() {
+    let dir = test_temp_dir("metal_text_deterministic");
+    let entry = package_entry(dir.path());
+    let target = Target::from_spelling("metal-text").expect("metal-text target");
+    let (bounded_config, _) =
+        config_with_locale(target, &entry, None, None).expect("build metal-text config");
+    let bounded =
+        compile_package_metal_text(&bounded_config, &entry).expect("emit bounded metal-text");
+    assert!(
+        !bounded.contains("#pragma clang fp contract(off)"),
+        "bounded metal-text should not emit contraction pragma:\n{bounded}"
+    );
+
+    let deterministic_config = bounded_config.with_deterministic_kernels();
+    let deterministic = compile_package_metal_text(&deterministic_config, &entry)
+        .expect("emit deterministic metal-text");
+    assert!(
+        deterministic.contains("#pragma clang fp contract(off)"),
+        "deterministic metal-text must emit contraction pragma:\n{deterministic}"
+    );
+}

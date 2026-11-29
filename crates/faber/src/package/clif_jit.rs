@@ -70,7 +70,7 @@ fn compile_jit(
     input: &Path,
     locale: Option<&str>,
     diagnostics_locale: Option<&str>,
-    device_mode: radix::module::driver::DeviceMode,
+    kernel: crate::package::KernelPolicy,
 ) -> JitCompile {
     let target = Target::MirClif;
     let is_package = use_package_compiler_with_locale(target, input, false, locale);
@@ -84,8 +84,8 @@ fn compile_jit(
             Ok(pair) => pair,
             Err(diagnostic) => return JitCompile::ConfigFailed(diagnostic),
         };
-    let config = config
-        .with_device_mode(device_mode)
+    let config = kernel
+        .apply(config, Some(&input_path))
         .with_clif_engine(ClifEngine::Jit(ClifRuntimeTable::new(
             faber_rt_clif::runtime_symbols(),
         )));
@@ -177,7 +177,7 @@ pub fn cmd_run_clif_jit(
     input: &Path,
     locale: Option<&str>,
     diagnostics_locale: Option<&str>,
-    device_mode: radix::module::driver::DeviceMode,
+    kernel: crate::package::KernelPolicy,
     analysis: Option<(
         radix::module::driver::Config,
         Option<radix::module::locale::LocalePack>,
@@ -212,7 +212,7 @@ pub fn cmd_run_clif_jit(
     {
         return;
     }
-    match compile_jit(input, locale, diagnostics_locale, device_mode) {
+    match compile_jit(input, locale, diagnostics_locale, kernel) {
         JitCompile::ConfigFailed(diagnostic) => crate::package::build_recipe::report_and_exit_mode(
             std::slice::from_ref(&*diagnostic),
             None,
@@ -328,7 +328,7 @@ pub fn run_default_engine_or_decline(
     input: &Path,
     locale: Option<&str>,
     diagnostics_locale: Option<&str>,
-    device_mode: radix::module::driver::DeviceMode,
+    kernel: crate::package::KernelPolicy,
     program_args: &[String],
     note: bool,
     kernels: Option<&KernelRouting<'_>>,
@@ -340,25 +340,24 @@ pub fn run_default_engine_or_decline(
     {
         return decline;
     }
-    let (diagnostics, locale_pack) =
-        match compile_jit(input, locale, diagnostics_locale, device_mode) {
-            JitCompile::Accepted { image, .. } => {
-                eprintln!("engine: clif-jit");
-                if note {
-                    eprintln!("debug: engine: clif-jit (default)");
-                }
-                // Keep compile warnings on the explicit target's reporting surface. The
-                // default route must not add engine-dependent diagnostics to program stderr.
-                run_image(&image, program_args);
+    let (diagnostics, locale_pack) = match compile_jit(input, locale, diagnostics_locale, kernel) {
+        JitCompile::Accepted { image, .. } => {
+            eprintln!("engine: clif-jit");
+            if note {
+                eprintln!("debug: engine: clif-jit (default)");
             }
-            JitCompile::ConfigFailed(diagnostic) => {
-                return DefaultDecline::Refused(vec![*diagnostic]);
-            }
-            JitCompile::Declined {
-                diagnostics,
-                locale_pack,
-            } => (diagnostics, locale_pack),
-        };
+            // Keep compile warnings on the explicit target's reporting surface. The
+            // default route must not add engine-dependent diagnostics to program stderr.
+            run_image(&image, program_args);
+        }
+        JitCompile::ConfigFailed(diagnostic) => {
+            return DefaultDecline::Refused(vec![*diagnostic]);
+        }
+        JitCompile::Declined {
+            diagnostics,
+            locale_pack,
+        } => (diagnostics, locale_pack),
+    };
     drop(locale_pack);
     decline_for(&diagnostics)
 }

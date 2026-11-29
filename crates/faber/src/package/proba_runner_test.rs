@@ -979,6 +979,7 @@ test "cpu" {
                     input: dir.path(),
                     lowered,
                     workers: None,
+                    deterministic_kernels: false,
                 }
             } else {
                 CaseDeviceSession::Absent

@@ -153,7 +153,7 @@ pub(super) fn cmd_run(args: &RunArgs) {
             &input_path,
             args.source.locale.as_deref(),
             args.diagnostics.diagnostics_locale.as_deref(),
-            args.device_mode.to_compiler(),
+            args.kernel.device_mode.to_compiler(),
         )
         .ok()
         .and_then(|(_, pack)| pack),
@@ -192,6 +192,11 @@ pub(super) fn cmd_run(args: &RunArgs) {
         _ => radix::module::driver::HostWorkerCount::RuntimeDefault,
     };
 
+    let kernel = package::KernelPolicy {
+        device_mode: args.kernel.device_mode.to_compiler(),
+        safe: args.kernel.safe,
+        deterministic: args.kernel.deterministic,
+    };
     // `Some` names an interpreter landing that is refused before execution; `None` is the oracle
     // (`--device interpreter`), or a failure the interpreter route reports itself.
     let fallback = match args.target {
@@ -202,7 +207,7 @@ pub(super) fn cmd_run(args: &RunArgs) {
             &input_path,
             args.source.locale.as_deref(),
             args.diagnostics.diagnostics_locale.as_deref(),
-            args.device_mode.to_compiler(),
+            kernel,
             emitted_workers,
             &args.args,
             diagnostic_mode,
@@ -211,7 +216,7 @@ pub(super) fn cmd_run(args: &RunArgs) {
             &input_path,
             args.source.locale.as_deref(),
             args.diagnostics.diagnostics_locale.as_deref(),
-            args.device_mode.to_compiler(),
+            kernel,
             emitted_workers,
             &args.args,
             diagnostic_mode,
@@ -220,7 +225,7 @@ pub(super) fn cmd_run(args: &RunArgs) {
             &input_path,
             args.source.locale.as_deref(),
             args.diagnostics.diagnostics_locale.as_deref(),
-            args.device_mode.to_compiler(),
+            kernel,
             emitted_workers,
             &args.args,
             diagnostic_mode,
@@ -230,7 +235,7 @@ pub(super) fn cmd_run(args: &RunArgs) {
             &input_path,
             args.source.locale.as_deref(),
             args.diagnostics.diagnostics_locale.as_deref(),
-            args.device_mode.to_compiler(),
+            kernel,
             emitted_workers,
             &args.args,
             diagnostic_mode,
@@ -247,7 +252,7 @@ pub(super) fn cmd_run(args: &RunArgs) {
             &input_path,
             args.source.locale.as_deref(),
             args.diagnostics.diagnostics_locale.as_deref(),
-            args.device_mode.to_compiler(),
+            kernel,
             emitted_workers,
             &args.args,
             diagnostic_mode,
@@ -278,14 +283,15 @@ pub(super) fn cmd_run(args: &RunArgs) {
                 &input_path,
                 args.source.locale.as_deref(),
                 args.diagnostics.diagnostics_locale.as_deref(),
-                args.device_mode.to_compiler(),
+                kernel,
                 analysis_config(
                     &input_path,
                     args.source.locale.as_deref(),
                     args.diagnostics.diagnostics_locale.as_deref(),
-                    args.device_mode.to_compiler(),
+                    kernel.device_mode,
                 )
-                .ok(),
+                .ok()
+                .map(|(config, pack)| (kernel.apply(config, Some(&input_path)), pack)),
                 selection,
                 cpu_device_shape(&args, workers),
                 package_prep_reason(&input_path, args.source.locale.as_deref()).is_some(),
@@ -348,10 +354,10 @@ pub(super) fn cmd_run(args: &RunArgs) {
             &args.args,
             args.source.locale.as_deref(),
             args.diagnostics.diagnostics_locale.as_deref(),
-            args.device_mode.to_compiler(),
+            args.kernel.device_mode.to_compiler(),
             KernelSwitches {
-                safe: args.safe,
-                deterministic: args.deterministic,
+                safe: args.kernel.safe,
+                deterministic: args.kernel.deterministic,
                 stream_chunk_bytes,
             },
             selection,
@@ -430,10 +436,10 @@ fn default_engine_route(
             input_path,
             args.source.locale.as_deref(),
             args.diagnostics.diagnostics_locale.as_deref(),
-            args.device_mode.to_compiler(),
+            args.kernel.device_mode.to_compiler(),
             KernelSwitches {
-                safe: args.safe,
-                deterministic: args.deterministic,
+                safe: args.kernel.safe,
+                deterministic: args.kernel.deterministic,
                 stream_chunk_bytes,
             },
         ) {
@@ -574,11 +580,16 @@ fn default_engine_route(
             #[cfg(feature = "device-runtime")]
             stats_reporter,
         };
+        let kernel = package::KernelPolicy {
+            device_mode: args.kernel.device_mode.to_compiler(),
+            safe: args.kernel.safe,
+            deterministic: args.kernel.deterministic,
+        };
         match package::run_default_engine_or_decline(
             input_path,
             args.source.locale.as_deref(),
             args.diagnostics.diagnostics_locale.as_deref(),
-            args.device_mode.to_compiler(),
+            kernel,
             &args.args,
             args.debug,
             Some(&routing),
@@ -1185,8 +1196,13 @@ fn enforce_run_warn_policy(
     ) else {
         return;
     };
-    let config = config
-        .with_device_mode(args.device_mode.to_compiler())
+    let kernel = package::KernelPolicy {
+        device_mode: args.kernel.device_mode.to_compiler(),
+        safe: args.kernel.safe,
+        deterministic: args.kernel.deterministic,
+    };
+    let config = kernel
+        .apply(config, Some(input_path))
         .with_warn_policy(warn_policy.clone());
     let mut diagnostics = radix::program::analyze::check_package(
         &config,

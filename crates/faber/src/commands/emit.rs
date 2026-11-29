@@ -86,6 +86,7 @@ pub fn cmd_emit_faber(
     format: bool,
     linter: bool,
     warn_policy: &radix::module::driver::WarnPolicy,
+    kernel: faber_cli::package::KernelPolicy,
 ) {
     if command.package {
         eprintln!("error: package Faber emit is not supported; use single-file input");
@@ -94,7 +95,7 @@ pub fn cmd_emit_faber(
 
     // The `faber` re-emission target is not an emitted host target, so dispatch
     // has already refused `--threads` for it.
-    cmd_emit_with_locale(command, None, format, linter, warn_policy);
+    cmd_emit_with_locale(command, None, format, linter, warn_policy, kernel);
 }
 
 /// Emit a single-unit postcard FHIR artifact without entering package emission.
@@ -103,7 +104,11 @@ pub fn cmd_emit_faber(
 /// preserves the compiler's single-unit source identity and uses the product locale loader so
 /// source frontmatter remains available in installed builds.
 #[cfg(feature = "hir-fhir")]
-pub fn cmd_emit_fhir(command: EmitCommand, warn_policy: &radix::module::driver::WarnPolicy) {
+pub fn cmd_emit_fhir(
+    command: EmitCommand,
+    warn_policy: &radix::module::driver::WarnPolicy,
+    kernel: faber_cli::package::KernelPolicy,
+) {
     use std::path::PathBuf;
 
     let input_path = if command.input.is_empty() || command.input[0] == "-" {
@@ -159,9 +164,12 @@ pub fn cmd_emit_fhir(command: EmitCommand, warn_policy: &radix::module::driver::
     let output_path = command
         .output
         .unwrap_or_else(|| input_path.with_extension("fhir"));
-    let locale_base = emit_locale_base()
-        .with_target(radix::Target::HirFhir)
-        .with_warn_policy(warn_policy.clone());
+    let locale_base = kernel.apply(
+        emit_locale_base()
+            .with_target(radix::Target::HirFhir)
+            .with_warn_policy(warn_policy.clone()),
+        Some(&input_path),
+    );
     let config = match code_pack {
         Some(pack) if command.locale.is_some() => locale_base.with_resolved_locale_pack(pack),
         Some(pack) => locale_base.with_locale_pack(pack),
@@ -201,7 +209,11 @@ pub fn cmd_emit_fhir(command: EmitCommand, warn_policy: &radix::module::driver::
 }
 
 #[cfg(not(feature = "hir-fhir"))]
-pub fn cmd_emit_fhir(_command: EmitCommand, _warn_policy: &radix::module::driver::WarnPolicy) {
+pub fn cmd_emit_fhir(
+    _command: EmitCommand,
+    _warn_policy: &radix::module::driver::WarnPolicy,
+    _kernel: faber_cli::package::KernelPolicy,
+) {
     faber_cli::package::target_gate::exit_target_not_in_this_build(Target::HirFhir);
 }
 
@@ -433,6 +445,7 @@ pub fn cmd_emit_with_locale(
     format: bool,
     linter: bool,
     warn_policy: &radix::module::driver::WarnPolicy,
+    kernel: faber_cli::package::KernelPolicy,
 ) {
     if command.target == radix::Target::MirEvm && (format || linter) {
         eprintln!("error: evm emits binary bytecode; format and linter options are unsupported");
@@ -449,7 +462,15 @@ pub fn cmd_emit_with_locale(
     // config hands the compile lane the product's pack sources — the embedded
     // reader packs serve a declared frontmatter locale on an installed binary
     // with no workspace `locale/` tree.
-    let locale_base = emit_locale_base().with_warn_policy(warn_policy.clone());
+    let input_path = command
+        .input
+        .first()
+        .filter(|first| !first.is_empty() && first.as_str() != "-")
+        .map(Path::new);
+    let locale_base = kernel.apply(
+        emit_locale_base().with_warn_policy(warn_policy.clone()),
+        input_path,
+    );
     let code_pack = match faber_cli::package::locale_pack_for_emit_with_diagnostic(
         &command.input,
         command.locale.as_deref(),

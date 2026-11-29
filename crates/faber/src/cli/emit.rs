@@ -27,6 +27,10 @@ use std::path::PathBuf;
 /// Constructing this record directly does not compile or validate anything.
 #[derive(Args, Debug)]
 pub struct EmitArgs {
+    /// Shared kernel admission and lowering policy.
+    #[command(flatten)]
+    pub kernel: super::KernelPolicyArgs,
+
     /// Shared diagnostic presentation, locale, and warning-promotion policy.
     #[command(flatten)]
     pub diagnostics: super::DiagnosticsArgs,

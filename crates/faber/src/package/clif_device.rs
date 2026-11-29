@@ -1169,6 +1169,8 @@ pub enum CaseDeviceSession<'a, 'mir> {
         lowered: &'a radix::module::mir::LoweredMirUnit<'mir>,
         /// Worker count; `None` takes the runtime default.
         workers: Option<std::num::NonZeroU32>,
+        /// Enforce deterministic kernel lowering (`--deterministic` or manifest default).
+        deterministic_kernels: bool,
     },
 }
 
@@ -1227,12 +1229,13 @@ fn emit_test_case(
             input,
             lowered,
             workers,
+            deterministic_kernels,
         } if has_kernels && crate::package::mir::lowered_declares_kernels(lowered) => {
-            Some((input, lowered, workers))
+            Some((input, lowered, workers, *deterministic_kernels))
         }
         _ => None,
     };
-    let Some((input, lowered, workers)) = session_kernels else {
+    let Some((input, lowered, workers, deterministic_kernels)) = session_kernels else {
         // Host tensors over the bridge with no session; a kernel call stays a named refusal.
         install_host_tensors_with_record_specs(
             validated,
@@ -1263,9 +1266,10 @@ fn emit_test_case(
         partitions: std::num::NonZeroU32::MIN,
     };
     let mut registry = crate::package::mir::cpu_device_registry(workers);
-    let admitted =
+    let mut admitted =
         crate::package::mir::open_device_session(input, DeviceSelection::Cpu, &mut registry, shape)
             .map_err(diagnostics_text)?;
+    admitted.deterministic_kernels = deterministic_kernels;
     let dispatcher = crate::package::mir::session_dispatcher(input, admitted, lowered, validated)
         .map_err(diagnostics_text)?;
     let targets = dispatcher

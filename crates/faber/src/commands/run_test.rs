@@ -37,7 +37,7 @@ fn resolve_route_selection(
 fn run_args(path: PathBuf, device: Option<DeviceChoice>) -> RunArgs {
     RunArgs {
         cluster: None,
-        device_mode: crate::cli::DeviceMode::Explicit,
+        kernel: crate::cli::KernelPolicyArgs::default(),
         path,
         library: crate::cli::LibraryHomeArgs::default(),
         target: None,
@@ -45,8 +45,6 @@ fn run_args(path: PathBuf, device: Option<DeviceChoice>) -> RunArgs {
         device,
         threads: None,
         partitions: None,
-        safe: false,
-        deterministic: false,
         stream_chunk_bytes: None,
         stats: false,
         stats_file: None,
@@ -679,10 +677,10 @@ main {
         package_path,
         args.source.locale.as_deref(),
         args.diagnostics.diagnostics_locale.as_deref(),
-        args.device_mode.to_compiler(),
+        args.kernel.device_mode.to_compiler(),
         KernelSwitches {
-            safe: args.safe,
-            deterministic: args.deterministic,
+            safe: args.kernel.safe,
+            deterministic: args.kernel.deterministic,
             stream_chunk_bytes: Some(chunk),
         },
     )

@@ -424,6 +424,7 @@ fn manifest_target_command_probe() {
             None,
             None,
             None,
+            super::KernelPolicy::default(),
         ),
         "build" | "build-explicit" => super::cmd_build(
             radix::services::BuildCommand {
@@ -442,6 +443,7 @@ fn manifest_target_command_probe() {
                 diagnostics_locale: None,
                 diagnostic_mode: radix::services::DiagnosticMode::Normal,
             },
+            false,
             false,
             false,
             false,

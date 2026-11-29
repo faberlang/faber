@@ -465,3 +465,213 @@ fn diagnostics_policy_cli_exit_status_and_codes() {
         );
     }
 }
+
+#[test]
+fn kernel_policy_cli_routes_honor_flags_and_manifest() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let pkg = dir.path().join("pkg");
+    fs::create_dir_all(pkg.join("src")).expect("create src");
+    // `@ kernel relaxed` + `sqrt` makes both `--safe` (`metal::fast::sqrt` vs `metal::sqrt`)
+    // and `--deterministic` (`#pragma clang fp contract(off)`) directly observable in emitted
+    // Metal text.
+    let kernel_src = r#"+++
+locale = "en"
++++
+@ kernel relaxed
+@ public
+fn copy(tensor<f32, [4]> src, mut tensor<f32, [4]> dst) → void {
+    for from src at [i] thread lane let value {
+        dst[[i]] ← value
+    }
+}
+main {
+    mut tensor<f32, [4]> dst ← tf32[4] {}
+    let tensor<f32, [4]> src ← tf32[4] {}
+    do device {
+        copy(src, mut dst)
+    }
+    catch err {
+        print "failed"
+    }
+}
+"#;
+    fs::write(pkg.join("src/main.fab"), kernel_src).expect("write kernel main");
+    let base_manifest = "[package]\nname = \"kpol\"\nversion = \"0.1.0\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[build]\nkind = \"bin\"\n";
+    fs::write(pkg.join("faber.toml"), base_manifest).expect("write manifest");
+    let pkg_arg = pkg.to_str().expect("utf8 pkg").to_owned();
+
+    // Default emit: bounded determinism (no contraction pragma).
+    let out = Command::new(env!("CARGO_BIN_EXE_faber"))
+        .args(["emit", "--target", "metal-text", &pkg_arg])
+        .output()
+        .expect("run faber emit default");
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let bounded = String::from_utf8_lossy(&out.stdout);
+    assert!(!bounded.contains("#pragma clang fp contract(off)"));
+
+    // CLI `--deterministic` override on emit: disables fp contraction.
+    let out = Command::new(env!("CARGO_BIN_EXE_faber"))
+        .args([
+            "emit",
+            "--target",
+            "metal-text",
+            "--deterministic",
+            &pkg_arg,
+        ])
+        .output()
+        .expect("run faber emit deterministic");
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let det_cli = String::from_utf8_lossy(&out.stdout);
+    assert!(det_cli.contains("#pragma clang fp contract(off)"));
+
+    // Manifest `[device] deterministic = true` and `safe = true` fallback on emit and build.
+    fs::write(
+        pkg.join("faber.toml"),
+        format!("{base_manifest}\n[device]\nsafe = true\ndeterministic = true\n"),
+    )
+    .expect("write deterministic manifest");
+    let out = Command::new(env!("CARGO_BIN_EXE_faber"))
+        .args(["emit", "--target", "metal-text", &pkg_arg])
+        .output()
+        .expect("run faber emit manifest deterministic");
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(String::from_utf8_lossy(&out.stdout).contains("#pragma clang fp contract(off)"));
+
+    let metal_out = dir.path().join("metal_out");
+    let (code, stderr) = faber(&[
+        "build",
+        "--target",
+        "metal-text",
+        "-o",
+        metal_out.to_str().expect("utf8 out"),
+        &pkg_arg,
+    ]);
+    assert_eq!(code, Some(0), "{stderr}");
+    let metal_file = fs::read_dir(&metal_out)
+        .expect("read metal out dir")
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .find(|path| path.is_file())
+        .expect("built metal file");
+    assert!(
+        fs::read_to_string(&metal_file)
+            .expect("read metal out")
+            .contains("#pragma clang fp contract(off)")
+    );
+
+    // Observe effective `--device-mode` (explicit refuses unmarked kernel helper; eligible accepts)
+    // across single-file and package `check`, `run --device cpu`, and `test --device cpu`.
+    let helper_src = r#"+++
+locale = "en"
++++
+fn bump(f32 x) → f32 {
+    return x + 1.0
+}
+@ kernel
+@ public
+fn inc(tensor<f32, [4]> src, mut tensor<f32, [4]> dst) → void {
+    for from src at [i] thread lane let value {
+        dst[[i]] ← bump(value)
+    }
+}
+main {
+    mut tensor<f32, [4]> dst ← tf32[4] {}
+    let tensor<f32, [4]> src ← tf32[4] {}
+    do device {
+        inc(src, mut dst)
+    }
+    catch err {
+        print "failed"
+    }
+}
+
++++ faber test
+test "runs_kernel" {
+    mut tensor<f32, [4]> dst ← tf32[4] {}
+    let tensor<f32, [4]> src ← tf32[4] {}
+    do device {
+        inc(src, mut dst)
+    }
+    catch err {
+        assert false
+    }
+    assert true
+}
+"#;
+    let helper_file = source(dir.path(), "helper_kernel.fab", helper_src);
+    let helper_pkg = dir.path().join("helper_pkg");
+    fs::create_dir_all(helper_pkg.join("src")).expect("create helper pkg src");
+    fs::write(helper_pkg.join("src/main.fab"), helper_src).expect("write helper pkg main");
+    fs::write(helper_pkg.join("faber.toml"), base_manifest).expect("write helper manifest");
+    let helper_pkg_arg = helper_pkg.to_str().expect("utf8 helper pkg").to_owned();
+
+    // `check`: explicit (default) refuses; `--device-mode eligible` accepts (both file and package).
+    let (code, _) = faber(&["check", &helper_file]);
+    assert_eq!(code, Some(DATA_ERROR));
+    let (code, stderr) = faber(&[
+        "check",
+        "--device-mode",
+        "eligible",
+        "--safe",
+        "--deterministic",
+        &helper_file,
+    ]);
+    assert_eq!(code, Some(0), "{stderr}");
+
+    let (code, _) = faber(&["check", &helper_pkg_arg]);
+    assert_eq!(code, Some(DATA_ERROR));
+    let (code, stderr) = faber(&[
+        "check",
+        "--device-mode",
+        "eligible",
+        "--safe",
+        "--deterministic",
+        &helper_pkg_arg,
+    ]);
+    assert_eq!(code, Some(0), "{stderr}");
+
+    // `run --device cpu`: explicit refuses; `--device-mode eligible --safe --deterministic` runs.
+    let (code, _) = faber(&["run", "--device", "cpu", &helper_pkg_arg]);
+    assert_eq!(code, Some(DATA_ERROR));
+    let (code, stderr) = faber(&[
+        "run",
+        "--device",
+        "cpu",
+        "--device-mode",
+        "eligible",
+        "--safe",
+        "--deterministic",
+        &helper_pkg_arg,
+    ]);
+    assert_eq!(code, Some(0), "{stderr}");
+
+    // `test --device cpu`: explicit refuses; `--device-mode eligible --safe --deterministic` runs.
+    let (code, _) = faber(&["test", "--device", "cpu", &helper_pkg_arg]);
+    assert_eq!(code, Some(DATA_ERROR));
+    let (code, stderr) = faber(&[
+        "test",
+        "--device",
+        "cpu",
+        "--device-mode",
+        "eligible",
+        "--safe",
+        "--deterministic",
+        &helper_pkg_arg,
+    ]);
+    assert_eq!(code, Some(0), "{stderr}");
+}

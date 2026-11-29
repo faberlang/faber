@@ -325,7 +325,7 @@ pub fn cmd_run_ts(
     input: &Path,
     locale: Option<&str>,
     diagnostics_locale: Option<&str>,
-    device_mode: radix::module::driver::DeviceMode,
+    kernel: super::KernelPolicy,
     workers: radix::module::driver::HostWorkerCount,
     program_args: &[String],
     diagnostic_mode: radix::services::DiagnosticMode,
@@ -340,8 +340,8 @@ pub fn cmd_run_ts(
                 diagnostic_mode,
             ),
         };
-    let config = config
-        .with_device_mode(device_mode)
+    let config = kernel
+        .apply(config, Some(&input))
         .with_host_worker_count(workers);
     // A manifestless file has no package-owned target tree. Keep concurrent
     // `faber run` processes from clearing one another's generated projects.

@@ -468,3 +468,67 @@ fn diagnostics_policy_promotes_warnings_in_doc_and_format() {
         assert_eq!(status, faber_cli::exit_status::DATA_ERROR);
     }
 }
+
+#[test]
+fn kernel_policy_is_shared_and_applies_cli_and_manifest_defaults() {
+    for sub in ["check", "build", "run", "test", "emit"] {
+        let default_cmd = parsed_command(&["faber", sub, "main.fab"]);
+        let default_kernel = match default_cmd {
+            Command::Check(a) => a.kernel,
+            Command::Build(a) => a.kernel,
+            Command::Run(a) => a.kernel,
+            Command::Test(a) => a.kernel,
+            Command::Emit(a) => a.kernel,
+            other => panic!("unexpected command {other:?}"),
+        };
+        assert_eq!(default_kernel.device_mode, crate::cli::DeviceMode::Explicit);
+        assert!(!default_kernel.safe);
+        assert!(!default_kernel.deterministic);
+
+        let explicit_cmd = parsed_command(&[
+            "faber",
+            sub,
+            "--device-mode",
+            "eligible",
+            "--safe",
+            "--deterministic",
+            "main.fab",
+        ]);
+        let explicit_kernel = match explicit_cmd {
+            Command::Check(a) => a.kernel,
+            Command::Build(a) => a.kernel,
+            Command::Run(a) => a.kernel,
+            Command::Test(a) => a.kernel,
+            Command::Emit(a) => a.kernel,
+            other => panic!("unexpected command {other:?}"),
+        };
+        assert_eq!(
+            explicit_kernel.device_mode,
+            crate::cli::DeviceMode::Eligible
+        );
+        assert!(explicit_kernel.safe);
+        assert!(explicit_kernel.deterministic);
+
+        let applied = explicit_kernel
+            .apply_to_config(radix::module::driver::Config::default(), Path::new("."));
+        assert_eq!(
+            applied.device_mode,
+            radix::module::driver::DeviceMode::Eligible
+        );
+        assert!(applied.deny_kernel_tiers);
+        assert!(applied.deterministic_kernels);
+    }
+
+    // Manifest `[device]` safe/deterministic defaults apply when CLI flags are false.
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(
+        dir.path().join("faber.toml"),
+        "[package]\nname = \"demo\"\n[device]\nsafe = true\ndeterministic = true\n",
+    )
+    .expect("write manifest");
+    let default_kernel = crate::cli::KernelPolicyArgs::default();
+    let applied =
+        default_kernel.apply_to_config(radix::module::driver::Config::default(), dir.path());
+    assert!(applied.deny_kernel_tiers);
+    assert!(applied.deterministic_kernels);
+}

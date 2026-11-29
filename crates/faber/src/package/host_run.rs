@@ -14,7 +14,7 @@ fn config(
     input: &Path,
     locale: Option<&str>,
     diagnostics_locale: Option<&str>,
-    device_mode: radix::module::driver::DeviceMode,
+    kernel: super::KernelPolicy,
     workers: HostWorkerCount,
     diagnostic_mode: radix::services::DiagnosticMode,
 ) -> (Config, Option<radix::module::locale::LocalePack>) {
@@ -28,8 +28,8 @@ fn config(
         ),
     };
     (
-        config
-            .with_device_mode(device_mode)
+        kernel
+            .apply(config, Some(input))
             .with_host_worker_count(workers),
         pack,
     )
@@ -66,7 +66,7 @@ pub fn run_python(
     input: &Path,
     locale: Option<&str>,
     diagnostics_locale: Option<&str>,
-    device_mode: radix::module::driver::DeviceMode,
+    kernel: super::KernelPolicy,
     workers: HostWorkerCount,
     args: &[String],
     diagnostic_mode: radix::services::DiagnosticMode,
@@ -93,7 +93,7 @@ pub fn run_python(
         &input,
         locale,
         diagnostics_locale,
-        device_mode,
+        kernel,
         workers,
         diagnostic_mode,
     );
@@ -146,7 +146,7 @@ pub fn run_c(
     input: &Path,
     locale: Option<&str>,
     diagnostics_locale: Option<&str>,
-    device_mode: radix::module::driver::DeviceMode,
+    kernel: super::KernelPolicy,
     workers: HostWorkerCount,
     args: &[String],
     diagnostic_mode: radix::services::DiagnosticMode,
@@ -158,7 +158,7 @@ pub fn run_c(
         &input,
         locale,
         diagnostics_locale,
-        device_mode,
+        kernel,
         workers,
         diagnostic_mode,
     );
@@ -204,7 +204,7 @@ pub fn run_swift(
     input: &Path,
     locale: Option<&str>,
     diagnostics_locale: Option<&str>,
-    device_mode: radix::module::driver::DeviceMode,
+    kernel: super::KernelPolicy,
     workers: HostWorkerCount,
     args: &[String],
     diagnostic_mode: radix::services::DiagnosticMode,
@@ -216,7 +216,7 @@ pub fn run_swift(
         &input,
         locale,
         diagnostics_locale,
-        device_mode,
+        kernel,
         workers,
         diagnostic_mode,
     );
@@ -250,7 +250,7 @@ pub fn run_python(
     _: &Path,
     _: Option<&str>,
     _: Option<&str>,
-    _: radix::module::driver::DeviceMode,
+    _: super::KernelPolicy,
     _: HostWorkerCount,
     _: &[String],
     _: radix::services::DiagnosticMode,
@@ -263,7 +263,7 @@ pub fn run_c(
     _: &Path,
     _: Option<&str>,
     _: Option<&str>,
-    _: radix::module::driver::DeviceMode,
+    _: super::KernelPolicy,
     _: HostWorkerCount,
     _: &[String],
     _: radix::services::DiagnosticMode,
@@ -276,7 +276,7 @@ pub fn run_swift(
     _: &Path,
     _: Option<&str>,
     _: Option<&str>,
-    _: radix::module::driver::DeviceMode,
+    _: super::KernelPolicy,
     _: HostWorkerCount,
     _: &[String],
     _: radix::services::DiagnosticMode,

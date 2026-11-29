@@ -241,7 +241,11 @@ pub(super) fn cmd_test(args: &TestArgs) {
         args.source.locale.as_deref(),
         args.diagnostics.diagnostics_locale.as_deref(),
     ) {
-        Ok((config, locale_pack)) => (config.with_warn_policy(warn_policy), locale_pack),
+        Ok((config, locale_pack)) => (
+            args.kernel
+                .apply_to_config(config.with_warn_policy(warn_policy), &input_path),
+            locale_pack,
+        ),
         Err(diag) => {
             eprintln!("error: {}", diag.message);
             exit_status::exit_for_diagnostic(&diag);
@@ -457,6 +461,7 @@ fn run_source_with_options(
             input: Path::new(name),
             lowered: &lowered,
             workers: options.cpu_workers,
+            deterministic_kernels: session.config.deterministic_kernels,
         }
     } else {
         CaseDeviceSession::Absent
@@ -810,6 +815,7 @@ fn run_package_test_unit_with_options(
                         input,
                         lowered,
                         workers: options.cpu_workers,
+                        deterministic_kernels: config.deterministic_kernels,
                     },
                 )
             },

@@ -189,9 +189,10 @@ pub use clif_jit::{
 pub use cmd::compile_clif_package_input;
 /// Package command routing, checking, and build entry points owned by `cmd`.
 pub use cmd::{
-    CHECKS_BUT_DOES_NOT_LOWER, CheckTargetRefusalStep, DeviceAdviceRequest, cmd_build,
-    cmd_check_package, cmd_emit_package, emitted_host_target, should_treat_as_package_from_args,
-    use_package_compiler, use_package_compiler_for_emit_from_args, use_package_compiler_from_args,
+    CHECKS_BUT_DOES_NOT_LOWER, CheckTargetRefusalStep, DeviceAdviceRequest, KernelPolicy,
+    cmd_build, cmd_check_package, cmd_emit_package, emitted_host_target,
+    should_treat_as_package_from_args, use_package_compiler,
+    use_package_compiler_for_emit_from_args, use_package_compiler_from_args,
 };
 /// Package compilation and process-level diagnostic reporting owned by `cmd`.
 pub use cmd::{

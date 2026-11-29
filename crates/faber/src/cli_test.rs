@@ -2099,9 +2099,9 @@ fn device_mode_cli_defaults_and_accepts_both_compilation_modes() {
             argv.extend(flag);
             let cli = Cli::try_parse_from(argv).expect("compilation mode parses");
             let actual = match cli.command.expect("command") {
-                crate::cli::Command::Check(args) => args.device_mode,
-                crate::cli::Command::Build(args) => args.device_mode,
-                crate::cli::Command::Run(args) => args.device_mode,
+                crate::cli::Command::Check(args) => args.kernel.device_mode,
+                crate::cli::Command::Build(args) => args.kernel.device_mode,
+                crate::cli::Command::Run(args) => args.kernel.device_mode,
                 other => panic!("unexpected command: {other:?}"),
             };
             assert_eq!(actual, expected, "{command} {flag:?}");
