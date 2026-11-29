@@ -701,3 +701,40 @@ fn reducta_binder_conversio_guard_refused() {
     }
     assert_ok_la("functio f() → numerus { redde reducta via summa ante 16 sit j ∴ j }");
 }
+
+#[test]
+fn reducta_binder_conversio_recovery_scope() {
+    let fixture = analyze_source_la(
+        "functio f() → numerus { redde reducta via summa ante 16 sit j ↦ f32 ⊥ j ∴ j }",
+    );
+    assert!(
+        fixture
+            .diagnostics
+            .iter()
+            .any(|d| has_code_and_issue(d, "SEM001", "unknown_identifier")),
+        "recovery must not see its own binder: {:?}",
+        fixture.diagnostics
+    );
+    assert!(fixture.diagnostics.iter().any(|d| has_code_and_issue(
+        d,
+        "SEM010",
+        "reducta_binder_conversio_unsupported"
+    )));
+
+    let outer = analyze_source_la(
+        "functio f(numerus j) → numerus { redde reducta via summa ante 16 sit j ↦ f32 ⊥ j ∴ j }",
+    );
+    assert!(
+        !outer
+            .diagnostics
+            .iter()
+            .any(|d| d.issue() == Some("unknown_identifier")),
+        "recovery should see the outer binding: {:?}",
+        outer.diagnostics
+    );
+    assert!(outer.diagnostics.iter().any(|d| has_code_and_issue(
+        d,
+        "SEM010",
+        "reducta_binder_conversio_unsupported"
+    )));
+}
