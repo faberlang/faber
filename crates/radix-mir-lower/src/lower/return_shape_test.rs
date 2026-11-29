@@ -130,6 +130,22 @@ fn stored_failable_async_future_validates_at_return() {
 }
 
 #[test]
+fn pinned_unknown_message_with_caller_validates() {
+    let source =
+        include_str!("../../../../corpus/behavior/fieldless-type-access/pinned-unknown-message-call-runtime/main.fab");
+    lower_source(corpus_body(source), &["f", "text_message"])
+        .unwrap_or_else(|errors| panic!("pinned unknown message with caller MIR failed: {errors:?}"));
+}
+
+#[test]
+fn stored_failable_async_future_with_caller_validates() {
+    let source =
+        include_str!("../../../../corpus/behavior/typecheck/stored-failable-async-future-call-runtime/main.fab");
+    lower_source(corpus_body(source), &["store"])
+        .unwrap_or_else(|errors| panic!("stored future with caller MIR failed: {errors:?}"));
+}
+
+#[test]
 fn return_shapes_with_callers_validate() {
     let reference =
         include_str!("../../../../corpus/behavior/const-share-into-var/reference-result-alias-call-runtime/main.fab");
