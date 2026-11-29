@@ -2296,6 +2296,27 @@ impl TypeChecker<'_> {
         {
             return result;
         }
+        // Equal unit types still have no values to compare. In particular, two
+        // failable in-place word methods must not pass the exact-type gate.
+        let lhs_is_vacuum = matches!(
+            self.types.get(self.resolve_inferred_type(lhs_ty)),
+            Type::Primitive(Primitive::Vacuum)
+        );
+        let rhs_is_vacuum = matches!(
+            self.types.get(self.resolve_inferred_type(rhs_ty)),
+            Type::Primitive(Primitive::Vacuum)
+        );
+        if (lhs_is_vacuum || rhs_is_vacuum)
+            && lhs_ty != self.error_type
+            && rhs_ty != self.error_type
+        {
+            self.error_issue(
+                SemanticErrorKind::TypeMismatch,
+                EQUALITY_EXACT_TYPES_REQUIRED,
+                lhs.span,
+            );
+            return self.bool_type();
+        }
         let lhs_is_nil = matches!(
             self.types.get(self.resolve_inferred_type(lhs_ty)),
             Type::Primitive(Primitive::Nihil)

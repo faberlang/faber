@@ -630,8 +630,14 @@ impl TypeChecker<'_> {
                 matches!(slot.family, IntFamily::Saturating | IntFamily::Modular)
                     .then(|| self.types.ranged_int_base_existing(word))
             }
-            HirExpressionKind::MethodCall(receiver, ..) => self.word_origin(receiver),
-            HirExpressionKind::CallDefault { body, .. } => {
+            HirExpressionKind::MethodCall(receiver, ..)
+                if expr.ty.and_then(|ty| self.store_int_slot(ty)).is_some() =>
+            {
+                self.word_origin(receiver)
+            }
+            HirExpressionKind::CallDefault { body, .. }
+                if expr.ty.and_then(|ty| self.store_int_slot(ty)).is_some() =>
+            {
                 body.expr.as_deref().and_then(|tail| self.word_origin(tail))
             }
             _ => None,

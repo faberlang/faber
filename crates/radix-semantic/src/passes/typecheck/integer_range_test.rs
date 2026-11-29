@@ -224,3 +224,52 @@ fn range_endpoints_join_like_a_binary_pair() {
         "equality_exact_types_required",
     );
 }
+
+#[test]
+fn word_mutator_comparisons_reject_vacuum() {
+    for family in ["saturatus", "modulus"] {
+        for method in ["sinistra", "dextra", "divida", "modula"] {
+            for (expr, issue) in [
+                (format!("a.{method}(1) ≺ a"), "numeric_operands_required"),
+                (
+                    format!("a.{method}(1) ≡ a"),
+                    "equality_exact_types_required",
+                ),
+                (
+                    format!("a.{method}(1) ≺ a.dextra(1)"),
+                    "numeric_operands_required",
+                ),
+                (
+                    format!("a.{method}(1) ≡ a.dextra(1)"),
+                    "equality_exact_types_required",
+                ),
+                (
+                    format!("(a.{method}(1) ⊥ a.dextra(1)) ≺ a"),
+                    "numeric_operands_required",
+                ),
+            ] {
+                let source = format!(
+                    "functio f() → bivalens ⇥ textus {{\nvaria {family}<u8> a ← 10\nredde {expr}\n}}\n"
+                );
+                test_support::assert_rejects_with_issue_la(&source, issue);
+            }
+        }
+    }
+}
+
+#[test]
+fn word_value_method_comparisons_remain_valid() {
+    for family in ["saturatus", "modulus"] {
+        for expr in [
+            "(a.sinistrata(1) ⊥ 0) ≺ a",
+            "(a.dextrata(1) ⊥ 0) ≺ a",
+            "(a.divisa(2) ⊥ 0) ≡ a",
+            "(a.modulata(2) ⊥ 0) ≡ a",
+            "(a.power(2) ⊥ 0) ≡ a",
+        ] {
+            let source =
+                format!("functio f() → bivalens {{\nsit {family}<u8> a ← 10\nredde {expr}\n}}\n");
+            test_support::assert_accepts_la(&source);
+        }
+    }
+}
