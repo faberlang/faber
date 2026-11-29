@@ -27,13 +27,14 @@ pub(crate) fn c_abort_lit(reason: &str, kind: TrapKind) -> String {
     c_abort(&format!("{reason:?}"), kind)
 }
 
-/// Emit an abort-class selector for text-payload failures.
+/// Emit the shared `faber_abort_exit_class` selector and only the dynamic
+/// `abort`/`trap` entrypoints actually referenced by the generated C unit.
 ///
 /// The selected classes come from `TRAP_TABLE` via `fault_code_kind` and
 /// `exit_class`, not a C-side copy of the class mapping. Like the runner, only
 /// a registered first word followed by an ASCII space selects a coded class;
 /// every other reason is an ordinary program-logic abort.
-pub(crate) fn abort_class_selector() -> String {
+pub(crate) fn dynamic_class_selector(need_abort: bool, need_trap: bool) -> String {
     let mut out = String::from("static inline int faber_abort_exit_class(const char *reason) {\n");
     for fault in FAULT_CODES {
         let Some(kind) = trap::fault_code_kind(fault.code) else {
@@ -52,9 +53,16 @@ pub(crate) fn abort_class_selector() -> String {
         trap::exit_class(TrapKind::ProgramLogic)
     ));
     out.push_str("}\n");
-    out.push_str(
-        "static inline _Noreturn void faber_abort_dynamic(const char *reason) {\n    faber_abort_class(reason, faber_abort_exit_class(reason));\n}\n",
-    );
+    if need_abort {
+        out.push_str(
+            "static inline _Noreturn void faber_abort_dynamic(const char *reason) {\n    faber_abort_class(reason, faber_abort_exit_class(reason));\n}\n",
+        );
+    }
+    if need_trap {
+        out.push_str(
+            "static inline _Noreturn void faber_trap_dynamic(const char *reason) {\n    faber_trap_class(reason, faber_abort_exit_class(reason));\n}\n",
+        );
+    }
     out
 }
 

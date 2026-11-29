@@ -826,7 +826,7 @@ impl CCodegen<'_> {
             captured_cells,
             text_literals: Vec::new(),
             text_literal_index: FxHashMap::default(),
-            modular_mode: crate::expr::ModularMode::PreserveWide,
+            modular_mode: crate::expr::ModularMode::CheckBounds,
             closure_seq: 0,
             channels: Vec::new(),
             channel_types: FxHashMap::default(),
@@ -1467,20 +1467,26 @@ impl Emitter<'_> {
 /// Its prototype precedes all emitted call sites; the definition can follow `main` so the
 /// stable text snapshots for programs without dynamic aborts stay unchanged.
 fn append_abort_class_selector(out: &mut String) {
-    if !out.contains("faber_abort_dynamic(") {
+    let need_abort = out.contains("faber_abort_dynamic(");
+    let need_trap = out.contains("faber_trap_dynamic(");
+    if !need_abort && !need_trap {
         return;
     }
     let include = "#include \"faber.h\"";
     let Some(include_end) = out.find(include).map(|index| index + include.len()) else {
         return;
     };
-    out.insert_str(
-        include_end,
-        "\n\nstatic inline int faber_abort_exit_class(const char *reason);\n\
-         static inline _Noreturn void faber_abort_dynamic(const char *reason);",
-    );
+    let mut decls =
+        String::from("\n\nstatic inline int faber_abort_exit_class(const char *reason);");
+    if need_abort {
+        decls.push_str("\nstatic inline _Noreturn void faber_abort_dynamic(const char *reason);");
+    }
+    if need_trap {
+        decls.push_str("\nstatic inline _Noreturn void faber_trap_dynamic(const char *reason);");
+    }
+    out.insert_str(include_end, &decls);
     out.push('\n');
-    out.push_str(&crate::trap::abort_class_selector());
+    out.push_str(&crate::trap::dynamic_class_selector(need_abort, need_trap));
 }
 
 /// True when emitted C reads the hidden arena `faber_a` as an identifier,

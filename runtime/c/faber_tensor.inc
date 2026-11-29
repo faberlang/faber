@@ -48,10 +48,17 @@
             data_length = (int64_t)count;                                             \
         }                                                                             \
         if (data_length < 0 || (uint64_t)data_length != (uint64_t)count) {             \
-            faber_trap("tensor structa element count does not match shape");          \
+            char message[128];                                                        \
+            snprintf(message, sizeof message,                                         \
+                     "tensor conversion expected %zu elements, got %" PRId64,         \
+                     count, data_length);                                             \
+            faber_trap(message);                                                      \
         }                                                                             \
         if (data_length > 0 && data == NULL && !zero_fill) {                          \
-            faber_trap("tensor structa element count does not match shape");          \
+            char message[128];                                                        \
+            snprintf(message, sizeof message,                                         \
+                     "tensor conversion expected %zu elements, got 0", count);        \
+            faber_trap(message);                                                      \
         }                                                                             \
         if ((uintmax_t)data_length > (uintmax_t)SIZE_MAX / sizeof(ELEM)) {             \
             faber_trap("tensor element count overflow");                             \

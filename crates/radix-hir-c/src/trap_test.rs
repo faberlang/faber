@@ -1,4 +1,5 @@
-use super::{abort_class_selector, c_abort_lit, c_trap_lit};
+use super::{c_abort_lit, c_trap_lit, dynamic_class_selector};
+use crate::test_support::{inline, program, run_c_failure};
 use radix_runtime_contract::fault_codes::FAULT_CODES;
 use radix_runtime_contract::trap::{self, TRAP_TABLE, TrapKind};
 
@@ -24,7 +25,7 @@ fn emitted_traps_use_every_shared_table_class() {
 
 #[test]
 fn generated_dynamic_abort_selector_uses_the_registered_fault_mapping() {
-    let selector = abort_class_selector();
+    let selector = dynamic_class_selector(true, true);
     for fault in FAULT_CODES {
         let Some(kind) = trap::fault_code_kind(fault.code) else {
             continue;
@@ -59,4 +60,21 @@ fn conversion_traps_use_dataerr_and_program_logic_traps_use_software() {
 #[test]
 fn unknown_dynamic_abort_reason_uses_the_shared_software_fallback() {
     assert_eq!(trap::exit_class(TrapKind::ProgramLogic), 70);
+}
+
+#[test]
+fn unhandled_failable_call_in_main_traps_with_error_prefix() {
+    let source = "fn risky(int n) → int ⇥ string {\n    if n ≺ 0 {\n        throw \"negative input\"\n    }\n    return n + 1\n}\nmain {\n    let int x ← risky(-1)\n    print x\n}";
+    let code = program("failable_main.fab", &inline(source));
+    assert!(code.contains("faber_trap_dynamic("), "{code}");
+    let stderr = run_c_failure(source);
+    assert!(stderr.contains("error: negative input"), "{stderr}");
+}
+
+#[test]
+fn wrapping_u64_multiply_into_plain_int_traps_integer_overflow() {
+    let stderr = run_c_failure(
+        "fn triple(wrapping<u64> value) → int {\n    return value * 3\n}\nmain {\n    let wrapping<u64> factor ← 9223372036854775807\n    print triple(factor)\n}",
+    );
+    assert!(stderr.contains("error: integer overflow"), "{stderr}");
 }

@@ -182,7 +182,7 @@ impl Emitter<'_> {
                 self.line(out, "return 0;");
             }
             (Returns::Value(class), Some(value)) => {
-                let operand = self.expr(value)?;
+                let operand = self.store_source(value, class)?;
                 let operand = self.settle(operand, class)?;
                 if operand.value != crate::expr::Value::from(class) {
                     return Err(unsupported("value stored without a store check"));
@@ -385,7 +385,7 @@ impl Emitter<'_> {
                 self.awaiting_async_function = previous;
                 result?
             } else {
-                self.expr(init)?
+                self.store_source(init, class)?
             };
         let value = if copy { self.copy_value(value)? } else { value };
         let value = self.store_value(value, class)?;

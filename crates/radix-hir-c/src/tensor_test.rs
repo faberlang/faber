@@ -179,11 +179,17 @@ fn a_list_builds_a_runtime_extent_tensor_whose_shape_reads_live() {
 
 #[test]
 fn a_runtime_extent_tensor_from_a_list_traps_on_a_length_mismatch() {
-    let stderr = run_c_failure(
-        "fn rows(int value) → int {\n    return value\n}\nfn five() → list<f32> {\n    return [1.0, 2.0, 3.0, 4.0, 5.0]\n}\nmain {\n    let list<f32> flat ← five()\n    let int n ← rows(3)\n    let tf32[2, size n] dynamic ← flat ↦ tensor<f32, [2, size n]>\n    print dynamic\n}",
+    let code = crate::test_support::program(
+        "tensor_count_mismatch.fab",
+        &crate::test_support::inline(
+            "fn rows(int value) → int {\n    return value\n}\nfn five() → list<f32> {\n    return [1.0, 2.0, 3.0, 4.0, 5.0]\n}\nmain {\n    let list<f32> flat ← five()\n    let int n ← rows(3)\n    let tf32[2, size n] dynamic ← flat ↦ tensor<f32, [2, size n]>\n    print dynamic\n}",
+        ),
     );
+    let run = crate::test_support::run_c_output(&code);
+    assert_eq!(run.status.code(), Some(70), "{run:?}");
+    let stderr = String::from_utf8_lossy(&run.stderr);
     assert!(
-        stderr.contains("tensor structa element count does not match shape"),
+        stderr.contains("tensor conversion expected 6 elements, got 5"),
         "the constructor's count check must trap:\n{stderr}"
     );
 }
@@ -1140,4 +1146,56 @@ fn a_genus_tensor_with_non_fixed_fields_remains_refused() {
         issue.contains("fixed-layout genus tensor field outside scalar storage"),
         "a pointer-valued field is not a wire field: {issue}"
     );
+}
+
+#[test]
+fn modular_tensor_initializer_and_return_wrap_instead_of_trapping() {
+    use radix_codegen_shared::Codegen;
+    use radix_hir::HirStatementKind;
+    use radix_module::codegen::Target;
+    use radix_module::driver::{AnalyzeRequest, Config, Session, analyze_source};
+    use radix_types::{NumericWidth, Type};
+
+    let session = Session::new(
+        Config::default()
+            .with_target(Target::HirC)
+            .with_dev_locale_root(),
+    );
+    let body = "main {\n    let tensor<u8, [2]> a ← [10, 20] ↦ tensor<u8, [2]>\n    let u8 w ← 250\n    let tensor<u8, [2]> shifted ← a + w\n}";
+    let mut analyzed = analyze_source(
+        &session,
+        "tensor_modular_add.fab",
+        &crate::test_support::inline(body),
+        AnalyzeRequest::default(),
+    )
+    .expect("analysis");
+    let modular = analyzed.types.intern(Type::ModularWord(NumericWidth::U8));
+    let statements = &mut analyzed.hir.entry.as_mut().unwrap().statements;
+    let HirStatementKind::Local(local) = &mut statements[2].kind else {
+        panic!("local")
+    };
+    let expr = local.init.as_mut().unwrap();
+    let Type::Tensor(_, shape) = *analyzed.types.get(expr.ty.unwrap()) else {
+        panic!("tensor")
+    };
+    let modular_tensor = analyzed.types.tensor_with_shape(modular, shape);
+    expr.ty = Some(modular_tensor);
+    if let radix_hir::HirExpressionKind::Conversio {
+        source: inner,
+        target,
+        ..
+    } = &mut expr.kind
+    {
+        inner.ty = Some(modular_tensor);
+        *target = radix_hir::HirConversioTarget::Type(modular_tensor);
+    }
+    local.ty = Some(modular_tensor);
+
+    let code = crate::CCodegen::new(&analyzed.hir, &analyzed.interner)
+        .generate(&analyzed.hir, &analyzed.types, &analyzed.interner)
+        .expect("emit")
+        .code;
+    assert!(code.contains("faber_add_wide("), "{code}");
+    assert!(code.contains("faber_store_wrapping_u8("), "{code}");
+    assert_eq!(run_c_code(&code), "");
 }

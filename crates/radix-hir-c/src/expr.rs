@@ -319,8 +319,12 @@ impl Emitter<'_> {
         expr: &HirExpression,
         destination: Ty,
     ) -> Result<Operand, CodegenError> {
-        if !matches!(destination, Ty::Modular(_)) {
-            return self.expr(expr);
+        let modular_destination = matches!(
+            destination,
+            Ty::Modular(_) | Ty::Tensor(crate::ty::TensorElem::Modular(_))
+        );
+        if !modular_destination {
+            return self.checked_expr(expr);
         }
         let previous = self.modular_mode;
         self.modular_mode = ModularMode::PreserveWide;
@@ -2261,14 +2265,14 @@ impl Emitter<'_> {
             }
             _ => {}
         }
-        // An unhandled text-payload fault aborts with the payload itself, the
+        // An unhandled text-payload fault traps with the payload itself, the
         // runner's unhandled form; other payload classes keep the generic trap.
         let unhandled = match err {
             Some(Ty::Text) => {
                 let channel_name = channel.as_deref().unwrap_or_default();
                 self.support.need(Helper::Trap);
                 Some(format!(
-                    "faber_abort_dynamic((const char *)({channel_name}).value);"
+                    "faber_trap_dynamic((const char *)({channel_name}).value);"
                 ))
             }
             _ => None,
@@ -2516,7 +2520,7 @@ impl Emitter<'_> {
         }
         self.support.need(Helper::Trap);
         if kind == radix_runtime_contract::trap::TrapKind::ProgramLogic {
-            format!("faber_abort_dynamic({payload});")
+            format!("faber_trap_dynamic({payload});")
         } else {
             format!("{};", crate::trap::c_trap(payload, kind))
         }
