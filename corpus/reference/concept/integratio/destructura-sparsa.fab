@@ -42,13 +42,7 @@ locale = "en"
 #   Go e2e whitelist — expression-valued block / typing not yet for Go.
 
 fn summa(list<int> numeri) → int {
-    mut _ total ← 0
-
-    for from numeri let n {
-        total ← total + n
-    }
-
-    return total
+    return numeri.reduce((int acc, int n) ∴ acc + n, 0)
 }
 
 main {
