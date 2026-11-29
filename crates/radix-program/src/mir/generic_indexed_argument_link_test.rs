@@ -140,6 +140,14 @@ fn indexed_list_kernel_arguments_bind_imported_generic_witnesses() {
                 })
                 .collect::<Vec<_>>();
             assert!(
+                monomorphized_names.iter().any(|name| name == "write_kv"),
+                "write_kv must have a specialization among monomorphizations: {monomorphized_names:?}"
+            );
+            assert!(
+                monomorphized_names.iter().any(|name| name == "write_slot"),
+                "write_slot must have a specialization among monomorphizations: {monomorphized_names:?}"
+            );
+            assert!(
                 monomorphized_names
                     .iter()
                     .any(|name| name == "kv_write_row"),
