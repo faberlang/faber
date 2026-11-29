@@ -129,41 +129,37 @@ impl Iterator for SourceChars<'_> {
     }
 }
 
+#[derive(Default)]
+struct Extracted {
+    literals: Vec<(usize, String)>,
+    template_prose: Vec<(usize, String)>,
+}
+
 // Extract literals and their byte offsets in the original source. This is not
 // yet a complete lexer for every source language or emitter context.
 fn quoted_literals(source: &str, language: Language) -> Vec<(usize, String)> {
+    scan_source(source, language).literals
+}
+
+// Extract the prose segments of TypeScript template literals, outside their
+// `${...}` interpolations. Interpolation expressions are scanned as source, so
+// their quoted literals land in `quoted_literals` and a nested template's prose
+// is collected here at any depth.
+fn template_prose(source: &str) -> Vec<(usize, String)> {
+    scan_source(source, Language::TypeScript).template_prose
+}
+
+fn scan_source(source: &str, language: Language) -> Extracted {
     let mut chars = SourceChars {
         chars: source.chars().peekable(),
         offset: 0,
     };
-    let mut literals = Vec::new();
+    let mut out = Extracted::default();
     while let Some(ch) = chars.next() {
         let offset = chars.offset - ch.len_utf8();
         match ch {
-            '/' if chars.peek() == Some(&'/') => {
-                chars.next();
-                for c in chars.by_ref() {
-                    if c == '\n' {
-                        break;
-                    }
-                }
-            }
-            '/' if chars.peek() == Some(&'*') => {
-                chars.next();
-                let mut depth = 1;
-                while let Some(c) = chars.next() {
-                    if c == '/' && chars.peek() == Some(&'*') {
-                        chars.next();
-                        depth += 1;
-                    } else if c == '*' && chars.peek() == Some(&'/') {
-                        chars.next();
-                        depth -= 1;
-                        if depth == 0 {
-                            break;
-                        }
-                    }
-                }
-            }
+            '/' if chars.peek() == Some(&'/') => skip_line_comment(&mut chars),
+            '/' if chars.peek() == Some(&'*') => skip_block_comment(&mut chars),
             'r' if language == Language::Rust
                 && (chars.peek() == Some(&'"') || chars.peek() == Some(&'#')) =>
             {
@@ -186,7 +182,7 @@ fn quoted_literals(source: &str, language: Language) -> Vec<(usize, String)> {
                         }
                         literal.push(c);
                     }
-                    literals.push((offset, literal));
+                    out.literals.push((offset, literal));
                 }
             }
             '\'' if language != Language::TypeScript => {
@@ -211,87 +207,178 @@ fn quoted_literals(source: &str, language: Language) -> Vec<(usize, String)> {
                         literal.push(c);
                     }
                 }
-                literals.push((offset, literal));
+                out.literals.push((offset, literal));
             }
+            '`' if language == Language::TypeScript => scan_template(&mut chars, &mut out),
             quote if quote == '"' || (quote == '\'' && language == Language::TypeScript) => {
-                let mut literal = String::new();
-                while let Some(c) = chars.next() {
-                    if c == quote {
-                        break;
-                    }
-                    if c == '\\' {
-                        if let Some(escaped) = chars.next() {
-                            match escaped {
-                                'n' => literal.push('\n'),
-                                'r' => literal.push('\r'),
-                                't' => literal.push('\t'),
-                                '0' if language != Language::Go => literal.push('\0'),
-                                '\\' | '\'' | '"' => literal.push(escaped),
-                                '0'..='7' if language == Language::Go => {
-                                    let mut digits = String::from(escaped);
-                                    digits.extend(chars.by_ref().take(2));
-                                    if let Ok(value) = u8::from_str_radix(&digits, 8) {
-                                        literal.push(char::from(value));
-                                    }
-                                }
-                                'x' => {
-                                    let digits: String = chars.by_ref().take(2).collect();
-                                    if let Ok(value) = u8::from_str_radix(&digits, 16) {
-                                        literal.push(char::from(value));
-                                    }
-                                }
-                                'u' if chars.peek() == Some(&'{') => {
-                                    chars.next();
-                                    let digits: String = chars
-                                        .by_ref()
-                                        .take_while(|&c| c != '}')
-                                        .filter(|&c| c != '_')
-                                        .collect();
-                                    if let Some(value) = u32::from_str_radix(&digits, 16)
-                                        .ok()
-                                        .and_then(char::from_u32)
-                                    {
-                                        literal.push(value);
-                                    }
-                                }
-                                'u' | 'U' if language != Language::Rust => {
-                                    let count = if escaped == 'U' { 8 } else { 4 };
-                                    let digits: String = chars.by_ref().take(count).collect();
-                                    if let Some(value) = u32::from_str_radix(&digits, 16)
-                                        .ok()
-                                        .and_then(char::from_u32)
-                                    {
-                                        literal.push(value);
-                                    }
-                                }
-                                '\r' if chars.peek() == Some(&'\n') => {
-                                    chars.next();
-                                    while language == Language::Rust
-                                        && chars.peek().is_some_and(|c| c.is_ascii_whitespace())
-                                    {
-                                        chars.next();
-                                    }
-                                }
-                                '\n' => {
-                                    while language == Language::Rust
-                                        && chars.peek().is_some_and(|c| c.is_ascii_whitespace())
-                                    {
-                                        chars.next();
-                                    }
-                                }
-                                _ => literal.push(escaped),
-                            }
-                        }
-                    } else {
-                        literal.push(c);
-                    }
-                }
-                literals.push((offset, literal));
+                scan_quoted(&mut chars, quote, offset, language, &mut out);
             }
             _ => {}
         }
     }
-    literals
+    out
+}
+
+fn skip_line_comment(chars: &mut SourceChars<'_>) {
+    chars.next();
+    for c in chars.by_ref() {
+        if c == '\n' {
+            break;
+        }
+    }
+}
+
+fn skip_block_comment(chars: &mut SourceChars<'_>) {
+    chars.next();
+    let mut depth = 1;
+    while let Some(c) = chars.next() {
+        if c == '/' && chars.peek() == Some(&'*') {
+            chars.next();
+            depth += 1;
+        } else if c == '*' && chars.peek() == Some(&'/') {
+            chars.next();
+            depth -= 1;
+            if depth == 0 {
+                break;
+            }
+        }
+    }
+}
+
+fn decode_escape(
+    literal: &mut String,
+    escaped: char,
+    chars: &mut SourceChars<'_>,
+    language: Language,
+) {
+    match escaped {
+        'n' => literal.push('\n'),
+        'r' => literal.push('\r'),
+        't' => literal.push('\t'),
+        '0' if language != Language::Go => literal.push('\0'),
+        '\\' | '\'' | '"' | '`' | '$' => literal.push(escaped),
+        '0'..='7' if language == Language::Go => {
+            let mut digits = String::from(escaped);
+            digits.extend(chars.by_ref().take(2));
+            if let Ok(value) = u8::from_str_radix(&digits, 8) {
+                literal.push(char::from(value));
+            }
+        }
+        'x' => {
+            let digits: String = chars.by_ref().take(2).collect();
+            if let Ok(value) = u8::from_str_radix(&digits, 16) {
+                literal.push(char::from(value));
+            }
+        }
+        'u' if chars.peek() == Some(&'{') => {
+            chars.next();
+            let digits: String = chars
+                .by_ref()
+                .take_while(|&c| c != '}')
+                .filter(|&c| c != '_')
+                .collect();
+            if let Some(value) = u32::from_str_radix(&digits, 16)
+                .ok()
+                .and_then(char::from_u32)
+            {
+                literal.push(value);
+            }
+        }
+        'u' | 'U' if language != Language::Rust => {
+            let count = if escaped == 'U' { 8 } else { 4 };
+            let digits: String = chars.by_ref().take(count).collect();
+            if let Some(value) = u32::from_str_radix(&digits, 16)
+                .ok()
+                .and_then(char::from_u32)
+            {
+                literal.push(value);
+            }
+        }
+        '\r' if chars.peek() == Some(&'\n') => {
+            chars.next();
+            while language == Language::Rust
+                && chars.peek().is_some_and(|c| c.is_ascii_whitespace())
+            {
+                chars.next();
+            }
+        }
+        '\n' => {
+            while language == Language::Rust
+                && chars.peek().is_some_and(|c| c.is_ascii_whitespace())
+            {
+                chars.next();
+            }
+        }
+        _ => literal.push(escaped),
+    }
+}
+
+fn scan_quoted(
+    chars: &mut SourceChars<'_>,
+    quote: char,
+    offset: usize,
+    language: Language,
+    out: &mut Extracted,
+) {
+    let mut literal = String::new();
+    while let Some(c) = chars.next() {
+        if c == quote {
+            break;
+        }
+        if c == '\\' {
+            if let Some(escaped) = chars.next() {
+                decode_escape(&mut literal, escaped, chars, language);
+            }
+        } else {
+            literal.push(c);
+        }
+    }
+    out.literals.push((offset, literal));
+}
+
+fn scan_template(chars: &mut SourceChars<'_>, out: &mut Extracted) {
+    let mut prose = String::new();
+    let mut prose_offset = chars.offset;
+    while let Some(ch) = chars.next() {
+        match ch {
+            '`' => break,
+            '\\' => {
+                if let Some(escaped) = chars.next() {
+                    decode_escape(&mut prose, escaped, chars, Language::TypeScript);
+                }
+            }
+            '$' if chars.peek() == Some(&'{') => {
+                chars.next();
+                if !prose.is_empty() {
+                    out.template_prose
+                        .push((prose_offset, std::mem::take(&mut prose)));
+                }
+                scan_interpolation(chars, out);
+                prose_offset = chars.offset;
+            }
+            _ => prose.push(ch),
+        }
+    }
+    if !prose.is_empty() {
+        out.template_prose.push((prose_offset, prose));
+    }
+}
+
+fn scan_interpolation(chars: &mut SourceChars<'_>, out: &mut Extracted) {
+    let mut depth = 0usize;
+    while let Some(ch) = chars.next() {
+        let offset = chars.offset - ch.len_utf8();
+        match ch {
+            '{' => depth += 1,
+            '}' if depth == 0 => return,
+            '}' => depth -= 1,
+            '/' if chars.peek() == Some(&'/') => skip_line_comment(chars),
+            '/' if chars.peek() == Some(&'*') => skip_block_comment(chars),
+            '`' => scan_template(chars, out),
+            '"' | '\'' => scan_quoted(chars, ch, offset, Language::TypeScript, out),
+            _ => {}
+        }
+    }
 }
 
 // The allowed spellings are matched as whole tokens; they must never hide a
@@ -443,5 +530,167 @@ fn go_and_typescript_escaped_literals() {
             .map(|(_, text)| text.as_str())
             .collect::<Vec<_>>(),
         ["numerus", "itera"]
+    );
+}
+
+#[test]
+fn typescript_template_prose_and_interpolation_literals() {
+    let source = r#"throw new Error(`channel materialization terminal error: ${String(data)}`);
+throw new Error(`route ${route === "processus:exi" ? `inner ${ "numerus" }` : 'itera'} tail`);"#;
+    let prose = template_prose(source);
+    assert_eq!(
+        prose
+            .iter()
+            .map(|(_, text)| text.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "channel materialization terminal error: ",
+            "route ",
+            "inner ",
+            " tail",
+        ]
+    );
+    assert_eq!(
+        prose[0].0,
+        source.find("channel materialization").unwrap(),
+        "template prose offsets point at the prose, not the opening backtick"
+    );
+    assert_eq!(
+        quoted_literals(source, Language::TypeScript)
+            .iter()
+            .map(|(_, text)| text.as_str())
+            .collect::<Vec<_>>(),
+        ["processus:exi", "numerus", "itera"]
+    );
+}
+
+#[test]
+fn typescript_template_escapes_and_nested_expressions() {
+    let source = r#"const a = `price \` ${ { key: "genus" } } \${literal} \u006eumerus`;"#;
+    let prose = template_prose(source);
+    assert_eq!(
+        prose
+            .iter()
+            .map(|(_, text)| text.as_str())
+            .collect::<Vec<_>>(),
+        ["price ` ", " ${literal} numerus"]
+    );
+    assert_eq!(
+        quoted_literals(source, Language::TypeScript)
+            .iter()
+            .map(|(_, text)| text.as_str())
+            .collect::<Vec<_>>(),
+        ["genus"]
+    );
+}
+
+#[test]
+fn typescript_template_prose_is_not_a_quoted_literal() {
+    let source =
+        "throw new Error(`numerus overflow`); const b = `${a ? \"itera\" : `genus ${c}`}`;";
+    assert_eq!(
+        template_prose(source)
+            .iter()
+            .map(|(_, text)| text.as_str())
+            .collect::<Vec<_>>(),
+        ["numerus overflow", "genus "]
+    );
+    assert_eq!(
+        quoted_literals(source, Language::TypeScript)
+            .iter()
+            .map(|(_, text)| text.as_str())
+            .collect::<Vec<_>>(),
+        ["itera"]
+    );
+}
+
+#[test]
+fn typescript_runtime_messages_are_english() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let pack = fs::read_to_string(root.join("locale/en/pack.toml")).unwrap();
+    let words = pack_words(&pack);
+    let sermo = fs::read_to_string(root.join("runtime/typescript/sermo.ts")).unwrap();
+    let sermo_literals: Vec<String> = quoted_literals(&sermo, Language::TypeScript)
+        .into_iter()
+        .map(|(_, text)| text)
+        .collect();
+    for expected in [
+        "send half-stream is closed",
+        "channel materialization terminal error",
+        "channel materialization cancelled",
+        "channel text materialization requires item frames",
+        "channel integer materialization requires one item frame",
+        "channel integer materialization failed",
+        "channel boolean materialization requires one item frame",
+        "channel instant materialization requires one item frame",
+        "channel list materialization requires item frames",
+        "inbound request frame is invalid",
+        "processus:exi code must be an integer",
+        "processus:exi",
+        "runtime:echo",
+        "cuda:",
+        "gpu:",
+    ] {
+        assert!(
+            sermo_literals.iter().any(|text| text == expected),
+            "sermo.ts no longer extracts {expected:?}"
+        );
+    }
+    let sermo_prose: Vec<String> = template_prose(&sermo)
+        .into_iter()
+        .map(|(_, text)| text)
+        .collect();
+    for expected in [
+        "channel materialization terminal error: ",
+        "unsupported TypeScript channel route: ",
+        "TypeScript cannot synchronously read async handler route ",
+    ] {
+        assert!(
+            sermo_prose.iter().any(|text| text == expected),
+            "sermo.ts no longer extracts template prose {expected:?}"
+        );
+    }
+    for text in &sermo_prose {
+        assert!(
+            literal_violations(text, &words).is_empty(),
+            "sermo.ts template prose is not English: {text:?}"
+        );
+    }
+
+    let instans = fs::read_to_string(root.join("runtime/typescript/instans.ts")).unwrap();
+    let instans_literals: Vec<String> = quoted_literals(&instans, Language::TypeScript)
+        .into_iter()
+        .map(|(_, text)| text)
+        .collect();
+    for expected in [
+        "instant conversion failed",
+        "integer to instant conversion out of range",
+    ] {
+        assert!(
+            instans_literals.iter().any(|text| text == expected),
+            "instans.ts no longer extracts {expected:?}"
+        );
+    }
+
+    let fs_routes = fs::read_to_string(root.join("runtime/typescript/leaf/fs.ts")).unwrap();
+    let fs_literals: Vec<String> = quoted_literals(&fs_routes, Language::TypeScript)
+        .into_iter()
+        .map(|(_, text)| text)
+        .collect();
+    assert!(
+        fs_literals.iter().any(|text| text == "solum:lege"),
+        "the solum:lege route identifier must stay spelled as the route"
+    );
+
+    // Latin display tokens are intentional la-mode output, not runtime prose.
+    let display = fs::read_to_string(root.join("runtime/typescript/display.ts")).unwrap();
+    assert!(
+        display.contains(r#"true_: "verum", false_: "falsum", none: "nihil""#),
+        "display.ts LatinTokens must stay intact"
+    );
+    let go_display = fs::read_to_string(root.join("runtime/go/rt.go")).unwrap();
+    assert!(
+        go_display.contains(r#"DisplayTokens{True: "verum", False: "falsum", None: "nihil"}"#),
+        "rt.go LatinTokens must stay intact"
     );
 }
