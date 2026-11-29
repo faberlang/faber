@@ -386,7 +386,7 @@ silence.
 
 Use `scripta/hotspots` to deterministically locate high-leverage targets for
 code review, simplification, and structural cleanup without reading the whole
-workspace. It runs with no Cargo build and combines four lenses:
+workspace. It runs with no Cargo build and combines five lenses:
 
 - **Cognitive complexity & nesting** (`cognitive`, `nesting`): uses
   `rust-code-analysis-cli` metrics plus scrubbed brace-depth measurement so
@@ -400,6 +400,13 @@ workspace. It runs with no Cargo build and combines four lenses:
   with scattered `bool` flags, `Option<T>` fields, parallel collections, or
   interior mutability where illegal states may be representable. Runs with
   stdlib Python alone (does not require `rust-code-analysis-cli`).
+- **Provability / anti-proof signals** (`provability`): flags TLA+-style
+  bounded-model-check blockers — torn-state `&mut self` mutations across early
+  exits, manual save/restore pairs, `..Default::default()`, multi-variant
+  enum wildcard `_ =>` arms, side-effect entanglement on stateful modules,
+  `std::collections::HashMap`/`HashSet` state fields, and active state
+  machines or continuation frames missing a companion `*_proof_test.rs`. Runs
+  with stdlib Python alone (does not require `rust-code-analysis-cli`).
 - **File bloat & test gaps** (`files`): ranks oversized production files by
   code size, cognitive load, `#[allow(clippy::...)]` / `unwrap` / panic counts,
   churn, and missing companion `_test.rs` / `_proof_test.rs` files.
@@ -409,6 +416,7 @@ workspace. It runs with no Cargo build and combines four lenses:
 ./scripta/hotspots --crate radix-semantic --brief --top 10 # Markdown review packet for one crate
 ./scripta/hotspots --core --lens nesting --top 20          # deeply nested control flow (cog/cyc & brace depth)
 ./scripta/hotspots --core --lens state-machine --top 20    # struct / state-machine refactor candidates
+./scripta/hotspots --core --lens provability --top 20      # TLA+-style provability / anti-proof hotspots
 ./scripta/hotspots --core --lens churn --since "90 days"   # complex code with high recent fix churn
 ./scripta/hotspots --core --format json                    # deterministic JSON output
 ```
@@ -417,18 +425,18 @@ Key flags:
 
 - Scope: `--core` (workspace `default-members`), `--crate <name>` (repeatable,
   including `runtime/<name>`), `--exclude-crate <name>`, `--path <prefix>`,
-  `--no-git`, `--include-tests`. Explicit scopes fail closed (exit `2`) when
-  unresolved or empty.
+  `--diff <spec>`, `--pr <N>`, `--no-git`, `--include-tests`. Explicit scopes
+  fail closed (exit `2`) when unresolved or empty.
 - Lenses: `--lens composite` (default), `cognitive`, `nesting`, `churn`,
-  `state-machine`, `files`, `all`; tune thresholds with `--top N` and
-  `--min-cognitive N`.
+  `state-machine`, `provability`, `files`, `all`; tune thresholds with
+  `--top N` and `--min-cognitive N`.
 - Output: `--format text` (default), `--brief` / `--format md` (review packet
-  with line spans, flags, recent commits, same-file struct candidates, and
-  checklists), `--format json`. Pass `--rca-json <file>` to replay a saved
-  `rust-code-analysis-cli -m -O json` stream.
+  with line spans, flags, recent commits, same-file struct/provability
+  signals, and checklists), `--format json`. Pass `--rca-json <file>` to replay
+  a saved `rust-code-analysis-cli -m -O json` stream.
 - Prerequisite: function and file complexity lenses need
   `rust-code-analysis-cli` on `PATH` (install command printed on exit `2` if
-  absent); `--lens state-machine` needs only Python 3.
+  absent); `--lens state-machine` and `--lens provability` need only Python 3.
 
 Treat hotspot output as a starting point for review rather than a mandate to
 rewrite every flagged function. Verify whether complexity reflects genuine
