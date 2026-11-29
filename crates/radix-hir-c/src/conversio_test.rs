@@ -104,3 +104,26 @@ fn lower_case_rounding_hint_rounds_like_title_case() {
         "the lower-case floor hint selects mode 0:\n{code}"
     );
 }
+
+#[test]
+fn endian_conversion_routes_through_handler_and_channel() {
+    let code = emitted(
+        "fn decode(list<b8> raw) → u16 ⇥ string {\n    return raw ↦ u16 via le\n}\nmain {\n    let list<b8> short ← [52]\n    print short ↦ u16 via le ⊥ 7\n    do {\n        print decode(short)\n    }\n    catch err {\n        print \"caught\"\n    }\n    do {\n        print short ↦ u16 via le\n    }\n    catch err {\n        print \"caught-inline\"\n    }\n}",
+    );
+    assert!(
+        code.contains("*faber_e = (faber_chan){true,"),
+        "throwing function routes width mismatch through faber_e:\n{code}"
+    );
+    assert!(
+        code.contains("goto faber_fail;"),
+        "throwing function jumps to faber_fail:\n{code}"
+    );
+    assert!(
+        code.contains("_handler;"),
+        "inline do/catch routes width mismatch to handler:\n{code}"
+    );
+    assert!(
+        !code.contains("faber_trap_class(\"list<b8> endian width mismatch\""),
+        "handled endian conversions must not emit a direct trap:\n{code}"
+    );
+}

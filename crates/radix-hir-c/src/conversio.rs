@@ -1923,15 +1923,18 @@ impl Emitter<'_> {
                     source = value.text,
                 )
             }
-            None => format!(
-                "(__extension__ ({{ {prelude} if (({source})->len != {width}) {{ {}; }} \
-                 {decode}; }}))",
-                crate::trap::c_trap_lit(
+            None => {
+                let payload = self.text_literal(
                     radix_runtime_contract::trap::text::BYTES_ENDIAN_WIDTH_MISMATCH,
-                    radix_runtime_contract::trap::TrapKind::Conversion,
-                ),
-                source = value.text,
-            ),
+                )?;
+                let route = self
+                    .fault_route_kind(&payload, radix_runtime_contract::trap::TrapKind::Conversion);
+                format!(
+                    "(__extension__ ({{ {prelude} if (({source})->len != {width}) {{ {route} }} \
+                     {decode}; }}))",
+                    source = value.text,
+                )
+            }
         };
         let mut operand = Operand::new(text, Value::from(class)).with_effect(effect);
         operand.stored = Some(class);

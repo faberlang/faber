@@ -1199,3 +1199,11 @@ fn modular_tensor_initializer_and_return_wrap_instead_of_trapping() {
     assert!(code.contains("faber_store_wrapping_u8("), "{code}");
     assert_eq!(run_c_code(&code), "");
 }
+
+#[test]
+fn list_to_tensor_recovery_and_handler_do_not_trap() {
+    let code = crate::test_support::emitted(
+        "fn parse(list<f32> flat) → tensor<f32, [2, 2]> ⇥ string {\n    return flat ↦ tensor<f32, [2, 2]>\n}\nmain {\n    let list<f32> zeros4 ← [0.0, 0.0, 0.0, 0.0]\n    let list<f32> short ← [1.0, 2.0]\n    let tensor<f32, [2, 2]> zeros ← zeros4 ↦ tensor<f32, [2, 2]>\n    let tensor<f32, [2, 2]> recovered ← short ↦ tensor<f32, [2, 2]> ⊥ zeros\n    print recovered.flatten().length()\n    do {\n        let tensor<f32, [2, 2]> failed ← parse(short)\n        print failed.flatten().length()\n    }\n    catch err {\n        print \"caught\"\n    }\n}",
+    );
+    assert_eq!(run_c_code(&code), "4\ncaught\n");
+}

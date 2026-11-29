@@ -127,9 +127,9 @@ impl Emitter<'_> {
             (Some(Ty::List(Elem::Bits(BitsWidth::B8))), Some(Ty::Tensor(element)), _) => self
                 .tensor_from_byte_list(source, target, element, params, recovery)
                 .map(Some),
-            (Some(Ty::List(_)), Some(Ty::Tensor(element)), false) => {
-                self.tensor_from_list(source, target, element).map(Some)
-            }
+            (Some(Ty::List(_)), Some(Ty::Tensor(element)), false) => self
+                .tensor_from_list(source, target, element, recovery)
+                .map(Some),
             (Some(Ty::Tensor(source_element)), Some(Ty::Tensor(target_element)), _) => self
                 .tensor_to_tensor(source, target, source_element, target_element)
                 .map(Some),
@@ -601,12 +601,14 @@ impl Emitter<'_> {
     /// Copy a flat unbounded numeric list into a tensor with a literal shape.
     /// The semantic conversion has already proven equal element types; this route
     /// checks that carrier fact again and lets the tensor constructor verify the
-    /// source length against the shape at runtime.
+    /// source length against the shape at runtime (or selects `recovery` / active
+    /// error channel when the length mismatches).
     pub(crate) fn tensor_from_list(
         &mut self,
         source: &HirExpression,
         target: TypeId,
         elem: TensorElem,
+        recovery: Option<&HirExpression>,
     ) -> Result<Operand, CodegenError> {
         let Some(source_ty) = source.ty else {
             return Err(unsupported("list-to-tensor source without a resolved type"));
@@ -621,7 +623,7 @@ impl Emitter<'_> {
         if !matches!(list_type, Type::Array(_)) && !bounded_literal {
             return Err(not_yet("list-to-tensor conversion outside list storage"));
         }
-        if matches!(&source.kind, HirExpressionKind::Array(_)) {
+        if recovery.is_none() && matches!(&source.kind, HirExpressionKind::Array(_)) {
             let literal_elem = match self.types.get(source_ty) {
                 Type::Array(inner) | Type::BoundedArray { element: inner, .. } => *inner,
                 _ => return Err(not_yet("array-to-tensor literal outside list storage")),
@@ -637,24 +639,29 @@ impl Emitter<'_> {
         if source_elem.ty() != elem.ty() {
             return Err(unsupported("list-to-tensor element class mismatch"));
         }
-        self.tensor_from_list_operand(flat, target, elem)
+        self.tensor_from_list_operand(flat, target, elem, recovery)
     }
 
     /// Build a 1-d tensor from an already-lowered list value of matching element class.
     ///
     /// Each shape extent renders through [`Self::extent_text`], so a `size n` extent is
     /// evaluated at run time, and the element count comes from the list, so a shape the
-    /// analysis proved equal to the list's length is the caller's contract; the tensor
-    /// constructor re-checks the count against the shape and traps on a mismatch. This is
-    /// the shared tail of list-to-tensor conversion and range materialization.
+    /// analysis proved equal to the list's length is the caller's contract; when a
+    /// `recovery` or active error channel is present, the length is checked before
+    /// calling the tensor constructor so mismatches recover or route to the handler.
+    /// Otherwise the tensor constructor re-checks the count against the shape and traps
+    /// on a mismatch. This is the shared tail of list-to-tensor conversion and range
+    /// materialization.
     ///
     /// # Errors
-    /// Rejects a target without a tensor shape; extent and binding failures propagate.
+    /// Rejects a target without a tensor shape or a recovery of another class; extent
+    /// and binding failures propagate.
     pub(crate) fn tensor_from_list_operand(
         &mut self,
         mut flat: Operand,
         target: TypeId,
         elem: TensorElem,
+        recovery: Option<&HirExpression>,
     ) -> Result<Operand, CodegenError> {
         let Some(shape_id) = tensor_shape_id(self.types, target) else {
             return Err(not_yet("list-to-tensor target without a tensor shape"));
@@ -667,10 +674,63 @@ impl Emitter<'_> {
         for axis in axes {
             dimensions.push(self.extent_text(*axis)?);
         }
-        let effect = flat.effect;
+        let mut effect = flat.effect;
         let prelude = self.bind(&mut flat)?;
         self.support.need(Helper::Tensor(elem.family()));
         self.need_class(Ty::Tensor(elem));
+        let has_handler = self.channels.last().is_some()
+            || self
+                .current
+                .and_then(|current| self.functions.get(&current))
+                .is_some_and(|current| current.err.is_some());
+        if recovery.is_some() || has_handler {
+            let n = self.temps;
+            self.temps += 1;
+            let count = format!("faber_tensor_count{n}");
+            let shape = format!("faber_tensor_shape{n}");
+            let marker = elem.marker();
+            let shape_decl = if rank == 0 {
+                String::new()
+            } else {
+                format!("const int64_t {shape}[] = {{{}}}; ", dimensions.join(", "))
+            };
+            let shape_arg = if rank == 0 { "NULL".to_owned() } else { shape };
+            let build = format!(
+                "faber_tensor_{marker}_from({source}->len, {source}->items, {rank}, {shape_arg})",
+                source = flat.text,
+            );
+            let ok = format!(
+                "(uint64_t)({source})->len == (uint64_t){count}",
+                source = flat.text
+            );
+            let head = format!(
+                "{prelude}{shape_decl}const size_t {count} = faber_tensor_{marker}_shape_count({rank}, {shape_arg}); "
+            );
+            let text = match recovery {
+                Some(recovery) => {
+                    let fallback = self.expr(recovery)?;
+                    if fallback.value != Value::Tensor(elem) {
+                        return Err(unsupported("recovery value of a different class"));
+                    }
+                    effect |= fallback.effect;
+                    format!(
+                        "(__extension__ ({{ {head}({ok}) ? {build} : {}; }}))",
+                        fallback.text
+                    )
+                }
+                None => {
+                    let payload = self.text_literal(
+                        radix_runtime_contract::trap::text::TENSOR_CONVERSION_COUNT,
+                    )?;
+                    let route = self.fault_route_kind(
+                        &payload,
+                        radix_runtime_contract::trap::TrapKind::Conversion,
+                    );
+                    format!("(__extension__ ({{ {head}if (!({ok})) {{ {route} }} {build}; }}))")
+                }
+            };
+            return Ok(Operand::new(text, Value::Tensor(elem)).with_effect(effect));
+        }
         let dimensions = if dimensions.is_empty() {
             "NULL".to_owned()
         } else {

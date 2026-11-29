@@ -327,6 +327,6 @@ impl Emitter<'_> {
             return Err(not_yet("range materialization into this tensor family"));
         }
         let list = self.range_materialize_list(source, Elem::Int)?;
-        self.tensor_from_list_operand(list, target, elem)
+        self.tensor_from_list_operand(list, target, elem, None)
     }
 }
