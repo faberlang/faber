@@ -81,6 +81,24 @@ fn assert_issue(source: &str, issue: &str) {
 }
 
 #[test]
+fn word_ring_remainder_keeps_its_value_operand_exact() {
+    let source = "incipit {\nsit modulus<u8> a ← 200\nsit modulus<u8> b ← 100\nsit modulus<u8> r ← (a + b) % 7\nnota r\n}\n";
+    let result = test_support::analyze_ok_la(source);
+    let mut collector = Collector::default();
+    walk_program(&mut collector, result.hir.as_ref().expect("hir"));
+    let sum_ty = collector
+        .binary_ops
+        .iter()
+        .find_map(|(op, ty)| (*op == HirBinOp::Add).then_some(*ty).flatten())
+        .expect("sum has a type");
+    assert!(matches!(
+        result.types.get(sum_ty),
+        Type::SizedNumeric(Primitive::Numerus, NumericWidth::U16)
+    ));
+    assert!(!matches!(result.types.get(sum_ty), Type::ModularWord(_)));
+}
+
+#[test]
 fn word_ring_skips_the_read_left_operand_of_division_and_right_shift() {
     let division = "incipit {\nsit modulus<u8> a ← 200\nsit modulus<u8> b ← 100\nsit modulus<u8> avg ← (a + b) / 2\nnota avg\n}\n";
     let result = test_support::analyze_ok_la(division);
