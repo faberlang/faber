@@ -1929,6 +1929,8 @@ impl TypeChecker<'_> {
         // while MIR lowering and aggregate validation require the expression
         // node itself to carry its concrete matrix/vector shape. Exclude `Path`
         // so narrowed optional bindings keep their slot-typed read semantics.
+        // Qualified callable expressions likewise retain their authored signature
+        // so source re-emission can recover its postfix modifiers.
         if !matches!(expr.kind, HirExpressionKind::Path(_))
             && ty != self.error_type
             && resolved != synthesized_resolved
@@ -1936,11 +1938,14 @@ impl TypeChecker<'_> {
                 self.types.get(self.peel_nominal_aliases(resolved)),
                 Type::Option(_) | Type::Union(_)
             )
-            && matches!(
+            && (matches!(
                 self.types
                     .get(self.peel_nominal_aliases(synthesized_resolved)),
                 Type::Matrix(..) | Type::Vector(..)
-            )
+            ) || matches!(
+                self.types.get(self.peel_nominal_aliases(synthesized_resolved)),
+                Type::Func(sig) if sig.is_free || sig.is_pure
+            ))
         {
             resolved = synthesized_resolved;
         }

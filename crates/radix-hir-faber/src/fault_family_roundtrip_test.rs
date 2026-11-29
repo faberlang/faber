@@ -83,3 +83,58 @@ fn english_fault_family_corpus_reemits_and_reparses() {
         reparsed.errors
     );
 }
+
+#[test]
+fn widened_closure_qualifiers_reemit_in_both_locales() {
+    for (locale, source, free, pure) in [
+        (
+            "la",
+            "typus F = (numerus) liber → numerus\ntypus P = (numerus) purus → numerus\nincipit {\n sit F ∪ nihil a ← (numerus x) liber → numerus ∴ x + 1\n sit P ∪ textus b ← (numerus x) purus → numerus ∴ x + 2\n}",
+            "liber",
+            "purus",
+        ),
+        (
+            "en",
+            "type F = (int) free → int\ntype P = (int) pure → int\nmain {\n let F ∪ none a ← (int x) free → int ∴ x + 1\n let P ∪ string b ← (int x) pure → int ∴ x + 2\n}",
+            "free",
+            "pure",
+        ),
+    ] {
+        let pack = radix_semantic::locale::LocalePack::from_toml_path(
+            radix_semantic::locale::workspace_locale_pack_path(locale),
+        )
+        .expect("locale pack");
+        let mut parsed = parse(lex_with_locale_pack(source, &pack));
+        assert!(parsed.success(), "{:?}", parsed.errors);
+        let program = parsed.program.take().expect("program");
+        let mut config = PassConfig::base();
+        config.locale_pack = Some(pack);
+        let analysis = radix_semantic::analyze(&program, &config, &mut parsed.interner);
+        assert!(analysis.success(), "{:?}", analysis.diagnostics);
+        let surface = EnSurface(radix_semantic::locale::KeywordSurface::locale(
+            config.locale_pack.as_ref().unwrap(),
+        ));
+        let emitted = FaberCodegen::new(&analysis.types, &parsed.interner)
+            .generate(
+                analysis.hir.as_ref().unwrap(),
+                &analysis.presentation,
+                &surface,
+            )
+            .expect("emit")
+            .code;
+        assert!(emitted.contains(&format!("x {free} →")), "{emitted}");
+        assert!(emitted.contains(&format!("x {pure} →")), "{emitted}");
+        let mut reparsed = parse(lex_with_locale_pack(
+            &emitted,
+            config.locale_pack.as_ref().unwrap(),
+        ));
+        assert!(reparsed.success(), "{:?}\n{emitted}", reparsed.errors);
+        let program = reparsed.program.take().expect("reemitted program");
+        let reanalysis = radix_semantic::analyze(&program, &config, &mut reparsed.interner);
+        assert!(
+            reanalysis.success(),
+            "{:?}\n{emitted}",
+            reanalysis.diagnostics
+        );
+    }
+}

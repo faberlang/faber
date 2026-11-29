@@ -2212,3 +2212,7 @@ mod type_word_value_name_test;
 #[cfg(test)]
 #[path = "valor_map_key_test.rs"]
 mod valor_map_key_test;
+
+#[cfg(test)]
+#[path = "clausura_qualifier_widen_test.rs"]
+mod clausura_qualifier_widen_test;

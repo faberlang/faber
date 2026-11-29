@@ -308,6 +308,8 @@ fn byte_slice_view_classification_is_not_a_copy_or_atomic_operation() {
     assert!(!mir_is_higher_order_lista(&view));
     assert_eq!(mir_collection_op(slice), Some(MirCollectionOp::Slice));
     assert!(slice.failable);
+    assert_eq!(slice.range_checked_arg, None);
+    assert_eq!(slice.axis_arg, None);
     assert!(slice.valid_via_words.is_empty());
     assert!(slice.admits_via_word("arbitrary"));
     // The view is a distinct, generically sized row, not the two-argument copy.
