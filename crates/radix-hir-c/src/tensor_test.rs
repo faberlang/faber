@@ -485,6 +485,17 @@ fn integer_tensor_rank_two_scalar_lifts_preserve_order() {
 }
 
 #[test]
+fn integer_tensor_scalar_orders_floor_negative_values() {
+    let source =
+        include_str!("../../../corpus/behavior/tensor-lift/integer-scalar-orders-floor/main.fab");
+    let code = crate::test_support::program("integer_scalar_orders_floor.fab", source);
+    assert_eq!(
+        run_c_code(&code),
+        "[-6, 4]\n[-2, 1]\n[-3, 3]\n[1, 0]\n[-2, 1]\n"
+    );
+}
+
+#[test]
 fn integer_tensor_scalar_subtraction_preserves_operand_order() {
     let code = crate::test_support::program(
         "tensor_int_reverse_sub.corpus.fab",
