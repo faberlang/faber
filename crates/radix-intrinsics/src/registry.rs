@@ -748,8 +748,8 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         MapperSet,
         HigherOrderMap
     ),
-    intrinsic!(Copia, "subcopia", 1, &[IntrinsicParamKind::SetInner], Bool, collection IsSubset),
-    intrinsic!(Copia, "supercopia", 1, &[IntrinsicParamKind::SetInner], Bool, collection IsSuperset),
+    intrinsic!(Copia, "subseteq", 1, &[IntrinsicParamKind::SetInner], Bool, collection IsSubset),
+    intrinsic!(Copia, "supseteq", 1, &[IntrinsicParamKind::SetInner], Bool, collection IsSuperset),
     intrinsic!(Copia, "symmetrica", 1, &[IntrinsicParamKind::SetInner], SetInner, collection SymmetricDifference),
     intrinsic!(Copia, "unio", 1, &[IntrinsicParamKind::SetInner], SetInner, collection Union),
     intrinsic!(Copia, "vacua", 0, &[], Bool, collection IsEmpty),

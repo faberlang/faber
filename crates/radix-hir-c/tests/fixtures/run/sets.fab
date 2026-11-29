@@ -46,6 +46,6 @@ main {
     dl.sort()
     sl.sort()
     print ul, il, dl, sl
-    print inter.is_subset(u), u.is_superset(inter), u.is_subset(inter)
+    print inter.subseteq(u), u.supseteq(inter), u.subseteq(inter)
     print sort via asc from u
 }

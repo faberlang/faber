@@ -405,10 +405,10 @@ pub enum MirCollectionOp {
     /// the elements of exactly one side.
     SymmetricDifference,
     /// Whether the receiver is a subset of the argument `copia`
-    /// (`subcopia`).
+    /// (`subseteq`).
     IsSubset,
     /// Whether the receiver is a superset of the argument `copia`
-    /// (`supercopia`).
+    /// (`supseteq`).
     IsSuperset,
     /// Clamped sub-range copy (`sectio`) of a `lista` or `textus`: operands
     /// `[receiver, start, end]`, both bounds clamped to the receiver's

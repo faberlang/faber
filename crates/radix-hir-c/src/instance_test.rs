@@ -92,3 +92,29 @@ fn policy_and_size_arguments_are_unsafe_for_instance_layouts() {
         &collected
     ));
 }
+#[test]
+fn policy_arguments_are_not_safe_c_instances() {
+    let mut types = TypeTable::new();
+    let base = types.intern(Type::Primitive(Primitive::Numerus));
+    let policy = types.intern(Type::Applied(
+        base,
+        vec![AppliedArg::Via(GenericPolicyArg::Policy(Symbol(1)))],
+    ));
+    let ordinary = types.intern(Type::Applied(base, vec![AppliedArg::Type(base)]));
+    let bases = FxHashMap::default();
+    let collected = FxHashMap::default();
+    assert!(unsafe_argument(
+        &types,
+        policy,
+        &bases,
+        &mut vec![],
+        &collected
+    ));
+    assert!(!unsafe_argument(
+        &types,
+        ordinary,
+        &bases,
+        &mut vec![],
+        &collected
+    ));
+}

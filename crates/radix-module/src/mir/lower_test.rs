@@ -2740,8 +2740,8 @@ incipit {
     nota left.intersectio(right)
     nota left.differentia(right)
     nota left.symmetrica(right)
-    nota left.subcopia(right)
-    nota left.supercopia(right)
+    nota left.subseteq(right)
+    nota left.supseteq(right)
 }
 ",
     );

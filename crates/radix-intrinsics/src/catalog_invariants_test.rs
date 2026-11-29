@@ -1027,3 +1027,20 @@ fn failable_scalar_arithmetic_rows_report_on_error_channel_while_add_sub_mul_do_
         assert!(!row.failable, "Numeric {name}/1 must not be failable");
     }
 }
+
+#[test]
+fn set_inclusive_relations_use_math_stems() {
+    for (name, op) in [
+        ("subseteq", MirCollectionOp::IsSubset),
+        ("supseteq", MirCollectionOp::IsSuperset),
+    ] {
+        let entry = lookup_method(IntrinsicReceiver::Copia, name, 1).expect("set relation");
+        assert_eq!(entry.params, &[IntrinsicParamKind::SetInner]);
+        assert_eq!(entry.return_kind, IntrinsicReturnKind::Bool);
+        assert_eq!(entry.mir_kind, IntrinsicMirKind::Collection(op));
+        assert!(lookup_method(IntrinsicReceiver::Lista, name, 1).is_none());
+        assert!(lookup_method(IntrinsicReceiver::Copia, name, 0).is_none());
+    }
+    assert!(lookup_method(IntrinsicReceiver::Copia, "subcopia", 1).is_none());
+    assert!(lookup_method(IntrinsicReceiver::Copia, "supercopia", 1).is_none());
+}
