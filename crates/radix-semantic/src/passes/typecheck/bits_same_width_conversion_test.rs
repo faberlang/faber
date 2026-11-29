@@ -6,6 +6,24 @@
 use crate::test_support;
 
 #[test]
+fn bare_float_list_views_obey_width_and_hint_rules() {
+    for source in [
+        "functio f(lista<b64> a) → lista<fractus> { redde a ↦ lista<fractus> }",
+        "functio f(lista<fractus> a) → lista<b64> { redde a ↦ lista<b64> }",
+    ] {
+        test_support::assert_accepts_la(source);
+    }
+    test_support::assert_rejects_with_issue_la(
+        "functio f(lista<b32> a) → lista<fractus> { redde a ↦ lista<fractus> }",
+        "bits_via_clause_required",
+    );
+    test_support::assert_rejects_with_issue_la(
+        "functio f(lista<fractus> a) → lista<b64> { redde a ↦ lista<b64> via le }",
+        "bits_via_clause_not_allowed",
+    );
+}
+
+#[test]
 fn width_change_is_a_named_refusal() {
     for source in [
         "functio f(b8 a) → u16 { redde a ↦ u16 }",

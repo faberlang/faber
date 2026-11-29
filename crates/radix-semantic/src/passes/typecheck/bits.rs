@@ -396,6 +396,7 @@ impl TypeChecker<'_> {
                     Some(BitsConversionPeer::OtherWidth)
                 }
             }
+            Type::Primitive(Primitive::Fractus) if lists => Some(same(64)),
             Type::SizedNumeric(_, W::D64 | W::Inf)
             | Type::Primitive(Primitive::Numerus | Primitive::Fractus) => {
                 Some(BitsConversionPeer::Unsized)
