@@ -258,9 +258,9 @@ fn math_atoms_lex_as_their_own_tokens() {
 
 #[test]
 fn script_e_normalizes_like_e() {
-    let result = crate::lex("ℯ ⅇ 𝑒 e ℯx ⅇx 𝑒x ex");
+    let result = crate::lex("ℯ ⅇ 𝑒 e ℯx ⅇx 𝑒x ex xℯ xⅇ x𝑒 xe ℯπ ⅇπ 𝑒π eπ");
     assert!(result.errors.is_empty(), "{:?}", result.errors);
-    for group in [&result.tokens[0..4], &result.tokens[4..8]] {
+    for group in result.tokens[..16].chunks_exact(4) {
         assert!(matches!(group[0].kind, TokenKind::Ident(_)));
         for token in group {
             assert_eq!(token.kind, group[0].kind);
