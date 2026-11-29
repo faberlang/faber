@@ -456,7 +456,7 @@ list, then function modifiers, at most one `kernel_mode`, the optional `→`
 return and `⇥` error clauses, and a required body. The mode is `laxus` or
 `intutus` (en `relaxed` or `unsafe`); omission selects the default tier. The
 former `fragment` mode is retired: `kernel name(...) fragment` and legacy
-`@ kernel fragment` / `@ kernel { fragment = true }` (la `nucleum` forms) are
+`@ kernel fragment` / `@ kernel { fragment = true/false }` (la `nucleum` forms) are
 rejected as `PARSE018:nucleum_fragment_mode_retired`. Use `kernel` for a
 dispatchable entry or `fn` for a shared helper. A standalone `@ fragment` is
 an unrelated annotation and remains unknown unless a user contract declares

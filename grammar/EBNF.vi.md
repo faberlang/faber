@@ -1659,7 +1659,7 @@ list, then function modifiers, at most one `kernel_mode`, the optional `→`
 return and `⇥` error clauses, and a required body. The mode is `nới_lỏng` or
 `không_an_toàn` (en `relaxed` or `unsafe`); omission selects the default tier. The
 former `mảnh` mode is retired: `kernel name(...) mảnh` and legacy
-`@ kernel mảnh` / `@ kernel { mảnh = true }` (la `nucleum` forms) are
+`@ kernel mảnh` / `@ kernel { mảnh = true/false }` (la `nucleum` forms) are
 rejected as `PARSE018:nucleum_fragment_mode_retired`. Use `kernel` for a
 dispatchable entry or `fn` for a shared helper. A standalone `@ mảnh` is
 an unrelated annotation and remains unknown unless a user contract declares

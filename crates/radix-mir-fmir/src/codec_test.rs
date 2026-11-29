@@ -303,3 +303,106 @@ fn a_kernel_call_body_origin_round_trips_through_the_binary_image() {
     );
     assert_eq!(decoded.program, image.program);
 }
+
+#[test]
+fn inferred_provenance_requires_mode_and_consistent_structure() {
+    use radix_hir::DefId;
+    use radix_lexer::Span;
+    use radix_mir::device::{
+        KernelTier, MirDeviceFunctionMetadata, MirDeviceRole, MirRefusedBackends,
+    };
+    use radix_mir::{
+        MirBlock, MirBlockId, MirFunctionId, MirFunctionOrigin, MirFunctionVisibility,
+        MirKernelShaderStage, MirSyntheticFunctionIdentity, MirTerminator, MirTerminatorKind,
+    };
+
+    let mut image = binary_image();
+    let function = |id: u32, source: Option<DefId>, stage: Option<MirKernelShaderStage>| {
+        radix_mir::MirFunction {
+            id: MirFunctionId(id),
+            source,
+            name: None,
+            params: Vec::new(),
+            locals: Vec::new(),
+            temps: Vec::new(),
+            blocks: vec![MirBlock {
+                id: MirBlockId(0),
+                statements: Vec::new(),
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(None),
+                    span: Span::default(),
+                },
+                span: Span::default(),
+            }],
+            return_ty: radix_mir::MirType::semantic(radix_types::TypeId(0)),
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            shader_stage: stage,
+            span: Span::default(),
+        }
+    };
+    image.program = MirProgram {
+        functions: vec![
+            function(0, Some(DefId(0)), None),
+            function(1, None, Some(MirKernelShaderStage::Compute)),
+        ],
+    };
+    image.device_function_metadata = vec![crate::schema::FmirDeviceFunctionMetadata {
+        function: MirFunctionId(1),
+        metadata: MirDeviceFunctionMetadata {
+            identity: MirSyntheticFunctionIdentity {
+                parent: MirFunctionId(0),
+                ordinal: 0,
+            },
+            role: MirDeviceRole::Fragment,
+            shader_stage: MirKernelShaderStage::Compute,
+            visibility: MirFunctionVisibility::Private,
+            origin: MirFunctionOrigin::KernelCallBody,
+            lane_domain_local: None,
+            lane_domain_field: None,
+            refused_backends: MirRefusedBackends::default(),
+            width_refusal: None,
+            tier: KernelTier::Default,
+            prelaunch: None,
+        },
+    }];
+
+    for (origin, role) in [
+        (
+            MirFunctionOrigin::InferredKernelEntry,
+            MirDeviceRole::Kernel,
+        ),
+        (
+            MirFunctionOrigin::InferredKernelHelper,
+            MirDeviceRole::Fragment,
+        ),
+    ] {
+        image.device_function_metadata[0].metadata.origin = origin;
+        image.device_function_metadata[0].metadata.role = role;
+        let admit = |image: &FmirBinaryImageFile, mode| {
+            admit_function_metadata(&image.program, &image.device_function_metadata, mode)
+        };
+        assert!(matches!(
+            admit(&image, radix_types::DeviceMode::Explicit),
+            Err(FmirImageError::FunctionMetadataInvalid { detail })
+                if detail == "explicit mode carries inferred device provenance"
+        ));
+        assert!(admit(&image, radix_types::DeviceMode::Eligible).is_ok());
+        image.device_function_metadata[0].metadata.visibility = MirFunctionVisibility::Public;
+        assert!(matches!(
+            admit(&image, radix_types::DeviceMode::Eligible),
+            Err(FmirImageError::FunctionMetadataInvalid { detail })
+                if detail == "inconsistent provenance for function 1"
+        ));
+        image.device_function_metadata[0].metadata.visibility = MirFunctionVisibility::Private;
+        if origin == MirFunctionOrigin::InferredKernelEntry {
+            image.device_function_metadata[0].metadata.role = MirDeviceRole::Fragment;
+            assert!(matches!(
+                admit(&image, radix_types::DeviceMode::Eligible),
+                Err(FmirImageError::FunctionMetadataInvalid { detail })
+                    if detail == "inconsistent provenance for function 1"
+            ));
+        }
+    }
+}

@@ -1659,7 +1659,7 @@ list, then function modifiers, at most one `kernel_mode`, the optional `→`
 return and `⇥` error clauses, and a required body. The mode is `ผ่อนปรน` or
 `ไม่ปลอดภัย` (en `relaxed` or `unsafe`); omission selects the default tier. The
 former `ส่วนย่อย` mode is retired: `kernel name(...) ส่วนย่อย` and legacy
-`@ kernel ส่วนย่อย` / `@ kernel { ส่วนย่อย = true }` (la `nucleum` forms) are
+`@ kernel ส่วนย่อย` / `@ kernel { ส่วนย่อย = true/false }` (la `nucleum` forms) are
 rejected as `PARSE018:nucleum_fragment_mode_retired`. Use `kernel` for a
 dispatchable entry or `fn` for a shared helper. A standalone `@ ส่วนย่อย` is
 an unrelated annotation and remains unknown unless a user contract declares

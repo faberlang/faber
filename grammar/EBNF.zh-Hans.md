@@ -1659,7 +1659,7 @@ list, then function modifiers, at most one `kernel_mode`, the optional `→`
 return and `⇥` error clauses, and a required body. The mode is `宽松` or
 `不安全` (en `relaxed` or `unsafe`); omission selects the default tier. The
 former `片段` mode is retired: `kernel name(...) 片段` and legacy
-`@ kernel 片段` / `@ kernel { 片段 = true }` (la `nucleum` forms) are
+`@ kernel 片段` / `@ kernel { 片段 = true/false }` (la `nucleum` forms) are
 rejected as `PARSE018:nucleum_fragment_mode_retired`. Use `kernel` for a
 dispatchable entry or `fn` for a shared helper. A standalone `@ 片段` is
 an unrelated annotation and remains unknown unless a user contract declares

@@ -1659,7 +1659,7 @@ list, then function modifiers, at most one `kernel_mode`, the optional `→`
 return and `⇥` error clauses, and a required body. The mode is `शिथिल` or
 `असुरक्षित` (en `relaxed` or `unsafe`); omission selects the default tier. The
 former `खंड` mode is retired: `kernel name(...) खंड` and legacy
-`@ kernel खंड` / `@ kernel { खंड = true }` (la `nucleum` forms) are
+`@ kernel खंड` / `@ kernel { खंड = true/false }` (la `nucleum` forms) are
 rejected as `PARSE018:nucleum_fragment_mode_retired`. Use `kernel` for a
 dispatchable entry or `fn` for a shared helper. A standalone `@ खंड` is
 an unrelated annotation and remains unknown unless a user contract declares

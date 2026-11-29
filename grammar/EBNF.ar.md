@@ -1659,7 +1659,7 @@ list, then function modifiers, at most one `kernel_mode`, the optional `→`
 return and `⇥` error clauses, and a required body. The mode is `مسترخ` or
 `غير_آمن` (en `relaxed` or `unsafe`); omission selects the default tier. The
 former `جزء` mode is retired: `kernel name(...) جزء` and legacy
-`@ kernel جزء` / `@ kernel { جزء = true }` (la `nucleum` forms) are
+`@ kernel جزء` / `@ kernel { جزء = true/false }` (la `nucleum` forms) are
 rejected as `PARSE018:nucleum_fragment_mode_retired`. Use `kernel` for a
 dispatchable entry or `fn` for a shared helper. A standalone `@ جزء` is
 an unrelated annotation and remains unknown unless a user contract declares
