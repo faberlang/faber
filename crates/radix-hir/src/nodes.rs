@@ -2506,7 +2506,7 @@ pub enum HirExpressionKind {
 
         /// Ordered prelude statements checked before the filter and body.
         ///
-        /// Synthesized conversion metadata, never produced by source lowering:
+        /// For a source binder conversion:
         /// when nonempty, the raw source element is bound first, the statements
         /// run in order as initialized locals, and the final local must define
         /// `binding`. That local's inferred type feeds the filter and body

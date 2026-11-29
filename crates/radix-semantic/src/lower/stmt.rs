@@ -1282,7 +1282,7 @@ impl Lowerer<'_> {
         hidden: radix_hir::DefId,
         tail: &radix_syntax::ConversioTail,
         mutable: bool,
-    ) -> HirStatement {
+    ) -> (HirStatement, radix_hir::DefId) {
         let span = tail.span;
         let source = HirExpression {
             id: self.next_hir_id(),
@@ -1298,26 +1298,29 @@ impl Lowerer<'_> {
         );
         let def_id = self.next_def_id();
         self.bind_local(authored.name, def_id);
-        HirStatement {
-            id: self.next_hir_id(),
-            kind: HirStatementKind::Local(radix_hir::HirLocal {
-                def_id,
-                name: authored.name,
-                ty: None,
-                init: Some(HirExpression {
-                    id: self.next_hir_id(),
-                    kind,
+        (
+            HirStatement {
+                id: self.next_hir_id(),
+                kind: HirStatementKind::Local(radix_hir::HirLocal {
+                    def_id,
+                    name: authored.name,
                     ty: None,
-                    span,
+                    init: Some(HirExpression {
+                        id: self.next_hir_id(),
+                        kind,
+                        ty: None,
+                        span,
+                    }),
+                    mutable,
+                    is_await: false,
+                    runtime_provided: false,
+                    await_store: None,
+                    size: radix_hir::HirLocalSize::None,
                 }),
-                mutable,
-                is_await: false,
-                runtime_provided: false,
-                await_store: None,
-                size: radix_hir::HirLocalSize::None,
-            }),
-            span,
-        }
+                span,
+            },
+            def_id,
+        )
     }
 
     /// Copy a directly named iterable's annotated element labels to its loop binding.
@@ -1832,7 +1835,10 @@ impl Lowerer<'_> {
             let tail_local = match (tail, first_binding) {
                 (Some(tail), radix_syntax::BindingPattern::Ident(ident)) => {
                     let mutable = iter_stmt.mutability == radix_syntax::AstMutability::Mutable;
-                    Some(self.lower_itera_conversio_tail(ident, binding, tail, mutable))
+                    Some(
+                        self.lower_itera_conversio_tail(ident, binding, tail, mutable)
+                            .0,
+                    )
                 }
                 _ => None,
             };
@@ -2118,7 +2124,7 @@ impl Lowerer<'_> {
         for (index, (pattern, &(def, name))) in authored.iter().zip(bindings).enumerate() {
             if let radix_syntax::BindingPattern::Ident(ident) = pattern {
                 if let Some(tail) = conversions.get(index).and_then(Option::as_ref) {
-                    locals.push(self.lower_itera_conversio_tail(ident, def, tail, mutable));
+                    locals.push(self.lower_itera_conversio_tail(ident, def, tail, mutable).0);
                 } else {
                     self.bind_local(name, def);
                 }
@@ -3276,7 +3282,11 @@ fn enter_itera_scope(
     let tail_local = match (tail, first_binding) {
         (Some(tail), radix_syntax::BindingPattern::Ident(ident)) => {
             let mutable = iter_stmt.mutability == radix_syntax::AstMutability::Mutable;
-            Some(lowerer.lower_itera_conversio_tail(ident, binding, tail, mutable))
+            Some(
+                lowerer
+                    .lower_itera_conversio_tail(ident, binding, tail, mutable)
+                    .0,
+            )
         }
         _ => None,
     };

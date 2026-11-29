@@ -1920,12 +1920,8 @@ fn resolve_expr(
             if let Some(group) = &expr.group {
                 resolve_expr(resolver, interner, group, errors);
             }
-            // Until reduction lowering executes conversion preludes, never discard a tail.
-            for tail in expr
-                .binding_conversion
-                .iter()
-                .chain(expr.lockstep_binding_conversions.iter().flatten())
-            {
+            // Lockstep conversion preludes are not supported yet.
+            for tail in expr.lockstep_binding_conversions.iter().flatten() {
                 errors.push(
                     SemanticError::structured(SemanticErrorKind::TypeMismatch, tail.span)
                         .with_arg("issue", "reducta_binder_conversio_unsupported"),

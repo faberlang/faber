@@ -692,13 +692,10 @@ fn bad_continue(list<int> xs) → int {
 
 #[test]
 fn reducta_binder_conversio_guard_refused() {
-    for head in [
-        "reducta via summa ante 16 sit j ↦ f32 ∴ j",
-        "reducta via summa ante 16 et ante 16 sit j et k ↦ f32 ∴ k",
-    ] {
-        let source = format!("functio f() → numerus {{ redde {head} }}");
-        assert_code_issue_la(&source, "SEM010", "reducta_binder_conversio_unsupported");
-    }
+    assert_ok_la("incipit { sit _ x ← reducta via summa ante 16 sit j ↦ f32 ∴ j }");
+    let head = "reducta via summa ante 16 et ante 16 sit j et k ↦ f32 ∴ k";
+    let source = format!("functio f() → numerus {{ redde {head} }}");
+    assert_code_issue_la(&source, "SEM010", "reducta_binder_conversio_unsupported");
     assert_ok_la("functio f() → numerus { redde reducta via summa ante 16 sit j ∴ j }");
 }
 
@@ -715,26 +712,128 @@ fn reducta_binder_conversio_recovery_scope() {
         "recovery must not see its own binder: {:?}",
         fixture.diagnostics
     );
-    assert!(fixture.diagnostics.iter().any(|d| has_code_and_issue(
-        d,
-        "SEM010",
-        "reducta_binder_conversio_unsupported"
-    )));
 
     let outer = analyze_source_la(
-        "functio f(numerus j) → numerus { redde reducta via summa ante 16 sit j ↦ f32 ⊥ j ∴ j }",
+        "incipit { sit _ j ← 7 sit _ x ← reducta via summa ante 16 sit j ↦ numerus ⊥ j ∴ j }",
     );
     assert!(
-        !outer
-            .diagnostics
-            .iter()
-            .any(|d| d.issue() == Some("unknown_identifier")),
+        outer.diagnostics.iter().all(|d| !d.is_error()),
         "recovery should see the outer binding: {:?}",
         outer.diagnostics
     );
-    assert!(outer.diagnostics.iter().any(|d| has_code_and_issue(
-        d,
-        "SEM010",
-        "reducta_binder_conversio_unsupported"
-    )));
+}
+
+#[test]
+fn reducta_binder_conversio_prelude_shape() {
+    for (tail, converted) in [(" ↦ f32", true), ("", false)] {
+        let source = format!("incipit {{ sit _ x ← reducta via summa ante 16 sit j{tail} ∴ j }}");
+        let fixture = analyze_source_la(&source);
+        assert!(
+            fixture.diagnostics.iter().all(|d| !d.is_error()),
+            "{:?}",
+            fixture.diagnostics
+        );
+        #[derive(Default)]
+        struct Probe(Vec<HirExpression>);
+        impl HirVisitor for Probe {
+            fn visit_expr(&mut self, expr: &HirExpression) {
+                if matches!(expr.kind, HirExpressionKind::Reduction { .. }) {
+                    self.0.push(expr.clone());
+                }
+                walk_expr(self, expr);
+            }
+        }
+        let mut probe = Probe::default();
+        radix_hir::visit::walk_program(&mut probe, fixture.hir.as_ref().unwrap());
+        assert_eq!(probe.0.len(), 1);
+        let HirExpressionKind::Reduction {
+            binding: Some(binding),
+            raw_binding,
+            prelude,
+            body,
+            ..
+        } = &probe.0[0].kind
+        else {
+            panic!("reduction")
+        };
+        if converted {
+            let raw = raw_binding.expect("raw binder");
+            assert_ne!(raw.0, binding.0);
+            assert_eq!(prelude.len(), 1);
+            let HirStatementKind::Local(local) = &prelude[0].kind else {
+                panic!("conversion local")
+            };
+            assert_eq!(local.def_id, binding.0);
+            assert!(
+                body.as_ref()
+                    .unwrap()
+                    .statements
+                    .iter()
+                    .all(|stmt| stmt.id != prelude[0].id)
+            );
+        } else {
+            assert!(raw_binding.is_none());
+            assert!(prelude.is_empty());
+        }
+    }
+}
+
+#[test]
+fn reducta_binder_conversio_does_not_capture_synthetic_name() {
+    fn inspect(name: &str) -> (u32, bool) {
+        let source = format!(
+            "incipit {{ sit _ {name} ← 7 sit _ x ← reducta via summa ante 16 sit j ↦ numerus ⊥ {name} ∴ j }}"
+        );
+        let fixture = analyze_source_la(&source);
+        assert!(
+            fixture.diagnostics.iter().all(|d| !d.is_error()),
+            "{:?}",
+            fixture.diagnostics
+        );
+        let entry = fixture.hir.as_ref().unwrap().entry.as_ref().unwrap();
+        let HirStatementKind::Local(outer) = &entry.statements[0].kind else {
+            panic!("outer")
+        };
+        #[derive(Default)]
+        struct Probe(Vec<HirExpression>);
+        impl HirVisitor for Probe {
+            fn visit_expr(&mut self, expr: &HirExpression) {
+                if matches!(expr.kind, HirExpressionKind::Reduction { .. }) {
+                    self.0.push(expr.clone());
+                }
+                walk_expr(self, expr);
+            }
+        }
+        let mut probe = Probe::default();
+        probe.visit_block(entry);
+        let HirExpressionKind::Reduction {
+            prelude,
+            raw_binding: Some(raw),
+            ..
+        } = &probe.0[0].kind
+        else {
+            panic!("reduction")
+        };
+        let HirStatementKind::Local(local) = &prelude[0].kind else {
+            panic!("conversion local")
+        };
+        let HirExpressionKind::Conversio {
+            recovery: Some(recovery),
+            ..
+        } = &local.init.as_ref().unwrap().kind
+        else {
+            panic!("conversion")
+        };
+        (
+            raw.0.0,
+            matches!(recovery.kind, HirExpressionKind::Path(id) if id == outer.def_id),
+        )
+    }
+    let (raw, _) = inspect("placeholder");
+    let (again, captures_outer) = inspect(&format!("__reducta_raw_{raw}"));
+    assert_eq!(raw, again);
+    assert!(
+        captures_outer,
+        "recovery must refer to the authored outer binding"
+    );
 }

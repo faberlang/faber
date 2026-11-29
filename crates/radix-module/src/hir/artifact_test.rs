@@ -3414,3 +3414,41 @@ fn fhir_proven_eligibility_with_missing_callee_fails_closed() {
         Err(HirArtifactError::MalformedSnapshot { kind: "kernel eligibility", .. })
     ));
 }
+
+#[test]
+fn reduction_binder_conversion_witness_rides_the_artifact() {
+    let source = "incipit {\n    sit _ x ← reducta via summa ante 16 sit j ↦ f32 ∴ j\n}\n";
+    let session = crate::driver::Session::new(crate::driver::Config::default().with_latin_locale());
+    let unit = crate::driver::analyze_source(&session, "reduce-witness.fab", source, AnalyzeRequest::default())
+        .expect("analyze the reduction binder conversion fixture");
+
+    struct Preludes(Vec<(radix_hir::HirId, Vec<radix_hir::HirId>)>);
+    impl radix_hir::visit::HirVisitor for Preludes {
+        fn visit_expr(&mut self, expr: &radix_hir::HirExpression) {
+            if let radix_hir::HirExpressionKind::Reduction { prelude, .. } = &expr.kind
+                && !prelude.is_empty()
+            {
+                self.0
+                    .push((expr.id, prelude.iter().map(|stmt| stmt.id).collect()));
+            }
+            radix_hir::visit::walk_expr(self, expr);
+        }
+    }
+    let mut preludes = Preludes(Vec::new());
+    radix_hir::visit::walk_program(&mut preludes, &unit.hir);
+    assert_eq!(preludes.0.len(), 1, "fixture lowers one witnessed reduction");
+
+    let artifact = crate::hir::serialize::from_analyzed(&unit, "reduce-witness", "reduce-witness.fab");
+    assert_eq!(artifact.schema_version, radix_hir_fhir::SCHEMA_VERSION);
+    assert_eq!(artifact.presentation.reduction_preludes.len(), 1);
+    let witness = &artifact.presentation.reduction_preludes[0];
+    assert_eq!(witness.reduction, preludes.0[0].0, "witness names the reduction node");
+    assert_eq!(witness.locals, preludes.0[0].1, "witness follows the prelude's stored order");
+
+    let bytes = serialize_artifact(&artifact);
+    let loaded = load_fhir(&bytes).expect("witnessed reduction artifact validates");
+    assert_eq!(
+        loaded.presentation.reduction_preludes, artifact.presentation.reduction_preludes,
+        "the witness rides the wire"
+    );
+}

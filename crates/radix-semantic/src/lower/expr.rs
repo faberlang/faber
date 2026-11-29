@@ -303,10 +303,30 @@ fn lower_reducta(
     // The `filum` word is a directive, not a binding: it enters no scope, so a
     // body reference resolves outside the head (an outer `lane` stays itself).
     let thread = reduction.filum.is_some();
+    let mut prelude = Vec::new();
+    let mut raw_binding = None;
     let binding = reduction.binding.as_ref().map(|ident| {
-        let id = lowerer.next_def_id();
-        lowerer.bind_local(ident.name, id);
-        (id, ident.name)
+        if let Some(tail) = &reduction.binding_conversion {
+            let raw_id = lowerer.next_def_id();
+            let raw_name = lowerer
+                .interner
+                .intern(&format!("__reducta_raw_{}", raw_id.0));
+            // The synthetic path uses its DefId directly; do not shadow authored names.
+            let (stmt, local_id) = lowerer.lower_itera_conversio_tail(
+                ident,
+                raw_id,
+                tail,
+                reduction.mutability == radix_syntax::AstMutability::Mutable,
+            );
+            let binding = (local_id, ident.name);
+            prelude.push(stmt);
+            raw_binding = Some((raw_id, raw_name));
+            binding
+        } else {
+            let id = lowerer.next_def_id();
+            lowerer.bind_local(ident.name, id);
+            (id, ident.name)
+        }
     });
     let lockstep = reduction
         .lockstep_bindings
@@ -354,8 +374,8 @@ fn lower_reducta(
         body,
         identity,
         mutable: reduction.mutability == radix_syntax::AstMutability::Mutable,
-        prelude: Vec::new(),
-        raw_binding: None,
+        prelude,
+        raw_binding,
     }
 }
 
@@ -437,7 +457,9 @@ fn lower_scan(
         let binding_name = lowerer
             .interner
             .intern(&format!("__scan_element_{}", binding_id.0));
-        let local = lowerer.lower_itera_conversio_tail(&scan.binding, binding_id, tail, false);
+        let local = lowerer
+            .lower_itera_conversio_tail(&scan.binding, binding_id, tail, false)
+            .0;
         (binding_id, binding_name, Some(local))
     } else {
         let binding_id = lowerer.next_def_id();
