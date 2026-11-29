@@ -75,11 +75,19 @@
 # them, translated packs budget the absent translation.
 # 2026-11-28: -2 each after retiring SEM010.issues.ranged_policy_float_store_not_built
 # (message + help) when ranged float store lowering landed (#2222, #2099).
+# 2026-11-29: +2 each for SEM067.issues.explicit_value_needs_marker (message + help);
+# en/la carry it, translated packs budget the absent translation.
+# 2026-11-29: +16 each for CODEGEN001.issues.mir_wasm_kernel_body_unsupported,
+# mir_wasm_tensor_lift_arity_unsupported, tensor_lift_destination_unsupported,
+# tensor_lift_op_unsupported_not_yet, tensor_lift_operand_width_unsupported_not_yet,
+# tensor_lift_result_unsupported, tensor_lift_source_unsupported and
+# tensor_lift_unsupported (message + help each); en/la carry them, translated packs
+# budget the absent translation.
 # SEM010.reducta_lockstep_shape_unproven: message and help in en/la.
 [budget]
-ar = 911
-hi = 912
-"th-TH" = 912
-vi = 913
-"zh-Hans" = 918
-"zh-Hant" = 920
+ar = 929
+hi = 930
+"th-TH" = 930
+vi = 931
+"zh-Hans" = 936
+"zh-Hant" = 938
