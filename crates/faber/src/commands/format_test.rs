@@ -1395,15 +1395,18 @@ fn format_cli_keeps_the_transpose_glyph() {
         .expect("split")
         .body;
     assert!(
-        body.contains("return (a · b) ⊺.materialize()"),
+        body.lines()
+            .any(|line| line.trim() == "return (a · b) ⊺.materialize()"),
         "format must keep the complete compound-receiver glyph expression:\n{formatted}"
     );
     assert!(
-        body.contains("return a ⊺.materialize()"),
+        body.lines()
+            .any(|line| line.trim() == "return a ⊺.materialize()"),
         "format must keep the complete atomic-receiver glyph expression:\n{formatted}"
     );
     assert!(
-        body.contains("return b ⊺.materialize()"),
+        body.lines()
+            .any(|line| line.trim() == "return b ⊺.materialize()"),
         "format must respace an adjacent authored `b⊺` to the canonical `b ⊺`:\n{formatted}"
     );
     assert!(
