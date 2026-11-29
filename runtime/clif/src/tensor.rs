@@ -3994,11 +3994,11 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_map2(
             exit_trap(trap_text::TENSOR_LIFT_SHAPE, TrapKind::ProgramLogic);
         }
         let alloc = *left.cells.allocator();
-        let len = left.cells.len().min(right.cells.len());
         let shape = clone_copy(&left.shape);
         if left.cells.len() != right.cells.len() {
             exit_trap(trap_text::TENSOR_LIFT_SHAPE, TrapKind::ProgramLogic);
         }
+        let len = left.cells.len();
         let cells = from_fn(alloc, len, |offset| {
             let y = cell_f64(left.cells.kind(), left.load_cell(offset));
             let x = cell_f64(right.cells.kind(), right.load_cell(offset));
@@ -4580,14 +4580,13 @@ fn row_sum_axis(
     } else {
         unsafe { host(arena) }.get(handle).cells.row_numbers()
     };
-    let number_at = |offset: usize| numbers[offset];
     let (result, output_shape) = match axis {
         0 => {
             let mut result = Vec::with_capacity(columns);
             for column in 0..columns {
                 let mut sum = 0.0;
                 for row in 0..rows {
-                    sum += number_at(row * columns + column);
+                    sum += numbers[row * columns + column];
                 }
                 result.push(sum);
             }
