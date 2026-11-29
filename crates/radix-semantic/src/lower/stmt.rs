@@ -1819,7 +1819,8 @@ impl Lowerer<'_> {
                     self.bind_local(name, def_id);
                 }
             }
-            if !matches!(first_binding, radix_syntax::BindingPattern::NameHole(_)) {
+            if tail.is_none() && !matches!(first_binding, radix_syntax::BindingPattern::NameHole(_))
+            {
                 self.bind_local(binding_name, binding);
             }
             if matches!(first_binding, radix_syntax::BindingPattern::Object { .. }) {
@@ -1881,23 +1882,6 @@ impl Lowerer<'_> {
             };
         }
 
-        // Series shapes cannot lower a head conversion yet; refuse by name
-        // instead of silently dropping the tail.
-        if let Some(tail) = iter_stmt
-            .conversions
-            .get(index)
-            .and_then(|group| group.iter().flatten().next())
-        {
-            self.error_with_args_at(
-                vec![radix_diagnostics::DiagnosticArg::new(
-                    "issue",
-                    "itera_binder_conversio_series_pending",
-                )],
-                tail.span,
-            );
-            return error_expr(self, self.current_span);
-        }
-
         // A single-source range clause keeps the product-shaped walk, including
         // its existing malformed multi-binder arity check. Joined range sources
         // lower like `ex` series below: the lockstep node retains them for the
@@ -1913,9 +1897,15 @@ impl Lowerer<'_> {
                 );
                 return error_expr(self, self.current_span);
             }
-            let Some(lowered_bindings) =
-                self.lower_itera_name_bindings(bindings, "itera_binder_pattern_unsupported")
-            else {
+            let Some(lowered_bindings) = self.lower_itera_name_bindings(
+                bindings,
+                iter_stmt
+                    .conversions
+                    .get(index)
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[]),
+                "itera_binder_pattern_unsupported",
+            ) else {
                 return error_expr(self, self.current_span);
             };
             let ranges = clause
@@ -1929,12 +1919,18 @@ impl Lowerer<'_> {
                     self.bind_local(name, def_id);
                 }
             }
-            for (authored, (def_id, name)) in bindings.iter().zip(&lowered_bindings) {
-                if matches!(authored, radix_syntax::BindingPattern::Ident(_)) {
-                    self.bind_local(*name, *def_id);
-                }
-            }
-            let body = next_body(self);
+            let locals = self.bind_itera_series(
+                bindings,
+                &lowered_bindings,
+                iter_stmt
+                    .conversions
+                    .get(index)
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[]),
+                iter_stmt.mutability == radix_syntax::AstMutability::Mutable,
+            );
+            let mut body = next_body(self);
+            body.statements.splice(0..0, locals);
             self.pop_scope();
             return HirExpression {
                 id: self.next_hir_id(),
@@ -1959,9 +1955,15 @@ impl Lowerer<'_> {
             );
             return error_expr(self, self.current_span);
         }
-        let Some(lowered_bindings) =
-            self.lower_itera_name_bindings(bindings, "itera_lockstep_binder_pattern_unsupported")
-        else {
+        let Some(lowered_bindings) = self.lower_itera_name_bindings(
+            bindings,
+            iter_stmt
+                .conversions
+                .get(index)
+                .map(Vec::as_slice)
+                .unwrap_or(&[]),
+            "itera_lockstep_binder_pattern_unsupported",
+        ) else {
             return error_expr(self, self.current_span);
         };
         let sources = clause
@@ -1975,12 +1977,18 @@ impl Lowerer<'_> {
                 self.bind_local(name, def_id);
             }
         }
-        for (authored, (def_id, name)) in bindings.iter().zip(&lowered_bindings) {
-            if matches!(authored, radix_syntax::BindingPattern::Ident(_)) {
-                self.bind_local(*name, *def_id);
-            }
-        }
-        let body = next_body(self);
+        let locals = self.bind_itera_series(
+            bindings,
+            &lowered_bindings,
+            iter_stmt
+                .conversions
+                .get(index)
+                .map(Vec::as_slice)
+                .unwrap_or(&[]),
+            iter_stmt.mutability == radix_syntax::AstMutability::Mutable,
+        );
+        let mut body = next_body(self);
+        body.statements.splice(0..0, locals);
         self.pop_scope();
         HirExpression {
             id: self.next_hir_id(),
@@ -2009,22 +2017,6 @@ impl Lowerer<'_> {
     /// equality and coordinate cardinality are left to typecheck; this helper
     /// neither truncates nor pads mismatched lists.
     fn lower_lockstep_itera(&mut self, iter_stmt: &IteraLowerInput<'_>) -> HirExpression {
-        // Series shapes cannot lower a head conversion yet; refuse by name
-        // instead of silently dropping the tail.
-        if let Some(tail) = iter_stmt
-            .conversions
-            .first()
-            .and_then(|group| group.iter().flatten().next())
-        {
-            self.error_with_args_at(
-                vec![radix_diagnostics::DiagnosticArg::new(
-                    "issue",
-                    "itera_binder_conversio_series_pending",
-                )],
-                tail.span,
-            );
-            return error_expr(self, self.current_span);
-        }
         // The series node carries no lane-binder metadata; a declared `filum`
         // clause declines whole instead of silently dropping the binder.
         if let Some(lane) = iter_stmt.filum {
@@ -2040,6 +2032,11 @@ impl Lowerer<'_> {
         let clause = &iter_stmt.clauses[0];
         let Some(bindings) = self.lower_itera_name_bindings(
             &iter_stmt.bindings[0],
+            iter_stmt
+                .conversions
+                .first()
+                .map(Vec::as_slice)
+                .unwrap_or(&[]),
             "itera_lockstep_binder_pattern_unsupported",
         ) else {
             return error_expr(self, self.current_span);
@@ -2062,12 +2059,18 @@ impl Lowerer<'_> {
                 (def_id, ident.name)
             })
             .collect();
-        for (authored, (def_id, name)) in iter_stmt.bindings[0].iter().zip(&bindings) {
-            if matches!(authored, radix_syntax::BindingPattern::Ident(_)) {
-                self.bind_local(*name, *def_id);
-            }
-        }
-        let body = self.lower_itera_body_with_filters(iter_stmt);
+        let locals = self.bind_itera_series(
+            &iter_stmt.bindings[0],
+            &bindings,
+            iter_stmt
+                .conversions
+                .first()
+                .map(Vec::as_slice)
+                .unwrap_or(&[]),
+            iter_stmt.mutability == radix_syntax::AstMutability::Mutable,
+        );
+        let mut body = self.lower_itera_body_with_filters(iter_stmt);
+        body.statements.splice(0..0, locals);
         self.pop_scope();
         let expr = HirExpression {
             id: self.next_hir_id(),
@@ -2085,19 +2088,65 @@ impl Lowerer<'_> {
         self.with_optional_catch(iter_stmt.catch, expr)
     }
 
+    fn fresh_itera_conversio_names(
+        &mut self,
+        group: &[radix_syntax::BindingPattern],
+    ) -> Vec<radix_lexer::Symbol> {
+        let mut names = Vec::with_capacity(group.len());
+        let mut suffix = 0_u32;
+        while names.len() < group.len() {
+            let candidate = self.interner.intern(&format!("__itera_element_{suffix}"));
+            suffix += 1;
+            if !group
+                .iter()
+                .any(|pattern| binding_pattern_has_name(pattern, candidate))
+            {
+                names.push(candidate);
+            }
+        }
+        names
+    }
+
+    fn bind_itera_series(
+        &mut self,
+        authored: &[radix_syntax::BindingPattern],
+        bindings: &[(radix_hir::DefId, radix_lexer::Symbol)],
+        conversions: &[Option<radix_syntax::ConversioTail>],
+        mutable: bool,
+    ) -> Vec<HirStatement> {
+        let mut locals = Vec::new();
+        for (index, (pattern, &(def, name))) in authored.iter().zip(bindings).enumerate() {
+            if let radix_syntax::BindingPattern::Ident(ident) = pattern {
+                if let Some(tail) = conversions.get(index).and_then(Option::as_ref) {
+                    locals.push(self.lower_itera_conversio_tail(ident, def, tail, mutable));
+                } else {
+                    self.bind_local(name, def);
+                }
+            }
+        }
+        locals
+    }
+
     /// Allocate, but do not scope-bind, an ordered name-only binder series.
     fn lower_itera_name_bindings(
         &mut self,
         source_bindings: &[radix_syntax::BindingPattern],
+        conversions: &[Option<radix_syntax::ConversioTail>],
         unsupported_issue: &'static str,
     ) -> Option<Vec<(radix_hir::DefId, radix_lexer::Symbol)>> {
+        let names = self.fresh_itera_conversio_names(source_bindings);
         let mut bindings = Vec::new();
-        for binding in source_bindings {
+        for (index, binding) in source_bindings.iter().enumerate() {
             let (def_id, name) = match binding {
-                radix_syntax::BindingPattern::Ident(ident) => (self.next_def_id(), ident.name),
-                radix_syntax::BindingPattern::NameHole(_) => {
-                    (self.next_def_id(), self.fresh_itera_binding_name(binding))
-                }
+                radix_syntax::BindingPattern::Ident(ident) => (
+                    self.next_def_id(),
+                    if conversions.get(index).is_some_and(Option::is_some) {
+                        names[index]
+                    } else {
+                        ident.name
+                    },
+                ),
+                radix_syntax::BindingPattern::NameHole(_) => (self.next_def_id(), names[index]),
                 _ => {
                     self.error_with_args_at(
                         vec![radix_diagnostics::DiagnosticArg::new(
@@ -2127,22 +2176,6 @@ impl Lowerer<'_> {
     /// each of these paths returns an error expression without lowering the body.
     /// After the body scope is popped, an optional catch wraps the complete loop.
     fn lower_range_product_itera(&mut self, iter_stmt: &IteraLowerInput<'_>) -> HirExpression {
-        // Series shapes cannot lower a head conversion yet; refuse by name
-        // instead of silently dropping the tail.
-        if let Some(tail) = iter_stmt
-            .conversions
-            .first()
-            .and_then(|group| group.iter().flatten().next())
-        {
-            self.error_with_args_at(
-                vec![radix_diagnostics::DiagnosticArg::new(
-                    "issue",
-                    "itera_binder_conversio_series_pending",
-                )],
-                tail.span,
-            );
-            return error_expr(self, self.current_span);
-        }
         if let Some(coordinate) = iter_stmt.apud.iter().flatten().next() {
             self.error_with_args_at(
                 vec![radix_diagnostics::DiagnosticArg::new(
@@ -2166,9 +2199,15 @@ impl Lowerer<'_> {
             return error_expr(self, self.current_span);
         }
         let source_bindings = &iter_stmt.bindings[0];
-        let Some(bindings) =
-            self.lower_itera_name_bindings(source_bindings, "itera_binder_pattern_unsupported")
-        else {
+        let Some(bindings) = self.lower_itera_name_bindings(
+            source_bindings,
+            iter_stmt
+                .conversions
+                .first()
+                .map(Vec::as_slice)
+                .unwrap_or(&[]),
+            "itera_binder_pattern_unsupported",
+        ) else {
             return error_expr(self, self.current_span);
         };
 
@@ -2179,12 +2218,18 @@ impl Lowerer<'_> {
             .collect();
 
         self.push_scope();
-        for (authored, (def_id, name)) in source_bindings.iter().zip(&bindings) {
-            if matches!(authored, radix_syntax::BindingPattern::Ident(_)) {
-                self.bind_local(*name, *def_id);
-            }
-        }
-        let body = self.lower_itera_body_with_filters(iter_stmt);
+        let locals = self.bind_itera_series(
+            source_bindings,
+            &bindings,
+            iter_stmt
+                .conversions
+                .first()
+                .map(Vec::as_slice)
+                .unwrap_or(&[]),
+            iter_stmt.mutability == radix_syntax::AstMutability::Mutable,
+        );
+        let mut body = self.lower_itera_body_with_filters(iter_stmt);
+        body.statements.splice(0..0, locals);
         self.pop_scope();
         let expr = HirExpression {
             id: self.next_hir_id(),
@@ -3205,7 +3250,7 @@ fn enter_itera_scope(
         .collect();
     // The `filum` word is a directive, not a binding: it enters no scope. The
     // lane-domain id minted by the caller is carried as node data only.
-    if !matches!(first_binding, radix_syntax::BindingPattern::NameHole(_)) {
+    if tail.is_none() && !matches!(first_binding, radix_syntax::BindingPattern::NameHole(_)) {
         lowerer.bind_local(binding_name, binding);
     }
     if matches!(first_binding, radix_syntax::BindingPattern::Object { .. }) {

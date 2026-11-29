@@ -2731,10 +2731,6 @@ help = "Use a plain name for each range or lockstep source; destructuring works 
 message = "iteration binder groups do not match the clause count"
 help = "write one comma-separated binder group for each loop clause"
 
-[diagnostics.SEM008.issues.itera_binder_conversio_series_pending]
-message = "loop-head conversion tails are not lowered on this series loop shape yet"
-help = "Keep the head binder plain and convert at the top of the loop body, as in `let j ↦ f32`"
-
 
 [diagnostics.SEM008.issues.itera_filum_requires_single_source]
 message = "{filum} iteration requires a single source"

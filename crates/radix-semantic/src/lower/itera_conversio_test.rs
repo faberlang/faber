@@ -1,9 +1,10 @@
 //! Head-binder conversion tails (`itera … sit j ↦ f32`, part 1 of the
 //! 2026-11-26 ruling): lowering on the single-binder paths, the shared SEM016
-//! conversion check, and the named series-site refusals.
+//! conversion check, and series lowering.
 
 use crate::test_support::{
-    AnalyzedFixture, analyze_ok_la, analyze_source_with_config, assert_rejects_with_issue_la,
+    AnalyzedFixture, analyze_ok_la, analyze_source_la, analyze_source_with_config,
+    assert_rejects_with_issue_la,
 };
 use crate::{PassConfig, locale::LocalePack};
 use radix_hir::{HirExpression, HirExpressionKind, HirStatementKind};
@@ -112,23 +113,117 @@ fn head_tail_float_to_integer_requires_rounding_like_the_body_form() {
     );
 }
 
-/// Series loop shapes keep the pending refusal: a tail on a lockstep binder,
-/// a range-product binder, or a nested multi-binder clause reports SEM008 and
-/// is never silently dropped.
+fn assert_series_locals(unit: &AnalyzedFixture, expr: &HirExpression) {
+    let (bindings, body) = match &expr.kind {
+        HirExpressionKind::IteraRange { bindings, body, .. }
+        | HirExpressionKind::IteraLockstep { bindings, body, .. } => (bindings, body),
+        other => panic!("expected series, got {other:?}"),
+    };
+    assert_ne!(bindings[0].0, bindings[1].0);
+    assert_ne!(bindings[0].1, bindings[1].1);
+    for (i, name) in ["a", "b"].iter().enumerate() {
+        let HirStatementKind::Local(local) = &body.statements[i].kind else {
+            panic!("conversion local")
+        };
+        assert_eq!(unit.interner.resolve(local.name), *name);
+        let HirExpressionKind::Conversio { source, .. } = &local.init.as_ref().unwrap().kind else {
+            panic!("conversion")
+        };
+        assert!(matches!(source.kind, HirExpressionKind::Path(id) if id == bindings[i].0));
+    }
+}
+
 #[test]
-fn series_sites_refuse_head_tails_by_name() {
-    assert_rejects_with_issue_la(
-        "incipit {\n    sit _ xs ← [1, 2]\n    sit _ ys ← [3, 4]\n    itera ex xs cum ys sit x ↦ f32 cum y {\n        tacet\n    }\n}",
-        "itera_binder_conversio_series_pending",
+fn lockstep_series_conversion_locals() {
+    let unit = analyze_ok_la(
+        "incipit { itera ex [1, 2] cum [3, 4] sit a ↦ f32 cum b ↦ f32 { nota a, b } }",
     );
-    assert_rejects_with_issue_la(
-        "incipit {\n    itera ante 4 sit i ↦ f32 cum j {\n        tacet\n    }\n}",
-        "itera_binder_conversio_series_pending",
+    let expr = unit.hir.as_ref().unwrap().entry.as_ref().unwrap();
+    let HirStatementKind::Expr(expr) = &expr.statements[0].kind else {
+        panic!("loop")
+    };
+    assert_series_locals(&unit, expr);
+}
+
+#[test]
+fn range_product_conversion_locals() {
+    let unit = analyze_source_la("incipit { itera ab 0‥2 sit a ↦ f32 cum b ↦ f32 { nota a, b } }");
+    assert!(
+        unit.diagnostics
+            .iter()
+            .any(|d| d.issue() == Some("itera_range_source_binder_arity_mismatch"))
     );
-    assert_rejects_with_issue_la(
-        "incipit {\n    sit _ xs ← [1, 2]\n    sit _ ys ← [3, 4]\n    sit _ vs ← [5, 6]\n    itera ex xs cum ys, ex vs sit a cum b ↦ f32, c {\n        tacet\n    }\n}",
-        "itera_binder_conversio_series_pending",
+    let expr = unit.hir.as_ref().unwrap().entry.as_ref().unwrap();
+    let HirStatementKind::Expr(expr) = &expr.statements[0].kind else {
+        panic!("loop")
+    };
+    assert_series_locals(&unit, expr);
+}
+
+#[test]
+fn nested_range_conversion_locals() {
+    let unit = analyze_source_la(
+        "incipit { itera ante 2, ab 0‥2 sit i, a ↦ f32 cum b ↦ f32 { nota i, a, b } }",
     );
+    assert!(
+        unit.diagnostics
+            .iter()
+            .any(|d| d.issue() == Some("itera_range_source_binder_arity_mismatch"))
+    );
+    let HirExpressionKind::Itera { body, .. } = &entry_itera(&unit).kind else {
+        panic!("outer loop")
+    };
+    let HirStatementKind::Expr(expr) = &body.statements[0].kind else {
+        panic!("inner loop")
+    };
+    assert_series_locals(&unit, expr);
+}
+
+#[test]
+fn nested_lockstep_conversion_locals() {
+    let unit = analyze_ok_la(
+        "incipit { itera ante 2, ex [1, 2] cum [3, 4] sit i, a ↦ f32 cum b ↦ f32 { nota i, a, b } }",
+    );
+    let HirExpressionKind::Itera { body, .. } = &entry_itera(&unit).kind else {
+        panic!("outer loop")
+    };
+    let HirStatementKind::Expr(expr) = &body.statements[0].kind else {
+        panic!("inner loop")
+    };
+    assert_series_locals(&unit, expr);
+}
+
+#[test]
+fn series_tail_default_sees_earlier_binder_and_outer_hidden_name() {
+    let unit = analyze_ok_la(
+        "incipit { sit _ __itera_element_0 ← 7 itera ex [1, 2] cum [3, 4] sit a ↦ numerus ⊥ __itera_element_0 cum b ↦ numerus ⊥ a { nota a, b } }",
+    );
+    let entry = unit.hir.as_ref().unwrap().entry.as_ref().unwrap();
+    let HirStatementKind::Local(outer) = &entry.statements[0].kind else {
+        panic!("outer local")
+    };
+    let HirStatementKind::Expr(expr) = &entry.statements[1].kind else {
+        panic!("loop")
+    };
+    let HirExpressionKind::IteraLockstep { body, .. } = &expr.kind else {
+        panic!("series")
+    };
+    let HirStatementKind::Local(a) = &body.statements[0].kind else {
+        panic!("a")
+    };
+    let HirStatementKind::Local(b) = &body.statements[1].kind else {
+        panic!("b")
+    };
+    for (local, expected) in [(a, outer.def_id), (b, a.def_id)] {
+        let HirExpressionKind::Conversio {
+            recovery: Some(recovery),
+            ..
+        } = &local.init.as_ref().unwrap().kind
+        else {
+            panic!("fallback")
+        };
+        assert!(matches!(recovery.kind, HirExpressionKind::Path(id) if id == expected));
+    }
 }
 
 /// A `⊥` default resolves while only earlier binders are in scope, so it
@@ -250,4 +345,87 @@ fn nested_lockstep_sources_see_outer_range_binder_before_shadowing() {
     radix_hir::visit::HirVisitor::visit_block(&mut paths, body);
     assert!(paths.0.contains(&bindings[0].0));
     assert!(paths.0.contains(&bindings[1].0));
+}
+
+#[test]
+fn series_tail_own_name_resolves_outer_and_avoids_group_collision() {
+    let unit = analyze_source_la(
+        "incipit { sit _ b ← 7 itera ex [1, 2] cum [3, 4] sit __itera_element_0 cum b ↦ numerus ⊥ b { nota __itera_element_0, b } }",
+    );
+    let entry = unit.hir.as_ref().unwrap().entry.as_ref().unwrap();
+    let HirStatementKind::Local(outer) = &entry.statements[0].kind else {
+        panic!("outer")
+    };
+    let HirStatementKind::Expr(expr) = &entry.statements[1].kind else {
+        panic!("loop")
+    };
+    let HirExpressionKind::IteraLockstep { bindings, body, .. } = &expr.kind else {
+        panic!("series")
+    };
+    assert_ne!(bindings[0].1, bindings[1].1);
+    let HirStatementKind::Local(local) = &body.statements[0].kind else {
+        panic!("local")
+    };
+    let HirExpressionKind::Conversio {
+        recovery: Some(recovery),
+        ..
+    } = &local.init.as_ref().unwrap().kind
+    else {
+        panic!("fallback")
+    };
+    assert!(matches!(recovery.kind, HirExpressionKind::Path(id) if id == outer.def_id));
+}
+
+#[test]
+fn ordinary_tail_does_not_capture_outer_synthetic_spelling() {
+    let unit = analyze_ok_la(
+        "incipit { sit _ __itera_element_0 ← 7 itera ante 2 sit a ↦ numerus ⊥ __itera_element_0 { nota a } }",
+    );
+    let entry = unit.hir.as_ref().unwrap().entry.as_ref().unwrap();
+    let HirStatementKind::Local(outer) = &entry.statements[0].kind else {
+        panic!("outer")
+    };
+    let HirStatementKind::Expr(expr) = &entry.statements[1].kind else {
+        panic!("loop")
+    };
+    let HirExpressionKind::Itera { body, .. } = &expr.kind else {
+        panic!("itera")
+    };
+    let HirStatementKind::Local(local) = &body.statements[0].kind else {
+        panic!("local")
+    };
+    let HirExpressionKind::Conversio {
+        recovery: Some(recovery),
+        ..
+    } = &local.init.as_ref().unwrap().kind
+    else {
+        panic!("fallback")
+    };
+    assert!(matches!(recovery.kind, HirExpressionKind::Path(id) if id == outer.def_id));
+}
+
+#[test]
+fn mutable_series_tail_keeps_mutability_and_earlier_plain_binder() {
+    let unit = analyze_ok_la(
+        "incipit { itera ex [1, 2] cum [3, 4] varia a cum b ↦ numerus ⊥ a { b ← 4 nota a, b } }",
+    );
+    let entry = unit.hir.as_ref().unwrap().entry.as_ref().unwrap();
+    let HirStatementKind::Expr(expr) = &entry.statements[0].kind else {
+        panic!("loop")
+    };
+    let HirExpressionKind::IteraLockstep { bindings, body, .. } = &expr.kind else {
+        panic!("series")
+    };
+    let HirStatementKind::Local(local) = &body.statements[0].kind else {
+        panic!("conversion local")
+    };
+    assert!(local.mutable);
+    let HirExpressionKind::Conversio {
+        recovery: Some(recovery),
+        ..
+    } = &local.init.as_ref().unwrap().kind
+    else {
+        panic!("fallback")
+    };
+    assert!(matches!(recovery.kind, HirExpressionKind::Path(id) if id == bindings[0].0));
 }
