@@ -1,5 +1,38 @@
 use super::*;
-use radix_types::{GenericPolicyArg, IndexExpr};
+use radix_types::{GenericPolicyArg, IndexExpr, Primitive};
+
+#[test]
+fn unsafe_argument_refuses_policy_arguments() {
+    let mut types = TypeTable::new();
+    let base = types.primitive(Primitive::Numerus);
+    let concrete = types.intern(Type::Applied(base, vec![AppliedArg::Type(base)]));
+    let policy = types.intern(Type::Applied(
+        base,
+        vec![AppliedArg::Via(GenericPolicyArg::Policy(Symbol(0)))],
+    ));
+    let forwarded = types.intern(Type::Applied(
+        base,
+        vec![AppliedArg::Via(GenericPolicyArg::Param(Symbol(0)))],
+    ));
+    let bases = FxHashMap::default();
+    let collected = FxHashMap::default();
+    assert!(!unsafe_argument(
+        &types,
+        concrete,
+        &bases,
+        &mut Vec::new(),
+        &collected
+    ));
+    for id in [policy, forwarded] {
+        assert!(unsafe_argument(
+            &types,
+            id,
+            &bases,
+            &mut Vec::new(),
+            &collected
+        ));
+    }
+}
 
 #[test]
 fn policy_and_size_arguments_are_unsafe_for_instance_layouts() {
