@@ -197,3 +197,35 @@ fn existing_radix_guards_and_malformed_combinations_remain_rejected() {
         assert!(parse_format_spec(text).is_err(), "CLIF {text}");
     }
 }
+
+#[test]
+fn large_negative_inf_radix_padding_matches_rust() {
+    use super::{Magnus, render_magnus};
+    use crate::rust_format::{Fmt, magnus};
+
+    let value =
+        -Magnus::parse_decimal("340282366920938463463374607431768211455").expect("2^128 - 1");
+    for (kind, digits) in [
+        ('d', "340282366920938463463374607431768211455".to_owned()),
+        ('x', "f".repeat(32)),
+        ('X', "F".repeat(32)),
+        ('b', "1".repeat(128)),
+        ('o', format!("3{}", "7".repeat(42))),
+    ] {
+        let width = digits.len() + 4;
+        let text = format!("0{width}{kind}");
+        let spec = layout(&text);
+        let rust_spec = Fmt {
+            fill: ' ',
+            align: '>',
+            plus: false,
+            zero: true,
+            width,
+            precision: None,
+            kind,
+        };
+        let expected = format!("-000{digits}");
+        assert_eq!(render_magnus(&value, &spec), expected, "CLIF {text}");
+        assert_eq!(magnus(&value, rust_spec), expected, "Rust {text}");
+    }
+}
