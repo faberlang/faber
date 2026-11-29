@@ -2557,6 +2557,22 @@ pub struct ConversioExpr {
     pub recovery: Option<Box<Expr>>,
 }
 
+/// A shaped elementwise conversion, retained separately from scalar conversions.
+///
+/// Its target is always a type, never a scalar conversion's interval target.
+/// This data carrier does not admit the syntax or imply execution support.
+#[derive(Debug)]
+pub struct ShapedConversioExpr {
+    /// Aggregate operand retained for later checking.
+    pub expr: Box<Expr>,
+    /// Written scalar target element type.
+    pub target: TypeExpr,
+    /// Optional authored conversion policy.
+    pub via: Option<ViaClause>,
+    /// Optional inline fallback expression.
+    pub recovery: Option<Box<Expr>>,
+}
+
 /// A conversion tail on an `itera` head binder (`let j ↦ f32`).
 ///
 /// Same clauses as [`ConversioExpr`] minus the operand, which the head supplies

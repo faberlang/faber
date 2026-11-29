@@ -19,6 +19,29 @@ fn spanned_impls_return_direct_parse_spans() {
     assert_eq!(annotation().span(), Span::new(6, 11));
 }
 
+#[test]
+fn shaped_conversion_carrier_preserves_type_and_optional_tail() {
+    let shaped = crate::ShapedConversioExpr {
+        expr: Box::new(expr()),
+        target: ty(),
+        via: Some(crate::ViaClause {
+            word: ident(),
+            policy: None,
+        }),
+        recovery: Some(Box::new(expr())),
+    };
+    assert!(matches!(shaped.target.kind, TypeExprKind::Infer));
+    assert_eq!(shaped.via.as_ref().unwrap().word.span, Span::new(4, 6));
+    assert_eq!(shaped.recovery.as_ref().unwrap().span, Span::new(3, 7));
+    let without_tail = crate::ShapedConversioExpr {
+        expr: Box::new(expr()),
+        target: ty(),
+        via: None,
+        recovery: None,
+    };
+    assert!(without_tail.via.is_none() && without_tail.recovery.is_none());
+}
+
 fn program() -> Program {
     Program {
         statements: Vec::new(),
