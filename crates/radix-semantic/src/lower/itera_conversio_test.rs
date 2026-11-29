@@ -429,3 +429,57 @@ fn mutable_series_tail_keeps_mutability_and_earlier_plain_binder() {
     };
     assert!(matches!(recovery.kind, HirExpressionKind::Path(id) if id == bindings[0].0));
 }
+
+#[test]
+fn thread_lane_directive_preserves_outer_binding() {
+    use radix_hir::visit::{HirVisitor, walk_expr};
+
+    #[derive(Default)]
+    struct Paths(Vec<radix_types::DefId>);
+    impl HirVisitor for Paths {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            if let HirExpressionKind::Path(id) = expr.kind {
+                self.0.push(id);
+            }
+            walk_expr(self, expr);
+        }
+    }
+
+    for statement in [
+        "for from xs at [i] thread lane let v { let i32 result ← lane }",
+        "for from xs, from xs at [i, j] thread lane let v, w { let i32 result ← lane }",
+        "let i32 result ← reduce via sum from xs at [i] thread lane let v { return lane }",
+        "let tensor<i32, [4]> result ← scan via sum from xs at [i] thread lane let v { return lane }",
+    ] {
+        let source = format!(
+            "@ public\nkernel test(tensor<i32, [4]> xs) → void {{ let i32 lane ← 100 {statement} }}"
+        );
+        let unit = analyze_scan_en(&source);
+        assert!(unit.success(), "{statement}: {:?}", unit.diagnostics);
+        let hir = unit.hir.as_ref().expect("hir");
+        let radix_hir::HirItemKind::Function(function) = &hir.items[0].kind else {
+            panic!("function")
+        };
+        let body = function.body.as_ref().expect("body");
+        let HirStatementKind::Local(outer) = &body.statements[0].kind else {
+            panic!("outer")
+        };
+        let mut paths = Paths::default();
+        paths.visit_block(body);
+        assert!(
+            paths.0.contains(&outer.def_id),
+            "outer lane not resolved: {statement}; {:?}",
+            unit.diagnostics
+        );
+        let unbound =
+            format!("@ public\nkernel test(tensor<i32, [4]> xs) → void {{ {statement} }}");
+        let unit = analyze_scan_en(&unbound);
+        assert!(
+            unit.diagnostics
+                .iter()
+                .any(|d| d.issue() == Some("unknown_identifier")),
+            "directive must not bind lane: {statement}; {:?}",
+            unit.diagnostics
+        );
+    }
+}
