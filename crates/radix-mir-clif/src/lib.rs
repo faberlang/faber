@@ -34,7 +34,8 @@ pub mod capability;
 mod emit;
 /// Cranelift lane kernels for the CPU device (native chunk executors).
 pub mod kernel;
-/// The KIR printer seam for the CPU device (not implemented; refuses by name).
+/// The KIR printer for the CPU device: kernel programs to native lane-chunk
+/// executors, plus the CLIF text they were printed to.
 pub mod kir;
 mod lower;
 

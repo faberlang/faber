@@ -2,8 +2,12 @@
 //! native lane-chunk executors, plus the CLIF text it was printed to.
 //!
 //! The CPU device runs the same kernel IR as the GPUs. This printer lowers
-//! the **lane-grid, barrier-free, one-dimensional** subset (design unit 9a),
-//! and refuses everything else by name ([`PrintError::NotImplemented`]);
+//! the kernel programs the KIR recipes build for the Cranelift target — lane
+//! grids and tensor expressions, row statistics, `Fma`-tiled products,
+//! table-row gathers, whole-grid reductions — each as a
+//! **lane-grid, barrier-free, one-dimensional** stage (design unit 9a), and
+//! refuses every construct outside that subset by name
+//! ([`PrintError::NotImplemented`]);
 //! nothing is approximated.
 //!
 //! # The kernel ABI
