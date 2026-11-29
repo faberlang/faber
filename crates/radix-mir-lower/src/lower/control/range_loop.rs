@@ -687,7 +687,18 @@ impl FunctionBuilder<'_> {
                     .flatten()
                     .max()
                     .and_then(|floor| (start <= floor).then_some(true)),
-                _ => None,
+                (None, Some(end)) => self
+                    .range_start_ceiling(start)
+                    .and_then(|ceiling| (ceiling <= end).then_some(true)),
+                (None, None) => self
+                    .range_start_ceiling(start)
+                    .zip(
+                        [self.range_end_floor(end), self.integer_floor(index_ty.semantic_id())]
+                            .into_iter()
+                            .flatten()
+                            .max(),
+                    )
+                    .and_then(|(ceiling, floor)| (ceiling <= floor).then_some(true)),
             }
         };
         RangeFacts { step, ascends, ascending_only: false, specialize_direction: self.device_role.is_some() }
@@ -711,6 +722,28 @@ impl FunctionBuilder<'_> {
                     source = operand;
                 }
                 _ => return false,
+            }
+        }
+    }
+
+    /// The greatest value a range start can hold, when an enclosing shaped-loop
+    /// coordinate bound constrains it.
+    fn range_start_ceiling(&self, start: &HirExpression) -> Option<i128> {
+        let mut source = start;
+        loop {
+            match &source.kind {
+                HirExpressionKind::Path(def_id) => {
+                    return self
+                        .guard_ceilings
+                        .iter()
+                        .filter(|(guarded, _)| guarded == def_id)
+                        .map(|(_, ceiling)| *ceiling)
+                        .min();
+                }
+                HirExpressionKind::Widen { operand, .. } => {
+                    source = operand;
+                }
+                _ => return None,
             }
         }
     }

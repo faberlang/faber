@@ -3672,3 +3672,93 @@ fn bodyless_implied_range_reductions_lower_for_negative_and_zero_bounds() {
         }
     }
 }
+
+#[test]
+fn range_facts_use_guard_ceilings_for_widened_coordinate_starts() {
+    let mut types = TypeTable::new();
+    let i32_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let numerus = types.primitive(Primitive::Numerus);
+    let interval = types.intervallum(numerus);
+    let coord_def = DefId(91);
+
+    let coord_path = HirExpression {
+        id: HirId(10),
+        kind: HirExpressionKind::Path(coord_def),
+        ty: Some(i32_ty),
+        span: Span::default(),
+    };
+    let widened_start = HirExpression {
+        id: HirId(11),
+        kind: HirExpressionKind::Widen { operand: Box::new(coord_path), from: i32_ty, to: numerus },
+        ty: Some(numerus),
+        span: Span::default(),
+    };
+    let step = int_literal(8, numerus, HirId(12));
+
+    // When the coordinate ceiling (7) is at or below the end (96), the walk is proven ascending.
+    let mut builder = FunctionBuilder::new(&types);
+    builder.device_role = Some(MirDeviceRole::Kernel);
+    let coord_local = builder.next_local_id();
+    builder.locals.push(MirLocalDecl {
+        id: coord_local,
+        name: None,
+        ty: MirType::semantic(i32_ty),
+        mutable: true,
+        span: Span::default(),
+    });
+    builder
+        .bindings
+        .insert(coord_def, LocalBinding { local: coord_local, ty: MirType::semantic(i32_ty) });
+    let entry = builder.fresh_block(Span::default());
+    builder.switch_to(entry);
+    builder.guard_ceilings.push((coord_def, 7));
+
+    let ascending_end = int_literal(96, numerus, HirId(13));
+    let body = HirBlock { statements: Vec::new(), expr: None, breakable: None, end: None, span: Span::default() };
+    builder
+        .lower_range_itera(&RangeIteraLowering {
+            binding: Some(BINDER),
+            name: Some(ITEM),
+            mutable: false,
+            start: &widened_start,
+            end: &ascending_end,
+            step: Some(&step),
+            identity: None,
+            implied_start: false,
+            kind: HirRangeKind::Exclusive,
+            filter: None,
+            body: Some(&body),
+            fold_counter: false,
+            hir_id: None,
+            span: Span::default(),
+        })
+        .expect("stepped range with coordinate ceiling lowers");
+    assert!(builder.errors.is_empty(), "{:?}", builder.errors);
+    let (advance, counter, _) = advance_block(&builder);
+    assert_ascending_admission(&builder, counter, HirRangeKind::Exclusive, advance);
+    assert!(
+        !builder
+            .blocks
+            .iter()
+            .any(|block| block.statements.iter().any(|stmt| matches!(
+                &stmt.kind,
+                MirStatementKind::Assign { value, .. }
+                    if matches!(value.kind, MirValueKind::Unary { op: MirUnOp::Neg, .. })
+            ))),
+        "ascending range from coordinate ceiling must not emit step negation"
+    );
+
+    // When the coordinate ceiling (7) exceeds the end (4), the walk stays bidirectional.
+    let mut bidirectional = FunctionBuilder::new(&types);
+    bidirectional.device_role = Some(MirDeviceRole::Kernel);
+    let entry = bidirectional.fresh_block(Span::default());
+    bidirectional.switch_to(entry);
+    bidirectional.guard_ceilings.push((coord_def, 7));
+    let descending_end = int_literal(4, numerus, HirId(14));
+    let facts =
+        bidirectional.range_facts(&widened_start, &descending_end, Some(&step), MirType::semantic(numerus), false);
+    assert_eq!(facts.ascends, None);
+    assert!(!facts.ascending_walk());
+
+    let _ = interval;
+}

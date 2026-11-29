@@ -129,8 +129,15 @@ impl FunctionBuilder<'_> {
         );
 
         self.switch_to(body_id);
-        if level + 1 < bounds.len() {
-            self.lower_shaped_level(iter, collection, element, binding, bounds, matrix, level + 1, increment_id)?;
+        let ceilings = self.guard_ceilings.len();
+        if let MirOperand::Constant(MirConstant::Int(bound)) = &bounds[level]
+            && *bound > 0
+        {
+            self.guard_ceilings
+                .push((coordinate_def, i128::from(*bound) - 1));
+        }
+        let lowered = if level + 1 < bounds.len() {
+            self.lower_shaped_level(iter, collection, element, binding, bounds, matrix, level + 1, increment_id)
         } else if let Some(dimensions) = matrix {
             self.lower_shaped_matrix_body(
                 iter,
@@ -142,10 +149,12 @@ impl FunctionBuilder<'_> {
                 dimensions,
                 increment_id,
                 loop_after_id,
-            )?;
+            )
         } else {
-            self.lower_shaped_tensor_body(iter, collection, element, binding, bounds, increment_id, loop_after_id)?;
-        }
+            self.lower_shaped_tensor_body(iter, collection, element, binding, bounds, increment_id, loop_after_id)
+        };
+        self.guard_ceilings.truncate(ceilings);
+        lowered?;
 
         self.switch_to(increment_id);
         let next = self.binary_temp(

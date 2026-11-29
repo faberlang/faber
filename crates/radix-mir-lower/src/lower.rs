@@ -3457,6 +3457,10 @@ pub struct FunctionBuilder<'a> {
     /// Least values that enclosing `si` conditions prove for immutable bindings
     /// while their then-blocks lower; range lowering reads them as bound facts.
     guard_floors: Vec<(DefId, i128)>,
+    /// Greatest values that enclosing shaped-loop coordinate bounds prove for
+    /// coordinate bindings while their bodies lower; range lowering reads them
+    /// as bound facts.
+    guard_ceilings: Vec<(DefId, i128)>,
 }
 
 impl<'a> FunctionBuilder<'a> {
@@ -3538,6 +3542,7 @@ impl<'a> FunctionBuilder<'a> {
             lane_region: None,
             returned_grid_reduction: false,
             guard_floors: Vec::new(),
+            guard_ceilings: Vec::new(),
         }
     }
 

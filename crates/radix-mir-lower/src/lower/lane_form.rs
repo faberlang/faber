@@ -585,7 +585,16 @@ impl FunctionBuilder<'_> {
             resource_depth: self.resource_scopes.len(),
             hir_id: None,
         });
+        let ceilings = self.guard_ceilings.len();
+        for (axis, (def_id, _)) in coordinates.iter().enumerate() {
+            if let MirOperand::Constant(MirConstant::Int(bound)) = &extents[axis]
+                && *bound > 0
+            {
+                self.guard_ceilings.push((*def_id, i128::from(*bound) - 1));
+            }
+        }
         self.visit_block(body);
+        self.guard_ceilings.truncate(ceilings);
         self.lane_positive_size_params = previous_positive_params;
         self.breakables.pop();
         self.terminate_open_current(MirTerminatorKind::Goto(done_id), span);
