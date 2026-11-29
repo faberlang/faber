@@ -269,6 +269,22 @@ fn radix_cubica_rows_resolve() {
 }
 
 #[test]
+fn byte_slice_view_classification_is_not_a_copy_or_atomic_operation() {
+    let slice = lookup_method(IntrinsicReceiver::Lista, "sectio", 2).expect("list slice");
+    let view = MethodIntrinsic {
+        mir_kind: IntrinsicMirKind::ByteSliceView,
+        ..*slice
+    };
+    assert_eq!(mir_collection_op(&view), None);
+    assert_eq!(mir_atomic_op(&view), None);
+    assert!(!mir_is_higher_order_lista(&view));
+    assert_eq!(mir_collection_op(slice), Some(MirCollectionOp::Slice));
+    assert!(slice.failable);
+    // The classification alone does not expose a callable view method.
+    assert!(lookup_method(IntrinsicReceiver::Lista, "sectio", 1).is_none());
+}
+
+#[test]
 fn predicate_twins_are_boolean_lista_higher_order_rows() {
     for (name, kind) in [
         ("omnia", IntrinsicMirKind::HigherOrderAll),

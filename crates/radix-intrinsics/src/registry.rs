@@ -238,6 +238,8 @@ pub enum IntrinsicMirKind {
     /// Append each source element in order, in place, through a dedicated loop expansion.
     /// There is no callback and no single collection operation for the whole join.
     ListExtend,
+    /// A checked, source-bound byte slice view, requiring specialized lowering.
+    ByteSliceView,
     /// A character classification predicate, returning a Boolean for one Unicode scalar.
     CharClassification(radix_types::CharClassification),
     /// Callback-based filtering of a list or set, preserving the collection family.
