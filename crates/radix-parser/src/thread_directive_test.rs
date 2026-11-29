@@ -10,9 +10,9 @@ use crate::test_support::{ParseExpectation, assert_parse_error_matches_la, parse
 
 #[test]
 fn filum_lane_directive_parses() {
-    parse_ok_la("itera ex t apud [i] filum lane sit v { tacet }");
-    parse_ok_la("redde reducta via summa ex t apud [i] filum lane sit s { redde s }");
-    parse_ok_la("redde scan via summa ex t apud [i] filum lane sit k { redde k }");
+    let _ = parse_ok_la("itera ex t apud [i] filum lane sit v { tacet }");
+    let _ = parse_ok_la("redde reducta via summa ex t apud [i] filum lane sit s { redde s }");
+    let _ = parse_ok_la("redde scan via summa ex t apud [i] filum lane sit k { redde k }");
 }
 
 #[test]
@@ -53,6 +53,6 @@ fn filum_missing_word_is_refused_by_name() {
 
 #[test]
 fn lane_stays_an_ordinary_identifier() {
-    parse_ok_la("varia numerus lane ← 5");
-    parse_ok_la("redde lane");
+    let _ = parse_ok_la("varia numerus lane ← 5");
+    let _ = parse_ok_la("redde lane");
 }

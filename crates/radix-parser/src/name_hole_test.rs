@@ -73,7 +73,7 @@ fn name_hole_is_not_an_expression() {
 
 #[test]
 fn name_hole_may_repeat_in_one_scope() {
-    parse_ok_la("sit numerus ? ← 1\nsit numerus ? ← 2\nsit [?, ?] ← [3, 4]");
+    let _ = parse_ok_la("sit numerus ? ← 1\nsit numerus ? ← 2\nsit [?, ?] ← [3, 4]");
 }
 
 #[test]
@@ -89,8 +89,8 @@ fn nullable_suffix_is_refused_naming_the_replacement() {
 
 #[test]
 fn separated_name_hole_after_a_type_is_not_the_nullable_suffix() {
-    parse_ok_la("sit numerus ? ← 3");
-    parse_ok_la("functio f(numerus ?) → vacuum { tacet }");
+    let _ = parse_ok_la("sit numerus ? ← 3");
+    let _ = parse_ok_la("functio f(numerus ?) → vacuum { tacet }");
 }
 
 fn variant_arm(binders: &str) -> String {

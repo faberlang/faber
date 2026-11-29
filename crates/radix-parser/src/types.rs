@@ -394,6 +394,12 @@ impl Parser {
             }
             self.keyword_ident("iuncta", span)
         } else {
+            // A token that cannot start a type name is a type-name error, not a
+            // missing identifier: a construct retired from type position
+            // (`↦ 0 ‥ 10`) names the type slot it left empty.
+            if !matches!(self.peek().kind, TokenKind::Ident(_) | TokenKind::Tag) {
+                return Err(self.invalid_type_error("expected_type_name"));
+            }
             let ident = self.parse_ident()?;
             self.interner
                 .resolve(ident.name)

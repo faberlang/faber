@@ -774,7 +774,7 @@ fn parses_named_binder_conversion_tails_in_every_head_form() {
         "itera ante 16 sit j ↦ f32 { tacet }",
         "itera ex xs sit j ↦ u32 via hex { tacet }",
         "itera ex xs sit j ↦ i32 ⊥ d { tacet }",
-        "itera ex xs sit j ↦ 0‥10 { tacet }",
+        "itera ex xs sit j ↦ u16 { tacet }",
         "itera ex xs cum ys sit x ↦ f32 cum y { tacet }",
         "itera ex xs, ante 5 sit j ↦ f32, i { tacet }",
         "itera ante 16 varia j ↦ f32 { tacet }",
@@ -803,11 +803,11 @@ fn parses_named_binder_conversion_tails_in_every_head_form() {
 
 #[test]
 fn tail_clauses_stop_before_the_body_block() {
-    // Each head ends its tail before `{`: the recovery, the interval target,
-    // and the via hint must not swallow the body block.
+    // Each head ends its tail before `{`: the recovery, the target type, and
+    // the via hint must not swallow the body block.
     for source in [
         "itera ex xs sit j ↦ i32 ⊥ d { tacet }",
-        "itera ex xs sit j ↦ 0‥10 { tacet }",
+        "itera ex xs sit j ↦ u16 { tacet }",
         "itera ex xs sit j ↦ u32 via hex { tacet }",
     ] {
         let result = parse_program_la(source);

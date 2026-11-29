@@ -1,7 +1,7 @@
 //! inf track U2, driver level: the catalog `code` and `issue` of every `inf`
-//! rejection, the English spellings, and the fail-closed emit of every
-//! backend without a bignum carrier (TypeScript has one since U6t; the rest may
-//! not print a wrong program).
+//! rejection, the English spellings, and the carriers every backend emits
+//! (TypeScript carries it as `bigint` since U6t, the Wasm MIR lane through the
+//! Magnus ABI rows; none may print a wrong program).
 
 use super::test_support::compile_for_target_and_get_result_la;
 use crate::codegen::Target;
@@ -273,23 +273,13 @@ fn the_faber_reemitter_prints_nothing_for_an_implicit_widening() {
     assert!(!output.code.contains('↦'), "{}", output.code);
 }
 
-/// MIR-backed targets without an `inf` carrier fail closed at their own layer:
-/// Wasm rejects `numerus<inf>` by its unsupported-shape diagnostic (sexp
-/// carries `inf` since inf-U6x).
+/// The Wasm MIR lane carries `numerus<inf>`: `crates/radix-mir-wasm/src/inf.rs`
+/// lowers the arithmetic, compare, shift, text and cast rows onto the closed
+/// `radix_abi::SYMBOL_INF_*` imports of `faber_rt_v1`, so the fixture compiles
+/// for Wasm like it does for the other carriers (sexp carries `inf` since
+/// inf-U6x).
 #[test]
-fn every_mir_backend_fails_closed() {
-    for target in [Target::MirWasm] {
-        let result = compile_for_target_and_get_result_la(INF_FILE, target);
-        let code = result
-            .diagnostics
-            .iter()
-            .filter(|diagnostic| diagnostic.is_error())
-            .filter_map(|diagnostic| diagnostic.code)
-            .collect::<Vec<_>>();
-        assert!(
-            code.contains(&"CODEGEN001"),
-            "{target:?} must reject inf, got: {:?}",
-            result.diagnostics
-        );
-    }
+fn the_wasm_mir_backend_carries_inf() {
+    let result = compile_for_target_and_get_result_la(INF_FILE, Target::MirWasm);
+    assert_accepts(&result.diagnostics);
 }

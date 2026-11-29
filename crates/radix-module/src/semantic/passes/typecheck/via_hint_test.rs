@@ -354,11 +354,12 @@ fn title_case_policy_word_is_rejected_as_unknown_hint() {
 
 #[test]
 fn via_on_a_target_that_takes_no_hint_is_a_structured_error() {
+    // A numeric range is not a conversion target: `↦ 0‥10` is retired as a
+    // clamp spelling, so the type slot only holds named targets here.
     for source in [
         "functio f(numerus n) → textus { redde n ↦ textus via hex }",
         "functio f(numerus n) → bivalens { redde n ↦ bivalens via le }",
         "functio f(numerus n) → lista<numerus> { redde n ↦ lista<numerus> via hex }",
-        "functio f(numerus n) → numerus { redde n ↦ 0‥10 via hex }",
     ] {
         assert_issue(&diagnostics_with(latin_config(), source), "conversio_via_target_takes_no_hint");
     }
