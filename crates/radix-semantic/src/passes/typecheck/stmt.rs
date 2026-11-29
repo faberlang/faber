@@ -87,6 +87,16 @@ fn lockstep_alias_source(expr: &HirExpression) -> Option<DefId> {
 }
 
 impl TypeChecker<'_> {
+    fn warn_nucleum_untyped_int_literal(&mut self, span: radix_lexer::Span) {
+        self.errors.push(
+            crate::SemanticError::structured(
+                crate::SemanticErrorKind::Warning(crate::WarningKind::NucleumUntypedIntLiteral),
+                span,
+            )
+            .with_arg("issue", "nucleum_untyped_int_literal"),
+        );
+    }
+
     /// Validate a `redde` statement against the current normal return contract.
     ///
     /// Annotated functions use their declared return type as an expected type
@@ -340,15 +350,7 @@ impl TypeChecker<'_> {
                 if inferred_slot {
                     self.inferred_slot_sources.insert(local.def_id, init.span);
                     if self.current_device_function && is_untyped_int_literal_expr(init) {
-                        self.errors.push(
-                            crate::SemanticError::structured(
-                                crate::SemanticErrorKind::Warning(
-                                    crate::WarningKind::NucleumUntypedIntLiteral,
-                                ),
-                                init.span,
-                            )
-                            .with_arg("issue", "nucleum_untyped_int_literal"),
-                        );
+                        self.warn_nucleum_untyped_int_literal(init.span);
                     }
                 }
                 let refused_axis_reduction = self.resolve_inferred_type(init_ty) == self.error_type
@@ -389,15 +391,7 @@ impl TypeChecker<'_> {
             (None, Some(init)) => {
                 let inferred = self.check_expr(init);
                 if self.current_device_function && is_untyped_int_literal_expr(init) {
-                    self.errors.push(
-                        crate::SemanticError::structured(
-                            crate::SemanticErrorKind::Warning(
-                                crate::WarningKind::NucleumUntypedIntLiteral,
-                            ),
-                            init.span,
-                        )
-                        .with_arg("issue", "nucleum_untyped_int_literal"),
-                    );
+                    self.warn_nucleum_untyped_int_literal(init.span);
                 }
                 let site = StoreSite::new(HirStoreKind::Declaration).named(local.name);
                 let inferred = self.word_inferred_slot(init, inferred, site);

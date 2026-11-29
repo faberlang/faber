@@ -1,4 +1,4 @@
-//! Typecheck pins for `textus.cursor()` / en `string.cursor()` → `cursor<littera>` (CC-2).
+//! Typecheck pins for `textus.cursor()` / en `string.iterator()` → `cursor<littera>` (CC-2).
 
 use super::TypeChecker;
 use crate::locale::LocalePack;

@@ -218,7 +218,7 @@ fn every_later_tensor_is_checked_at_its_source_span() {
 }
 
 #[test]
-fn tensor_shape_preflight_preserves_the_closed_carrier_gate() {
+fn tensor_shape_preflight_admits_extent_four_but_rejects_five() {
     for extent in [4, 5] {
         with_checker(|checker| {
             let first = shape(checker, &[4]);
