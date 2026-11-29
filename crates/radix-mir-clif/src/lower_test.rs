@@ -6537,3 +6537,71 @@ fn packed_tensor_jit_passes_kind_and_cell_carriers_to_bridge() {
         );
     }
 }
+
+#[test]
+fn complex_tensor_bytes_declines_by_name() {
+    let mut types = TypeTable::new();
+    let shape = types.intern_index(IndexExpr::Literal(1));
+    let float = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let complex = types.complex(float);
+    let tensor = MirType::semantic(types.intern(Type::Tensor(complex, shape)));
+    let byte = types.bits(BitsWidth::B8);
+    let bytes = MirType::semantic(types.array(byte));
+    for (source, target) in [(bytes, tensor), (tensor, bytes)] {
+        let mut program = single_function(FunctionShape {
+            params: vec![MirParam {
+                local: MirLocalId(0),
+                name: None,
+                ty: source,
+                mode: MirParamMode::Owned,
+                span: sample_span(),
+            }],
+            locals: vec![local(0, source), local(1, target)],
+            temps: Vec::new(),
+            statements: vec![runtime_call(
+                MirIntrinsic::Convert(MirConversion {
+                    store: None,
+                    flavor: MirConversionFlavor::Runtime,
+                    source_ty: source,
+                    target_ty: target,
+                    params: Vec::new(),
+                    recovery: None,
+                    recovery_block: None,
+                    struct_defaults: Vec::new(),
+                }),
+                vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                Some(MirPlace::local(MirLocalId(1))),
+                target,
+            )],
+            terminator: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                MirLocalId(1),
+            )))),
+            return_ty: target,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+        });
+        let mut entry = program.functions[0].clone();
+        entry.id = MirFunctionId(1);
+        entry.params.clear();
+        entry.return_ty = ty(&types, Primitive::Vacuum);
+        entry.blocks[0].statements.clear();
+        entry.blocks[0].terminator.kind = MirTerminatorKind::Return(None);
+        program.functions.push(entry);
+        let interner = Interner::new();
+        let structs = StructMeta::default();
+        let input = ProgramInput {
+            structs: &structs,
+            program: &program,
+            types: &types,
+            interner: &interner,
+            entry: Some(MirFunctionId(1)),
+            tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+            cli_help: None,
+            device: None,
+        };
+        let error = lower_program(&input).expect_err("complex tensor byte conversion must decline");
+        assert_eq!(error.slug, Some("clif_complex_tensor_carrier_not_yet"));
+        assert!(!crate::capability::classify_with_types(&program, &types).is_capable());
+    }
+}

@@ -464,6 +464,16 @@ impl FunctionLower<'_, '_> {
         {
             return self.complex_convert(plan, destination, conversion, argument);
         }
+        if super::complex::complex_tensor_bytes_pair(
+            self.state.input.types,
+            conversion.source_ty.semantic_id(),
+            conversion.target_ty.semantic_id(),
+        ) {
+            return Err(crate::lower::decline_not_yet!(
+                "complex_tensor_bytes",
+                "complex tensor byte conversion"
+            ));
+        }
         // An exact `u64` converted to a trapping integer checks its range in full; every other
         // integer operand narrows to the `i64` carrier as it is read.
         let (value, rep) = self.scalar_wide(argument)?;

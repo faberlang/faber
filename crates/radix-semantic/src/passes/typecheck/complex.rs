@@ -269,6 +269,7 @@ impl TypeChecker<'_> {
     /// - `list<b8> ↦ complex<T> via le|be` and `complex<T> ↦ list<b8> via le|be` (byte-aligned `T`)
     /// - `list<b8> ↦ list<complex<T>> via le|be` and `list<complex<T>> ↦ list<b8> via le|be`
     ///   (byte-aligned `T`)
+    /// - byte buffers ↔ `tensor<complex<T>, S>` via `le|be` (byte-aligned `T`)
     pub(super) fn check_complex_conversion(
         &mut self,
         source_ty: TypeId,
@@ -281,11 +282,15 @@ impl TypeChecker<'_> {
         let dst_complex = self.complex_component_of(target_ty);
         let src_complex_list = self.list_complex_component_of(source_ty);
         let dst_complex_list = self.list_complex_component_of(target_ty);
+        let src_complex_tensor = self.tensor_complex_component_of(source_ty);
+        let dst_complex_tensor = self.tensor_complex_component_of(target_ty);
 
         if src_complex.is_none()
             && dst_complex.is_none()
             && src_complex_list.is_none()
             && dst_complex_list.is_none()
+            && src_complex_tensor.is_none()
+            && dst_complex_tensor.is_none()
         {
             return None;
         }
@@ -363,7 +368,30 @@ impl TypeChecker<'_> {
             return Some(self.finish_words_conversion(source_ty, target_ty, false, recovery, span));
         }
 
-        // 4. All other conversions involving complex are refused cleanly.
+        // 4. Byte-buffer ↔ dense complex tensor via component-wise endianness.
+        // Only the unbounded `lista<b8>` and `octeti` buffers have a tensor
+        // codec: a bounded or ranged buffer target would take a generic
+        // element conversion instead of the `[re, im]` byte image.
+        let tensor_component = if self.is_unbounded_byte_buffer_type(source_ty) {
+            dst_complex_tensor
+        } else if self.is_unbounded_byte_buffer_type(target_ty) {
+            src_complex_tensor
+        } else {
+            None
+        };
+        if let Some(component) = tensor_component {
+            if !self.has_valid_endian_hint(params) {
+                self.invalid_conversion(COMPLEX_ENDIAN_HINT_REQUIRED, span);
+                return Some(self.error_type);
+            }
+            if !self.is_byte_aligned_complex_component(component) {
+                self.invalid_conversion(COMPLEX_ENDIAN_WIDTH_UNSUPPORTED, span);
+                return Some(self.error_type);
+            }
+            return Some(self.finish_words_conversion(source_ty, target_ty, false, recovery, span));
+        }
+
+        // 5. All other conversions involving complex are refused cleanly.
         self.invalid_conversion(UNSUPPORTED_CONVERSIO, span);
         Some(self.error_type)
     }
@@ -377,6 +405,13 @@ impl TypeChecker<'_> {
         current
     }
 
+    fn tensor_complex_component_of(&self, ty: TypeId) -> Option<TypeId> {
+        match self.types.get(self.peel_type(ty)) {
+            Type::Tensor(element, _) => self.complex_component_of(*element),
+            _ => None,
+        }
+    }
+
     fn list_complex_component_of(&self, ty: TypeId) -> Option<TypeId> {
         let peeled = self.peel_type(ty);
         let elem = match self.types.get(peeled) {
@@ -386,6 +421,19 @@ impl TypeChecker<'_> {
             _ => return None,
         };
         self.complex_component_of(elem)
+    }
+
+    fn is_unbounded_byte_buffer_type(&self, ty: TypeId) -> bool {
+        match self.types.get(self.peel_type(ty)) {
+            Type::Primitive(Primitive::Octeti) => true,
+            Type::Array(elem) => {
+                matches!(
+                    self.types.get(self.peel_type(*elem)),
+                    Type::Bits(BitsWidth::B8)
+                )
+            }
+            _ => false,
+        }
     }
 
     fn is_byte_buffer_type(&self, ty: TypeId) -> bool {
@@ -788,3 +836,7 @@ fn type_mentions_complex(
 #[cfg(test)]
 #[path = "complex_generic_test.rs"]
 mod complex_generic_test;
+
+#[cfg(test)]
+#[path = "complex_tensor_bytes_test.rs"]
+mod complex_tensor_bytes_test;

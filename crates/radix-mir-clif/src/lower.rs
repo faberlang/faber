@@ -495,6 +495,9 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
         // are one dense scalar is also a bridge handle: the storage keeps boxed vectors, as
         // the interpreter's construction does. Sparse tensors use the same scalar-cell
         // carrier as the runner; atomic values keep falling through.
+        Type::Tensor(element, _) if table.complex_component(*element).is_some() => Err(
+            crate::lower::decline_not_yet!("complex_tensor_carrier", "complex tensor carrier"),
+        ),
         Type::Tensor(element, _)
             if tensor_kind_code(table, *element).is_some()
                 || dense_vector_lanes(table, *element).is_some()

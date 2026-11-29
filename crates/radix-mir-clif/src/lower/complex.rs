@@ -44,6 +44,17 @@ fn list_complex_format(types: &TypeTable, ty: TypeId) -> Option<radix_types::Flo
     types.complex_float_format(elem)
 }
 
+pub(super) fn complex_tensor_bytes_pair(types: &TypeTable, source: TypeId, target: TypeId) -> bool {
+    fn complex_tensor(types: &TypeTable, ty: TypeId) -> bool {
+        match resolve(types, ty) {
+            Type::Tensor(element, _) => types.complex_component(*element).is_some(),
+            _ => false,
+        }
+    }
+    (is_b8_buffer(types, source) && complex_tensor(types, target))
+        || (complex_tensor(types, source) && is_b8_buffer(types, target))
+}
+
 pub(super) fn complex_conversion_plan(
     types: &TypeTable,
     source: TypeId,

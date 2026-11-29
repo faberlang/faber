@@ -2786,3 +2786,30 @@ fn byte_lists_plan_inf_reads_without_admitting_wider_elements() {
         assert_eq!(sequence_conversion(&f.types, bounded, inf), expected);
     }
 }
+
+#[test]
+fn complex_tensor_bytes_are_refused_by_planners() {
+    let mut table = TypeTable::new();
+    let shape = table.intern_index(radix_types::IndexExpr::Literal(2));
+    let byte = table.bits(BitsWidth::B8);
+    let bytes = table.array(byte);
+    let float = table.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let complex = table.complex(float);
+    let tensor = table.intern(Type::Tensor(complex, shape));
+    let other = table.intern(Type::Tensor(float, shape));
+    let sparse = table.intern(Type::Sparsa(complex, shape));
+    assert!(super::super::complex::complex_tensor_bytes_pair(
+        &table, bytes, tensor
+    ));
+    assert!(super::super::complex::complex_tensor_bytes_pair(
+        &table, tensor, bytes
+    ));
+    assert!(!super::super::complex::complex_tensor_bytes_pair(
+        &table, bytes, other
+    ));
+    assert!(!super::super::complex::complex_tensor_bytes_pair(
+        &table, bytes, sparse
+    ));
+    assert!(super::bytes_tensor_conversion(&table, bytes, tensor).is_none());
+    assert!(super::tensor_bytes_conversion(&table, tensor, bytes).is_none());
+}
