@@ -261,12 +261,36 @@ fn math_atoms_lex_as_their_own_tokens() {
 fn script_e_normalizes_like_e() {
     let result = crate::lex("ℯ ⅇ 𝑒 e ℯx ⅇx 𝑒x ex xℯ xⅇ x𝑒 xe ℯπ ⅇπ 𝑒π eπ");
     assert!(result.errors.is_empty(), "{:?}", result.errors);
-    for group in result.tokens[..16].chunks_exact(4) {
-        assert!(matches!(group[0].kind, TokenKind::Ident(_)));
+    for (group, expected) in result.tokens[..16]
+        .chunks_exact(4)
+        .zip(["e", "ex", "xe", "eπ"])
+    {
+        let TokenKind::Ident(symbol) = group[0].kind else {
+            panic!("expected identifier, got {:?}", group[0].kind);
+        };
+        assert_eq!(result.interner.resolve(symbol), expected);
         for token in group {
             assert_eq!(token.kind, group[0].kind);
         }
     }
+    assert_eq!(result.tokens.len(), 17); // Four groups plus EOF.
+}
+
+#[test]
+fn script_e_adjacent_to_pi_preserves_atom_boundary() {
+    let result = crate::lex("ℯ π ⅇ π 𝑒 π e");
+    assert!(result.errors.is_empty(), "{:?}", result.errors);
+    for (index, token) in result.tokens[..7].iter().enumerate() {
+        if index % 2 == 0 {
+            let TokenKind::Ident(symbol) = token.kind else {
+                panic!("expected identifier, got {:?}", token.kind);
+            };
+            assert_eq!(result.interner.resolve(symbol), "e");
+        } else {
+            assert_eq!(token.kind, TokenKind::MathAtom(crate::MathAtom::Pi));
+        }
+    }
+    assert_eq!(result.tokens.len(), 8);
 }
 
 #[test]
