@@ -239,6 +239,20 @@ role = "assignment"
 claiming_slots = ["assignment", "fixum_decl", "sit_decl"]
 
 [[glyphs]]
+glyph = "↞"
+codepoint = "U+219E"
+unicode_name = "LEFTWARDS TWO HEADED ARROW"
+role = "assignment"
+claiming_slots = ["assignment", "varia_decl", "sit_decl"]
+
+[[glyphs]]
+glyph = "↠"
+codepoint = "U+21A0"
+unicode_name = "RIGHTWARDS TWO HEADED ARROW"
+role = "conversion"
+claiming_slots = ["cast_expr"]
+
+[[glyphs]]
 glyph = "↦"
 codepoint = "U+21A6"
 unicode_name = "RIGHTWARDS ARROW FROM BAR"
@@ -1089,8 +1103,8 @@ insere_expr    := 'insere' STRING
 # below. In particular, `varia`, `de`, and `fixum` name slots remain identifiers.
 name_slot      := IDENTIFIER | '?'
 fixum_decl      := ('fixum' 'magnitudo' IDENTIFIER '=' NATURAL) | ('fixum' type_annotation IDENTIFIER '=' const_init)
-varia_decl      := 'varia' type_annotation IDENTIFIER (('←' value_marker? expression) | ('↤' assignment inline_default?) | ('↢' expression))?
-sit_decl      := ('sit' 'magnitudo' name_slot '←' expression) | ('sit' type_annotation name_slot (('←' value_marker? expression) | ('↤' assignment inline_default?) | ('↢' expression))?)
+varia_decl      := 'varia' type_annotation IDENTIFIER (('←' value_marker? expression) | (('↤' | '↞') assignment via_clause? inline_default?) | ('↢' expression))?
+sit_decl      := ('sit' 'magnitudo' name_slot '←' expression) | ('sit' type_annotation name_slot (('←' value_marker? expression) | (('↤' | '↞') assignment via_clause? inline_default?) | ('↢' expression))?)
 ref_decl      := 'de' concrete_type IDENTIFIER '←' expression
 array_destruct := ('sit' | 'varia') array_pattern '←' expression
 object_destruct := ('sit' | 'varia') object_pattern '←' expression
@@ -1535,7 +1549,7 @@ transfer   := ternary ('⇇' ternary)?
 value_marker := 'own' | 'copy'
 # `↤` takes the same `via` rounding/convert hint as `↦` (`a ↤ x via trunc ⊥ 0`);
 # the clause binds tighter than the `⊥` default.
-assignment := transfer ('←' 'copy'? assignment | '↤' assignment via_clause? inline_default?)?
+assignment := transfer ('←' 'copy'? assignment | ('↤' | '↞') assignment via_clause? inline_default?)?
 inc_dec_stmt := place ('↑' | '↓')
 place      := call_expr  (* semantic analysis requires an assignable target *)
 # `c ✓ a ✗ b` is the one value conditional (D4.5), one level only (D4.6): a
@@ -1612,7 +1626,7 @@ gradient_place := expression  (* semantic analysis requires a direct call_expr a
 # call nor `↦ T` — is rejected (`default_requires_failable`); it is not a
 # general postfix operator. `f() ⊥ 0 ⊥ 1` (a second default) is the same
 # rejection: one default per expression.
-cast_expr       := gradient_expr ('∷' type_annotation | conversio_expr)* inline_default?
+cast_expr       := gradient_expr ('∷' type_annotation | conversio_expr | '↠' type_annotation via_clause? inline_default?)* inline_default?
 # `via` (D11.9) is the convert-hint clause: a modifier of the conversion, not
 # part of the target type (`"ff" ↦ i32 via hex`, `lista<b8>[0 ‥ 2] ↦ u16 via le`).
 # It binds tighter than the `⊥` default: `x ↦ u32 via hex ⊥ 0` is

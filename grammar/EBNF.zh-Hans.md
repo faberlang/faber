@@ -51,9 +51,9 @@ name_slot ::= IDENTIFIER | '?'
 # [020] fixum_decl
 fixum_decl ::= ('常量' '维度' IDENTIFIER '=' NATURAL) | ('常量' type_annotation IDENTIFIER '=' const_init)
 # [021] varia_decl
-varia_decl ::= '变量' type_annotation IDENTIFIER (('←' value_marker? expression) | ('↤' assignment inline_default?) | ('↢' expression))?
+varia_decl ::= '变量' type_annotation IDENTIFIER (('←' value_marker? expression) | (('↤' | '↞') assignment via_clause? inline_default?) | ('↢' expression))?
 # [022] sit_decl
-sit_decl ::= ('设' '维度' name_slot '←' expression) | ('设' type_annotation name_slot (('←' value_marker? expression) | ('↤' assignment inline_default?) | ('↢' expression))?)
+sit_decl ::= ('设' '维度' name_slot '←' expression) | ('设' type_annotation name_slot (('←' value_marker? expression) | (('↤' | '↞') assignment via_clause? inline_default?) | ('↢' expression))?)
 # [023] ref_decl
 ref_decl ::= '借自' concrete_type IDENTIFIER '←' expression
 # [024] array_destruct
@@ -389,7 +389,7 @@ transfer ::= ternary ('⇇' ternary)?
 # [189] value_marker
 value_marker ::= '拥有' | '拷贝'
 # [190] assignment
-assignment ::= transfer ('←' '拷贝'? assignment | '↤' assignment via_clause? inline_default?)?
+assignment ::= transfer ('←' '拷贝'? assignment | ('↤' | '↞') assignment via_clause? inline_default?)?
 # [191] inc_dec_stmt
 inc_dec_stmt ::= place ('↑' | '↓')
 # [192] place
@@ -441,7 +441,7 @@ gradient_selection ::= '[' gradient_place (',' gradient_place)* ']'
 # [215] gradient_place
 gradient_place ::= expression
 # [216] cast_expr
-cast_expr ::= gradient_expr ('∷' type_annotation | conversio_expr)* inline_default?
+cast_expr ::= gradient_expr ('∷' type_annotation | conversio_expr | '↠' type_annotation via_clause? inline_default?)* inline_default?
 # [217] conversio_expr
 conversio_expr ::= conversio_tail
 # [218] conversio_tail
@@ -3025,6 +3025,13 @@ sit lista<numerus> xs ← vacua
 ```
 
 Only the `∷` glyph is accepted as the postfix static type-ascription operator. The Latin forms `qua`, `innatum`, and `novum` were aliases and have been removed (see verte-alias-clean-break).
+
+**Shaped conversion (ruled, not yet executable):** `value ↠ ElemType` names a
+scalar element type and preserves the container family and shape; `place ↞ value`
+and typed `设`/`变量` initializers use the declared destination shape. Both
+mirror the scalar arrows' `经由` and `⊥` tails; assignment is right-associative
+and requires a concrete place. Only fixed-rank numeric tensors, vectors and
+matrices are admitted. The parser and execution gate are not implemented yet.
 
 **Runtime conversion (`↦` / conversio):**
 
