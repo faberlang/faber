@@ -1046,8 +1046,8 @@ pub(crate) struct Emitter<'a> {
     awaiting_async_function: Option<DefId>,
     /// Active sync-generator frame while a definition is lowered.
     frame: Option<generator::GeneratorFrame>,
-    /// Completed frame typedefs, emitted before callable prototypes.
-    generator_frames: Vec<String>,
+    /// Completed frame typedefs, emitted before callable prototypes in embedding order.
+    generator_frames: Vec<generator::FrameTypedef>,
 }
 
 /// One concrete generic function instance discovered by a direct call.

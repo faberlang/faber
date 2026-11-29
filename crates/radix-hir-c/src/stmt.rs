@@ -1476,6 +1476,45 @@ impl Emitter<'_> {
         let binder = self.scope.claim(&prefixed_binding_name(kind, raw));
         let serial = self.temps;
         self.temps += 1;
+        if self.frame.is_some() {
+            // The inner frame, its output cell, and the binder are fields of the enclosing
+            // frame: a resume lands on a case label inside the loop, so no C local may carry
+            // them. The inner initializer runs once, before the first resume.
+            if let Some(outer) = &mut self.frame {
+                outer.embeds.push(frame_type.clone());
+            }
+            let inner = self.hold_c_type(&frame_type, &format!("faber_k{serial}"));
+            let output = self.hold(element, &format!("faber_o{serial}"), true)?;
+            let binder = self.hold(element, &binder, mutable)?;
+            let init = self.generator_init_call(def_id, args, &inner)?;
+            self.line(out, &format!("{};", init.text));
+            self.line(out, "for (;;) {");
+            self.depth += 1;
+            let arena = if self.arena { "faber_a, " } else { "" };
+            self.line(
+                out,
+                &format!("if (!{resume}({arena}&{inner}, &{output})) break;"),
+            );
+            self.line(out, &format!("{binder} = {output};"));
+            self.locals.insert(
+                binding,
+                Local {
+                    name: binder,
+                    ty: element,
+                    constant: None,
+                },
+            );
+            if mutable {
+                self.mutable_defs.insert(binding);
+            }
+            self.loops += 1;
+            let result = self.block(out, body);
+            self.loops -= 1;
+            result?;
+            self.depth -= 1;
+            self.line(out, "}");
+            return Ok(());
+        }
         let frame = format!("faber_frame{serial}");
         let output = format!("faber_out{serial}");
         self.line(out, "{");

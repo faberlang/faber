@@ -202,9 +202,23 @@ impl HirVisitor for FunctionReferences {
     }
 }
 
+/// Whether this expression is a direct call to one of the module's sync generators.
+fn calls_local_generator(expr: &HirExpression, generators: &FxHashSet<DefId>) -> bool {
+    let HirExpressionKind::Call(callee, ..) = &expr.kind else {
+        return false;
+    };
+    let HirExpressionKind::Path(def_id) = &callee.kind else {
+        return false;
+    };
+    generators.contains(def_id)
+}
+
 /// Find generator-body forms whose continuation or environment is not represented by this
 /// backend. This scan runs before yield-shape admission so unsupported forms retain their identity.
-fn generator_yield_refusal(body: Option<&radix_hir::HirBlock>) -> Option<&'static str> {
+fn generator_yield_refusal(
+    body: Option<&radix_hir::HirBlock>,
+    generators: &FxHashSet<DefId>,
+) -> Option<&'static str> {
     struct HasYield(bool);
     impl HirVisitor for HasYield {
         fn visit_expr(&mut self, expr: &HirExpression) {
@@ -225,11 +239,14 @@ fn generator_yield_refusal(body: Option<&radix_hir::HirBlock>) -> Option<&'stati
         found.visit_stmt(statement);
         found.0
     }
-    fn inspect_block(block: &radix_hir::HirBlock) -> Option<&'static str> {
+    fn inspect_block(
+        block: &radix_hir::HirBlock,
+        generators: &FxHashSet<DefId>,
+    ) -> Option<&'static str> {
         for statement in &block.statements {
             match &statement.kind {
                 HirStatementKind::Expr(expr) => {
-                    if let Some(refusal) = inspect_expr(expr) {
+                    if let Some(refusal) = inspect_expr(expr, generators) {
                         return Some(refusal);
                     }
                 }
@@ -248,7 +265,7 @@ fn generator_yield_refusal(body: Option<&radix_hir::HirBlock>) -> Option<&'stati
         }
         None
     }
-    fn inspect_expr(expr: &HirExpression) -> Option<&'static str> {
+    fn inspect_expr(expr: &HirExpression, generators: &FxHashSet<DefId>) -> Option<&'static str> {
         match &expr.kind {
             HirExpressionKind::Yield(value) => {
                 has_yield(value).then_some("yield inside yield value")
@@ -269,11 +286,11 @@ fn generator_yield_refusal(body: Option<&radix_hir::HirBlock>) -> Option<&'stati
                 if has_yield(cond) {
                     return Some("yield inside conditional condition");
                 }
-                if let Some(refusal) = inspect_block(then_block) {
+                if let Some(refusal) = inspect_block(then_block, generators) {
                     return Some(refusal);
                 }
                 if let Some(other) = else_block
-                    && let Some(refusal) = inspect_block(other)
+                    && let Some(refusal) = inspect_block(other, generators)
                 {
                     return Some(refusal);
                 }
@@ -286,11 +303,11 @@ fn generator_yield_refusal(body: Option<&radix_hir::HirBlock>) -> Option<&'stati
                 if has_yield(cond) {
                     return Some("yield inside while condition");
                 }
-                inspect_block(block)
+                inspect_block(block, generators)
             }
             HirExpressionKind::Loop(block) | HirExpressionKind::Block(block) => {
                 if has_yield(expr) {
-                    inspect_block(block)
+                    inspect_block(block, generators)
                 } else {
                     None
                 }
@@ -307,7 +324,23 @@ fn generator_yield_refusal(body: Option<&radix_hir::HirBlock>) -> Option<&'stati
                 if has_yield(iter) {
                     return Some("yield inside range expression");
                 }
-                inspect_block(body)
+                inspect_block(body, generators)
+            }
+            // A generator consumed by this one keeps its continuation in an embedded frame, so a
+            // yield in the loop body (including inside a conditional) needs no C local across it.
+            HirExpressionKind::Itera {
+                mode: HirIteraMode::Ex,
+                iter,
+                body,
+                ..
+            } if calls_local_generator(iter, generators) => {
+                if !has_yield(expr) {
+                    return None;
+                }
+                if has_yield(iter) {
+                    return Some("yield inside iteration expression");
+                }
+                inspect_block(body, generators)
             }
             other if has_yield(expr) => Some(match other {
                 HirExpressionKind::Discerne { .. } => "yield inside match",
@@ -322,20 +355,16 @@ fn generator_yield_refusal(body: Option<&radix_hir::HirBlock>) -> Option<&'stati
             _ => None,
         }
     }
-    body.and_then(inspect_block)
+    body.and_then(|block| inspect_block(block, generators))
 }
 
-fn generator_body_refusal(
-    body: Option<&radix_hir::HirBlock>,
-    generators: &FxHashSet<DefId>,
-) -> Option<&'static str> {
-    struct Admission<'a> {
-        generators: &'a FxHashSet<DefId>,
+fn generator_body_refusal(body: Option<&radix_hir::HirBlock>) -> Option<&'static str> {
+    struct Admission {
         match_depth: usize,
         refusal: Option<&'static str>,
     }
 
-    impl HirVisitor for Admission<'_> {
+    impl HirVisitor for Admission {
         fn visit_expr(&mut self, expr: &HirExpression) {
             if self.refusal.is_some() {
                 return;
@@ -348,19 +377,6 @@ fn generator_body_refusal(
                 HirExpressionKind::Yield(_) if self.match_depth > 0 => {
                     self.refusal = Some("yield inside match");
                     return;
-                }
-                HirExpressionKind::Itera {
-                    mode: HirIteraMode::Ex,
-                    iter,
-                    ..
-                } => {
-                    if let HirExpressionKind::Call(callee, ..) = &iter.kind
-                        && let HirExpressionKind::Path(def_id) = &callee.kind
-                        && self.generators.contains(def_id)
-                    {
-                        self.refusal = Some("generator consuming a generator");
-                        return;
-                    }
                 }
                 HirExpressionKind::Discerne { .. } => {
                     self.match_depth += 1;
@@ -375,7 +391,6 @@ fn generator_body_refusal(
     }
 
     let mut admission = Admission {
-        generators,
         match_depth: 0,
         refusal: None,
     };
@@ -443,7 +458,7 @@ pub(crate) struct Items {
     pub(crate) genus_order: Vec<DefId>,
     /// Module and class constant storage declarations, preceding function text.
     pub(crate) constants: String,
-    /// Generator frame typedefs, emitted before prototypes that name them.
+    /// Generator frame typedefs in embedding order, emitted before prototypes that name them.
     pub(crate) frames: String,
     /// Assignments to module and class constants that cannot be initialized at file scope.
     /// They run in dependency order before entry, using its arena when allocation is required.
@@ -883,7 +898,7 @@ impl Emitter<'_> {
                 generator: function.is_generator,
             });
         }
-        items.frames = self.generator_frames.join("");
+        items.frames = crate::generator::order_frames(std::mem::take(&mut self.generator_frames))?;
         Ok(items)
     }
 
@@ -1137,12 +1152,12 @@ impl Emitter<'_> {
             {
                 return Err(not_yet("generator with a reference parameter"));
             }
-            if let Some(construct) =
-                generator_body_refusal(function.body.as_ref(), &self.generator_functions)
-            {
+            if let Some(construct) = generator_body_refusal(function.body.as_ref()) {
                 return Err(not_yet(construct));
             }
-            if let Some(construct) = generator_yield_refusal(function.body.as_ref()) {
+            if let Some(construct) =
+                generator_yield_refusal(function.body.as_ref(), &self.generator_functions)
+            {
                 return Err(not_yet(construct));
             }
         }
@@ -1592,6 +1607,7 @@ impl Emitter<'_> {
             fields: Vec::new(),
             next_state: 1,
             initializers: Vec::new(),
+            embeds: Vec::new(),
         });
         let result = (|| {
             self.enter_instance(None);
@@ -1616,7 +1632,11 @@ impl Emitter<'_> {
             let mut fields = String::from("    int32_t state;\n");
             fields.push_str(&frame.fields.join(""));
             let typedef = format!("typedef struct {{\n{fields}}} {};\n", frame.struct_name);
-            self.generator_frames.push(typedef);
+            self.generator_frames.push(crate::generator::FrameTypedef {
+                struct_name: frame.struct_name.clone(),
+                embeds: frame.embeds.clone(),
+                text: typedef,
+            });
 
             let mut init_slots = Vec::new();
             let mut resume_slots = Vec::new();

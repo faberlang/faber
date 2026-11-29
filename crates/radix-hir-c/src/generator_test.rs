@@ -159,12 +159,85 @@ fn closure_in_generator_body_has_a_named_refusal() {
 }
 
 #[test]
-fn generator_consuming_a_generator_has_a_named_refusal() {
-    let construct = rejected_construct(
-        "generator-consuming-generator.fab",
-        "fn values() generator → int {\n    for from source() let n { yield n }\n}\nfn source() generator → int { yield 1 }\nmain { for from values() let value {} }",
+fn generator_consuming_a_generator_stays_lazy() {
+    assert_eq!(
+        run_c(
+            "fn naturals() generator → int {\n    mut int i ← 0\n    while true {\n        yield i\n        i ← i + 1\n    }\n}\nfn evens() generator → int {\n    for from naturals() let n {\n        if n % 2 ≡ 0 { yield n }\n    }\n}\nmain {\n    for from evens() let n {\n        print n\n        if n ≥ 4 { break }\n    }\n}"
+        ),
+        "0\n2\n4\n",
     );
-    assert_eq!(construct, "generator consuming a generator");
+}
+
+#[test]
+fn generator_consumed_with_arguments_interleaves() {
+    assert_eq!(
+        run_c(
+            "fn scaled(int base) generator → int {\n    mut int i ← 0\n    while i ≺ 2 {\n        yield base + i\n        i ← i + 1\n    }\n}\nfn doubled() generator → int {\n    for from scaled(10) let n { yield n * 2 }\n}\nmain { for from doubled() let n { print n } }"
+        ),
+        "20\n22\n",
+    );
+}
+
+#[test]
+fn generator_consuming_a_generator_embeds_the_inner_frame() {
+    let code = program(
+        "generator-consuming-generator.fab",
+        "fn naturals() generator → int {\n    mut int i ← 0\n    while true {\n        yield i\n        i ← i + 1\n    }\n}\nfn evens() generator → int {\n    for from naturals() let n {\n        if n % 2 ≡ 0 { yield n }\n    }\n}\nmain { for from evens() let n { print n } }",
+    );
+    let outer = frame_typedef(&code, "f_evens_frame");
+    let inner_field = outer
+        .lines()
+        .filter(|line| line.trim().starts_with("f_naturals_frame "))
+        .filter_map(|line| line.trim().strip_suffix(';'))
+        .filter_map(|field| field.split_whitespace().last())
+        .next()
+        .unwrap_or_else(|| panic!("outer frame embeds no inner frame:\n{outer}"));
+    let fields = frame_fields(outer);
+    assert!(
+        fields.iter().any(|field| field.starts_with("faber_o")),
+        "missing inner output cell from outer frame:\n{outer}"
+    );
+    assert!(
+        fields.contains(&"l_n"),
+        "missing loop binder field from outer frame:\n{outer}"
+    );
+    let naturals = code
+        .find("} f_naturals_frame;")
+        .unwrap_or_else(|| panic!("missing inner frame typedef:\n{code}"));
+    let evens = code
+        .find("} f_evens_frame;")
+        .unwrap_or_else(|| panic!("missing outer frame typedef:\n{code}"));
+    assert!(
+        naturals < evens,
+        "inner frame typedef does not precede the frame that embeds it:\n{code}"
+    );
+    let resume = function_definition(&code, "f_evens_resume");
+    assert!(
+        resume.contains(&format!("naturals_resume(&faber_g->{inner_field}")),
+        "resume does not address the embedded frame through faber_g:\n{resume}"
+    );
+    assert!(
+        !declares_local(resume, &inner_field),
+        "resume declares the embedded frame as a C local:\n{resume}"
+    );
+}
+
+#[test]
+fn generator_consuming_itself_has_a_named_refusal() {
+    let construct = rejected_construct(
+        "recursive-generator.fab",
+        "fn values() generator → int {\n    for from values() let n { yield n }\n}\nmain { for from values() let value {} }",
+    );
+    assert_eq!(construct, "recursive generator");
+}
+
+#[test]
+fn mutually_recursive_generators_have_a_named_refusal() {
+    let construct = rejected_construct(
+        "mutually-recursive-generator.fab",
+        "fn odds() generator → int {\n    for from evens() let n { yield n }\n}\nfn evens() generator → int {\n    for from odds() let n { yield n }\n}\nmain { for from odds() let value {} }",
+    );
+    assert_eq!(construct, "recursive generator");
 }
 
 #[test]
