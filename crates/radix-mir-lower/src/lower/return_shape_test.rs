@@ -337,3 +337,48 @@ fn panic_extra(i32 n) → i32 {
             .sum::<usize>()
     );
 }
+
+#[test]
+fn nullable_fallthrough_and_sealed_returns_lower_without_errors() {
+    let mut types = TypeTable::new();
+    let number = types.primitive(Primitive::Numerus);
+    let option = types.option(number);
+    for ty in [
+        types.primitive(Primitive::Json),
+        types.primitive(Primitive::Valor),
+        option,
+    ] {
+        for explicit in [false, true] {
+            let mut builder = FunctionBuilder::new(&types);
+            builder.declared_return = Some(MirType::semantic(ty));
+            let mut body = HirBlock::default();
+            if explicit {
+                body.statements.push(HirStatement {
+                    id: HirId(1),
+                    kind: HirStatementKind::Redde(Some(HirExpression {
+                        id: HirId(2),
+                        kind: HirExpressionKind::Literal(HirLiteral::Nil),
+                        ty: Some(ty),
+                        span: Span::default(),
+                    })),
+                    span: Span::default(),
+                });
+            }
+            let blocks = builder.lower_body(&body);
+            assert!(
+                builder.errors.is_empty(),
+                "type {ty:?}, explicit {explicit}: {:?}",
+                builder.errors
+            );
+            assert_eq!(blocks.len(), 1);
+            if explicit {
+                assert!(matches!(blocks[0].terminator.kind, MirTerminatorKind::Return(Some(_))));
+            } else {
+                assert!(matches!(
+                    blocks[0].terminator.kind,
+                    MirTerminatorKind::Return(Some(MirOperand::Constant(MirConstant::Nil)))
+                ));
+            }
+        }
+    }
+}

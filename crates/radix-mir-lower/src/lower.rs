@@ -3724,8 +3724,35 @@ impl<'a> FunctionBuilder<'a> {
         }
         self.materialize_referenced_top_level_consts(body);
         self.visit_block(body);
+        // A fall-through optional return is none, not a missing value: the ABI still carries the
+        // result word, so the return edge must supply the declared type's nil.
+        if self.current_is_open()
+            && self
+                .declared_return
+                .is_some_and(|ty| self.returns_optional_nil(ty.semantic_id()))
+        {
+            self.terminate_open_current(
+                MirTerminatorKind::Return(Some(MirOperand::Constant(MirConstant::Nil))),
+                body.span,
+            );
+            return self.finish_blocks();
+        }
         self.terminate_open_current(MirTerminatorKind::Return(None), body.span);
         self.finish_blocks()
+    }
+
+    /// Whether a declared return type carries `nil` and therefore has a natural fall-through
+    /// value: an option, a nil-containing union, or one of the dynamic nil carriers.
+    fn returns_optional_nil(&self, ty: TypeId) -> bool {
+        match self.normalized_type(ty) {
+            Type::Option(_)
+            | Type::Primitive(Primitive::Nihil | Primitive::Ignotum | Primitive::Json | Primitive::Valor) => true,
+            Type::Union(members) => {
+                let nihil = self.types.primitive(Primitive::Nihil);
+                members.contains(&nihil)
+            }
+            _ => false,
+        }
     }
 
     /// Peel aliases only; access markers are handled separately by their callers.

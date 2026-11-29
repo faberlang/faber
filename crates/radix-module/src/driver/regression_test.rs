@@ -2094,3 +2094,16 @@ functio uses_undefined() → numerus {
         "clean item's semantic error must co-report, got: {diagnostics:?}"
     );
 }
+
+#[cfg(feature = "mir-clif")]
+#[test]
+fn optional_cursor_persistence_lowers_on_clif() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/behavior/optional-cursor-persistence/main.fab");
+    let result = crate::program::compile_cli_path(&path, false, Target::MirClif);
+    assert!(
+        result.success(),
+        "optional cursor save/load must lower on clif: {:?}",
+        result.diagnostics
+    );
+}
