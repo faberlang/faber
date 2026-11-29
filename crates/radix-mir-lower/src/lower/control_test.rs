@@ -2761,6 +2761,10 @@ fn later_lockstep_range_refuses_before_any_collection_is_lowered() {
     );
     assert!(result.is_none());
     assert_eq!(builder.errors.len(), 1);
+    assert_eq!(
+        builder.errors[0].issue,
+        "unsupported_mir_lowering_iteration_source_before_lista_mir_lowering_not_yet"
+    );
     assert!(
         builder
             .blocks
@@ -2801,6 +2805,10 @@ fn mixed_lockstep_authored_step_is_refused_before_collection_evaluation() {
     );
     assert!(result.is_none());
     assert_eq!(builder.errors.len(), 1);
+    assert_eq!(
+        builder.errors[0].issue,
+        "unsupported_mir_lowering_iteration_implied_range_with_authored_step_before_mir_lowering_not_yet"
+    );
     assert!(
         builder
             .blocks
