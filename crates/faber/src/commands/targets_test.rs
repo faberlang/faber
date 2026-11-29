@@ -353,11 +353,15 @@ fn wasm_spelling_rows_report_package_build_without_run() {
 
 /// The `run` column and `faber run`'s dispatch agree, both ways.
 ///
-/// `faber run` interprets source and takes no `--target`; a device choice is
-/// the only way one of its target routes is reached. So a row is `run=yes`
-/// exactly when some `--device` spelling `faber run` accepts launches that
-/// row's target, and no row spelling is accepted as `--target`.
-#[cfg(all(feature = "full-targets", feature = "hir-rust"))]
+/// `faber run` routes through `--device` choices and explicit `--target`
+/// spellings. A row is `run=yes` exactly when some `--device` spelling
+/// launches that row's target or `faber run` accepts the row's primary
+/// spelling as `--target`. Parser acceptance alone does not establish
+/// compiled execution support: a spelling the run grammar accepts can name a
+/// target this binary cannot build, so the report's availability column and
+/// execution-time admission still gate actual runs. The invariant compares
+/// spellings only and holds for every feature configuration, so it is not
+/// feature-gated.
 #[test]
 fn run_column_matches_what_faber_run_dispatches() {
     use crate::cli::{Cli, Command};
@@ -418,7 +422,7 @@ fn run_column_matches_what_faber_run_dispatches() {
         assert_eq!(
             Cli::try_parse_from(["faber", "run", "--target", &spec.name, "."]).is_ok(),
             run_target_reaches(&spec.name),
-            "`faber run --target {}` is accepted exactly when the row claims a compiled run",
+            "`faber run --target {}` is accepted exactly when the run grammar names it",
             spec.name
         );
     }
