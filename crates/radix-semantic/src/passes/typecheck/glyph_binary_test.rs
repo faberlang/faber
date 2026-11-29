@@ -79,6 +79,19 @@ fn glyph_dot_vector_width_mismatch_rejects() {
 }
 
 #[test]
+fn glyph_dot_concrete_vector_width_mismatch_rejects() {
+    rejects_with_issue(
+        r"incipit {
+    sit vf32[3] a ← [1.0, 2.0, 3.0] ↦ vector<f32, magnitudo 3>
+    sit vf32[4] b ← [1.0, 2.0, 3.0, 4.0] ↦ vector<f32, magnitudo 4>
+    sit f32 d ← a ⋅ b
+}",
+        "glyph_inner_dim_mismatch",
+        "⋅",
+    );
+}
+
+#[test]
 fn glyph_dot_matmul_inner_dim_mismatch_rejects() {
     rejects_with_issue(
         r"functio product(matrix<f32, [2, 3]> a, matrix<f32, [4, 2]> b) → matrix<f32, [2, 2]> {

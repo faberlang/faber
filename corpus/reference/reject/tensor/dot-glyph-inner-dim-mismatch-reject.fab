@@ -1,0 +1,39 @@
++++ toml
+term = "⋅"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "width_type_sugar", "shape_suffix", "figura", "figura_list", "array_literal", "conversio_expr", "multiplicative_expr", "expression", "literal", "nota_stmt"]
+category = "vector"
+canonical = false
+summary = "Glyph ⋅ contracts the inner dimension; vector widths 3 and 4 are a named decline."
+syntax = "<vector expression> ⋅ <vector expression>"
+related = ["vector", "⋅", "glyph-dot"]
+locale = "en"
+diagnostics = ["SEM011:glyph_inner_dim_mismatch"]
+
+[case.expect]
+check_only = true
+
++++ faber
+
+# =============================================================================
+# ⋅ — a width mismatch on the inner dimension is a named decline.
+# =============================================================================
+#
+# What this teaches:
+#   • `⋅` contracts the inner dimension: vector ⋅ vector pairs each element
+#     with the element at the same index on the right
+#   • A wider right operand has no such pairing, so the checker refuses it
+#
+# Common mistakes:
+#   • assuming the shorter operand is padded — the glyph never broadcasts
+#
+# See also: vector, ⋅, glyph-dot
+# =============================================================================
+
+# ⋅ over widths 3 and 4: the inner dimension must agree.
+main {
+    let vf32[3] a ← [1.0, 2.0, 3.0] ↦ vector<f32, size 3>
+    let vf32[4] b ← [1.0, 2.0, 3.0, 4.0] ↦ vector<f32, size 4>
+    let f32 d ← a ⋅ b
+    print d
+}
