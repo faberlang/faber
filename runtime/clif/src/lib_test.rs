@@ -1432,6 +1432,38 @@ fn indexed_map_preserves_order_equality_and_delete_probe_chains() {
 }
 
 #[test]
+fn set_relation_modes_cover_strict_inclusive_and_empty_sets() {
+    let make = |values: &[(i32, i64)]| {
+        let list = list_new_from(crate::test_arena_ptr(), values);
+        unsafe { __faber_clif_v1_list_to_set(crate::test_arena_ptr(), list) }
+    };
+    let empty = make(&[]);
+    let one = make(&[(TAG_INT, 1)]);
+    let equal = make(&[(TAG_INT, 1), (TAG_INT, 1)]);
+    let two = make(&[(TAG_INT, 1), (TAG_INT, 2)]);
+    let disjoint = make(&[(TAG_INT, 3), (TAG_INT, 4)]);
+    for (left, right, expected) in [
+        (empty, empty, [1, 1, 0, 0]),
+        (empty, one, [1, 0, 1, 0]),
+        (one, empty, [0, 1, 0, 1]),
+        (one, equal, [1, 1, 0, 0]),
+        (one, two, [1, 0, 1, 0]),
+        (two, one, [0, 1, 0, 1]),
+        (one, disjoint, [0, 0, 0, 0]),
+    ] {
+        for (mode, result) in expected.into_iter().enumerate() {
+            assert_eq!(
+                unsafe {
+                    __faber_clif_v1_set_subset(crate::test_arena_ptr(), left, right, mode as i32)
+                },
+                result,
+                "mode {mode}"
+            );
+        }
+    }
+}
+
+#[test]
 fn text_parse_bool_returns_one_zero_and_minus_one() {
     // The installed words, not the Latin defaults: an installed token set
     // must not make this test flaky.

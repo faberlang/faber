@@ -3541,7 +3541,8 @@ pub unsafe extern "C" fn __faber_clif_v1_set_algebra(
     })
 }
 
-/// Subset (mode 0: left within right) or superset (mode 1) test.
+/// Inclusive subset (mode 0) or superset (mode 1); strict subset (mode 2)
+/// or superset (mode 3).
 ///
 /// # Safety
 ///
@@ -3554,16 +3555,18 @@ pub unsafe extern "C" fn __faber_clif_v1_set_subset(
     mode: i32,
 ) -> i8 {
     let (left, right) = unsafe { (&*left, &*right) };
-    let (inner, outer) = if mode == 0 {
+    let (inner, outer) = if mode == 0 || mode == 2 {
         (left, right)
     } else {
         (right, left)
     };
+    let strict = mode == 2 || mode == 3;
     i8::from(
-        inner
-            .entries
-            .iter()
-            .all(|entry| map_find(outer, entry.0, entry.1).is_some()),
+        (!strict || inner.entries.len() < outer.entries.len())
+            && inner
+                .entries
+                .iter()
+                .all(|entry| map_find(outer, entry.0, entry.1).is_some()),
     )
 }
 
