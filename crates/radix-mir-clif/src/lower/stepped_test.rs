@@ -21,6 +21,8 @@ static SERIAL: Mutex<()> = Mutex::new(());
 
 /// Printed values, in print order, from either thread.
 static PRINTED: Mutex<Vec<i64>> = Mutex::new(Vec::new());
+/// Producer body return codes, in completion order: 0 for completion, 1 for an error.
+static BODY_CODES: Mutex<Vec<i64>> = Mutex::new(Vec::new());
 /// Producer starts, nexts, yields and live finishes (a finish of a handle the stub still holds).
 static COUNTS: Mutex<Counts> = Mutex::new(Counts::new());
 /// Live stub producers by one-based handle.
@@ -137,6 +139,7 @@ unsafe extern "C" fn producer_start(_: *const c_void, body: Option<Body>, env: *
         });
         // SAFETY: the generated trampoline and its environment, as the runtime contract has it.
         let code = unsafe { body(env.0) };
+        BODY_CODES.lock().unwrap().push(code);
         let side = SIDE.with(|side| side.borrow_mut().take());
         if let Some(side) = side {
             let result = if code == 0 {
@@ -737,6 +740,7 @@ fn run(program: &MirProgram, types: &TypeTable) -> (Vec<i64>, Counts) {
         "the stepped walk is admitted: {verdict:?}"
     );
     PRINTED.lock().unwrap().clear();
+    BODY_CODES.lock().unwrap().clear();
     *COUNTS.lock().unwrap() = Counts::new();
     PRODUCERS.lock().unwrap().clear();
     let structs = StructMeta::default();
@@ -987,17 +991,12 @@ fn stepped_walk_admission_names_each_refused_shape() {
     );
 }
 
-fn run_failable_looping_producer(throw_value: i64, propagate: bool, unit_arg: bool) {
-    let _serial = SERIAL
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let mut types = TypeTable::new();
+/// A failable producer, `def#1`: after two cedes it throws `throw_value`:
+/// `dum { nota(i + 100); cede i; i += 1 }`, with `si i == 2 { iace <throw_value> }` first.
+fn throwing_generator(types: &TypeTable, throw_value: i64) -> MirFunction {
     let number = MirType::semantic(types.primitive(Primitive::Numerus));
     let boolean = MirType::semantic(types.primitive(Primitive::Bivalens));
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
-
-    // Producer: loop i from 0; if i == 2 throw <throw_value>; else print(100 + i); yield i; i += 1.
-    let mut failable = generator(&types, false);
+    let mut failable = generator(types, false);
     failable.error_ty = Some(number);
     failable.temps.push(temp(10, boolean));
     let throw_block = block(
@@ -1030,6 +1029,18 @@ fn run_failable_looping_producer(throw_value: i64, propagate: bool, unit_arg: bo
     failable.blocks.push(check_block);
     failable.blocks.push(throw_block);
     failable.blocks.push(yield_block);
+    failable
+}
+
+fn run_failable_looping_producer(throw_value: i64, propagate: bool, unit_arg: bool) {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut types = TypeTable::new();
+    let number = MirType::semantic(types.primitive(Primitive::Numerus));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+
+    let mut failable = throwing_generator(&types, throw_value);
 
     // Consumer: walk the failable generator, settle via TryCall into error_block which prints error.
     let args = if unit_arg {
@@ -1191,6 +1202,89 @@ fn failable_stepped_producer_completes_without_error() {
 #[test]
 fn failable_stepped_consumer_propagates_zero_error() {
     run_failable_looping_producer(0, true, false);
+}
+
+/// A failable consumer that propagates the inner producer's error is itself a producer for a
+/// second walk. Its trampoline returns status 1 with payload 0 in its environment, and the outer
+/// walk catches that payload.
+#[test]
+fn failable_stepped_consumer_propagation_returns_status_one_and_payload() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut types = TypeTable::new();
+    let number = MirType::semantic(types.primitive(Primitive::Numerus));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+
+    // Middle, `def#2`: walks the throwing producer (def#1) and rethrows its payload.
+    let mut middle = consumer_of(&mut types, DefId(1), Vec::new(), -1);
+    middle.id = MirFunctionId(2);
+    middle.source = Some(DefId(2));
+    middle.error_ty = Some(number);
+    middle.is_generator = true;
+    middle.locals.push(local(2, number));
+    let propagated = MirPlace::local(MirLocalId(2));
+    middle.blocks[4].terminator.kind = MirTerminatorKind::TryCall {
+        destination: None,
+        callee: MirCallee::Value(MirOperand::Temp(MirTempId(0))),
+        args: Vec::new(),
+        ok_block: MirBlockId(5),
+        error_place: propagated.clone(),
+        error_block: MirBlockId(6),
+    };
+    middle
+        .blocks
+        .push(block(5, Vec::new(), MirTerminatorKind::Return(None)));
+    middle.blocks.push(block(
+        6,
+        Vec::new(),
+        MirTerminatorKind::ReturnError(MirOperand::Place(propagated)),
+    ));
+
+    // Outer, the entry: walks the middle producer and prints the caught payload.
+    let mut outer = consumer_of(&mut types, DefId(2), Vec::new(), -1);
+    outer.locals.push(local(2, number));
+    let caught = MirPlace::local(MirLocalId(2));
+    outer.blocks[4].terminator.kind = MirTerminatorKind::TryCall {
+        destination: None,
+        callee: MirCallee::Value(MirOperand::Temp(MirTempId(0))),
+        args: Vec::new(),
+        ok_block: MirBlockId(5),
+        error_place: caught.clone(),
+        error_block: MirBlockId(6),
+    };
+    outer.blocks.push(block(
+        5,
+        vec![nota(int(888), vacuum)],
+        MirTerminatorKind::Return(None),
+    ));
+    outer.blocks.push(block(
+        6,
+        vec![
+            nota(int(777), vacuum),
+            nota(MirOperand::Place(caught), vacuum),
+        ],
+        MirTerminatorKind::Return(None),
+    ));
+
+    let program = MirProgram {
+        functions: vec![outer, throwing_generator(&types, 0), middle],
+    };
+    let (printed, counts) = run(&program, &types);
+    assert_eq!(printed, [100, 0, 101, 1, 777, 0]);
+    assert_eq!(
+        *BODY_CODES.lock().unwrap(),
+        [1, 1],
+        "both failable producer bodies return status 1, the payload rides the environment"
+    );
+    assert_eq!(
+        counts.starts, 2,
+        "the middle producer and the throwing producer"
+    );
+    assert_eq!(
+        counts.yields, 2,
+        "no producer effect after the error, and the middle producer cedes nothing"
+    );
 }
 
 #[test]
