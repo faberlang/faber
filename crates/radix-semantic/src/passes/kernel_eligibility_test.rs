@@ -535,6 +535,38 @@ fn read(tf32[4] a) → f32 { return a[0] }
 }
 
 #[test]
+fn kernel_eligibility_thread_lane_helper_dependencies_keep_host_effects_out() {
+    let fixture = analyze_tensor(
+        r#"
+fn twice(f32 x) → f32 { return x * 2.0 }
+fn noisy(f32 x) → f32 { print x return x }
+fn clean(tf32[4] a, mut tf32[4] out) → void {
+    for from a at [i] thread lane let cell { out[i] ← twice(cell) }
+}
+fn effectful(f32 x) → f32 { return noisy(x) }
+"#,
+    );
+    let proof = report(&fixture);
+    assert!(row(&fixture, &proof, "twice").is_eligible());
+    let clean = row(&fixture, &proof, "clean");
+    let twice = fixture
+        .hir
+        .as_ref()
+        .unwrap()
+        .items
+        .iter()
+        .find(|item| {
+            matches!(&item.kind, HirItemKind::Function(function)
+            if fixture.interner.resolve(function.name) == "twice")
+        })
+        .unwrap();
+    assert!(clean.dependencies.contains(&twice.def_id));
+    assert!(clean.is_eligible(), "{clean:?}");
+    assert!(!row(&fixture, &proof, "noisy").is_eligible());
+    assert!(!row(&fixture, &proof, "effectful").is_eligible());
+}
+
+#[test]
 fn kernel_eligibility_tensor_rebind_and_nonpositive_shape_stay_host() {
     let fixture = analyze_tensor(
         r#"
