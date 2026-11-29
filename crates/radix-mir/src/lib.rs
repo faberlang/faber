@@ -40,8 +40,6 @@
 
 pub mod abi;
 pub mod ai_workbench_stage5;
-pub mod artifact_completeness;
-pub mod boundary_abi;
 pub mod capability;
 pub mod class_param;
 mod collection_ops;
@@ -63,7 +61,6 @@ mod float_sum;
 pub mod generator_frame;
 pub mod generic;
 pub mod gradient;
-pub mod host_partition;
 pub mod inference_blocker_matrix;
 pub mod kernel_decomposition;
 pub mod kernel_module;
@@ -183,11 +180,6 @@ pub use ai_workbench_stage5::{
     AiWorkbenchStage5Facet, AiWorkbenchStage5Row, AiWorkbenchStage5Status,
     ai_workbench_stage5_native_status, ai_workbench_stage5_rows,
 };
-// Versioned host/device call boundary and its compile-time validation.
-pub use boundary_abi::{
-    BoundaryAbiError, BoundaryAbiKind, BoundaryCall, HOST_CALL_ABI_VERSION, PreparedRegion,
-    validate_boundary_abi,
-};
 // Static cost classification of MIR conversions (feeds the `cost` command).
 pub use cost_analysis::{
     COST_BASIS, CostBasisRow, CostClass, CostFamily, CostFunctionRollup, CostSite, CostSiteKind,
@@ -235,10 +227,7 @@ pub use generic::{
     function_contains_shape_size, instantiate_existing_generic_type, rewrite_function_constants,
     substitute_shape_size_constants, type_contains_param,
 };
-// Host/device partitioning and kernel entry naming (the names live in `names`).
-pub use host_partition::{
-    HostPartition, HostPartitionError, derive_host_partition, derive_partition_record_with_metadata,
-};
+// Kernel entry naming (lives in `names`).
 pub use names::{kernel_entry_name, unique_kernel_entry_name};
 // Inference blocker/non-claim status rows (product reporting).
 pub use inference_blocker_matrix::{

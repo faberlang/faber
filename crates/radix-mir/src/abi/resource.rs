@@ -1208,7 +1208,7 @@ pub(crate) fn layout_is_device_matrix(ty: MirType, validation: &MirValidationCon
 /// Resolve a tensor's literal cell count, following aliases but not performing view admission.
 /// Returns errors for non-tensors, nonliteral dimensions, zero dimensions, product overflow, or
 /// collision with the reserved runtime-shaped marker.
-pub(crate) fn device_view_element_count(
+pub fn device_view_element_count(
     ty: MirType,
     validation: &MirValidationContext<'_>,
 ) -> Result<u64, MirAbiError> {
