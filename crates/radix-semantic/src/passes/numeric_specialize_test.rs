@@ -768,3 +768,143 @@ incipit {
         "second request for same template+witness must reuse recorded instance by provenance"
     );
 }
+
+#[test]
+fn aliased_bounded_list_generic_conversion_widths() {
+    for (kind, element, capacity, actual, mismatch) in [
+        ("verbum", "b32", 1, "w2", true),
+        ("verbum", "b32", 2, "w2", false),
+        ("pagina", "b32", 1024, "p2", true),
+        ("pagina", "b32", 2048, "p2", false),
+    ] {
+        let source = format!(
+            r#"
+typus MyBits = {element}
+functio convert<{kind} T>(T x) → lista<MyBits, magnitudo {capacity}> {{
+    redde x ↦ lista<MyBits, magnitudo {capacity}>
+}}
+functio caller({actual} x) → lista<MyBits, magnitudo {capacity}> {{
+    redde convert(x)
+}}
+"#
+        );
+        let mut fixture = analyze_source_for_target_la(&source, Target::HirRust);
+        assert!(fixture.success(), "{source}: {:?}", fixture.diagnostics);
+        let result = super::specialize(
+            &mut fixture.hir.take().expect("typed HIR"),
+            &fixture.resolver,
+            &mut fixture.radix_lanes.clone(),
+            &mut fixture.types.clone(),
+            &mut fixture.interner.clone(),
+        );
+        if mismatch {
+            let errors = result.expect_err(&source);
+            assert!(
+                errors.iter().any(
+                    |err| matches!(err.kind, SemanticErrorKind::ConversionInvalid)
+                        && err.args.iter().any(|arg| arg.name == "issue"
+                            && arg.value == "bits_conversion_width_mismatch")
+                ),
+                "{source}: {errors:?}"
+            );
+        } else {
+            assert!(result.is_ok(), "{source}: {result:?}");
+        }
+    }
+}
+
+#[test]
+fn aliased_bounded_elements_checked_in_both_directions() {
+    use radix_hir::{HirConversioTarget, HirId, HirLiteral};
+    use radix_types::{BitsWidth, IndexExpr};
+
+    for (page, element_width, matching_capacity) in [
+        (false, 32, 2),
+        (false, 8, 8),
+        (true, 32, 2048),
+        (true, 8, 8192),
+        (true, 1024, 64),
+    ] {
+        for reverse in [false, true] {
+            for mismatch in [false, true] {
+                let mut types = TypeTable::new();
+                let count = types.intern_index(IndexExpr::Literal(2));
+                let concrete = if page {
+                    Type::Pages { count }
+                } else {
+                    Type::Words { count }
+                };
+                let concrete = types.intern(concrete);
+                let element = match element_width {
+                    8 => types.intern(Type::Bits(BitsWidth::B8)),
+                    32 => types.intern(Type::Bits(BitsWidth::B32)),
+                    _ => {
+                        let n = types.intern_index(IndexExpr::Literal(32));
+                        types.intern(Type::Words { count: n })
+                    }
+                };
+                let alias = types.intern(Type::Alias(radix_types::DefId(123), element));
+                let alias = types.intern(Type::Alias(radix_types::DefId(124), alias));
+                let capacity =
+                    types.intern_index(IndexExpr::Literal(matching_capacity - u64::from(mismatch)));
+                let list = types.intern(Type::BoundedArray {
+                    element: alias,
+                    capacity,
+                });
+                let (source_ty, target_ty) = if reverse {
+                    (list, concrete)
+                } else {
+                    (concrete, list)
+                };
+                let source = HirExpression {
+                    id: HirId(1),
+                    kind: HirExpressionKind::Literal(HirLiteral::Int(0)),
+                    ty: Some(source_ty),
+                    span: Span::default(),
+                };
+                let expr = HirExpression {
+                    id: HirId(2),
+                    kind: HirExpressionKind::Conversio {
+                        source: Box::new(source),
+                        target: HirConversioTarget::Type(target_ty),
+                        params: vec![],
+                        recovery: None,
+                        route: None,
+                        implicit: None,
+                    },
+                    ty: Some(target_ty),
+                    span: Span::default(),
+                };
+                let mut checker = InstanceConstantStoreChecker {
+                    types: &types,
+                    errors: vec![],
+                };
+                if page {
+                    checker.check_pages_conversion(&expr);
+                } else {
+                    checker.check_words_conversion(&expr);
+                }
+                if mismatch {
+                    assert!(
+                        checker.errors.iter().any(|err| matches!(
+                            err.kind,
+                            SemanticErrorKind::ConversionInvalid
+                        ) && err
+                            .args
+                            .iter()
+                            .any(|arg| arg.name == "issue"
+                                && arg.value == "bits_conversion_width_mismatch")),
+                        "page={page} element={element_width} reverse={reverse}: {:?}",
+                        checker.errors
+                    );
+                } else {
+                    assert!(
+                        checker.errors.is_empty(),
+                        "page={page} element={element_width} reverse={reverse}: {:?}",
+                        checker.errors
+                    );
+                }
+            }
+        }
+    }
+}

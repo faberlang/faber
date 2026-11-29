@@ -372,7 +372,7 @@ impl InstanceConstantStoreChecker<'_> {
         match self.types.get(peer) {
             Type::BoundedArray { element, capacity }
                 if matches!(
-                    self.types.get(*element),
+                    self.types.get(self.types.peel_access_marker(*element).1),
                     Type::Bits(radix_types::BitsWidth::B32)
                 ) =>
             {
@@ -399,7 +399,7 @@ impl InstanceConstantStoreChecker<'_> {
             }
             Type::BoundedArray { element, capacity }
                 if matches!(
-                    self.types.get(*element),
+                    self.types.get(self.types.peel_access_marker(*element).1),
                     Type::Bits(radix_types::BitsWidth::B8)
                 ) =>
             {
@@ -491,7 +491,7 @@ impl InstanceConstantStoreChecker<'_> {
         let (capacity, scale) = match self.types.get(peer) {
             Type::BoundedOcteti { capacity } => (*capacity, 4096u64),
             Type::BoundedArray { element, capacity } => {
-                let scale = match self.types.get(*element) {
+                let scale = match self.types.get(self.types.peel_access_marker(*element).1) {
                     Type::Words { count: w_count }
                         if matches!(
                             self.types.get_index(*w_count),
