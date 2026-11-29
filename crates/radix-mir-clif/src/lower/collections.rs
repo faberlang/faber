@@ -525,6 +525,9 @@ impl FunctionLower<'_, '_> {
             (MirCollectionOp::Hypot, Rep::Float) => {
                 self.collection_hypot_scalar(destination, args, handle)
             }
+            (MirCollectionOp::Ldexp, Rep::Float) => {
+                self.collection_ldexp_scalar(destination, args, handle)
+            }
             _ => self.collection_pattern(destination, op, args, receiver, handle, rep),
         }
     }
@@ -558,6 +561,52 @@ impl FunctionLower<'_, '_> {
                 computed
             };
             (Some(rounded), Rep::Float)
+        };
+
+        self.finish_collection(destination, result)
+    }
+
+    /// Single-rounded `x.ldexp(k)` in the destination float format via
+    /// `__faber_clif_v1_float_ldexp`, preserving unsigned 64-bit exponents without wrapping.
+    pub(super) fn collection_ldexp_scalar(
+        &mut self,
+        destination: Option<&MirPlace>,
+        args: &[MirOperand],
+        x: Value,
+    ) -> Lowered<()> {
+        let result = {
+            let Some(destination) = destination else {
+                return Err(Decline::new("ldexp without destination"));
+            };
+            let [_, k_op] = args else {
+                return Err(Decline::new("ldexp arity"));
+            };
+            let (k_val, k_rep) = self.scalar(k_op)?;
+            if k_rep != Rep::Int {
+                return Err(Decline::new("ldexp exponent representation"));
+            }
+            let unsigned_exp = self
+                .operand_type(k_op)
+                .ok()
+                .is_some_and(|ty| is_unsigned_int_type(self.state.input.types, ty.semantic_id()));
+            let format = self
+                .place_type(destination)
+                .ok()
+                .map_or(radix_types::FloatFormat::F64, |ty| {
+                    float_format_of_type(self.state.input.types, ty.semantic_id())
+                });
+            let unsigned_flag = self
+                .builder
+                .ins()
+                .iconst(types::I8, i64::from(unsigned_exp));
+            let packed_fmt = (i64::from(format.sign_bits()) << 16)
+                | (i64::from(format.exp_bits()) << 8)
+                | i64::from(format.mant_bits());
+            let packed_val = self.builder.ins().iconst(types::I32, packed_fmt);
+            let computed = self
+                .call_runtime(&abi::FLOAT_LDEXP, &[x, k_val, unsigned_flag, packed_val])?
+                .ok_or_else(|| Decline::new("ldexp result"))?;
+            (Some(computed), Rep::Float)
         };
 
         self.finish_collection(destination, result)
@@ -3197,8 +3246,10 @@ impl FunctionLower<'_, '_> {
                 // declines by name. An optional element takes the scalar symbol under the
                 // optional kind, so it is not a lane candidate.
                 let optional_kind = optional_tensor_kind_code(self.state.input.types, *element);
+                let packed_kind = packed_tensor_kind_code(self.state.input.types, *element);
                 if tensor_kind_code(self.state.input.types, *element).is_none()
                     && optional_kind.is_none()
+                    && packed_kind.is_none()
                 {
                     let (lane_kind, lanes) = dense_vector_lanes(self.state.input.types, *element)
                         .ok_or_else(|| {
@@ -3238,6 +3289,8 @@ impl FunctionLower<'_, '_> {
                 // A `d64` list element is a decimal handle; the bridge applies the store policy
                 // and stores the raw carrier, so the tensor kind is the carrier's `i64`.
                 let kind = if let Some(kind) = optional_kind {
+                    kind
+                } else if let Some(kind) = packed_kind {
                     kind
                 } else if Self::element_is_decimal(self.state.input.types, *element) {
                     tensor_kind_code(self.state.input.types, *element).ok_or_else(|| {
@@ -3640,6 +3693,74 @@ impl FunctionLower<'_, '_> {
         self.define_result(destination, Some(result), Rep::Tensor)
     }
 
+    /// Lower `tensor.ldexp(k)` with either a scalar integer exponent or an equal-shape integer
+    /// tensor of exponents through the host tensor bridge.
+    pub(super) fn tensor_ldexp(
+        &mut self,
+        destination: Option<&MirPlace>,
+        call: &MirRuntimeCall,
+        args: &[MirOperand],
+    ) -> Lowered<()> {
+        let ([receiver, exponent], Some(destination)) = (args, destination) else {
+            return Err(Decline::new("tensor ldexp operation shape"));
+        };
+        let (left, left_rep) = self.scalar(receiver)?;
+        let (right, right_rep) = self.scalar(exponent)?;
+        if left_rep != Rep::Tensor {
+            return Err(Decline::new("tensor ldexp receiver"));
+        }
+        let Type::Tensor(element, _) =
+            resolve(self.state.input.types, call.return_ty.semantic_id())
+        else {
+            return Err(Decline::new("tensor ldexp result type"));
+        };
+        let kind = tensor_kind_code(self.state.input.types, *element)
+            .or_else(|| packed_tensor_kind_code(self.state.input.types, *element))
+            .ok_or_else(|| {
+                crate::lower::decline_not_yet!(
+                    "tensor_ldexp_result_element",
+                    "tensor ldexp result element"
+                )
+            })?;
+        let kind_val = self.builder.ins().iconst(types::I64, kind);
+        let result = match right_rep {
+            Rep::Int => {
+                let unsigned_exp = self.operand_type(exponent).ok().is_some_and(|ty| {
+                    is_unsigned_int_type(self.state.input.types, ty.semantic_id())
+                });
+                let unsigned_flag = self
+                    .builder
+                    .ins()
+                    .iconst(types::I32, i64::from(unsigned_exp));
+                self.call_runtime(
+                    &abi::device::TENSOR_LDEXP_SCALAR,
+                    &[left, right, unsigned_flag, kind_val],
+                )?
+                .ok_or_else(|| Decline::new("tensor ldexp scalar result"))?
+            }
+            Rep::Tensor => {
+                let unsigned_exp = self.operand_type(exponent).ok().is_some_and(|ty| {
+                    matches!(
+                        resolve(self.state.input.types, ty.semantic_id()),
+                        Type::Tensor(exp_elem, _)
+                            if is_unsigned_int_type(self.state.input.types, *exp_elem)
+                    )
+                });
+                let unsigned_flag = self
+                    .builder
+                    .ins()
+                    .iconst(types::I32, i64::from(unsigned_exp));
+                self.call_runtime(
+                    &abi::device::TENSOR_LDEXP_TENSOR,
+                    &[left, right, unsigned_flag, kind_val],
+                )?
+                .ok_or_else(|| Decline::new("tensor ldexp tensor result"))?
+            }
+            _ => return Err(Decline::new("tensor ldexp exponent representation")),
+        };
+        self.define_result(destination, Some(result), Rep::Tensor)
+    }
+
     /// Lower whole-tensor equality, whose result is one scalar boolean.
     pub(super) fn tensor_whole_eq(
         &mut self,
@@ -3924,5 +4045,32 @@ impl FunctionLower<'_, '_> {
         tensor_store_kind_code(self.state.input.types, *element).ok_or_else(|| {
             crate::lower::decline_not_yet!("tensor_result_element", "tensor result element")
         })
+    }
+}
+
+/// Whether `ty` is an unsigned fixed-width integer slot (`u1..u64`, including policy/ranged wrappers).
+fn is_unsigned_int_type(table: &radix_types::TypeTable, ty: radix_types::TypeId) -> bool {
+    match resolve(table, ty) {
+        Type::SizedNumeric(Primitive::Numerus, width)
+        | Type::ModularWord(width)
+        | Type::SaturatingWord(width)
+        | Type::RangedInt { width, .. }
+        | Type::WitnessRangedInt { width, .. } => width.is_unsigned_int(),
+        _ => false,
+    }
+}
+
+/// Binary float format for a scalar float/policy/ranged type, defaulting to `f64`.
+fn float_format_of_type(
+    table: &radix_types::TypeTable,
+    ty: radix_types::TypeId,
+) -> radix_types::FloatFormat {
+    match resolve(table, ty) {
+        Type::SizedNumeric(Primitive::Fractus, width)
+        | Type::PolicyFloat(_, width)
+        | Type::RangedFloat { width, .. } => width
+            .float_format()
+            .unwrap_or(radix_types::FloatFormat::F64),
+        _ => radix_types::FloatFormat::F64,
     }
 }

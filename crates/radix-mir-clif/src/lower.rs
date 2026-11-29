@@ -552,6 +552,13 @@ pub(crate) fn packed_tensor_kind_code(table: &TypeTable, element: TypeId) -> Opt
             let (bits, signed) = radix_mir::non_native_int_width(*width)?;
             abi::device::packed_kind_code(bits, signed)
         }
+        Type::SizedNumeric(Primitive::Fractus, NumericWidth::FloatBits(format)) => {
+            abi::device::packed_float_kind_code(
+                format.sign_bits(),
+                format.exp_bits(),
+                format.mant_bits(),
+            )
+        }
         _ => None,
     }
 }

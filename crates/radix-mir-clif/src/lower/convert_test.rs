@@ -271,6 +271,15 @@ fn ranged_float_classification_and_half_open_clamp_upper_bound() {
         ),
         f64::INFINITY
     );
+    let e4m3 = NumericWidth::FloatBits(radix_types::FloatFormat::new(true, 4, 3).expect("e4m3"));
+    assert_eq!(
+        crate::lower::store::ranged_float_clamp_upper(e4m3, 1.01_f64.to_bits(), false),
+        1.0
+    );
+    assert_eq!(
+        crate::lower::store::ranged_float_clamp_upper(e4m3, 1.0_f64.to_bits(), false),
+        0.9375
+    );
 }
 
 #[test]

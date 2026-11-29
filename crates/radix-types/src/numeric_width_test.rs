@@ -1417,7 +1417,7 @@ fn f32_and_f64_ranges_resolve_rounded_bounds_and_reject_empty_or_wrong_infinity(
     assert!(matches!(result, Some(ty) if matches!(types.get(ty), Type::Error)));
     assert_eq!(reported, vec![WidthLowerIssue::RangedOutsideWidth]);
 
-    for marker in ["f16", "bf16", "tf32", "d64", "inf"] {
+    for marker in ["tf32", "d64", "inf"] {
         reported.clear();
         let range = if marker == "inf" {
             let span = Span { start: 0, end: 0 };

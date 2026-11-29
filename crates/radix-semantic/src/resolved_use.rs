@@ -540,6 +540,7 @@ impl UseVisitor<'_> {
             | Type::WitnessRangedInt { .. }
             | Type::PolicyFloat(_, _)
             | Type::RangedFloat { .. }
+            | Type::SymbolicFloat { .. }
             | Type::SizedInstans(_)
             | Type::BoundedTextus { .. }
             | Type::BoundedAscii { .. }

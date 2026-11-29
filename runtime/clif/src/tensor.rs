@@ -126,6 +126,29 @@ impl DenseKind {
     }
 }
 
+/// Decode a parameterized/narrow float bridge kind code into the packed `i32` format
+/// descriptor expected by `crate::param_float`: `(signed << 16) | (exp_bits << 8) | mant_bits`.
+fn float_format_from_code(code: i64) -> Option<i32> {
+    if code == 11 {
+        // TENSOR_KIND_BF16
+        return Some((1 << 16) | (8 << 8) | 7);
+    }
+    if code == 15 {
+        // TENSOR_KIND_F16
+        return Some((1 << 16) | (5 << 8) | 10);
+    }
+    if code >= 256 {
+        let payload = code - 256;
+        if payload < (1 << 11) {
+            let s = ((payload >> 10) & 1) as i32;
+            let e = ((payload >> 6) & 0xf) as i32;
+            let m = (payload & 0x3f) as i32;
+            return Some((s << 16) | (e << 8) | m);
+        }
+    }
+    None
+}
+
 /// Checked row-padded layout for a packed tensor allocation.
 #[derive(Clone, Copy)]
 struct PackedLayout {
@@ -1625,7 +1648,16 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_create(
     shape: *mut List,
     kind: i64,
 ) -> i64 {
-    let kind = kind_from_code(kind);
+    let (kind, fill_bits) = if let Some(packed_fmt) = float_format_from_code(kind) {
+        let rounded = if fill_tag == TAG_FLOAT {
+            crate::param_float::round(f64::from_bits(fill_bits as u64), packed_fmt).to_bits() as i64
+        } else {
+            fill_bits
+        };
+        (DenseKind::F64, rounded)
+    } else {
+        (kind_from_code(kind), fill_bits)
+    };
     // SAFETY: live shape list handle for the call.
     let shape = unsafe { index_list(shape, ERR_ACCIPE_INVALID_INDEX) };
     if shape.iter().any(|&extent| extent < 0) {
@@ -2604,7 +2636,12 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_from_flat(
     fill_bits: i64,
     flags: i32,
 ) -> i64 {
-    let kind = kind_from_code(kind);
+    let packed_float_fmt = float_format_from_code(kind);
+    let kind = if packed_float_fmt.is_some() {
+        DenseKind::F64
+    } else {
+        kind_from_code(kind)
+    };
     // Conversion extents have their own negative-size trap, not a coordinate-read failure.
     // SAFETY: live shape list handle for the call.
     let shape = unsafe { list_ref(shape).items.as_slice() }
@@ -2639,7 +2676,14 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_from_flat(
     };
     for cell in cells {
         match Tensor::store_cell(kind, cell) {
-            Ok(bits) => tensor.cells.push(bits),
+            Ok(bits) => {
+                let bits = if let Some(packed_fmt) = packed_float_fmt {
+                    crate::param_float::round(f64::from_bits(bits), packed_fmt).to_bits()
+                } else {
+                    bits
+                };
+                tensor.cells.push(bits);
+            }
             Err(message) => exit_trap(&message, TrapKind::ProgramLogic),
         }
     }
@@ -3973,6 +4017,117 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_map2(
     };
     // SAFETY: live arena; the source handles stay rooted across collection.
     unsafe { register(arena, combined, &[left_handle, right_handle]) }
+}
+
+/// Scale every element of a float tensor by a scalar integer exponent `k` on the AOT object
+/// route: `(left_handle, k_bits, unsigned_exp, dense kind code) -> handle`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_tensor_ldexp_scalar(
+    arena: *const Arena,
+    left_handle: i64,
+    k_bits: i64,
+    unsigned_exp: i32,
+    code: i64,
+) -> i64 {
+    let (target_kind, packed_fmt): (DenseKind, i32) =
+        if let Some(packed_fmt) = float_format_from_code(code) {
+            (DenseKind::F64, packed_fmt)
+        } else {
+            let target_kind = DenseKind::from_code(code).unwrap_or_else(|| {
+                exit_trap(trap_text::TENSOR_STORE_ELEMENT_KIND, TrapKind::ProgramLogic)
+            });
+            let packed_fmt = match target_kind {
+                DenseKind::F32 => (1 << 16) | (8 << 8) | 23,
+                DenseKind::F64 => (1 << 16) | (11 << 8) | 52,
+                _ => exit_trap(trap_text::TENSOR_STORE_ELEMENT_KIND, TrapKind::ProgramLogic),
+            };
+            (target_kind, packed_fmt)
+        };
+    let unsigned_flag = i8::from(unsigned_exp != 0);
+    let scaled = {
+        // SAFETY: live arena; handle names a registry tensor.
+        let host = unsafe { host(arena) };
+        let left = host.get(left_handle);
+        let alloc = *left.cells.allocator();
+        let len = left.cells.len();
+        let shape = clone_copy(&left.shape);
+        let cells = from_fn(alloc, len, |offset| {
+            let x = f64::from_bits(left.load_cell(offset) as u64);
+            let value = crate::param_float::ldexp(x, k_bits, unsigned_flag, packed_fmt);
+            match target_kind {
+                DenseKind::F32 => u64::from((value as f32).to_bits()),
+                DenseKind::F64 => value.to_bits(),
+                _ => exit_trap(trap_text::TENSOR_STORE_ELEMENT_KIND, TrapKind::ProgramLogic),
+            }
+        });
+        Tensor {
+            shape,
+            cells: Cells::from_raw(target_kind, alloc, cells),
+            lanes: None,
+        }
+    };
+    // SAFETY: live arena; source handle stays rooted across collection.
+    unsafe { register(arena, scaled, &[left_handle]) }
+}
+
+/// Elementwise `x.ldexp(k)` over a float tensor and an equal-shape integer tensor on the AOT
+/// object route: `(left_handle, right_handle, unsigned_exp, dense kind code) -> handle`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_tensor_ldexp_tensor(
+    arena: *const Arena,
+    left_handle: i64,
+    right_handle: i64,
+    unsigned_exp: i32,
+    code: i64,
+) -> i64 {
+    let (target_kind, packed_fmt): (DenseKind, i32) =
+        if let Some(packed_fmt) = float_format_from_code(code) {
+            (DenseKind::F64, packed_fmt)
+        } else {
+            let target_kind = DenseKind::from_code(code).unwrap_or_else(|| {
+                exit_trap(trap_text::TENSOR_STORE_ELEMENT_KIND, TrapKind::ProgramLogic)
+            });
+            let packed_fmt = match target_kind {
+                DenseKind::F32 => (1 << 16) | (8 << 8) | 23,
+                DenseKind::F64 => (1 << 16) | (11 << 8) | 52,
+                _ => exit_trap(trap_text::TENSOR_STORE_ELEMENT_KIND, TrapKind::ProgramLogic),
+            };
+            (target_kind, packed_fmt)
+        };
+    let scaled = {
+        // SAFETY: live arena; handles name registry tensors.
+        let host = unsafe { host(arena) };
+        let left = host.get(left_handle);
+        let right = host.get(right_handle);
+        if left.shape != right.shape || left.cells.len() != right.cells.len() {
+            exit_trap(trap_text::TENSOR_LIFT_SHAPE, TrapKind::ProgramLogic);
+        }
+        let alloc = *left.cells.allocator();
+        let len = left.cells.len();
+        let shape = clone_copy(&left.shape);
+        let cells = from_fn(alloc, len, |offset| {
+            let x = f64::from_bits(left.load_cell(offset) as u64);
+            let k_raw = right.load_cell(offset);
+            let is_unsigned = unsigned_exp != 0
+                || matches!(
+                    right.cells.kind(),
+                    DenseKind::U64 | DenseKind::U32 | DenseKind::U8
+                );
+            let value = crate::param_float::ldexp(x, k_raw, i8::from(is_unsigned), packed_fmt);
+            match target_kind {
+                DenseKind::F32 => u64::from((value as f32).to_bits()),
+                DenseKind::F64 => value.to_bits(),
+                _ => exit_trap(trap_text::TENSOR_STORE_ELEMENT_KIND, TrapKind::ProgramLogic),
+            }
+        });
+        Tensor {
+            shape,
+            cells: Cells::from_raw(target_kind, alloc, cells),
+            lanes: None,
+        }
+    };
+    // SAFETY: live arena; source handles stay rooted across collection.
+    unsafe { register(arena, scaled, &[left_handle, right_handle]) }
 }
 
 /// One cell's binary64 value, widening the stored kinds the unary conversion reads.

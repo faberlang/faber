@@ -377,6 +377,16 @@ impl TypeChecker<'_> {
             Type::SizedNumeric(_, W::U16 | W::I16 | W::F16 | W::BF16) => Some(same(16)),
             Type::SizedNumeric(_, W::U32 | W::I32 | W::F32) => Some(same(32)),
             Type::SizedNumeric(_, W::U64 | W::I64 | W::F64) => Some(same(64)),
+            Type::SizedNumeric(Primitive::Fractus, W::FloatBits(format)) => {
+                let total = u32::from(format.total_bits());
+                if matches!(total, 8 | 16 | 32 | 64) {
+                    Some(same(total))
+                } else if lists {
+                    Some(BitsConversionPeer::NonRaw)
+                } else {
+                    Some(BitsConversionPeer::OtherWidth)
+                }
+            }
             Type::SizedNumeric(_, w) if w.is_non_native_int() => {
                 // Non-native integer widths have no packed list carrier (`list<uK|iK>`
                 // stays deferred), while scalar `bN ↔ uK|iK` fails as a width mismatch.

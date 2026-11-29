@@ -797,6 +797,7 @@ fn type_contains_param(
         | Type::WitnessRangedInt { .. }
         | Type::PolicyFloat(_, _)
         | Type::RangedFloat { .. }
+        | Type::SymbolicFloat { .. }
         | Type::SizedInstans(_)
         | Type::Struct(_)
         | Type::Enum(_)

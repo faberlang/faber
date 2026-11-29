@@ -1019,7 +1019,8 @@ fn layout_kind_for_type(
         | Type::Interface(_)
         | Type::Func(_)
         | Type::BoundedQueue { .. }
-        | Type::BoundedStack { .. } => LayoutResolution::Resolved(MirLayoutKind::OpaqueHandle),
+        | Type::BoundedStack { .. }
+        | Type::SymbolicFloat { .. } => LayoutResolution::Resolved(MirLayoutKind::OpaqueHandle),
     };
     visiting.remove(&ty);
     memo.insert(ty, kind.clone());
@@ -1517,6 +1518,10 @@ fn sized_numeric_layout(prim: Primitive, width: NumericWidth) -> LayoutResolutio
         (Primitive::Fractus, NumericWidth::BF16) => MirScalarLayout::Bf16,
         (Primitive::Fractus, NumericWidth::F32) => MirScalarLayout::F32,
         (Primitive::Fractus, NumericWidth::F64) => MirScalarLayout::F64,
+        // Parameterized floats (`float[S, E, M]`) fit losslessly in binary64 as
+        // standalone scalar values; format rounding and bit packing happen at stores,
+        // conversions, and packed tensor boundaries.
+        (Primitive::Fractus, NumericWidth::FloatBits(_)) => MirScalarLayout::F64,
         // `inf` is a heap-resident bignum (`Magnus`): an opaque scalar layout
         // no native or device emitter may read as an integer.
         (Primitive::Numerus, NumericWidth::Inf) => MirScalarLayout::Magnus,
@@ -1618,6 +1623,7 @@ fn int_layout(width: NumericWidth) -> LayoutResolution {
         | NumericWidth::BF16
         | NumericWidth::F32
         | NumericWidth::F64
+        | NumericWidth::FloatBits(_)
         | NumericWidth::D64
         | NumericWidth::SignedBits(_)
         | NumericWidth::UnsignedBits(_) => {

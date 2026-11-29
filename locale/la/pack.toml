@@ -1333,6 +1333,10 @@ help = "write the union member before combining with `∩`"
 message = "`∪` cannot follow a `∪` hole in a type"
 help = "remove the extra `∪` or write the member"
 
+[diagnostics.PARSE040.issues.param_float_arity]
+message = "{fractus} parametricus 2 aut 3 parametros intra uncos requirit (`[E, M]` aut `[S, E, M]`), {count} accepti"
+help = "scribe `{fractus}[E, M]` pro forma signata (e.g. `{fractus}[4, 3]`) aut `{fractus}[S, E, M]` cum `S` in `0..=1` (e.g. `{fractus}[0, 8, 0]`)"
+
 [diagnostics.PARSE041]
 message = "invalid type annotation"
 help = "check type annotation form"
@@ -1743,6 +1747,14 @@ help = "ambitum a 0 incipe, aut latitudine cum signo utere, ut i32"
 [diagnostics.SEM008.issues.ranged_policy_width_unsupported]
 message = "modus condendi cum ambitu latitudinem integram finitam requirit"
 help = "latitudine integra utere, ut u8 aut i32, aut latitudine fracta, ut f32 aut f64"
+
+[diagnostics.SEM008.issues.param_float_extent_not_static]
+message = "parametri `{fractus}` parametrici constantes integri statici esse debent"
+help = "utere literalibus integris aut parametris genericis `magnitudo` in `{fractus}[E, M]` / `{fractus}[S, E, M]`"
+
+[diagnostics.SEM008.issues.param_float_invalid_format]
+message = "forma `{fractus}` parametrica invalida"
+help = "requiruntur `S` in `0..=1`, `E` in `1..=11` (`E >= 2` ubi `M >= 1`), `M` in `0..=52`, et `S + E + M <= 64`"
 
 [diagnostics.SEM008.issues.ranged_policy_float_bound_integer_width]
 message = "finis fractus latitudinem fractam requirit"
@@ -3696,6 +3708,10 @@ help = "pass textus or ascii values that contain exactly one Unicode scalar"
 [diagnostics.SEM011.issues.numeric_operand_required]
 message = "numeric operand required"
 help = "use a numeric operand for this operator"
+
+[diagnostics.SEM011.issues.ldexp_exponent_must_be_integer]
+message = "exponens `ldexp` integer latitudinis fixae esse debet"
+help = "da integrum signatum vel non-signatum (e.g. `numerus`, `i32`, `u8`) aut vas integrum eiusdem figurae"
 
 [diagnostics.SEM011.issues.numeric_value_equality_operands_required]
 message = "≈ requires numeric operands; use ≅ for promoted exact equality or .approx for explicit tolerance"

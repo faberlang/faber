@@ -32,6 +32,7 @@ mod ins;
 #[path = "../../../crates/handroll/src/magnus.rs"]
 mod magnus;
 mod pages;
+mod param_float;
 mod regex_program;
 mod regex_rt;
 #[cfg(test)]
@@ -2492,6 +2493,58 @@ pub extern "C" fn __faber_clif_v1_f16_from_bits(_arena: *const Arena, pattern: i
         return f64::from(f32::from_bits(sign | 0x7f80_0000 | payload));
     }
     f64::from(f16_to_f32(bits))
+}
+
+/// Round `value` once into the packed parameterized float format `(signed << 16) | (E << 8) | M`.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_param_float_round(
+    _arena: *const Arena,
+    value: f64,
+    packed_fmt: i32,
+) -> f64 {
+    param_float::round(value, packed_fmt)
+}
+
+/// Saturating-round `value` into the packed parameterized float format.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_param_float_saturating_round(
+    _arena: *const Arena,
+    value: f64,
+    packed_fmt: i32,
+) -> f64 {
+    param_float::saturating_round(value, packed_fmt)
+}
+
+/// Encode `value` into the packed parameterized float format's bit pattern.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_param_float_to_bits(
+    _arena: *const Arena,
+    value: f64,
+    packed_fmt: i32,
+) -> i64 {
+    param_float::to_bits(value, packed_fmt)
+}
+
+/// Decode a packed parameterized float bit pattern into exact `f64`.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_param_float_from_bits(
+    _arena: *const Arena,
+    pattern: i64,
+    packed_fmt: i32,
+) -> f64 {
+    param_float::from_bits(pattern, packed_fmt)
+}
+
+/// Compute single-rounded `value * 2^exp` in the packed binary float format.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_float_ldexp(
+    _arena: *const Arena,
+    value: f64,
+    exp: i64,
+    unsigned_exp: i8,
+    packed_fmt: i32,
+) -> f64 {
+    param_float::ldexp(value, exp, unsigned_exp, packed_fmt)
 }
 
 /// Render a float as text; `narrow` selects the `f32` display contract.

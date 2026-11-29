@@ -588,6 +588,7 @@ impl TypeName for Type {
             Type::WitnessRangedInt { .. } => "witness_ranged_int",
             Type::PolicyFloat(_, _) => "policy_float",
             Type::RangedFloat { .. } => "ranged_float",
+            Type::SymbolicFloat { .. } => "symbolic_float",
             Type::TensorEdgePolicy(_) => "tensor_edge_policy",
             Type::Union(_) => "union",
             Type::Intersection(_) => "intersection",

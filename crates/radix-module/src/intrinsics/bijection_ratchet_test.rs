@@ -353,6 +353,7 @@ fn arg_expr(kind: IntrinsicParamKind, dtype: &Dtype, receiver_expr: &str) -> Str
         IntrinsicParamKind::TensorIndexIds => "ids".into(),
         IntrinsicParamKind::ReceiverSelf => receiver_expr.to_string(),
         IntrinsicParamKind::TensorPeer | IntrinsicParamKind::TensorMatmulPeer => receiver_expr.to_string(),
+        IntrinsicParamKind::LdexpExponent => "1".into(),
     }
 }
 

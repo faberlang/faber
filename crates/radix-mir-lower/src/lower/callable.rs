@@ -1023,6 +1023,11 @@ pub(super) fn runtime_scalar_bindings_in_type(types: &TypeTable, root: TypeId) -
             Type::BoundedTextus { capacity } | Type::BoundedAscii { capacity } | Type::BoundedOcteti { capacity } => {
                 visit_index(types, *capacity, seen_indices, output);
             }
+            Type::SymbolicFloat { sign, exp, mant } => {
+                visit_index(types, *sign, seen_indices, output);
+                visit_index(types, *exp, seen_indices, output);
+                visit_index(types, *mant, seen_indices, output);
+            }
             Type::Map(key, value)
             | Type::Ledger(key, value)
             | Type::PromissumFailable(key, value)

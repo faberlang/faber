@@ -1245,6 +1245,12 @@ fn canonical_type_shape(analysis: &AnalyzedModule, type_id: TypeId, active: &mut
             "bounded-octeti<{}>",
             crate::semantic::format_figura(*capacity, &analysis.types, &analysis.interner)
         ),
+        Type::SymbolicFloat { sign, exp, mant } => format!(
+            "symbolic-float<{},{},{}>",
+            crate::semantic::format_figura(*sign, &analysis.types, &analysis.interner),
+            crate::semantic::format_figura(*exp, &analysis.types, &analysis.interner),
+            crate::semantic::format_figura(*mant, &analysis.types, &analysis.interner)
+        ),
         Type::Map(key, value) => format!(
             "map<{},{}>",
             canonical_type_shape(analysis, *key, active),

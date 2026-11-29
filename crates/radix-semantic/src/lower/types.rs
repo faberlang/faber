@@ -233,6 +233,9 @@ impl Lowerer<'_> {
             TypeExprKind::Vector(elem, figura) => self.lower_vector_type(elem, figura),
             TypeExprKind::Matrix(elem, figura) => self.lower_matrix_type(elem, figura),
             TypeExprKind::Sparsa(elem, figura) => self.lower_sparsa_type(elem, figura),
+            TypeExprKind::ParamFloat { sign, exp, mant } => {
+                self.lower_param_float_type(sign.as_deref(), exp, mant)
+            }
             TypeExprKind::Atomic(elem) => self.lower_atomic_type(elem),
             TypeExprKind::PromissumFailable(success, alternate) => {
                 let success = self.lower_nested_type(success);
@@ -265,6 +268,48 @@ impl Lowerer<'_> {
         }
 
         ty_id
+    }
+
+    /// Lower a parameterized binary float `float[E, M]` or `float[S, E, M]`.
+    fn lower_param_float_type(
+        &mut self,
+        sign: Option<&FiguraExpr>,
+        exp: &FiguraExpr,
+        mant: &FiguraExpr,
+    ) -> TypeId {
+        let sign_id = match sign {
+            Some(dim) => match self.lower_figura_expr(dim) {
+                Ok(id) => id,
+                Err(msg) => {
+                    self.error(msg);
+                    return self.types.intern(Type::Error);
+                }
+            },
+            None => self.types.intern_index(IndexExpr::Literal(1)),
+        };
+        let exp_id = match self.lower_figura_expr(exp) {
+            Ok(id) => id,
+            Err(msg) => {
+                self.error(msg);
+                return self.types.intern(Type::Error);
+            }
+        };
+        let mant_id = match self.lower_figura_expr(mant) {
+            Ok(id) => id,
+            Err(msg) => {
+                self.error(msg);
+                return self.types.intern(Type::Error);
+            }
+        };
+        match crate::passes::resolve::validate_param_float_indices(
+            sign_id, exp_id, mant_id, self.types,
+        ) {
+            Ok(ty) => ty,
+            Err(issue) => {
+                self.error(issue);
+                self.types.intern(Type::Error)
+            }
+        }
     }
 
     /// Lower a `functio(T, …) → R` type expression into the interned function

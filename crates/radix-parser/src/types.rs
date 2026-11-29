@@ -324,6 +324,8 @@ impl Parser {
             {
                 form = TypeFormLevel::SHORT;
                 self.parse_sparsa_width_sugar(&name, width)?
+            } else if path.len() == 1 && name_str == "fractus" && self.check(&TokenKind::LBracket) {
+                self.parse_param_float(name.span)?
             } else if path.len() == 1
                 && matches!(name_str.as_str(), "numerus" | "fractus")
                 && self.check(&TokenKind::LtAscii)
@@ -733,6 +735,35 @@ impl Parser {
             ret,
             err,
         })
+    }
+
+    /// Parse a parameterized binary float suffix `[E, M]` or `[S, E, M]` after `float`/`fractus`.
+    fn parse_param_float(&mut self, head_span: Span) -> Result<TypeExprKind, ParseError> {
+        let dims = self.parse_shape_dimensions()?;
+        let span = head_span.merge(self.previous_span());
+        let mut iter = dims.into_iter();
+        match (iter.next(), iter.next(), iter.next(), iter.next()) {
+            (Some(exp), Some(mant), None, None) => Ok(TypeExprKind::ParamFloat {
+                sign: None,
+                exp: Box::new(exp),
+                mant: Box::new(mant),
+            }),
+            (Some(sign), Some(exp), Some(mant), None) => Ok(TypeExprKind::ParamFloat {
+                sign: Some(Box::new(sign)),
+                exp: Box::new(exp),
+                mant: Box::new(mant),
+            }),
+            (first, second, third, fourth) => {
+                let count = usize::from(first.is_some())
+                    + usize::from(second.is_some())
+                    + usize::from(third.is_some())
+                    + usize::from(fourth.is_some())
+                    + iter.count();
+                Err(ParseError::structured(ParseErrorKind::TypeInvalid, span)
+                    .with_arg("issue", "param_float_arity")
+                    .with_arg("count", count.to_string()))
+            }
+        }
     }
 
     /// Expand an already-consumed list-width head into `list` with one bare-width element.

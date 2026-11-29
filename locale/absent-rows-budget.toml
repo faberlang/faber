@@ -84,10 +84,14 @@
 # tensor_lift_unsupported (message + help each); en/la carry them, translated packs
 # budget the absent translation.
 # SEM010.reducta_lockstep_shape_unproven: message and help in en/la.
+# 2026-11-28: +8 each for parameterized-float and `.ldexp(k)` rows
+# (PARSE040.issues.param_float_arity, SEM008.issues.param_float_extent_not_static,
+# SEM008.issues.param_float_invalid_format, SEM011.issues.ldexp_exponent_must_be_integer;
+# message + help each); en/la carry them, translated packs budget the absent translation.
 [budget]
-ar = 929
-hi = 930
-"th-TH" = 930
-vi = 931
-"zh-Hans" = 936
-"zh-Hant" = 938
+ar = 937
+hi = 938
+"th-TH" = 938
+vi = 939
+"zh-Hans" = 944
+"zh-Hant" = 946

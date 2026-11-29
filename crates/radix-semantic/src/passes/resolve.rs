@@ -2348,6 +2348,13 @@ fn resolve_type_expr(
             resolve_type_expr(resolver, interner, elem, errors);
             resolve_figura_expr(resolver, interner, figura, errors);
         }
+        TypeExprKind::ParamFloat { sign, exp, mant } => {
+            if let Some(sign) = sign {
+                resolve_figura_expr(resolver, interner, sign, errors);
+            }
+            resolve_figura_expr(resolver, interner, exp, errors);
+            resolve_figura_expr(resolver, interner, mant, errors);
+        }
         TypeExprKind::Atomic(elem) => resolve_type_expr(resolver, interner, elem, errors),
         TypeExprKind::PromissumFailable(success, alternate) => {
             resolve_type_expr(resolver, interner, success, errors);
@@ -4235,6 +4242,9 @@ fn lower_type_expr_with_context(
         TypeExprKind::Sparsa(elem, figura) => {
             lower_sparsa_type_expr(elem, figura, resolver, interner, types)?
         }
+        TypeExprKind::ParamFloat { sign, exp, mant } => {
+            lower_param_float_type_expr(sign.as_deref(), exp, mant, ty.span, resolver, types)?
+        }
         TypeExprKind::Atomic(elem) => lower_atomic_type_expr(elem, resolver, interner, types)?,
         TypeExprKind::PromissumFailable(success, alternate) => {
             let success = lower_type_expr(success, resolver, interner, types)?;
@@ -4425,6 +4435,98 @@ fn reject_unbounded_element(types: &TypeTable, elem_ty: TypeId) -> Result<(), Ty
 ///
 /// Unbounded integer elements are rejected before shape lowering. Shape errors
 /// retain their structured issue/reason through the shared-message adapter.
+fn is_static_param_float_index(types: &TypeTable, id: radix_types::IndexId) -> bool {
+    match types.get_index(id) {
+        IndexExpr::Literal(_) | IndexExpr::Param(_) => true,
+        IndexExpr::Affine { base, .. } => is_static_param_float_index(types, *base),
+        IndexExpr::Divide { numerator, .. } => is_static_param_float_index(types, *numerator),
+        IndexExpr::Runtime(_)
+        | IndexExpr::Tuple(_)
+        | IndexExpr::LengthRange { .. }
+        | IndexExpr::Infer(_)
+        | IndexExpr::Unspecified => false,
+    }
+}
+
+/// Validate and lower `float[E, M]` or `float[S, E, M]` into `Type::SizedNumeric` (when
+/// concrete) or `Type::SymbolicFloat` (when symbolic over `size` parameters).
+pub(crate) fn validate_param_float_indices(
+    sign: radix_types::IndexId,
+    exp: radix_types::IndexId,
+    mant: radix_types::IndexId,
+    types: &mut TypeTable,
+) -> Result<TypeId, &'static str> {
+    if !is_static_param_float_index(types, sign)
+        || !is_static_param_float_index(types, exp)
+        || !is_static_param_float_index(types, mant)
+    {
+        return Err(crate::numeric_width::WidthLowerIssue::PARAM_FLOAT_EXTENT_NOT_STATIC);
+    }
+    let sign_lit = match types.get_index(sign) {
+        IndexExpr::Literal(v) => Some(*v),
+        _ => None,
+    };
+    let exp_lit = match types.get_index(exp) {
+        IndexExpr::Literal(v) => Some(*v),
+        _ => None,
+    };
+    let mant_lit = match types.get_index(mant) {
+        IndexExpr::Literal(v) => Some(*v),
+        _ => None,
+    };
+    if let Some(s) = sign_lit
+        && s > 1
+    {
+        return Err(crate::numeric_width::WidthLowerIssue::PARAM_FLOAT_INVALID_FORMAT);
+    }
+    if let Some(e) = exp_lit
+        && (e < 1 || e > u64::from(radix_types::FloatFormat::MAX_EXP_BITS))
+    {
+        return Err(crate::numeric_width::WidthLowerIssue::PARAM_FLOAT_INVALID_FORMAT);
+    }
+    if let Some(m) = mant_lit
+        && m > u64::from(radix_types::FloatFormat::MAX_MANT_BITS)
+    {
+        return Err(crate::numeric_width::WidthLowerIssue::PARAM_FLOAT_INVALID_FORMAT);
+    }
+    if let (Some(s), Some(e), Some(m)) = (sign_lit, exp_lit, mant_lit) {
+        let signed = s == 1;
+        let (Ok(exp_bits), Ok(mant_bits)) = (u8::try_from(e), u8::try_from(m)) else {
+            return Err(crate::numeric_width::WidthLowerIssue::PARAM_FLOAT_INVALID_FORMAT);
+        };
+        let width = radix_types::NumericWidth::float_bits(signed, exp_bits, mant_bits)
+            .ok_or(crate::numeric_width::WidthLowerIssue::PARAM_FLOAT_INVALID_FORMAT)?;
+        return Ok(types.sized_numeric(Primitive::Fractus, width));
+    }
+    if let (Some(e), Some(m)) = (exp_lit, mant_lit)
+        && m >= 1
+        && e < 2
+    {
+        return Err(crate::numeric_width::WidthLowerIssue::PARAM_FLOAT_INVALID_FORMAT);
+    }
+    Ok(types.symbolic_float(sign, exp, mant))
+}
+
+fn lower_param_float_type_expr(
+    sign: Option<&radix_syntax::FiguraExpr>,
+    exp: &radix_syntax::FiguraExpr,
+    mant: &radix_syntax::FiguraExpr,
+    _span: radix_lexer::Span,
+    resolver: &Resolver,
+    types: &mut TypeTable,
+) -> Result<TypeId, TypeLowerError> {
+    let lower_dim = |dim: &radix_syntax::FiguraExpr, types: &mut TypeTable| {
+        crate::lower_figura_expr(dim, resolver, types).map_err(type_lower_error_from_message)
+    };
+    let sign_id = match sign {
+        Some(dim) => lower_dim(dim, types)?,
+        None => types.intern_index(IndexExpr::Literal(1)),
+    };
+    let exp_id = lower_dim(exp, types)?;
+    let mant_id = lower_dim(mant, types)?;
+    validate_param_float_indices(sign_id, exp_id, mant_id, types).map_err(TypeLowerError::Issue)
+}
+
 fn lower_tensor_type_expr(
     elem: &TypeExpr,
     figura: &radix_syntax::FiguraExpr,

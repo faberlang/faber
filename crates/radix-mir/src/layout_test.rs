@@ -210,7 +210,8 @@ fn intended_bucket(ty: &Type, types: &TypeTable) -> Bucket {
         | Type::BoundedStack { .. }
         | Type::Ref(_, _)
         | Type::Interface(_)
-        | Type::Func(_) => Bucket::OpaqueHandle,
+        | Type::Func(_)
+        | Type::SymbolicFloat { .. } => Bucket::OpaqueHandle,
     }
 }
 
@@ -530,6 +531,10 @@ fn width_sub_table(width: NumericWidth) -> (SizedNumericOutcome, SizedNumericOut
         NumericWidth::Inf => (
             SizedNumericOutcome::PhysicalScalar,
             SizedNumericOutcome::LoudError,
+        ),
+        NumericWidth::FloatBits(_) => (
+            SizedNumericOutcome::LoudError,
+            SizedNumericOutcome::PhysicalScalar,
         ),
     }
 }

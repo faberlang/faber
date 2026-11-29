@@ -1161,6 +1161,12 @@ fn invalid_type_message(args: &[DiagnosticArg]) -> Option<String> {
         "nullable_type_suffix_retired" => {
             Some("postfix `?` is not a nullable type form".to_owned())
         }
+        "param_float_arity" => {
+            let count = arg_value(args, "count")?;
+            Some(format!(
+                "parameterized float requires 2 or 3 extents (`[E, M]` or `[S, E, M]`), got {count}"
+            ))
+        }
         _ => None,
     }
 }
@@ -1218,6 +1224,10 @@ fn invalid_type_help(args: &[DiagnosticArg]) -> Option<String> {
             let replacement = arg_value(args, "replacement")?;
             Some(format!("write `{replacement}` for a nullable type"))
         }
+        "param_float_arity" => Some(
+            "write `float[E, M]` for a signed float or `float[S, E, M]` with sign bits `S` in `0..=1`"
+                .to_owned(),
+        ),
         _ => None,
     }
 }

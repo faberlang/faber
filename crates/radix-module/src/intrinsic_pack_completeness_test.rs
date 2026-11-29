@@ -232,6 +232,7 @@ const STANDARD_NAME_UNTRANSLATED: &[&str] = &[
     "sqrt",
     "cbrt",
     "exp",
+    "ldexp",
     "ln",
     "log10",
     "abs",

@@ -384,6 +384,7 @@ pub(super) fn portable_tensor_edge_type_identity(
         | Type::Bits(_)
         | Type::Words { .. }
         | Type::Pages { .. }
+        | Type::SymbolicFloat { .. }
         | Type::Func(_)
         | Type::Param(_)
         | Type::Infer(_)

@@ -362,6 +362,9 @@ pub(crate) fn numeric_conversion(
                 (NumericWidth::F32, BitsWidth::B32)
                     | (NumericWidth::F64, BitsWidth::B64)
                     | (NumericWidth::F16, BitsWidth::B16)
+            ) || matches!(
+                float,
+                NumericWidth::FloatBits(format) if u32::from(format.total_bits()) == width.bits()
             )
         }
         _ => false,
@@ -3611,7 +3614,20 @@ impl FunctionLower<'_, '_> {
         let target = plan.target.bare_float();
         let (converted, failed) = match (source, target) {
             (Num::Int(from), Num::Float(width)) => {
-                self.convert_int_float(value, width, from.width == NumericWidth::U64)
+                let (widened, failed) =
+                    self.convert_int_float(value, width, from.width == NumericWidth::U64);
+                let rounded = if matches!(
+                    plan.target,
+                    Num::PolicyFloat(FloatPolicy::Saturating, NumericWidth::FloatBits(_))
+                        | Num::RangedFloat(FloatPolicy::Saturating, NumericWidth::FloatBits(_), ..)
+                ) {
+                    widened
+                } else if let NumericWidth::FloatBits(format) = width {
+                    self.round_param_float(widened, format)?
+                } else {
+                    widened
+                };
+                (rounded, failed)
             }
             (Num::Bool, Num::Float(_)) => {
                 let wide = self.builder.ins().uextend(types::I64, value);
@@ -3619,8 +3635,18 @@ impl FunctionLower<'_, '_> {
             }
             (Num::Bool, Num::Int(_)) => (self.builder.ins().uextend(types::I64, value), None),
             (Num::Float(_), Num::Float(width)) => {
-                // Each narrow format rounds at its declared width before it reaches the f64 carrier.
-                (self.round_float_width(value, width)?, None)
+                // Saturating parameterized float targets apply `saturating_round` on the raw
+                // value downstream so out-of-domain finite values clamp instead of turning NaN.
+                if matches!(
+                    plan.target,
+                    Num::PolicyFloat(FloatPolicy::Saturating, NumericWidth::FloatBits(_))
+                        | Num::RangedFloat(FloatPolicy::Saturating, NumericWidth::FloatBits(_), ..)
+                ) {
+                    (value, None)
+                } else {
+                    // Each narrow format rounds at its declared width before it reaches the f64 carrier.
+                    (self.round_float_width(value, width)?, None)
+                }
             }
             (Num::Nil, Num::Dyn) => (value, None),
             (Num::Float(_), Num::Int(to)) => self.float_to_int(conversion, to, value)?,
@@ -3691,6 +3717,26 @@ impl FunctionLower<'_, '_> {
             (Num::Bits(width), Num::Int(to)) => self.convert_bits_int(value, to, width)?,
             (Num::Float(NumericWidth::F16), Num::Bits(_)) => self.convert_float_bits_half(value)?,
             (Num::Bits(_), Num::Float(NumericWidth::F16)) => self.convert_bits_float_half(value)?,
+            (Num::Float(NumericWidth::FloatBits(format)), Num::Bits(_)) => {
+                let fmt = self
+                    .builder
+                    .ins()
+                    .iconst(types::I32, Self::pack_float_format(format));
+                let bits = self
+                    .call_runtime(&abi::PARAM_FLOAT_TO_BITS, &[value, fmt])?
+                    .ok_or_else(|| Decline::new("param float to bits result"))?;
+                (bits, None)
+            }
+            (Num::Bits(_), Num::Float(NumericWidth::FloatBits(format))) => {
+                let fmt = self
+                    .builder
+                    .ins()
+                    .iconst(types::I32, Self::pack_float_format(format));
+                let float = self
+                    .call_runtime(&abi::PARAM_FLOAT_FROM_BITS, &[value, fmt])?
+                    .ok_or_else(|| Decline::new("param float from bits result"))?;
+                (float, None)
+            }
             (Num::Float(_), Num::Bits(width)) => self.convert_float_bits(value, width),
             (Num::Bits(width), Num::Float(_)) => self.convert_bits_float(value, width),
             _ => {

@@ -962,6 +962,8 @@ fn collection_op(op: MirCollectionOp) -> &'static str {
         MirCollectionOp::MatchGroup => "match_group",
         MirCollectionOp::MatchNamed => "match_named",
         MirCollectionOp::CordCursor => "cord_cursor",
+        MirCollectionOp::Ldexp => "ldexp",
+        MirCollectionOp::TensorLdexp => "tensor_ldexp",
     }
 }
 

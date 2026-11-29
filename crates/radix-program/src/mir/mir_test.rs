@@ -879,7 +879,7 @@ fn record_field_string(
 #[test]
 fn package_mir_artifact_version_is_13_for_lane_math() {
     assert_eq!(
-        PACKAGE_MIR_ARTIFACT_VERSION, 13,
+        PACKAGE_MIR_ARTIFACT_VERSION, 14,
         "the carried semantics schema requires the FMIR artifact version 13 clean break"
     );
 }

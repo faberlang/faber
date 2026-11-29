@@ -598,6 +598,7 @@ impl<'a> DeviceSafeClassifier<'a> {
             | Type::BoundedTextus { .. }
             | Type::BoundedAscii { .. }
             | Type::BoundedOcteti { .. }
+            | Type::SymbolicFloat { .. }
             | Type::Struct(_) => {
                 self.record_policy(format!("device aggregate value type {semantic:?}"));
             }
@@ -1476,7 +1477,8 @@ impl MirVisitor for DeviceSafeClassifier<'_> {
                                     | MirCollectionOp::TensorMath(
                                         MirMathFunction::Sqrt | MirMathFunction::Exp
                                             | MirMathFunction::Sin | MirMathFunction::Cos,
-                                    ),
+                                    )
+                                    | MirCollectionOp::TensorLdexp,
                             )
                             | MirIntrinsic::FilumReduce(_)
                             | MirIntrinsic::Scan(_)
@@ -1520,7 +1522,11 @@ impl MirVisitor for DeviceSafeClassifier<'_> {
             }
             MirStatementKind::RuntimeCall { call, .. }
                 if (self.in_lane_form_function || self.in_single_lane_function)
-                    && self.is_scalar_extremum(call) =>
+                    && (self.is_scalar_extremum(call)
+                        || matches!(
+                            call.intrinsic,
+                            MirIntrinsic::Collection(MirCollectionOp::Ldexp)
+                        )) =>
             {
                 crate::visit::walk_stmt(self, stmt);
             }

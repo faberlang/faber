@@ -326,7 +326,15 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         let Value::Float(float) = value else {
             return None;
         };
-        if policy != FloatPolicy::Trapping || !trapping_float_store_fails(*float, width) {
+        if policy == FloatPolicy::Saturating {
+            if let NumericWidth::FloatBits(format) = width
+                && (!format.is_signed() || format.is_exponent_only())
+            {
+                return Some(Ok(Value::Float(format.saturating_round_f64(*float))));
+            }
+            return None;
+        }
+        if !trapping_float_store_fails(*float, width) {
             return None;
         }
         let text = crate::value::display_float_at_width(*float, Some(NumericWidth::F64));

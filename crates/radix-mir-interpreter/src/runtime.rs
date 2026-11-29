@@ -1031,6 +1031,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             }
             MirCollectionOp::Atan2 => self.scalar_atan2(args, span, return_ty),
             MirCollectionOp::Hypot => self.scalar_hypot(args, span, return_ty),
+            MirCollectionOp::Ldexp => self.scalar_ldexp(args, span, return_ty),
+            MirCollectionOp::TensorLdexp => self.tensor_ldexp(args, span, return_ty),
             MirCollectionOp::TensorGelu => self.tensor_gelu(args, span),
             MirCollectionOp::TensorRelu => self.tensor_relu(args, span),
             MirCollectionOp::TensorSoftmax => self.tensor_softmax(args, span),
@@ -1386,6 +1388,28 @@ pub(crate) fn tensor_value_typed(
                 RunnerError::internal(
                     span,
                     format!("packed tensor element out of range for `{marker}`"),
+                )
+            })?;
+        let tensor = TensorValue::try_contiguous_typed(storage, shape).ok_or_else(|| {
+            RunnerError::internal(span, "tensor shape has unrepresentable strides")
+        })?;
+        return Ok(Value::Tensor(Rc::new(RefCell::new(tensor))));
+    }
+    if let Some(format) =
+        element.and_then(|element| radix_mir_values::dense::packed_float_of_type(types, element))
+        && let Some(dims) = shape
+            .iter()
+            .map(|dim| u64::try_from(*dim).ok())
+            .collect::<Option<Vec<_>>>()
+    {
+        let storage =
+            DenseStorage::packed_float_from_values(format, &dims, data).ok_or_else(|| {
+                RunnerError::internal(
+                    span,
+                    format!(
+                        "packed float tensor element mismatch for `{}`",
+                        format.format_spelling("float")
+                    ),
                 )
             })?;
         let tensor = TensorValue::try_contiguous_typed(storage, shape).ok_or_else(|| {

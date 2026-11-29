@@ -394,6 +394,7 @@ fn type_children(ty: &Type) -> Vec<TypeId> {
         | Type::WitnessRangedInt { .. }
         | Type::PolicyFloat(_, _)
         | Type::RangedFloat { .. }
+        | Type::SymbolicFloat { .. }
         | Type::TensorEdgePolicy(_)
         | Type::SizedInstans(_)
         | Type::Param(_)

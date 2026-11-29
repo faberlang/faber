@@ -283,19 +283,28 @@ impl ExactRational {
         self.round(BF16) as f32
     }
 
-    /// Round directly to `F16`, `BF16`, `F32`, or `F64`, nearest with ties to even.
+    /// Round directly to any binary float width (`f16`, `bf16`, `f32`, `f64`, or parameterized
+    /// `float[S, E, M]`), nearest with ties to even.
     ///
     /// Returns the rounded value widened exactly to `f64`, including signed underflow zero
-    /// and overflow infinity. Returns `None` for every non-float width. This conversion does
-    /// not apply the folding component cap.
+    /// and overflow infinity (or `NaN` for exponent-only `M == 0` underflow/overflow or
+    /// negative input into unsigned `S == 0`). Returns `None` for every non-float width.
+    /// This conversion does not apply the folding component cap.
     #[must_use]
     pub fn round_to_width(&self, width: NumericWidth) -> Option<f64> {
-        let format = match width {
-            NumericWidth::F16 => F16,
-            NumericWidth::BF16 => BF16,
-            NumericWidth::F32 => F32,
-            NumericWidth::F64 => F64,
-            _ => return None,
+        let float_fmt = width.float_format()?;
+        if !float_fmt.is_signed() && self.num.is_negative() {
+            return Some(f64::NAN);
+        }
+        if float_fmt.is_exponent_only() {
+            let mag = round_positive_exponent_only(&self.num.abs(), &self.den, float_fmt)
+                .unwrap_or(f64::NAN);
+            return Some(if self.num.is_negative() { -mag } else { mag });
+        }
+        let format = Format {
+            mantissa_bits: float_fmt.precision_bits(),
+            emin: float_fmt.emin(),
+            emax: float_fmt.emax(),
         };
         Some(self.round(format))
     }
@@ -365,6 +374,73 @@ fn round_positive(num: &Magnus, den: &Magnus, format: Format) -> Option<f64> {
     #[allow(clippy::cast_precision_loss)]
     let value = significand as f64;
     Some(value * power_of_two(i32::try_from(quantum).ok()?))
+}
+
+/// Exact nearest-even rounding of positive `num / den` into an exponent-only (`M == 0`)
+/// format: compares against `1.5 * 2^p = 3 * 2^(p - 1)` without intermediate float rounding.
+fn round_positive_exponent_only(
+    num: &Magnus,
+    den: &Magnus,
+    format: crate::FloatFormat,
+) -> Option<f64> {
+    if num.is_zero() {
+        return Some(f64::NAN);
+    }
+    let diff = i64::try_from(num.bit_len()).ok()? - i64::try_from(den.bit_len()).ok()?;
+    let at_least_binade = if diff >= 0 {
+        *num >= den.shl(diff.unsigned_abs()).ok()?
+    } else {
+        num.shl(diff.unsigned_abs()).ok()? >= *den
+    };
+    let p = if at_least_binade { diff } else { diff - 1 };
+    let bias = i64::from(format.bias());
+    let max_e = i64::try_from(format.max_exp_field()).ok()? - 1;
+    let e_raw = p + bias;
+    // Apply the ruled M == 0 domain limits before rounding:
+    // underflow strictly below `2^(-bias - 1)` and overflow strictly past `2^emax`
+    // both yield NaN; `[2^(-bias - 1), 2^(-bias))` encodes to `2^(-bias)`.
+    if e_raw < -1 || e_raw > max_e {
+        return Some(f64::NAN);
+    }
+    if e_raw == -1 {
+        return Some(crate::float_format::pow2_f64(-format.bias()));
+    }
+    if e_raw == max_e {
+        let is_exact_max = if p >= 0 {
+            *num == den.shl(p.unsigned_abs()).ok()?
+        } else {
+            num.shl(p.unsigned_abs()).ok()? == *den
+        };
+        return Some(if is_exact_max {
+            crate::float_format::pow2_f64(format.emax())
+        } else {
+            f64::NAN
+        });
+    }
+    // Compare `num / den` against `3 * 2^(p - 1)`.
+    let three = Magnus::from(3_u64);
+    let rhs_base = den.clone() * three;
+    let cmp = if p >= 1 {
+        let rhs = rhs_base.shl((p - 1).unsigned_abs()).ok()?;
+        num.cmp(&rhs)
+    } else {
+        let lhs = num.shl((1 - p).unsigned_abs()).ok()?;
+        lhs.cmp(&rhs_base)
+    };
+    let e_rounded = match cmp {
+        Ordering::Less => e_raw,
+        Ordering::Greater => e_raw + 1,
+        Ordering::Equal => {
+            if (e_raw & 1) != 0 {
+                e_raw + 1
+            } else {
+                e_raw
+            }
+        }
+    };
+    Some(crate::float_format::pow2_f64(
+        i32::try_from(e_rounded - bias).ok()?,
+    ))
 }
 
 /// `2^k` for `k` in `[-1074, 1023]`, exact (subnormal below `-1022`).

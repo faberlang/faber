@@ -304,9 +304,73 @@ impl FunctionLower<'_, '_> {
             | Type::PolicyFloat(_, NumericWidth::F16) => self.round_f16(value),
             Type::SizedNumeric(Primitive::Fractus, NumericWidth::BF16)
             | Type::PolicyFloat(_, NumericWidth::BF16) => Ok(self.round_bf16(value)),
+            Type::SizedNumeric(Primitive::Fractus, NumericWidth::FloatBits(format)) => {
+                self.round_param_float(value, *format)
+            }
+            Type::PolicyFloat(
+                radix_types::FloatPolicy::Saturating,
+                NumericWidth::FloatBits(format),
+            ) => self.saturating_round_param_float(value, *format),
+            Type::PolicyFloat(_, NumericWidth::FloatBits(format)) => {
+                self.round_param_float(value, *format)
+            }
+            Type::RangedFloat {
+                policy: radix_types::FloatPolicy::Saturating,
+                width: NumericWidth::FloatBits(format),
+                ..
+            } => self.saturating_round_param_float(value, *format),
+            Type::RangedFloat {
+                width: NumericWidth::F16,
+                ..
+            } => self.round_f16(value),
+            Type::RangedFloat {
+                width: NumericWidth::BF16,
+                ..
+            } => Ok(self.round_bf16(value)),
+            Type::RangedFloat {
+                width: NumericWidth::FloatBits(format),
+                ..
+            } => self.round_param_float(value, *format),
             _ if rounds_f32(self.state.input.types, ty) => Ok(self.round_f32_keeping_nan(value)),
             _ => Ok(value),
         }
+    }
+
+    /// Pack `(signed, exp_bits, mant_bits)` into the CLIF runtime ABI `i32` format word.
+    pub(super) fn pack_float_format(format: radix_types::FloatFormat) -> i64 {
+        i64::from(
+            (u32::from(format.is_signed()) << 16)
+                | (u32::from(format.exp_bits()) << 8)
+                | u32::from(format.mant_bits()),
+        )
+    }
+
+    /// Round `value` once into `format` via the CLIF runtime helper.
+    pub(super) fn round_param_float(
+        &mut self,
+        value: Value,
+        format: radix_types::FloatFormat,
+    ) -> Lowered<Value> {
+        let fmt = self
+            .builder
+            .ins()
+            .iconst(types::I32, Self::pack_float_format(format));
+        self.call_runtime(&abi::PARAM_FLOAT_ROUND, &[value, fmt])?
+            .ok_or_else(|| Decline::new("param float round result"))
+    }
+
+    /// Saturating-round `value` into `format` via the CLIF runtime helper.
+    pub(super) fn saturating_round_param_float(
+        &mut self,
+        value: Value,
+        format: radix_types::FloatFormat,
+    ) -> Lowered<Value> {
+        let fmt = self
+            .builder
+            .ins()
+            .iconst(types::I32, Self::pack_float_format(format));
+        self.call_runtime(&abi::PARAM_FLOAT_SATURATING_ROUND, &[value, fmt])?
+            .ok_or_else(|| Decline::new("param float saturating round result"))
     }
 
     /// Round through the runtime's exact binary16 encoding. The binary32 carrier cannot represent
@@ -351,14 +415,12 @@ impl FunctionLower<'_, '_> {
         value: Value,
         width: NumericWidth,
     ) -> Lowered<Value> {
-        if width == NumericWidth::F64 {
-            Ok(value)
-        } else if width == NumericWidth::F16 {
-            self.round_f16(value)
-        } else if width == NumericWidth::BF16 {
-            Ok(self.round_bf16(value))
-        } else {
-            Ok(self.round_f32_keeping_nan(value))
+        match width {
+            NumericWidth::F64 => Ok(value),
+            NumericWidth::F16 => self.round_f16(value),
+            NumericWidth::BF16 => Ok(self.round_bf16(value)),
+            NumericWidth::FloatBits(format) => self.round_param_float(value, format),
+            _ => Ok(self.round_f32_keeping_nan(value)),
         }
     }
 

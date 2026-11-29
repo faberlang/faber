@@ -183,6 +183,7 @@ impl TypeChecker<'_> {
             | Type::RangedInt { .. }
             | Type::PolicyFloat(_, _)
             | Type::SizedNumeric(..)
+            | Type::SymbolicFloat { .. }
             | Type::Primitive(Primitive::Numerus | Primitive::Fractus) => {
                 self.check_verte_numeric_fact(source, source_resolved, effective_target, span);
             }

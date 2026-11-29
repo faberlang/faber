@@ -71,14 +71,9 @@ fn exact_integer_to_narrow_float(
     span: Span,
 ) -> Result<f64, RunnerError> {
     let exact = ExactRational::from_integer(value);
-    match width {
-        NumericWidth::F16 => Ok(f64::from(exact.to_f16())),
-        NumericWidth::BF16 => Ok(f64::from(exact.to_bf16())),
-        _ => Err(RunnerError::internal(
-            span,
-            "narrow integer conversion requires f16 or bf16",
-        )),
-    }
+    exact.round_to_width(width).ok_or_else(|| {
+        RunnerError::internal(span, "narrow integer conversion requires a float width")
+    })
 }
 
 /// Convert a dynamic `Float` or signed `Int` payload to a width-specific float carrier.
@@ -101,9 +96,13 @@ pub(super) fn extract_float_at_width(
             // WHY: one rounding, nearest-even, straight from the integer;
             // going through f64 first would round twice.
             NumericWidth::F32 => Ok(Value::Float(f64::from(v as f32))),
-            NumericWidth::F16 | NumericWidth::BF16 => Ok(Value::Float(
-                exact_integer_to_narrow_float(Magnus::from_i64(v), width, span)?,
-            )),
+            NumericWidth::F16 | NumericWidth::BF16 | NumericWidth::FloatBits(_) => {
+                Ok(Value::Float(exact_integer_to_narrow_float(
+                    Magnus::from_i64(v),
+                    width,
+                    span,
+                )?))
+            }
             _ => Ok(Value::Float(v as f64)),
         },
         _ => Err(RunnerError::conversion(
@@ -815,6 +814,22 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         recovery: Option<&MirOperand>,
         span: Span,
     ) -> Result<Value, RunnerError> {
+        if policy == FloatPolicy::Saturating
+            && let Value::Float(float) = value
+        {
+            return Ok(Value::Float(crate::value::saturating_float_at_slot(
+                float, width,
+            )));
+        }
+        if policy == FloatPolicy::Trapping
+            && let Value::Float(float) = value
+            && trapping_float_store_fails(float, width)
+        {
+            return match recovery {
+                Some(recovery) => self.eval_recovery(recovery, span),
+                None => Err(RunnerError::internal(span, trap_text::NUMERUS_OVERFLOW)),
+            };
+        }
         let converted =
             self.convert_to_fractus_from(value, source_ty, params, width, recovery, span)?;
         if policy == FloatPolicy::Trapping
@@ -825,6 +840,13 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 Some(recovery) => self.eval_recovery(recovery, span),
                 None => Err(RunnerError::internal(span, trap_text::NUMERUS_OVERFLOW)),
             };
+        }
+        if policy == FloatPolicy::Saturating
+            && let Value::Float(float) = converted
+        {
+            return Ok(Value::Float(crate::value::saturating_float_at_slot(
+                float, width,
+            )));
         }
         Ok(converted)
     }
@@ -996,7 +1018,10 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 Ok(v)
                     if matches!(
                         width,
-                        NumericWidth::F16 | NumericWidth::BF16 | NumericWidth::F32
+                        NumericWidth::F16
+                            | NumericWidth::BF16
+                            | NumericWidth::F32
+                            | NumericWidth::FloatBits(_)
                     ) =>
                 {
                     Ok(Value::Float(round_float_at_slot(v, width)))
@@ -1017,14 +1042,24 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             Value::UInt(v) if matches!(width, NumericWidth::F32) => {
                 Ok(Value::Float(f64::from(v as f32)))
             }
-            Value::Int(v) if matches!(width, NumericWidth::F16 | NumericWidth::BF16) => {
+            Value::Int(v)
+                if matches!(
+                    width,
+                    NumericWidth::F16 | NumericWidth::BF16 | NumericWidth::FloatBits(_)
+                ) =>
+            {
                 Ok(Value::Float(exact_integer_to_narrow_float(
                     Magnus::from_i64(v),
                     width,
                     span,
                 )?))
             }
-            Value::UInt(v) if matches!(width, NumericWidth::F16 | NumericWidth::BF16) => {
+            Value::UInt(v)
+                if matches!(
+                    width,
+                    NumericWidth::F16 | NumericWidth::BF16 | NumericWidth::FloatBits(_)
+                ) =>
+            {
                 Ok(Value::Float(exact_integer_to_narrow_float(
                     Magnus::from_u64(v),
                     width,
@@ -1039,7 +1074,10 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             Value::Float(v)
                 if matches!(
                     width,
-                    NumericWidth::F16 | NumericWidth::BF16 | NumericWidth::F32
+                    NumericWidth::F16
+                        | NumericWidth::BF16
+                        | NumericWidth::F32
+                        | NumericWidth::FloatBits(_)
                 ) =>
             {
                 Ok(Value::Float(round_float_at_slot(v, width)))

@@ -1658,6 +1658,9 @@ impl FunctionLower<'_, '_> {
             MirIntrinsic::Collection(MirCollectionOp::TensorMath2(function)) => {
                 self.tensor_map2(destination, *function, call, &call.args)
             }
+            MirIntrinsic::Collection(MirCollectionOp::TensorLdexp) => {
+                self.tensor_ldexp(destination, call, &call.args)
+            }
             MirIntrinsic::Collection(
                 op @ (MirCollectionOp::TensorAdd
                 | MirCollectionOp::TensorSub

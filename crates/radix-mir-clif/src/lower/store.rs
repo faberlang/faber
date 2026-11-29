@@ -966,7 +966,12 @@ impl FunctionLower<'_, '_> {
             // All explicit conversions land in the f64 carrier. Reapply the target precision
             // before enforcing its policy, including int/bool/runtime conversions that did not
             // perform their own narrow-width round trip.
-            converted = self.round_float_width(converted, width)?;
+            converted = match (policy, width) {
+                (FloatPolicy::Saturating, NumericWidth::FloatBits(format)) => {
+                    self.saturating_round_param_float(converted, format)?
+                }
+                _ => self.round_float_width(converted, width)?,
+            };
             if policy == FloatPolicy::Trapping {
                 let policy_failed = self.trapping_float_failure(converted);
                 failed = Some(match failed {
@@ -1007,7 +1012,12 @@ impl FunctionLower<'_, '_> {
         } else {
             source_failed
         };
-        converted = self.round_float_width(converted, width)?;
+        converted = match (policy, width) {
+            (FloatPolicy::Saturating, NumericWidth::FloatBits(format)) => {
+                self.saturating_round_param_float(converted, format)?
+            }
+            _ => self.round_float_width(converted, width)?,
+        };
         let display = radix_types::ranged_float_display(policy, width, lo, hi, hi_inclusive);
         let range_failure = Failure::FloatStore {
             value: converted,
@@ -1721,11 +1731,8 @@ pub(super) fn ranged_float_clamp_upper(
     if hi_inclusive {
         return hi;
     }
-    if width == NumericWidth::F32 {
-        #[allow(clippy::cast_possible_truncation)]
-        let narrow = hi as f32;
-        f64::from(narrow.next_down())
-    } else {
-        hi.next_down()
+    if let Some(format) = width.float_format() {
+        return format.next_below(hi).unwrap_or(format.min_finite());
     }
+    hi.next_down()
 }

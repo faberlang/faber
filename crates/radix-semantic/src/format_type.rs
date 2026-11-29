@@ -203,7 +203,7 @@ pub fn format_faber_type<F: Fn(DefId) -> String>(
         // Width markers already identify the numeric family; do not invent a wrapper spelling.
         // An unexpected primitive/width pairing remains a display fallback, not a repaired type.
         Type::SizedNumeric(prim, width) => match prim {
-            Primitive::Numerus | Primitive::Fractus => width.faber_marker().to_owned(),
+            Primitive::Numerus | Primitive::Fractus => width.display_marker().into_owned(),
             _ => "ignotum".to_owned(),
         },
 
@@ -234,7 +234,7 @@ pub fn format_faber_type<F: Fn(DefId) -> String>(
                 radix_types::FloatPolicy::Trapping => "exactus",
                 radix_types::FloatPolicy::Saturating => "saturatus",
             };
-            format!("{word}<{}>", width.faber_marker())
+            format!("{word}<{}>", width.display_marker())
         }
         Type::RangedFloat {
             policy,
@@ -249,9 +249,19 @@ pub fn format_faber_type<F: Fn(DefId) -> String>(
             };
             format!(
                 "{word}<{}, {}>",
-                width.faber_marker(),
+                width.display_marker(),
                 radix_types::ranged_float_range_display(*lo, *hi, *hi_inclusive)
             )
+        }
+        Type::SymbolicFloat { sign, exp, mant } => {
+            let exp_s = format_capacity(*exp, types, interner);
+            let mant_s = format_capacity(*mant, types, interner);
+            if matches!(types.get_index(*sign), IndexExpr::Literal(1)) {
+                format!("fractus[{exp_s}, {mant_s}]")
+            } else {
+                let sign_s = format_capacity(*sign, types, interner);
+                format!("fractus[{sign_s}, {exp_s}, {mant_s}]")
+            }
         }
 
         Type::Option(inner) => {

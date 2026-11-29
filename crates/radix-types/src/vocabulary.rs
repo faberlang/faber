@@ -770,6 +770,17 @@ pub enum MirCollectionOp {
     /// Appended to preserve the postcard discriminants of preceding
     /// `MirCollectionOp` variants in FMIR artifacts.
     TensorMath2(MirBinaryMathFunction),
+    /// Scalar binary exponent scaling (`x.ldexp(k)`): operands `[float_x, int_k]`
+    /// compute mathematical `x * 2^k` rounded once to the receiver's binary float format.
+    /// Appended to preserve the postcard discriminants of preceding
+    /// `MirCollectionOp` variants in FMIR artifacts.
+    Ldexp,
+    /// Tensor binary exponent scaling (`t.ldexp(k)`): operands `[float_tensor, int_or_int_tensor]`
+    /// compute elementwise `x * 2^k` rounded once to the receiver's element float format,
+    /// admitting either a scalar integer exponent or an equal-shape integer tensor.
+    /// Appended to preserve the postcard discriminants of preceding
+    /// `MirCollectionOp` variants in FMIR artifacts.
+    TensorLdexp,
 }
 
 /// Identity of a binary math function lifted over equal-shape tensors.

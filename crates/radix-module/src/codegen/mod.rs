@@ -489,6 +489,7 @@ pub fn generate_from_analyzed_with_host(
     radix_codegen_shared::reject_words_type(analysis.types(), target)?;
     radix_codegen_shared::reject_pages_type(analysis.types(), target)?;
     radix_codegen_shared::reject_non_native_int_type(analysis.types(), target)?;
+    radix_codegen_shared::reject_param_float_type(analysis.types(), target)?;
     radix_codegen_shared::reject_ledger_type(analysis.types(), target)?;
     radix_codegen_shared::reject_ranged_int_type(analysis.types(), target)?;
     radix_codegen_shared::reject_ranged_float_type(analysis.types(), target)?;
@@ -1900,6 +1901,7 @@ pub fn generate_c_cli(
         radix_codegen_shared::reject_words_type(types, Target::HirC)?;
         radix_codegen_shared::reject_pages_type(types, Target::HirC)?;
         radix_codegen_shared::reject_non_native_int_type(types, Target::HirC)?;
+        radix_codegen_shared::reject_param_float_type(types, Target::HirC)?;
         radix_codegen_shared::reject_ledger_type(types, Target::HirC)?;
         reject_leaf_routes_in_hir(hir, interner, Target::HirC)?;
         let ir = cli_ir::to_cli_ir(cli_program);
@@ -2161,6 +2163,7 @@ pub fn generate_rust_cli(
         radix_codegen_shared::reject_words_type(types, target)?;
         radix_codegen_shared::reject_pages_type(types, target)?;
         radix_codegen_shared::reject_non_native_int_type(types, target)?;
+        radix_codegen_shared::reject_param_float_type(types, target)?;
         radix_codegen_shared::reject_ledger_type(types, target)?;
         reject_leaf_routes_in_hir(hir, interner, target)?;
         reject_rust_unsupported_types(types)?;

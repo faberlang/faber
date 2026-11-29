@@ -1040,7 +1040,8 @@ impl Validator<'_, '_> {
             | Type::Param(_)
             | Type::BoundedTextus { .. }
             | Type::BoundedAscii { .. }
-            | Type::BoundedOcteti { .. } => {}
+            | Type::BoundedOcteti { .. }
+            | Type::SymbolicFloat { .. } => {}
         }
     }
 

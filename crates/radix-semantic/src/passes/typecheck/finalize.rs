@@ -282,6 +282,12 @@ impl TypeChecker<'_> {
                 let count = self.canonicalize_index(count);
                 self.types.pages(count)
             }
+            Type::SymbolicFloat { sign, exp, mant } => {
+                let sign = self.canonicalize_index(sign);
+                let exp = self.canonicalize_index(exp);
+                let mant = self.canonicalize_index(mant);
+                self.types.symbolic_float(sign, exp, mant)
+            }
             Type::BoundedArray { element, capacity } => {
                 let element = self.canonicalize_type(element);
                 let capacity = self.canonicalize_index(capacity);

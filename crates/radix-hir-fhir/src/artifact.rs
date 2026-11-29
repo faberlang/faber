@@ -903,7 +903,7 @@ pub struct FunctionProvenanceTableWire {
 /// constraints, lockstep reduction sources and binders, synthetic walk-coordinate bindings,
 /// exported AIR-lane callable markers, and the `thread lane` directive carried as data (an
 /// `Itera` lane-domain id, a `Reduction` bool, and no `Scan` field) instead of a binder pair.
-pub const SCHEMA_VERSION: u32 = 94;
+pub const SCHEMA_VERSION: u32 = 95;
 
 /// Runtime boundary at which a retained shape equality must be enforced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

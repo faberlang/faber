@@ -1388,7 +1388,7 @@ fn snapshot_interface_type_inner(
             lo: *lo,
             hi: *hi,
         }),
-        Type::WitnessRangedInt { .. } | Type::RangedFloat { .. } => {
+        Type::WitnessRangedInt { .. } | Type::RangedFloat { .. } | Type::SymbolicFloat { .. } => {
             Err(FileInterfaceError::InferenceTypeUnsupported)
         }
         Type::PolicyFloat(policy, width) => Ok(InterfaceTypeSnapshot::PolicyFloat(*policy, *width)),

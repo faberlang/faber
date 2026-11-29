@@ -160,6 +160,7 @@ impl Walk<'_> {
             | Type::Words { .. }
             | Type::Pages { .. }
             | Type::SizedNumeric(..)
+            | Type::SymbolicFloat { .. }
             | Type::Bits(_)
             | Type::ModularWord(_)
             | Type::SaturatingWord(_)

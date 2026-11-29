@@ -437,6 +437,142 @@ pub(super) unsafe extern "C" fn tensor_map2(
     })
 }
 
+/// Resolve the [`radix_types::FloatFormat`] for a float tensor bridge kind code.
+fn float_format_from_bridge_kind(kind: i64) -> Option<radix_types::FloatFormat> {
+    if let Some((s, e, m)) = device::packed_float_kind_of(kind) {
+        return radix_types::FloatFormat::new(s != 0, e, m);
+    }
+    match kind {
+        device::DENSE_KIND_F64 => Some(radix_types::FloatFormat::F64),
+        device::DENSE_KIND_F32 => Some(radix_types::FloatFormat::F32),
+        device::TENSOR_KIND_F16 => Some(radix_types::FloatFormat::F16),
+        device::TENSOR_KIND_BF16 => Some(radix_types::FloatFormat::BF16),
+        _ => None,
+    }
+}
+
+/// Build a result float tensor for `tensor_ldexp_*`, honoring packed parameterized-float formats.
+fn build_ldexp_tensor(
+    arena: &Arena,
+    state: &mut BridgeState,
+    kind: i64,
+    shape: Vec<i64>,
+    mapped: Vec<Value>,
+) -> i64 {
+    if let Some((s, e, m)) = device::packed_float_kind_of(kind)
+        && let Some(format) = radix_types::FloatFormat::new(s != 0, e, m)
+    {
+        let dims = shape
+            .iter()
+            .map(|dim| u64::try_from(*dim).unwrap_or_else(|_| trap(arena, "invalid tensor shape")))
+            .collect::<Vec<u64>>();
+        let storage =
+            radix_mir_values::dense::DenseStorage::packed_float_from_values(format, &dims, mapped)
+                .unwrap_or_else(|| trap(arena, "packed float tensor layout is invalid"));
+        let tensor = TensorValue::try_contiguous_typed(storage, shape)
+            .unwrap_or_else(|| trap(arena, "tensor shape has unrepresentable strides"));
+        return tensor_handle(state, &Rc::new(RefCell::new(tensor)));
+    }
+    let output_kind = tensor_kind_from_code(arena, kind);
+    match tensor_value_kind(mapped, output_kind, shape, Span::default()) {
+        Ok(Value::Tensor(tensor)) => tensor_handle(state, &tensor),
+        Ok(_) => trap(arena, "tensor ldexp result carrier"),
+        Err(error) => trap(arena, &error.message),
+    }
+}
+
+/// `(left handle, k_bits, unsigned_exp, kind) -> handle`.
+pub(super) unsafe extern "C" fn tensor_ldexp_scalar(
+    arena: *const Arena,
+    left_handle: i64,
+    k_bits: i64,
+    unsigned_exp: i32,
+    kind: i64,
+) -> i64 {
+    // SAFETY: the run's root arena pointer, live for the whole call.
+    let arena = unsafe { &*arena };
+    let format = float_format_from_bridge_kind(kind)
+        .unwrap_or_else(|| trap(arena, "tensor ldexp element kind"));
+    let k: i128 = if unsigned_exp != 0 {
+        i128::from(k_bits as u64)
+    } else {
+        i128::from(k_bits)
+    };
+    with_bridge(arena, move |state| {
+        collect_if_due(arena, state, &[left_handle]);
+        let left = lookup_tensor(arena, state, left_handle);
+        let (shape, xs) = {
+            let left = left.borrow();
+            let values = left
+                .logical_values()
+                .unwrap_or_else(|| trap(arena, "tensor ldexp layout is invalid"));
+            (left.shape.clone(), values)
+        };
+        let mapped = xs
+            .into_iter()
+            .map(|x| {
+                let Value::Float(x) = x else {
+                    trap(arena, "tensor ldexp element type mismatch");
+                };
+                Value::Float(format.ldexp(x, k))
+            })
+            .collect::<Vec<_>>();
+        build_ldexp_tensor(arena, state, kind, shape, mapped)
+    })
+}
+
+/// `(left handle, right handle, unsigned_exp, kind) -> handle`.
+pub(super) unsafe extern "C" fn tensor_ldexp_tensor(
+    arena: *const Arena,
+    left_handle: i64,
+    right_handle: i64,
+    unsigned_exp: i32,
+    kind: i64,
+) -> i64 {
+    // SAFETY: the run's root arena pointer, live for the whole call.
+    let arena = unsafe { &*arena };
+    let format = float_format_from_bridge_kind(kind)
+        .unwrap_or_else(|| trap(arena, "tensor ldexp element kind"));
+    with_bridge(arena, move |state| {
+        collect_if_due(arena, state, &[left_handle, right_handle]);
+        let left = lookup_tensor(arena, state, left_handle);
+        let right = lookup_tensor(arena, state, right_handle);
+        let (shape, xs) = {
+            let left = left.borrow();
+            let values = left
+                .logical_values()
+                .unwrap_or_else(|| trap(arena, "tensor ldexp layout is invalid"));
+            (left.shape.clone(), values)
+        };
+        let ks = {
+            let right = right.borrow();
+            if right.shape != shape {
+                trap(arena, "tensor ldexp operand shapes differ");
+            }
+            right
+                .logical_values()
+                .unwrap_or_else(|| trap(arena, "tensor ldexp exponent layout is invalid"))
+        };
+        let mapped = xs
+            .into_iter()
+            .zip(ks)
+            .map(|(x, k_val)| {
+                let Value::Float(x) = x else {
+                    trap(arena, "tensor ldexp element type mismatch");
+                };
+                let k = match k_val {
+                    Value::UInt(u) => i128::from(u),
+                    Value::Int(i) if unsigned_exp != 0 => i128::from(i as u64),
+                    Value::Int(i) => i128::from(i),
+                    _ => trap(arena, "tensor ldexp exponent element type mismatch"),
+                };
+                Value::Float(format.ldexp(x, k))
+            })
+            .collect::<Vec<_>>();
+        build_ldexp_tensor(arena, state, kind, shape, mapped)
+    })
+}
+
 /// One integer-tensor conversion cell, or the message op 104 would trap with. Checked
 /// narrowing records that message instead of trapping; the trapping conversion calls the same
 /// rules so both routes word an out-of-range cell identically.

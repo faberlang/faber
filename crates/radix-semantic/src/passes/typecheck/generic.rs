@@ -1332,6 +1332,12 @@ impl TypeChecker<'_> {
                 let count = self.freshen_anonymous_index_holes(count, holes);
                 self.types.pages(count)
             }
+            Type::SymbolicFloat { sign, exp, mant } => {
+                let sign = self.freshen_anonymous_index_holes(sign, holes);
+                let exp = self.freshen_anonymous_index_holes(exp, holes);
+                let mant = self.freshen_anonymous_index_holes(mant, holes);
+                self.types.symbolic_float(sign, exp, mant)
+            }
             Type::BoundedArray { element, capacity } => {
                 let element = self.freshen_anonymous_type_holes(element, holes);
                 let capacity = self.freshen_anonymous_index_holes(capacity, holes);
@@ -1621,6 +1627,12 @@ impl TypeChecker<'_> {
             Type::Pages { count } => {
                 let count = self.substitute_index_params(count, shape_vars.as_deref_mut());
                 self.types.pages(count)
+            }
+            Type::SymbolicFloat { sign, exp, mant } => {
+                let sign = self.substitute_index_params(sign, shape_vars.as_deref_mut());
+                let exp = self.substitute_index_params(exp, shape_vars.as_deref_mut());
+                let mant = self.substitute_index_params(mant, shape_vars.as_deref_mut());
+                self.types.symbolic_float(sign, exp, mant)
             }
             Type::BoundedArray { element, capacity } => {
                 let element = self.substitute_type_params(element, vars, shape_vars.as_deref_mut());
@@ -2271,6 +2283,9 @@ fn first_index_arithmetic_error_in_type(
         | radix_types::Type::BoundedOcteti { capacity }
         | radix_types::Type::Words { count: capacity }
         | radix_types::Type::Pages { count: capacity } => check_index(*capacity, seen_indices),
+        radix_types::Type::SymbolicFloat { sign, exp, mant } => check_index(*sign, seen_indices)
+            .or_else(|| check_index(*exp, seen_indices))
+            .or_else(|| check_index(*mant, seen_indices)),
         radix_types::Type::Map(key, value) => check_type(*key, seen_types, seen_indices)
             .or_else(|| check_type(*value, seen_types, seen_indices)),
         radix_types::Type::Ledger(key, value) => check_type(*key, seen_types, seen_indices)

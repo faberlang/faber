@@ -571,6 +571,12 @@ pub(crate) fn import_semantic_type_basic(
             let capacity = import_index_expr_basic(source, target, capacity);
             target.bounded_octeti(capacity)
         }
+        Type::SymbolicFloat { sign, exp, mant } => {
+            let sign = import_index_expr_basic(source, target, sign);
+            let exp = import_index_expr_basic(source, target, exp);
+            let mant = import_index_expr_basic(source, target, mant);
+            target.symbolic_float(sign, exp, mant)
+        }
         Type::Map(key, value) => {
             let key = import_semantic_type_basic(source, target, key, imported);
             let value = import_semantic_type_basic(source, target, value, imported);
@@ -941,6 +947,11 @@ fn type_contains_symbolic(ty: TypeId, types: &TypeTable, require_concrete_sizes:
         }
         Type::Words { count: capacity } | Type::Pages { count: capacity } => {
             index_contains_symbolic(*capacity, types)
+        }
+        Type::SymbolicFloat { sign, exp, mant } => {
+            index_contains_symbolic(*sign, types)
+                || index_contains_symbolic(*exp, types)
+                || index_contains_symbolic(*mant, types)
         }
         Type::WitnessRangedInt { lo, hi, .. } => {
             require_concrete_sizes

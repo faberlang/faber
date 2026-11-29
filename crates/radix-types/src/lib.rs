@@ -28,6 +28,8 @@ mod def_id;
 mod device_mode;
 pub mod exact_rational;
 mod filtrum;
+/// Parameterized binary floating-point format representation and bit-level arithmetic.
+pub mod float_format;
 /// Format-spec parsing, subject validation, and reference value rendering.
 pub mod format_spec;
 mod index;
@@ -53,6 +55,8 @@ pub use big_literal::Magnus;
 /// Backward-companion signature description; see [`companion_abi`].
 pub use companion_abi::BackwardCompanionAbi;
 pub use device_mode::DeviceMode;
+/// Parameterized binary floating-point format; see [`float_format`].
+pub use float_format::FloatFormat;
 
 /// Target-neutral proof/rejection carriers, defined in `capability.rs`.
 pub use capability::{

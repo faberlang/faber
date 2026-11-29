@@ -1691,6 +1691,9 @@ pub enum MirVectorOp {
     /// operation (`Absolute` for [`MirMathFunction::Abs`], `ScalarMath`
     /// otherwise) and assembles the result vector.
     Math(MirMathFunction),
+    /// Lane-wise `x.ldexp(k)` over a float vector and either a scalar integer
+    /// exponent or an equal-width integer vector of exponents.
+    Ldexp,
 }
 
 impl MirVectorOp {
@@ -1706,9 +1709,11 @@ impl MirVectorOp {
             | Self::Crea
             | Self::Swizzle(_)
             | Self::Math(_) => 1,
-            Self::Elementwise { .. } | Self::ElementwiseScalar { .. } | Self::Dot | Self::Cross => {
-                2
-            }
+            Self::Elementwise { .. }
+            | Self::ElementwiseScalar { .. }
+            | Self::Dot
+            | Self::Cross
+            | Self::Ldexp => 2,
             Self::Select => 3,
         }
     }
@@ -1730,6 +1735,7 @@ impl MirVectorOp {
             Self::Crea => "crea",
             Self::Swizzle(_) => "swizzle",
             Self::Math(_) => "math",
+            Self::Ldexp => "ldexp",
         }
     }
 

@@ -247,406 +247,408 @@ intersection_type ::= owned_type ('∩' owned_type)*
 # [118] owned_type
 owned_type ::= ('de' | 'varia' | 'own' | 'copy')? base_type
 # [119] base_type
-base_type ::= hole_type | function_type | width_type_sugar | ratio_type | failable_promissum_type | qualified_type type_arguments?
-# [120] failable_promissum_type
+base_type ::= hole_type | function_type | param_float_type | width_type_sugar | ratio_type | failable_promissum_type | qualified_type type_arguments?
+# [120] param_float_type
+param_float_type ::= 'fractus' '[' figura ',' figura (',' figura)? ']'
+# [121] failable_promissum_type
 failable_promissum_type ::= IDENTIFIER '<' type_annotation alternate_exit_clause '>'
-# [121] ratio_type
+# [122] ratio_type
 ratio_type ::= 'ratio' '<' ('*' | labeled_type_argument (',' labeled_type_argument)*) '>'
-# [122] hole_type
+# [123] hole_type
 hole_type ::= '_'
-# [123] qualified_type
+# [124] qualified_type
 qualified_type ::= type_head ('.' IDENTIFIER)*
-# [124] type_head
+# [125] type_head
 type_head ::= IDENTIFIER | 'modulus'
-# [125] type_arguments
+# [126] type_arguments
 type_arguments ::= '<' type_argument (',' type_argument)* '>'
-# [126] type_argument
+# [127] type_argument
 type_argument ::= labeled_type_argument | range_argument | sized_range_argument | spelled_lift | type_annotation | NATURAL | shape_suffix
-# [127] labeled_type_argument
+# [128] labeled_type_argument
 labeled_type_argument ::= IDENTIFIER ':' type_annotation
-# [128] range_argument
+# [129] range_argument
 range_argument ::= range_bound range_glyph range_bound
-# [129] sized_range_argument
+# [130] sized_range_argument
 sized_range_argument ::= 'magnitudo' range_argument
-# [130] range_glyph
+# [131] range_glyph
 range_glyph ::= '‥' | '…'
-# [131] range_bound
+# [132] range_bound
 range_bound ::= '-'? NATURAL | '-'? NUMBER | '-'? '∞' | 'magnitudo'? IDENTIFIER (('+' | '-') NATURAL)?
-# [132] width_type_sugar
+# [133] width_type_sugar
 width_type_sugar ::= WIDTH_MARKER | WORDS_SUGAR | PAGES_SUGAR | LISTA_WIDTH_SUGAR | (TENSOR_WIDTH_SUGAR | SPARSA_WIDTH_SUGAR | VECTOR_WIDTH_SUGAR) shape_suffix? | MATRIX_WIDTH_SUGAR shape_suffix
-# [133] shape_suffix
+# [134] shape_suffix
 shape_suffix ::= '[' figura_list? ']'
-# [134] figura
+# [135] figura
 figura ::= spelled_lift | figura_product (('+' | '-') NATURAL)*
-# [135] spelled_lift
+# [136] spelled_lift
 spelled_lift ::= 'magnitudo' lift_extent
-# [136] lift_extent
+# [137] lift_extent
 lift_extent ::= '_' | NATURAL | '-' NATURAL | '(' figura ')' | IDENTIFIER | '[' figura_list? ']'
-# [137] figura_product
+# [138] figura_product
 figura_product ::= figura_primary ('/' NATURAL)*
-# [138] figura_primary
+# [139] figura_primary
 figura_primary ::= '_' | NATURAL | IDENTIFIER | '[' figura_list? ']' | '(' figura ')'
-# [139] figura_list
+# [140] figura_list
 figura_list ::= figura (',' (figura | range_argument))*
-# [140] function_type
+# [141] function_type
 function_type ::= '(' type_list? ')' callable_purity? '→' type_annotation alternate_exit_clause?
-# [141] type_list
+# [142] type_list
 type_list ::= type_annotation (',' type_annotation)*
-# [142] si_stmt
+# [143] si_stmt
 si_stmt ::= 'si' si_tail
-# [143] si_tail
+# [144] si_tail
 si_tail ::= expression arm ('sin' si_tail | secus_clause)?
-# [144] secus_clause
+# [145] secus_clause
 secus_clause ::= 'secus' else_arm
-# [145] arm
+# [146] arm
 arm ::= (block_stmt | ergo_joint statement) cape_clause?
-# [146] else_arm
+# [147] else_arm
 else_arm ::= (block_stmt | ergo_joint statement) cape_clause?
-# [147] dum_stmt
+# [148] dum_stmt
 dum_stmt ::= 'dum' expression (block_stmt | ergo_joint statement) cape_clause?
-# [148] itera_stmt
+# [149] itera_stmt
 itera_stmt ::= 'itera' (itera_clause (',' itera_clause)* | 'de' expression) apud_clause? filum_clause? (('varia' | 'sit') itera_binding)? ('si' expression)* (block_stmt | ergo_joint statement) cape_clause?
-# [149] itera_clause
+# [150] itera_clause
 itera_clause ::= ('ex' | 'ab') expression ('cum' expression)* | implied_range ('cum' (implied_range | expression))*
-# [150] implied_range
+# [151] implied_range
 implied_range ::= ('ante' | 'usque') additive_expr ('per' additive_expr)?
-# [151] itera_binding
+# [152] itera_binding
 itera_binding ::= array_pattern | object_pattern | name_slot conversio_expr? (('cum' name_slot conversio_expr?) | (',' name_slot conversio_expr?))*
-# [152] apud_clause
+# [153] apud_clause
 apud_clause ::= 'apud' '[' IDENTIFIER (',' IDENTIFIER)* ']'
-# [153] elige_stmt
+# [154] elige_stmt
 elige_stmt ::= 'elige' expression '{' casu_elige_clause* ceterum_clause? '}' cape_clause?
-# [154] casu_elige_clause
+# [155] casu_elige_clause
 casu_elige_clause ::= 'casu' expression (block_stmt | ergo_joint statement)
-# [155] ceterum_clause
+# [156] ceterum_clause
 ceterum_clause ::= 'ceterum' (block_stmt | ergo_joint statement)
-# [156] discerne_stmt
+# [157] discerne_stmt
 discerne_stmt ::= 'discerne' 'omnia'? discriminants '{' casu_variant_clause* ceterum_clause? '}'
-# [157] discriminants
+# [158] discriminants
 discriminants ::= subject_path ('cum' subject_path)*
-# [158] subject_path
+# [159] subject_path
 subject_path ::= IDENTIFIER ('.' IDENTIFIER)*
-# [159] casu_variant_clause
+# [160] casu_variant_clause
 casu_variant_clause ::= 'casu' patterns (block_stmt | ergo_joint statement)
-# [160] patterns
+# [161] patterns
 patterns ::= pattern ('cum' pattern)*
-# [161] pattern
+# [162] pattern
 pattern ::= pattern_atom ('aut' pattern_atom)*
-# [162] pattern_atom
+# [163] pattern_atom
 pattern_atom ::= '_' | negated_number | literal | type_pattern | (IDENTIFIER ut_pattern?)
-# [163] negated_number
+# [164] negated_number
 negated_number ::= '-' NUMBER
-# [164] type_pattern
+# [165] type_pattern
 type_pattern ::= IDENTIFIER type_arguments? ut_pattern?
-# [165] ut_pattern
+# [166] ut_pattern
 ut_pattern ::= ('ut' IDENTIFIER) | (('sit' | 'varia') pattern_binding (',' pattern_binding)*)
-# [166] pattern_binding
+# [167] pattern_binding
 pattern_binding ::= (IDENTIFIER ('ut' IDENTIFIER)?) | '?'
-# [167] custodi_stmt
+# [168] custodi_stmt
 custodi_stmt ::= 'custodi' '{' si_guard_clause+ '}'
-# [168] si_guard_clause
+# [169] si_guard_clause
 si_guard_clause ::= 'si' expression (block_stmt | ergo_joint statement)
-# [169] ex_stmt
+# [170] ex_stmt
 ex_stmt ::= 'ex' expression ('sit' | 'varia') extract_fields
-# [170] extract_fields
+# [171] extract_fields
 extract_fields ::= extract_field (',' extract_field)* (',' ceteri_field)? | ceteri_field
-# [171] extract_field
+# [172] extract_field
 extract_field ::= IDENTIFIER ('ut' IDENTIFIER)?
-# [172] ceteri_field
+# [173] ceteri_field
 ceteri_field ::= 'ceteri' IDENTIFIER
-# [173] redde_stmt
+# [174] redde_stmt
 redde_stmt ::= 'redde' ('filum' expression? | 'tacebit' expression | expression?)
-# [174] tacebit_stmt
+# [175] tacebit_stmt
 tacebit_stmt ::= 'tacebit' expression
-# [175] cede_stmt
+# [176] cede_stmt
 cede_stmt ::= 'cede' expression
-# [176] rumpe_stmt
+# [177] rumpe_stmt
 rumpe_stmt ::= 'rumpe'
-# [177] perge_stmt
+# [178] perge_stmt
 perge_stmt ::= 'perge'
-# [178] tacet_stmt
+# [179] tacet_stmt
 tacet_stmt ::= 'tacet'
-# [179] siste_stmt
+# [180] siste_stmt
 siste_stmt ::= 'siste'
-# [180] iace_stmt
+# [181] iace_stmt
 iace_stmt ::= iace_expr | iace_guarded_expr
-# [181] iace_expr
+# [182] iace_expr
 iace_expr ::= ('iace' | 'mori') expression
-# [182] iace_guarded_expr
+# [183] iace_guarded_expr
 iace_guarded_expr ::= ('iace' | 'mori') expression NO_NEWLINE 'si' expression
-# [183] cape_clause
+# [184] cape_clause
 cape_clause ::= 'cape' IDENTIFIER block_stmt
-# [184] adfirma_stmt
+# [185] adfirma_stmt
 adfirma_stmt ::= 'adfirma' expression ('mori' expression)?
-# [185] requirit_stmt
+# [186] requirit_stmt
 requirit_stmt ::= 'requirit' expression 'iace' expression
-# [186] reice_stmt
+# [187] reice_stmt
 reice_stmt ::= 'reice' expression 'iace' expression
-# [187] expression
+# [188] expression
 expression ::= assignment
-# [188] transfer
+# [189] transfer
 transfer ::= ternary ('⇇' ternary)?
-# [189] value_marker
+# [190] value_marker
 value_marker ::= 'own' | 'copy'
-# [190] assignment
+# [191] assignment
 assignment ::= transfer ('←' 'copy'? assignment | ('↤' | '↞') assignment via_clause? inline_default?)?
-# [191] inc_dec_stmt
+# [192] inc_dec_stmt
 inc_dec_stmt ::= place ('↑' | '↓')
-# [192] place
+# [193] place
 place ::= call_expr
-# [193] ternary
+# [194] ternary
 ternary ::= aut_expr ('✓' expression '✗' aut_expr)?
-# [194] aut_expr
+# [195] aut_expr
 aut_expr ::= et_expr (('aut') et_expr)*
-# [195] et_expr
+# [196] et_expr
 et_expr ::= equality (('et') equality)*
-# [196] equality
+# [197] equality
 equality ::= comparison equality_tail*
-# [197] equality_tail
+# [198] equality_tail
 equality_tail ::= ('≡' | '≢' | '≅' | '≇' | '≈' | '≉') comparison | ('est' | 'non' 'est') type_annotation
-# [198] comparison
+# [199] comparison
 comparison ::= format_expr (('≺' | '≻' | '≤' | '≥' | '∈' | '∉') format_expr)*
-# [199] format_expr
+# [200] format_expr
 format_expr ::= bitwise_or_expr ('¶' STRING)?
-# [200] bitwise_or_expr
+# [201] bitwise_or_expr
 bitwise_or_expr ::= bitwise_xor_expr ('∨' bitwise_xor_expr)*
-# [201] bitwise_xor_expr
+# [202] bitwise_xor_expr
 bitwise_xor_expr ::= bitwise_and_expr ('⊻' bitwise_and_expr)*
-# [202] bitwise_and_expr
+# [203] bitwise_and_expr
 bitwise_and_expr ::= shift_expr ('∧' shift_expr)*
-# [203] shift_expr
+# [204] shift_expr
 shift_expr ::= range_expr (('⇐' | '⇒') range_expr)*
-# [204] range_expr
+# [205] range_expr
 range_expr ::= additive_expr range_tail?
-# [205] range_tail
+# [206] range_tail
 range_tail ::= ('‥' | '…' | 'ante' | 'usque') additive_expr ('per' additive_expr)?
-# [206] additive_expr
+# [207] additive_expr
 additive_expr ::= multiplicative_expr (('+' | '-' | '⤒' | '⤓') multiplicative_expr)*
-# [207] multiplicative_expr
+# [208] multiplicative_expr
 multiplicative_expr ::= vel_expr (('*' | '/' | '÷' | '%' | '·' | '×' | '⊗' | '⊙' | '⊘') vel_expr)*
-# [208] vel_expr
+# [209] vel_expr
 vel_expr ::= unary_expr ('vel' 'singula'? vel_rhs)*
-# [209] vel_rhs
+# [210] vel_rhs
 vel_rhs ::= unary_expr vel_range_tail?
-# [210] vel_range_tail
+# [211] vel_range_tail
 vel_range_tail ::= ('‥' | '…' | 'ante' | 'usque') unary_expr ('per' unary_expr)?
-# [211] unary_expr
+# [212] unary_expr
 unary_expr ::= ('-' | '¬' | 'non' | '√' | '∛' | '∜' | MATH_WORD) unary_expr | rounding_expr | finge_expr | cast_expr
-# [212] rounding_expr
+# [213] rounding_expr
 rounding_expr ::= '⌊' expression ('⌋' | '⌉') | '⌈' expression '⌉'
-# [213] gradient_expr
+# [214] gradient_expr
 gradient_expr ::= call_expr ('∇' gradient_selection?)?
-# [214] gradient_selection
+# [215] gradient_selection
 gradient_selection ::= '[' gradient_place (',' gradient_place)* ']'
-# [215] gradient_place
+# [216] gradient_place
 gradient_place ::= expression
-# [216] cast_expr
+# [217] cast_expr
 cast_expr ::= gradient_expr ('∷' type_annotation | conversio_expr | '↠' type_annotation via_clause? inline_default?)* inline_default?
-# [217] conversio_expr
+# [218] conversio_expr
 conversio_expr ::= conversio_tail
-# [218] conversio_tail
+# [219] conversio_tail
 conversio_tail ::= '↦' (type_annotation | interval_target) via_clause? inline_default?
-# [219] interval_target
+# [220] interval_target
 interval_target ::= range_expr
-# [220] via_clause
+# [221] via_clause
 via_clause ::= 'via' IDENTIFIER
-# [221] inline_default
+# [222] inline_default
 inline_default ::= '⊥' unary_expr
-# [222] call_expr
+# [223] call_expr
 call_expr ::= primary (call_suffix | member_suffix | transpose_suffix | optional_suffix | non_null_suffix)*
-# [223] call_suffix
+# [224] call_suffix
 call_suffix ::= call_type_args? '(' argument_list ')'
-# [224] member_suffix
+# [225] member_suffix
 member_suffix ::= '.' IDENTIFIER | '[' expression ']'
-# [225] transpose_suffix
+# [226] transpose_suffix
 transpose_suffix ::= '⊺'
-# [226] optional_suffix
+# [227] optional_suffix
 optional_suffix ::= '?.' IDENTIFIER | '?[' expression ']' | '?(' argument_list ')'
-# [227] non_null_suffix
+# [228] non_null_suffix
 non_null_suffix ::= '!.' IDENTIFIER | '![' expression ']' | '!(' argument_list ')'
-# [228] argument_list
+# [229] argument_list
 argument_list ::= (argument (',' argument)*)?
-# [229] argument
+# [230] argument
 argument ::= template_argument | (call_marker | 'axis')? 'sparge'? expression
-# [230] call_marker
+# [231] call_marker
 call_marker ::= 'de' | 'varia' | 'own' | 'copy'
-# [231] template_argument
+# [232] template_argument
 template_argument ::= 'sparge'? IDENTIFIER ':' expression
-# [232] literal
+# [233] literal
 literal ::= NUMBER | STRING | ASCII_STRING | BACKTICK_STRING | OCTETI_STRING | 'verum' | 'falsum' | 'nulla' | '∞' | 'nonnumerus' | 'π'
-# [233] regex_literal
+# [234] regex_literal
 regex_literal ::= REGEX_TYPE_WORD REGEX_BODY | '_' REGEX_BODY
-# [234] primary
+# [235] primary
 primary ::= IDENTIFIER | literal | regex_literal | 'ego' | array_literal | json_literal | typed_constructor | iuncta_expr | ad_expr | clausura_expr | praefixum_expr | scriptum_expr | lege_expr | reducta_expr | carried_reducta_expr | scan_expr | sort_expr | capta_expr | '(' expression ')'
-# [235] ad_expr
+# [236] ad_expr
 ad_expr ::= 'ad' ASCII_STRING ad_opener?
-# [236] ad_opener
+# [237] ad_opener
 ad_opener ::= '(' expression ')'
-# [237] array_literal
+# [238] array_literal
 array_literal ::= '[' array_element_list? ']'
-# [238] array_element_list
+# [239] array_element_list
 array_element_list ::= array_element (',' array_element)*
-# [239] array_element
+# [240] array_element
 array_element ::= argument | '_'
-# [240] iuncta_expr
+# [241] iuncta_expr
 iuncta_expr ::= 'iuncta' type_arguments '[' argument_list? ']'
-# [241] json_literal
+# [242] json_literal
 json_literal ::= '{' (json_member (',' json_member)*)? '}'
-# [242] json_member
+# [243] json_member
 json_member ::= STRING ':' json_value
-# [243] typed_constructor
+# [244] typed_constructor
 typed_constructor ::= type_annotation '{' field_list? '}' construction_source? | hole_type '{' field_list? '}' construction_source? | type_annotation json_literal | hole_type json_literal | '{' field_list '}' construction_source? | type_annotation '[' array_element_list? ']'
-# [244] field_list
+# [245] field_list
 field_list ::= field_init (',' field_init)*
-# [245] field_init
+# [246] field_init
 field_init ::= (field_key '=' expression) | IDENTIFIER
-# [246] field_key
+# [247] field_key
 field_key ::= IDENTIFIER | STRING | '[' expression ']'
-# [247] construction_source
+# [248] construction_source
 construction_source ::= 'ex' call_expr
-# [248] json_value
+# [249] json_value
 json_value ::= json_object | json_array | json_string | json_number | 'true' | 'false' | 'null'
-# [249] json_object
+# [250] json_object
 json_object ::= '{' (json_member (',' json_member)*)? '}'
-# [250] json_array
+# [251] json_array
 json_array ::= '[' (json_value (',' json_value)*)? ']'
-# [251] json_string
+# [252] json_string
 json_string ::= STRING
-# [252] json_number
+# [253] json_number
 json_number ::= NUMBER
-# [253] finge_expr
+# [254] finge_expr
 finge_expr ::= 'finge' qualified_ident ('{' field_list? '}')? ('∷' type_annotation)?
-# [254] qualified_ident
+# [255] qualified_ident
 qualified_ident ::= IDENTIFIER ('.' IDENTIFIER)*
-# [255] praefixum_expr
+# [256] praefixum_expr
 praefixum_expr ::= 'praefixum' block_stmt
-# [256] scriptum_expr
+# [257] scriptum_expr
 scriptum_expr ::= 'scriptum' '(' STRING (',' expression)* ')'
-# [257] lege_expr
+# [258] lege_expr
 lege_expr ::= 'lege' 'lineam'?
-# [258] reducta_head
+# [259] reducta_head
 reducta_head ::= 'reducta' 'via' reducta_op | '∑' | '∏' | '∀' | '∃'
-# [259] reducta_expr
+# [260] reducta_expr
 reducta_expr ::= reducta_head ('ex' reducta_source | implied_range_tight) ('cum' reducta_source)* apud_clause? reducta_group? (filum_clause? reducta_body)?
-# [260] reducta_op
+# [261] reducta_op
 reducta_op ::= 'summa' | 'factum' | 'maxima' | 'minima' | 'argmaxima' | 'argminima' | 'omnia' | 'quilibet' | 'numeratio' | 'prima'
-# [261] reducta_source
+# [262] reducta_source
 reducta_source ::= vel_rhs | implied_range_tight
-# [262] implied_range_tight
+# [263] implied_range_tight
 implied_range_tight ::= ('ante' | 'usque') unary_expr ('per' unary_expr)?
-# [263] reducta_group
+# [264] reducta_group
 reducta_group ::= 'pro' (group_key | '[' expression (',' expression)* ']')
-# [264] group_key
+# [265] group_key
 group_key ::= unary_expr
-# [265] reducta_body
+# [266] reducta_body
 reducta_body ::= ('sit' | 'varia') IDENTIFIER ('cum' IDENTIFIER)* ('si' expression)* (block_stmt | '∴' expression)
-# [266] carried_reducta_expr
+# [267] carried_reducta_expr
 carried_reducta_expr ::= 'reducta' (itera_clause (',' itera_clause)* | 'de' expression) apud_clause? 'fer' expression 'ut' IDENTIFIER (('varia' | 'sit') itera_binding)? ('si' expression)* (block_stmt | '∴' expression)
-# [267] scan_expr
+# [268] scan_expr
 scan_expr ::= 'scan' 'via' scan_op ('scan_total' ('scan_inclusive' | 'scan_exclusive'))? 'ex' expression apud_clause scan_group? scan_order_clause? filum_clause 'sit' IDENTIFIER conversio_tail? block_stmt
-# [268] scan_op
+# [269] scan_op
 scan_op ::= 'summa' | 'factum' | 'maxima' | 'minima' | 'omnia' | 'quilibet' | 'numeratio'
-# [269] scan_group
+# [270] scan_group
 scan_group ::= 'pro' expression
-# [270] scan_order_clause
+# [271] scan_order_clause
 scan_order_clause ::= 'scan_order' ('ascendens' | 'descendens')
-# [271] sort_expr
+# [272] sort_expr
 sort_expr ::= 'ordinata' 'via' sort_direction ('ex' | 'de') expression sort_body?
-# [272] sort_direction
+# [273] sort_direction
 sort_direction ::= 'ascendens' | 'descendens'
-# [273] sort_body
+# [274] sort_body
 sort_body ::= ('sit' | 'varia') IDENTIFIER block_stmt
-# [274] filum_clause
+# [275] filum_clause
 filum_clause ::= 'filum' 'lane'
-# [275] capta_expr
+# [276] capta_expr
 capta_expr ::= 'capta' block_stmt
-# [276] object_pattern
+# [277] object_pattern
 object_pattern ::= '{' pattern_property (',' pattern_property)* '}'
-# [277] pattern_property
+# [278] pattern_property
 pattern_property ::= 'ceteri'? IDENTIFIER ('ut' IDENTIFIER)?
-# [278] array_pattern
+# [279] array_pattern
 array_pattern ::= '[' array_pattern_element (',' array_pattern_element)* ']'
-# [279] array_pattern_element
+# [280] array_pattern_element
 array_pattern_element ::= '?' | 'ceteri'? name_slot
-# [280] nota_stmt
+# [281] nota_stmt
 nota_stmt ::= ('nota' | 'vide' | 'mone' | 'scribe') expression (',' expression)*
-# [281] entry_header
+# [282] entry_header
 entry_header ::= ('argumenta' IDENTIFIER)? 'fiet'? ('exitus' expression)?
-# [282] incipit_stmt
+# [283] incipit_stmt
 incipit_stmt ::= 'incipit' entry_header block_stmt
-# [283] probandum_decl
+# [284] probandum_decl
 probandum_decl ::= 'probandum' STRING proba_modifier* '{' probandum_body '}'
-# [284] probandum_body
+# [285] probandum_body
 probandum_body ::= (praepara_block | probandum_decl | proba_stmt)*
-# [285] proba_stmt
+# [286] proba_stmt
 proba_stmt ::= 'proba' STRING proba_modifier* block_stmt
-# [286] proba_modifier
+# [287] proba_modifier
 proba_modifier ::= 'erratur' | 'omitte' STRING | 'futurum' STRING | 'solum' | 'tag' STRING | 'temporis' NATURAL | 'metior' | 'repete' NATURAL | 'fragilis' NATURAL | 'solum_in' STRING
-# [287] praepara_block
+# [288] praepara_block
 praepara_block ::= ('praepara' | 'praeparabit' | 'postpara' | 'postparabit') 'omnia'? 'fiet'? block_stmt
-# [288] fac_stmt
+# [289] fac_stmt
 fac_stmt ::= 'fac' fac_modifier? block_stmt cape_clause? ('dum' expression)?
-# [289] fac_modifier
+# [290] fac_modifier
 fac_modifier ::= 'omnia' | 'gregatim' | 'machina' | 'idonea'
-# [290] IDENTIFIER
+# [291] IDENTIFIER
 IDENTIFIER ::=
-# [291] MATH_WORD
+# [292] MATH_WORD
 MATH_WORD ::=
-# [292] NUMBER
+# [293] NUMBER
 NUMBER ::=
-# [293] NATURAL
+# [294] NATURAL
 NATURAL ::=
-# [294] STRING
+# [295] STRING
 STRING ::=
-# [295] ASCII_STRING
+# [296] ASCII_STRING
 ASCII_STRING ::=
-# [296] BACKTICK_STRING
+# [297] BACKTICK_STRING
 BACKTICK_STRING ::=
-# [297] OCTETI_STRING
+# [298] OCTETI_STRING
 OCTETI_STRING ::=
-# [298] REGEX_TYPE_WORD
+# [299] REGEX_TYPE_WORD
 REGEX_TYPE_WORD ::=
-# [299] REGEX_BODY
+# [300] REGEX_BODY
 REGEX_BODY ::=
-# [300] NEWLINE
+# [301] NEWLINE
 NEWLINE ::=
-# [301] WIDTH_MARKER
+# [302] WIDTH_MARKER
 WIDTH_MARKER ::=
-# [302] WORDS_SUGAR
+# [303] WORDS_SUGAR
 WORDS_SUGAR ::=
-# [303] PAGES_SUGAR
+# [304] PAGES_SUGAR
 PAGES_SUGAR ::=
-# [304] LISTA_WIDTH_SUGAR
+# [305] LISTA_WIDTH_SUGAR
 LISTA_WIDTH_SUGAR ::=
-# [305] TENSOR_WIDTH_SUGAR
+# [306] TENSOR_WIDTH_SUGAR
 TENSOR_WIDTH_SUGAR ::=
-# [306] SPARSA_WIDTH_SUGAR
+# [307] SPARSA_WIDTH_SUGAR
 SPARSA_WIDTH_SUGAR ::=
-# [307] VECTOR_WIDTH_SUGAR
+# [308] VECTOR_WIDTH_SUGAR
 VECTOR_WIDTH_SUGAR ::=
-# [308] MATRIX_WIDTH_SUGAR
+# [309] MATRIX_WIDTH_SUGAR
 MATRIX_WIDTH_SUGAR ::=
-# [309] FRONTMATTER_DELIMITER
+# [310] FRONTMATTER_DELIMITER
 FRONTMATTER_DELIMITER ::=
-# [310] TOML_LINES
+# [311] TOML_LINES
 TOML_LINES ::=
-# [311] TOML_MARKER
+# [312] TOML_MARKER
 TOML_MARKER ::=
-# [312] FABER_MARKER
+# [313] FABER_MARKER
 FABER_MARKER ::=
-# [313] FABER_TEST_MARKER
+# [314] FABER_TEST_MARKER
 FABER_TEST_MARKER ::=
-# [314] STREAM_MARKER
+# [315] STREAM_MARKER
 STREAM_MARKER ::=
-# [315] STREAM_LINES
+# [316] STREAM_LINES
 STREAM_LINES ::=
-# [316] ANNOTATION_NAME
+# [317] ANNOTATION_NAME
 ANNOTATION_NAME ::=
-# [317] ANNOTATION_FIELD_NAME
+# [318] ANNOTATION_FIELD_NAME
 ANNOTATION_FIELD_NAME ::=
-# [318] NON_NEWLINE_TOKEN
+# [319] NON_NEWLINE_TOKEN
 NON_NEWLINE_TOKEN ::=
-# [319] NO_NEWLINE
+# [320] NO_NEWLINE
 NO_NEWLINE ::=
 ```
 
@@ -803,6 +805,7 @@ NO_NEWLINE ::=
 | [`intersection_type`](#intersection-type) | `#intersection-type` | live |
 | [`owned_type`](#owned-type) | `#owned-type` | live |
 | [`base_type`](#base-type) | `#base-type` | live |
+| [`param_float_type`](#param-float-type) | `#param-float-type` | live |
 | [`failable_promissum_type`](#failable-promissum-type) | `#failable-promissum-type` | live |
 | [`ratio_type`](#ratio-type) | `#ratio-type` | live |
 | [`hole_type`](#hole-type) | `#hole-type` | live |

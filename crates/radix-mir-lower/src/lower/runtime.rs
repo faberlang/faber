@@ -630,7 +630,10 @@ impl FunctionBuilder<'_> {
         }
         if matches!(
             op,
-            MirCollectionOp::ScalarMath(_) | MirCollectionOp::Absolute | MirCollectionOp::Signum
+            MirCollectionOp::ScalarMath(_)
+                | MirCollectionOp::Absolute
+                | MirCollectionOp::Signum
+                | MirCollectionOp::Ldexp
         ) {
             lowered_receiver = self.settle_unsized_float_receiver(receiver, lowered_receiver, expr_ty, expr.span)?;
         }

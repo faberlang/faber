@@ -780,6 +780,97 @@ impl TypeChecker<'_> {
                 return self.types.pages(count);
             }
             (
+                Type::SymbolicFloat {
+                    sign: sa,
+                    exp: ea,
+                    mant: ma,
+                },
+                Type::SymbolicFloat {
+                    sign: sb,
+                    exp: eb,
+                    mant: mb,
+                },
+            ) => {
+                let (Ok(sign), Ok(exp), Ok(mant)) = (
+                    super::tensor_index::unify_tensor_shape_indices(self, sa, sb, span),
+                    super::tensor_index::unify_tensor_shape_indices(self, ea, eb, span),
+                    super::tensor_index::unify_tensor_shape_indices(self, ma, mb, span),
+                ) else {
+                    return self.error_type;
+                };
+                return self.types.symbolic_float(sign, exp, mant);
+            }
+            (
+                Type::SymbolicFloat {
+                    sign: sa,
+                    exp: ea,
+                    mant: ma,
+                },
+                Type::SizedNumeric(Primitive::Fractus, width),
+            )
+            | (
+                Type::SizedNumeric(Primitive::Fractus, width),
+                Type::SymbolicFloat {
+                    sign: sa,
+                    exp: ea,
+                    mant: ma,
+                },
+            ) => {
+                if let Some(format) = width.float_format() {
+                    let sb = self
+                        .types
+                        .intern_index(radix_types::IndexExpr::Literal(u64::from(
+                            format.sign_bits(),
+                        )));
+                    let eb = self
+                        .types
+                        .intern_index(radix_types::IndexExpr::Literal(u64::from(
+                            format.exp_bits(),
+                        )));
+                    let mb = self
+                        .types
+                        .intern_index(radix_types::IndexExpr::Literal(u64::from(
+                            format.mant_bits(),
+                        )));
+                    let (Ok(sign), Ok(exp), Ok(mant)) = (
+                        super::tensor_index::unify_tensor_shape_indices(self, sa, sb, span),
+                        super::tensor_index::unify_tensor_shape_indices(self, ea, eb, span),
+                        super::tensor_index::unify_tensor_shape_indices(self, ma, mb, span),
+                    ) else {
+                        return self.error_type;
+                    };
+                    return self.types.symbolic_float(sign, exp, mant);
+                }
+            }
+            (
+                Type::SymbolicFloat {
+                    sign: sa,
+                    exp: ea,
+                    mant: ma,
+                },
+                Type::Primitive(Primitive::Fractus),
+            )
+            | (
+                Type::Primitive(Primitive::Fractus),
+                Type::SymbolicFloat {
+                    sign: sa,
+                    exp: ea,
+                    mant: ma,
+                },
+            ) => {
+                let sb = self.types.intern_index(radix_types::IndexExpr::Literal(1));
+                let eb = self.types.intern_index(radix_types::IndexExpr::Literal(11));
+                let mb = self.types.intern_index(radix_types::IndexExpr::Literal(52));
+                let (Ok(sign), Ok(exp), Ok(mant)) = (
+                    super::tensor_index::unify_tensor_shape_indices(self, sa, sb, span),
+                    super::tensor_index::unify_tensor_shape_indices(self, ea, eb, span),
+                    super::tensor_index::unify_tensor_shape_indices(self, ma, mb, span),
+                ) else {
+                    return self.error_type;
+                };
+                return self.types.symbolic_float(sign, exp, mant);
+            }
+            (
                 Type::BoundedArray {
                     element: ea,
                     capacity: ca,

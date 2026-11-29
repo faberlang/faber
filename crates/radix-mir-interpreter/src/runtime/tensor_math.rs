@@ -331,6 +331,129 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
         Ok(Value::Float(round_float(y.hypot(x), width)))
     }
 
+    /// Exact single-rounded `x * 2^k` in the receiver's float format.
+    pub(super) fn scalar_ldexp(
+        &mut self,
+        args: &[MirOperand],
+        span: Span,
+        return_ty: MirType,
+    ) -> Result<Value, RunnerError> {
+        let [x_op, k_op] = args else {
+            return Err(RunnerError::internal(span, "ldexp arity"));
+        };
+        let Value::Float(x) = self.eval_operand(x_op, span)? else {
+            return Err(RunnerError::internal(span, "ldexp receiver type mismatch"));
+        };
+        let k: i128 = match self.eval_operand(k_op, span)? {
+            Value::Int(k) => i128::from(k),
+            Value::UInt(k) => i128::from(k),
+            _ => return Err(RunnerError::internal(span, "ldexp exponent type mismatch")),
+        };
+        let format = self
+            .prepared
+            .width_facts
+            .effective(self.types, return_ty.semantic_id())
+            .and_then(NumericWidth::float_format)
+            .unwrap_or(radix_types::FloatFormat::F64);
+        Ok(Value::Float(format.ldexp(x, k)))
+    }
+
+    /// Elementwise `x.ldexp(k)` on a float tensor with either a scalar integer
+    /// exponent or an equal-shape integer tensor of exponents.
+    pub(super) fn tensor_ldexp(
+        &mut self,
+        args: &[MirOperand],
+        span: Span,
+        return_ty: MirType,
+    ) -> Result<Value, RunnerError> {
+        let [receiver, exponent] = args else {
+            return Err(RunnerError::internal(span, "tensor ldexp arity"));
+        };
+        let left = self.tensor_arg(receiver, span)?;
+        let exp_val = self.eval_operand(exponent, span)?;
+        let element = self.tensor_element_type(return_ty);
+        let format = element
+            .and_then(|element| self.prepared.width_facts.effective(self.types, element))
+            .and_then(NumericWidth::float_format)
+            .unwrap_or(radix_types::FloatFormat::F64);
+        let shape = left.borrow().shape.clone();
+        let xs = self.tensor_logical_values(&left, span)?;
+        let mut data = Vec::with_capacity(xs.len());
+        match exp_val {
+            Value::Int(k) => {
+                let k = i128::from(k);
+                for x in xs {
+                    let Value::Float(x) = x else {
+                        return Err(RunnerError::internal(
+                            span,
+                            "tensor ldexp element type mismatch",
+                        ));
+                    };
+                    let mapped = Value::Float(format.ldexp(x, k));
+                    data.push(match element {
+                        Some(element) => self.store_tensor_element(element, mapped, span)?,
+                        None => mapped,
+                    });
+                }
+            }
+            Value::UInt(k) => {
+                let k = i128::from(k);
+                for x in xs {
+                    let Value::Float(x) = x else {
+                        return Err(RunnerError::internal(
+                            span,
+                            "tensor ldexp element type mismatch",
+                        ));
+                    };
+                    let mapped = Value::Float(format.ldexp(x, k));
+                    data.push(match element {
+                        Some(element) => self.store_tensor_element(element, mapped, span)?,
+                        None => mapped,
+                    });
+                }
+            }
+            Value::Tensor(right) => {
+                if right.borrow().shape != shape {
+                    return Err(RunnerError::internal(
+                        span,
+                        "tensor ldexp operand shapes differ",
+                    ));
+                }
+                let ks = self.tensor_logical_values(&right, span)?;
+                for (x, k_val) in xs.into_iter().zip(ks) {
+                    let Value::Float(x) = x else {
+                        return Err(RunnerError::internal(
+                            span,
+                            "tensor ldexp element type mismatch",
+                        ));
+                    };
+                    let k = match k_val {
+                        Value::Int(k) => i128::from(k),
+                        Value::UInt(k) => i128::from(k),
+                        _ => {
+                            return Err(RunnerError::internal(
+                                span,
+                                "tensor ldexp exponent element type mismatch",
+                            ));
+                        }
+                    };
+                    let mapped = Value::Float(format.ldexp(x, k));
+                    data.push(match element {
+                        Some(element) => self.store_tensor_element(element, mapped, span)?,
+                        None => mapped,
+                    });
+                }
+            }
+            _ => {
+                return Err(RunnerError::internal(
+                    span,
+                    "tensor ldexp exponent type mismatch",
+                ));
+            }
+        }
+        tensor_value_typed(self.types, data, element, shape, span)
+    }
+
     /// Map runner GELU over Float cells; retain shape/compatible backing kind.
     pub(super) fn tensor_gelu(
         &mut self,

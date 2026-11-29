@@ -1116,6 +1116,24 @@ fn contains_unresolved_type(
             &mut FxHashSet::default(),
             require_concrete_sizes,
         ),
+        Type::SymbolicFloat { sign, exp, mant } => {
+            !index_is_specializable(
+                *sign,
+                types,
+                &mut FxHashSet::default(),
+                require_concrete_sizes,
+            ) || !index_is_specializable(
+                *exp,
+                types,
+                &mut FxHashSet::default(),
+                require_concrete_sizes,
+            ) || !index_is_specializable(
+                *mant,
+                types,
+                &mut FxHashSet::default(),
+                require_concrete_sizes,
+            )
+        }
         Type::Map(key, value)
         | Type::Ledger(key, value)
         | Type::PromissumFailable(key, value)

@@ -2960,6 +2960,15 @@ pub enum TypeExprKind {
     /// Inline intersection: `T ∩ U`. Binds tighter than `∪`; nested
     /// intersection members are flattened at parse time like unions.
     Intersection(Vec<TypeExpr>),
+    /// Parameterized binary float: `float[E, M]` (`sign: None`) or `float[S, E, M]`.
+    ParamFloat {
+        /// Optional sign bit count (`0` or `1` or symbolic `size` extent); `None` means `1`.
+        sign: Option<Box<FiguraExpr>>,
+        /// Exponent bit count `E`.
+        exp: Box<FiguraExpr>,
+        /// Mantissa (fraction) bit count `M`.
+        mant: Box<FiguraExpr>,
+    },
 }
 
 /// A written function type with ordered parameter types and separate success/error channels.

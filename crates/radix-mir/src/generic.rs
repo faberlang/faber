@@ -357,6 +357,50 @@ fn try_bind_generic_type_witness(
             },
         ) => try_bind_index_witness(types, *expected_count, *actual_count, shape_bindings),
         (
+            Type::SymbolicFloat {
+                sign: es,
+                exp: ee,
+                mant: em,
+            },
+            Type::SymbolicFloat {
+                sign: as_,
+                exp: ae,
+                mant: am,
+            },
+        ) => {
+            try_bind_index_witness(types, *es, *as_, shape_bindings)
+                && try_bind_index_witness(types, *ee, *ae, shape_bindings)
+                && try_bind_index_witness(types, *em, *am, shape_bindings)
+        }
+        (
+            Type::SymbolicFloat {
+                sign: es,
+                exp: ee,
+                mant: em,
+            },
+            Type::SizedNumeric(radix_types::Primitive::Fractus, width),
+        ) => {
+            let Some(fmt) = width.float_format() else {
+                return false;
+            };
+            try_bind_index_literal(types, *es, u64::from(fmt.sign_bits()), shape_bindings)
+                && try_bind_index_literal(types, *ee, u64::from(fmt.exp_bits()), shape_bindings)
+                && try_bind_index_literal(types, *em, u64::from(fmt.mant_bits()), shape_bindings)
+        }
+        (
+            Type::SymbolicFloat {
+                sign: es,
+                exp: ee,
+                mant: em,
+            },
+            Type::Primitive(radix_types::Primitive::Fractus),
+        ) => {
+            let fmt = radix_types::FloatFormat::F64;
+            try_bind_index_literal(types, *es, u64::from(fmt.sign_bits()), shape_bindings)
+                && try_bind_index_literal(types, *ee, u64::from(fmt.exp_bits()), shape_bindings)
+                && try_bind_index_literal(types, *em, u64::from(fmt.mant_bits()), shape_bindings)
+        }
+        (
             Type::BoundedArray {
                 element: expected_element,
                 capacity: expected_capacity,
@@ -727,6 +771,31 @@ fn bind_shape_param(
     } else {
         shape_bindings.insert(param, actual);
         true
+    }
+}
+
+/// Match a possibly-symbolic index expression against a concrete `u64` literal (used when
+/// matching `Type::SymbolicFloat` against a concrete `SizedNumeric(Fractus, ...)`).
+fn try_bind_index_literal(
+    types: &TypeTable,
+    expected: IndexId,
+    value: u64,
+    shape_bindings: &mut MirShapeBindings,
+) -> bool {
+    match types.get_index(expected) {
+        IndexExpr::Literal(lit) => *lit == value,
+        IndexExpr::Param(sym) => {
+            if let Some(bound) = shape_bindings.get(sym).copied() {
+                matches!(types.get_index(bound), IndexExpr::Literal(lit) if *lit == value)
+            } else {
+                if let Some(witness) = existing_literal_index(types, value) {
+                    shape_bindings.insert(*sym, witness);
+                }
+                true
+            }
+        }
+        IndexExpr::Infer(_) => true,
+        _ => false,
     }
 }
 
@@ -1210,6 +1279,9 @@ trait InstantiateWalk {
     /// Clone a semantic node before recursive traversal can mutate its arena.
     fn get(&self, ty: TypeId) -> Type;
 
+    /// Clone an index node from the underlying table.
+    fn get_index(&self, id: IndexId) -> IndexExpr;
+
     /// Resolve a reconstructed type, reporting a read-only miss at the caller's span.
     fn resolve(
         &mut self,
@@ -1230,6 +1302,10 @@ trait InstantiateWalk {
 impl InstantiateWalk for &TypeTable {
     fn get(&self, ty: TypeId) -> Type {
         (*self).get(ty).clone()
+    }
+
+    fn get_index(&self, id: IndexId) -> IndexExpr {
+        (*self).get_index(id).clone()
     }
 
     fn resolve(
@@ -1254,6 +1330,10 @@ impl InstantiateWalk for &TypeTable {
 impl InstantiateWalk for TypeTable {
     fn get(&self, ty: TypeId) -> Type {
         TypeTable::get(self, ty).clone()
+    }
+
+    fn get_index(&self, id: IndexId) -> IndexExpr {
+        TypeTable::get_index(self, id).clone()
     }
 
     fn resolve(
@@ -1571,6 +1651,29 @@ fn instantiate_type_id<W: InstantiateWalk>(
         Type::Pages { count } => {
             let count = types.substitute_index(count, shape_bindings, span)?;
             resolve_type(types, &Type::Pages { count }, span, index)
+        }
+        Type::SymbolicFloat { sign, exp, mant } => {
+            let sign = types.substitute_index(sign, shape_bindings, span)?;
+            let exp = types.substitute_index(exp, shape_bindings, span)?;
+            let mant = types.substitute_index(mant, shape_bindings, span)?;
+            let concrete = match (
+                types.get_index(sign),
+                types.get_index(exp),
+                types.get_index(mant),
+            ) {
+                (IndexExpr::Literal(s), IndexExpr::Literal(e), IndexExpr::Literal(m)) => {
+                    match (s, u8::try_from(e), u8::try_from(m)) {
+                        (0 | 1, Ok(exp_bits), Ok(mant_bits)) => {
+                            radix_types::NumericWidth::float_bits(s == 1, exp_bits, mant_bits)
+                                .map(|w| Type::SizedNumeric(radix_types::Primitive::Fractus, w))
+                        }
+                        _ => None,
+                    }
+                }
+                _ => None,
+            };
+            let target = concrete.unwrap_or(Type::SymbolicFloat { sign, exp, mant });
+            resolve_type(types, &target, span, index)
         }
         Type::Atomic(inner) => instantiate_unary_type(
             types,
@@ -2228,6 +2331,11 @@ fn type_contains_param_inner(types: &TypeTable, ty: TypeId, seen: &mut FxHashSet
         | Type::BoundedOcteti { capacity }
         | Type::Words { count: capacity }
         | Type::Pages { count: capacity } => index_contains_param(types, *capacity),
+        Type::SymbolicFloat { sign, exp, mant } => {
+            index_contains_param(types, *sign)
+                || index_contains_param(types, *exp)
+                || index_contains_param(types, *mant)
+        }
         Type::Map(key, value)
         | Type::Ledger(key, value)
         | Type::PromissumFailable(key, value)

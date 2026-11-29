@@ -1155,6 +1155,7 @@ impl Lowerer<'_> {
             | Type::WitnessRangedInt { .. }
             | Type::PolicyFloat(..)
             | Type::RangedFloat { .. }
+            | Type::SymbolicFloat { .. }
             | Type::SizedInstans(_)
             | Type::Struct(_)
             | Type::Enum(_)

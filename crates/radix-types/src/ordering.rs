@@ -11,7 +11,6 @@
 //! float types are not classified. Semantic ordering checks provide declaration facts;
 //! MIR lowering also uses the built-in-only query. No files or processes are touched.
 
-use crate::numeric_width::NumericWidth;
 use crate::{DefId, Primitive, Type, TypeId, TypeTable};
 
 /// Canonical method name required by the ordering contract, independent of reader locale.
@@ -73,7 +72,7 @@ pub fn ordering_kind(
         // Raw bits have no numeric widening, but their unsigned pattern still has total order.
         Type::Bits(_) => Some(OrderingKind::Integer),
         Type::Primitive(Primitive::Fractus) => Some(OrderingKind::Float),
-        Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32 | NumericWidth::F64) => {
+        Type::SizedNumeric(Primitive::Fractus, width) if width.is_float() => {
             Some(OrderingKind::Float)
         }
         Type::Primitive(Primitive::Textus) => Some(OrderingKind::Text),

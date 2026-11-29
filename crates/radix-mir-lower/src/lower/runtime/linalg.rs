@@ -33,6 +33,8 @@ impl FunctionBuilder<'_> {
         };
         let (op, peer_args): (MirVectorOp, &[HirCallArg]) = if let Some(function) = catalog_math {
             (MirVectorOp::Math(function), &[])
+        } else if method_name == "ldexp" && args.len() == 1 {
+            (MirVectorOp::Ldexp, args)
         } else {
             let method = vector_method_kind(method_name)?;
             match method {
@@ -218,6 +220,11 @@ impl FunctionBuilder<'_> {
         // direct operation for it.
         if let Some(function) = self.receiver_register_math(receiver_ty, method_name, args.len()) {
             return self.lower_matrix_math(function, receiver, expr);
+        }
+        if method_name == "ldexp"
+            && let [arg] = args
+        {
+            return self.lower_matrix_ldexp(receiver, &arg.expr, expr);
         }
         let lhs = self.lower_expr_value(receiver)?;
         let matrix_ty = MirType::semantic(receiver_ty);

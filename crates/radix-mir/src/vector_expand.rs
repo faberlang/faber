@@ -320,6 +320,15 @@ fn expand_site(
                 site.return_ty,
             )
         }
+        MirVectorOp::Ldexp => ldexp_lanes(
+            &mut head,
+            lhs,
+            rhs,
+            is_vector_ty(types, operand_tys[1]),
+            shape.width,
+            shape.element,
+            site.return_ty,
+        ),
         MirVectorOp::Not => not_lanes(&mut head, lhs, shape.width, shape.element, site.return_ty),
         MirVectorOp::Select => {
             let split = SelectSplit {
@@ -767,6 +776,34 @@ fn math_lanes(
 ) -> MirOperand {
     let fields = (0..width)
         .map(|i| b.lane_call(MirIntrinsic::Collection(op), vec![lane(vector, i)], element))
+        .collect();
+    b.construct_vector(fields, result)
+}
+
+/// Lane-wise `x.ldexp(k)` over a float vector and either a scalar integer
+/// exponent or a same-width integer vector of exponents.
+fn ldexp_lanes(
+    b: &mut Lanes<'_>,
+    vector: &MirPlace,
+    exponent: &MirPlace,
+    exponent_is_vector: bool,
+    width: u8,
+    element: MirType,
+    result: MirType,
+) -> MirOperand {
+    let fields = (0..width)
+        .map(|i| {
+            let exp_operand = if exponent_is_vector {
+                lane(exponent, i)
+            } else {
+                MirOperand::Place(exponent.clone())
+            };
+            b.lane_call(
+                MirIntrinsic::Collection(MirCollectionOp::Ldexp),
+                vec![lane(vector, i), exp_operand],
+                element,
+            )
+        })
         .collect();
     b.construct_vector(fields, result)
 }

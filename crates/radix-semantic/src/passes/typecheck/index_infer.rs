@@ -1254,6 +1254,11 @@ fn collect_value_parameter_extents(
         | Type::Pages { count: capacity } => {
             check_index(*capacity, seen_indices, out);
         }
+        Type::SymbolicFloat { sign, exp, mant } => {
+            check_index(*sign, seen_indices, out);
+            check_index(*exp, seen_indices, out);
+            check_index(*mant, seen_indices, out);
+        }
         Type::Map(key, value) | Type::Ledger(key, value) => {
             check_type(*key, seen_types, seen_indices, out);
             check_type(*value, seen_types, seen_indices, out);

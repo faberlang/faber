@@ -698,6 +698,11 @@ fn float_from_pattern(pattern: u64, width: BitsWidth, float: NumericWidth) -> Op
             f64::from(f32::from_bits(u32::try_from(pattern & 0xffff_ffff).ok()?))
         }
         (BitsWidth::B64, NumericWidth::F64) => f64::from_bits(pattern),
+        (bits_w, NumericWidth::FloatBits(format))
+            if u32::from(format.total_bits()) == bits_w.bits() =>
+        {
+            format.decode_to_f64(pattern)
+        }
         _ => return None,
     };
     Some(Value::Float(value))
@@ -739,6 +744,11 @@ fn pattern_from_float(value: &Value, float: NumericWidth, width: BitsWidth) -> O
             u64::from(crate::round_f64_to_f32(*v).to_bits())
         }
         (NumericWidth::F64, BitsWidth::B64) => v.to_bits(),
+        (NumericWidth::FloatBits(format), bits_w)
+            if u32::from(format.total_bits()) == bits_w.bits() =>
+        {
+            format.encode_f64(*v)
+        }
         _ => return None,
     };
     Some(Value::UInt(pattern))

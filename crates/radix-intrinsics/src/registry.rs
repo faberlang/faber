@@ -119,6 +119,10 @@ pub enum IntrinsicParamKind {
     TensorMatmulPeer,
     /// Exactly the atomic cell payload type; no scalar-receiver fallback applies.
     AtomicElement,
+    /// Exponent argument for `.ldexp(k)`: any fixed-width scalar integer (signed or unsigned,
+    /// including policy/ranged integer slots, excluding `d64`/`inf`), or for shaped receivers
+    /// (`Tensor`, `Vector`, `Matrix`) an equal-shape fixed-integer container of the same family.
+    LdexpExponent,
 }
 
 /// A result-type recipe, resolved during semantic analysis rather than by this catalog.
@@ -1070,6 +1074,14 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     intrinsic!(Fractus, "log2", 0, &[], SameAsReceiver, scalar_math Log2),
     intrinsic!(Fractus, "expm1", 0, &[], SameAsReceiver, scalar_math Expm1),
     intrinsic!(Fractus, "log1p", 0, &[], SameAsReceiver, scalar_math Log1p),
+    intrinsic!(
+        Fractus,
+        "ldexp",
+        1,
+        &[IntrinsicParamKind::LdexpExponent],
+        SameAsReceiver,
+        collection Ldexp
+    ),
     // The logistic activation composes existing scalar ops, like SiLU on tensors: its
     // special MIR expansion is why CodegenOnly is not a support verdict.
     intrinsic!(Fractus, "sigmoid", 0, &[], SameAsReceiver, CodegenOnly),
@@ -1322,6 +1334,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     // are float-only, like the unary transcendental lifts above.
     intrinsic!(Tensor, "atan2", 1, &[IntrinsicParamKind::ReceiverSelf], SameAsReceiver, tensor_math2 Atan2),
     intrinsic!(Tensor, "hypot", 1, &[IntrinsicParamKind::ReceiverSelf], SameAsReceiver, tensor_math2 Hypot),
+    intrinsic!(Tensor, "ldexp", 1, &[IntrinsicParamKind::LdexpExponent], SameAsReceiver, collection TensorLdexp),
     intrinsic!(
         Tensor,
         "relu",
@@ -1607,6 +1620,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     intrinsic!(Matrix, "log2", 0, &[], SameAsReceiver, register_math Log2),
     intrinsic!(Matrix, "expm1", 0, &[], SameAsReceiver, register_math Expm1),
     intrinsic!(Matrix, "log1p", 0, &[], SameAsReceiver, register_math Log1p),
+    intrinsic!(Matrix, "ldexp", 1, &[IntrinsicParamKind::LdexpExponent], SameAsReceiver, collection Ldexp),
     // vector
     intrinsic!(
         Vector,
@@ -1712,6 +1726,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     intrinsic!(Vector, "log2", 0, &[], SameAsReceiver, register_math Log2),
     intrinsic!(Vector, "expm1", 0, &[], SameAsReceiver, register_math Expm1),
     intrinsic!(Vector, "log1p", 0, &[], SameAsReceiver, register_math Log1p),
+    intrinsic!(Vector, "ldexp", 1, &[IntrinsicParamKind::LdexpExponent], SameAsReceiver, collection Ldexp),
     // intervallum
     intrinsic!(Intervallum, "clamp", 1, &[IntrinsicParamKind::ReceiverSelf], SameAsReceiver, collection IntervalClamp),
     intrinsic!(Intervallum, "continet", 1, &[IntrinsicParamKind::Inner], Bool, collection IntervalContains),

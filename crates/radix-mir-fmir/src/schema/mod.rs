@@ -120,7 +120,9 @@ mod host_execution_project_test;
 // Version 11 preserves complete compiled device-function provenance.
 // Version 12 carries the word-origin division/remainder operation tags.
 // Version 13 adds the MirVectorOp::Math lane-lifted math variant.
-pub const PACKAGE_MIR_ARTIFACT_VERSION: u32 = 13;
+// Version 14 adds parameterized binary float types (`FloatBits`, `SymbolicFloat`),
+// `MirCollectionOp::Ldexp` / `TensorLdexp`, and `MirVectorOp::Ldexp`.
+pub const PACKAGE_MIR_ARTIFACT_VERSION: u32 = 14;
 
 /// The accepted artifact ABI/schema version of the `DeviceArtifact` packet:
 /// the exact-match admission set for an artifact's declared `abi_version`.

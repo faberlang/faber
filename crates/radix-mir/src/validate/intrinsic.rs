@@ -1697,6 +1697,8 @@ impl Validator<'_, '_> {
             | MirCollectionOp::Maximum
             | MirCollectionOp::Atan2
             | MirCollectionOp::Hypot
+            | MirCollectionOp::Ldexp
+            | MirCollectionOp::TensorLdexp
             | MirCollectionOp::TensorMath2(_)
             | MirCollectionOp::TensorSumAxis
             | MirCollectionOp::TensorReshape
@@ -2488,6 +2490,45 @@ impl Validator<'_, '_> {
                     "hypot result type mismatch",
                 );
             }
+            MirCollectionOp::Ldexp => {
+                let Some(receiver_ty) = first_arg_ty else {
+                    return;
+                };
+                if !matches!(
+                    self.type_kind(receiver_ty),
+                    Type::Primitive(Primitive::Fractus)
+                        | Type::SizedNumeric(Primitive::Fractus, _)
+                        | Type::PolicyFloat(_, _)
+                        | Type::RangedFloat { .. }
+                ) {
+                    self.error(span, "ldexp receiver is not fractus");
+                    return;
+                }
+                if let Some(arg) = call.args.get(1)
+                    && let Some(actual_ty) = self.validate_operand(scope, arg, span)
+                {
+                    let is_fixed_int = match self.type_kind(actual_ty) {
+                        Type::Primitive(Primitive::Numerus)
+                        | Type::ModularWord(_)
+                        | Type::SaturatingWord(_)
+                        | Type::RangedInt { .. }
+                        | Type::WitnessRangedInt { .. } => true,
+                        Type::SizedNumeric(Primitive::Numerus, width) => {
+                            !matches!(width, radix_types::NumericWidth::Inf)
+                        }
+                        _ => false,
+                    };
+                    if !is_fixed_int {
+                        self.error(span, "ldexp exponent is not a fixed integer");
+                    }
+                }
+                self.require_exact(
+                    call.return_ty,
+                    self.policy_float_scalar_value(receiver_ty),
+                    span,
+                    "ldexp result type mismatch",
+                );
+            }
             MirCollectionOp::Absolute | MirCollectionOp::Signum => {
                 let Some(receiver_ty) = first_arg_ty else {
                     return;
@@ -2993,6 +3034,7 @@ impl Validator<'_, '_> {
             | MirCollectionOp::TensorNeg
             | MirCollectionOp::TensorMath(_)
             | MirCollectionOp::TensorMath2(_)
+            | MirCollectionOp::TensorLdexp
             | MirCollectionOp::TensorGelu
             | MirCollectionOp::TensorRelu
             | MirCollectionOp::TensorSoftmax

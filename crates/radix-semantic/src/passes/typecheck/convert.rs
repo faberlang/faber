@@ -579,6 +579,10 @@ fn numeric_fact(ty: &Type) -> Option<NumericFact> {
             },
             width: Some(*width),
         }),
+        Type::SymbolicFloat { .. } => Some(NumericFact {
+            family: NumericFactFamily::Float { rank: None },
+            width: None,
+        }),
         _ => None,
     }
 }
@@ -2397,7 +2401,8 @@ impl TypeChecker<'_> {
             Type::Primitive(Primitive::Fractus)
             | Type::SizedNumeric(Primitive::Fractus, _)
             | Type::PolicyFloat(_, _)
-            | Type::RangedFloat { .. } => PrimitiveConversionFamily::Float,
+            | Type::RangedFloat { .. }
+            | Type::SymbolicFloat { .. } => PrimitiveConversionFamily::Float,
             Type::Param(sym) if self.is_float_param_symbol(*sym) => {
                 PrimitiveConversionFamily::Float
             }

@@ -910,6 +910,36 @@ pub const F16_FROM_BITS: RuntimeSymbol = RuntimeSymbol {
     params: &[I64],
     ret: Some(F64),
 };
+/// Round `f64` once into a packed parameterized float format `(signed<<16)|(E<<8)|M`.
+pub const PARAM_FLOAT_ROUND: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_param_float_round",
+    params: &[F64, I32],
+    ret: Some(F64),
+};
+/// Saturating-round `f64` into a packed parameterized float format.
+pub const PARAM_FLOAT_SATURATING_ROUND: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_param_float_saturating_round",
+    params: &[F64, I32],
+    ret: Some(F64),
+};
+/// Encode `f64` into a packed parameterized float format's bit pattern.
+pub const PARAM_FLOAT_TO_BITS: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_param_float_to_bits",
+    params: &[F64, I32],
+    ret: Some(I64),
+};
+/// Decode a packed parameterized float format bit pattern into exact `f64`.
+pub const PARAM_FLOAT_FROM_BITS: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_param_float_from_bits",
+    params: &[I64, I32],
+    ret: Some(F64),
+};
+/// Compute single-rounded `x * 2^k` in a packed binary float format.
+pub const FLOAT_LDEXP: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_float_ldexp",
+    params: &[F64, I64, I8, I32],
+    ret: Some(F64),
+};
 /// Compile a pattern text: text -> regex handle, or null when the pattern is
 /// rejected (its payload is [`REGEX_ERROR`]).
 pub const REGEX_COMPILE: RuntimeSymbol = RuntimeSymbol {
@@ -2399,6 +2429,59 @@ pub mod device {
         }
     }
 
+    /// First packed-float element-kind code, above all dense/boxed (`0..=15`) and packed-integer
+    /// (`16..=143`) codes. Encodes `(sign_bits, exp_bits, mant_bits)` as
+    /// `PACKED_FLOAT_KIND_BASE + ((s << 10) | (e << 6) | m)`.
+    pub const PACKED_FLOAT_KIND_BASE: i64 = 256;
+
+    /// Encode a parameterized binary float format `(sign_bits, exp_bits, mant_bits)` into a
+    /// collision-free tensor element kind code.
+    #[must_use]
+    pub const fn packed_float_kind_code(sign_bits: u8, exp_bits: u8, mant_bits: u8) -> Option<i64> {
+        if sign_bits > 1
+            || radix_types::FloatFormat::new(sign_bits != 0, exp_bits, mant_bits).is_none()
+        {
+            return None;
+        }
+        let payload = ((sign_bits as i64) << 10) | ((exp_bits as i64) << 6) | (mant_bits as i64);
+        Some(PACKED_FLOAT_KIND_BASE + payload)
+    }
+
+    /// Decode a packed-float element-kind code back to `(sign_bits, exp_bits, mant_bits)`.
+    #[must_use]
+    pub const fn packed_float_kind_of(code: i64) -> Option<(u8, u8, u8)> {
+        if code < PACKED_FLOAT_KIND_BASE {
+            return None;
+        }
+        let payload = code - PACKED_FLOAT_KIND_BASE;
+        if payload >= (1 << 11) {
+            return None;
+        }
+        #[expect(
+            clippy::cast_sign_loss,
+            clippy::cast_possible_truncation,
+            reason = "payload is bounded to 0..2048 above"
+        )]
+        let sign_bits = ((payload >> 10) & 1) as u8;
+        #[expect(
+            clippy::cast_sign_loss,
+            clippy::cast_possible_truncation,
+            reason = "payload is bounded to 0..2048 above"
+        )]
+        let exp_bits = ((payload >> 6) & 0xf) as u8;
+        #[expect(
+            clippy::cast_sign_loss,
+            clippy::cast_possible_truncation,
+            reason = "payload is bounded to 0..2048 above"
+        )]
+        let mant_bits = (payload & 0x3f) as u8;
+        if radix_types::FloatFormat::new(sign_bits != 0, exp_bits, mant_bits).is_some() {
+            Some((sign_bits, exp_bits, mant_bits))
+        } else {
+            None
+        }
+    }
+
     /// Packed-tensor storage and element access: one distinct ABI beside the dense
     /// tensor entries, for `tensor<uK|iK>` values the object runtime keeps as
     /// row-padded 32-bit words. Dense operations reject a packed handle and these
@@ -2671,6 +2754,20 @@ pub mod device {
     pub const TENSOR_MAP2: RuntimeSymbol = RuntimeSymbol {
         name: "__faber_clif_v1_tensor_map2",
         params: &[I64, I64, I64, I64],
+        ret: Some(I64),
+    };
+    /// Scale every element of a float tensor by a scalar integer exponent:
+    /// `(tensor_handle, k_bits, unsigned_exp, element_kind) -> handle`.
+    pub const TENSOR_LDEXP_SCALAR: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_ldexp_scalar",
+        params: &[I64, I64, I32, I64],
+        ret: Some(I64),
+    };
+    /// Elementwise `x.ldexp(k)` over a float tensor and an equal-shape integer tensor:
+    /// `(left_handle, right_handle, unsigned_exp, element_kind) -> handle`.
+    pub const TENSOR_LDEXP_TENSOR: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_ldexp_tensor",
+        params: &[I64, I64, I32, I64],
         ret: Some(I64),
     };
     /// Legacy tensor arithmetic methods, whose floating cells retain f64 intermediates:
@@ -3058,6 +3155,8 @@ pub mod device {
             TENSOR_MATMUL.name,
             TENSOR_MAP.name,
             TENSOR_MAP2.name,
+            TENSOR_LDEXP_SCALAR.name,
+            TENSOR_LDEXP_TENSOR.name,
             TENSOR_METHOD.name,
             TENSOR_ROWS.name,
             TENSOR_STORE.name,
@@ -3352,6 +3451,11 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     REGEX_TEXT,
     F16_TO_BITS,
     F16_FROM_BITS,
+    PARAM_FLOAT_ROUND,
+    PARAM_FLOAT_SATURATING_ROUND,
+    PARAM_FLOAT_TO_BITS,
+    PARAM_FLOAT_FROM_BITS,
+    FLOAT_LDEXP,
     TEXT_CHARS,
     CHAR_FROM_TEXT,
     CHAR_FROM_CODE,
@@ -3662,6 +3766,8 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     device::TENSOR_LIFT,
     device::TENSOR_MAP,
     device::TENSOR_MAP2,
+    device::TENSOR_LDEXP_SCALAR,
+    device::TENSOR_LDEXP_TENSOR,
     device::TENSOR_MATMUL,
     device::TENSOR_ROWS,
     device::PACKED_TENSOR_CREATE,

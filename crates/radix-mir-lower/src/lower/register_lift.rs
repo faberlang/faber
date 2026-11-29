@@ -659,6 +659,45 @@ impl FunctionBuilder<'_> {
         ))
     }
 
+    /// Build a new row-major matrix by applying `.ldexp(k)` to each cell.
+    ///
+    /// Both the receiver matrix and the exponent (either a scalar integer or an equal-shape
+    /// integer matrix) are lowered once in left-to-right source order before per-cell emission.
+    pub(super) fn lower_matrix_ldexp(
+        &mut self,
+        receiver: &HirExpression,
+        exponent: &HirExpression,
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        let (element, rows, columns) = self.matrix_lift_shape(expr)?;
+        let LaneSource::Cells(place) = self.matrix_lift_source(receiver)? else {
+            return None;
+        };
+        let exp_source = self.matrix_lift_source(exponent)?;
+        let element = MirType::semantic(element);
+        let result_ty = self.expr_ty(expr)?;
+        let mut fields = Vec::with_capacity(usize::from(rows) * usize::from(columns));
+        for row in 0..rows {
+            for column in 0..columns {
+                let cell = matrix_cell_operand(&place, row, column);
+                let exp_cell = match &exp_source {
+                    LaneSource::Cells(exp_place) => matrix_cell_operand(exp_place, row, column),
+                    LaneSource::Scalar(scalar) => scalar.clone(),
+                };
+                let mut lanes = MatrixLanes { builder: self, span: expr.span };
+                let value =
+                    lanes.lane_call(MirIntrinsic::Collection(MirCollectionOp::Ldexp), vec![cell, exp_cell], element);
+                fields.push(MirAggregateItem::Operand(value));
+            }
+        }
+        Some(self.construct_temp(
+            MirAggregateKind::Matrix,
+            MirAggregateFields::Ordered(fields),
+            result_ty,
+            expr.span,
+        ))
+    }
+
     /// Build a new row-major matrix by applying one cataloged unary math function to each cell.
     ///
     /// The result shape bounds the unrolling and the receiver is read once as matrix storage.

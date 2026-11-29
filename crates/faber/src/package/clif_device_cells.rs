@@ -631,12 +631,32 @@ pub(super) unsafe extern "C" fn tensor_create(
     // A packed element-kind code carries its width and signedness; it never names a sparse
     // storage, so the dispatch splits here before the dense-kind decode.
     let packed = device::packed_kind_of(kind);
+    let packed_float = device::packed_float_kind_of(kind);
     let shape = shape_from_list(arena, shape, ERR_CREA_INVALID_SHAPE);
     with_bridge(arena, move |state| {
         collect_if_due(arena, state, &[]);
         let fill = cell_value(arena, state, fill_tag, fill_bits);
         let count = tensor_shape_element_count(&shape)
             .unwrap_or_else(|| trap(arena, ERR_CREA_INVALID_SHAPE));
+        if let Some((s, e, m)) = packed_float
+            && let Some(format) = radix_types::FloatFormat::new(s != 0, e, m)
+        {
+            let dims = shape
+                .iter()
+                .map(|dim| {
+                    u64::try_from(*dim).unwrap_or_else(|_| trap(arena, ERR_CREA_INVALID_SHAPE))
+                })
+                .collect::<Vec<u64>>();
+            let storage = radix_mir_values::dense::DenseStorage::packed_float_from_values(
+                format,
+                &dims,
+                vec![fill; count],
+            )
+            .unwrap_or_else(|| trap(arena, "packed float tensor element type mismatch"));
+            let tensor = TensorValue::try_contiguous_typed(storage, shape.clone())
+                .unwrap_or_else(|| trap(arena, "tensor shape has unrepresentable strides"));
+            return tensor_handle(state, &Rc::new(RefCell::new(tensor)));
+        }
         if let Some((bits, signed)) = packed {
             // Packed element: the runner's packed word backing, built exactly as the
             // interpreter's construction packs the fill — `packed_from_values` range-checks
@@ -853,7 +873,13 @@ pub(super) unsafe extern "C" fn tensor_from_flat(
 ) -> i64 {
     // SAFETY: the run's root arena pointer, live for the whole call.
     let arena = unsafe { &*arena };
-    let kind = tensor_kind_from_code(arena, kind);
+    let packed = device::packed_kind_of(kind);
+    let packed_float = device::packed_float_kind_of(kind);
+    let kind = if packed.is_some() || packed_float.is_some() {
+        None
+    } else {
+        tensor_kind_from_code(arena, kind)
+    };
     let shape = extents_from_list(arena, shape);
     // SAFETY: caller holds the flat list live for the call.
     let cells = unsafe { list_cells(arena, flat) };
@@ -877,6 +903,44 @@ pub(super) unsafe extern "C" fn tensor_from_flat(
         } else if data.len() != count {
             state.flat_failure = Some((count, data.len()));
             return 0;
+        }
+        if let Some((s, e, m)) = packed_float
+            && let Some(format) = radix_types::FloatFormat::new(s != 0, e, m)
+        {
+            let dims = shape
+                .iter()
+                .map(|dim| {
+                    u64::try_from(*dim).unwrap_or_else(|_| trap(arena, ERR_ELEMENT_COUNT_OVERFLOW))
+                })
+                .collect::<Vec<u64>>();
+            let storage = radix_mir_values::dense::DenseStorage::packed_float_from_values(
+                format, &dims, data,
+            )
+            .unwrap_or_else(|| trap(arena, "packed float tensor element type mismatch"));
+            let tensor = TensorValue::try_contiguous_typed(storage, shape.clone())
+                .unwrap_or_else(|| trap(arena, "tensor shape has unrepresentable strides"));
+            return tensor_handle(state, &Rc::new(RefCell::new(tensor)));
+        }
+        if let Some((bits, signed)) = packed {
+            let dims = shape
+                .iter()
+                .map(|dim| {
+                    u64::try_from(*dim).unwrap_or_else(|_| trap(arena, ERR_ELEMENT_COUNT_OVERFLOW))
+                })
+                .collect::<Vec<u64>>();
+            let marker = format!("{}{bits}", if signed { 'i' } else { 'u' });
+            let storage = radix_mir_values::dense::DenseStorage::packed_from_values(
+                bits, signed, &dims, data,
+            )
+            .unwrap_or_else(|| {
+                trap(
+                    arena,
+                    &format!("packed tensor element out of range for `{marker}`"),
+                )
+            });
+            let tensor = TensorValue::try_contiguous_typed(storage, shape.clone())
+                .unwrap_or_else(|| trap(arena, "tensor shape has unrepresentable strides"));
+            return tensor_handle(state, &Rc::new(RefCell::new(tensor)));
         }
         match tensor_value_kind(data, kind, shape, Span::default()) {
             Ok(Value::Tensor(tensor)) => tensor_handle(state, &tensor),

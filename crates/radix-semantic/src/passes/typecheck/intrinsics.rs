@@ -819,6 +819,12 @@ pub(super) fn check_intrinsic_method_call(
         return Some(check_list_extend(checker, ctx.inner, args, span));
     }
 
+    if entry.params == [IntrinsicParamKind::LdexpExponent] {
+        return Some(check_ldexp_intrinsic(
+            checker, entry, payload_ty, args, span,
+        ));
+    }
+
     // A syntactic closure selects callback replacement. Other expressions use
     // the catalog's text replacement expectation, not a callable union type.
     if entry.params.contains(&IntrinsicParamKind::TextusOrReplacer)
@@ -1229,8 +1235,17 @@ fn tensor_float_element_allowed(
             if function.float_only()
     ) || matches!(
         entry.mir_kind,
-        IntrinsicMirKind::Collection(radix_types::MirCollectionOp::TensorMath2(_))
-    );
+        IntrinsicMirKind::Collection(
+            radix_types::MirCollectionOp::TensorMath2(_)
+                | radix_types::MirCollectionOp::TensorLdexp
+        )
+    ) || (matches!(
+        entry.receiver,
+        radix_intrinsics::IntrinsicReceiver::Vector | radix_intrinsics::IntrinsicReceiver::Matrix
+    ) && matches!(
+        entry.mir_kind,
+        IntrinsicMirKind::Collection(radix_types::MirCollectionOp::Ldexp)
+    ));
     if !float_only {
         return true;
     }
@@ -1262,6 +1277,78 @@ fn matrix_numeric_element_allowed(
     }
     checker.invalid_operand_types(ISSUE_MATRIX_ARITHMETIC_NUMERIC_ELEMENT_REQUIRED, span);
     false
+}
+
+/// Whether `ty` is a fixed signed or unsigned integer carrier (excluding `d64` and `inf`).
+fn is_ldexp_integer_scalar(types: &crate::TypeTable, ty: TypeId) -> bool {
+    let (_, peeled) = types.peel_access_marker(ty);
+    match types.get(peeled) {
+        Type::Primitive(Primitive::Numerus) => true,
+        Type::SizedNumeric(Primitive::Numerus, width)
+        | Type::ModularWord(width)
+        | Type::SaturatingWord(width)
+        | Type::RangedInt { width, .. }
+        | Type::WitnessRangedInt { width, .. } => width.integer_range().is_some(),
+        _ => false,
+    }
+}
+
+/// Type-check `.ldexp(k)` on `Fractus`, `Tensor`, `Vector`, or `Matrix`.
+fn check_ldexp_intrinsic(
+    checker: &mut TypeChecker<'_>,
+    entry: &MethodIntrinsic,
+    receiver_ty: TypeId,
+    args: &mut [HirCallArg],
+    span: radix_lexer::Span,
+) -> TypeId {
+    if args.len() != 1 {
+        checker.wrong_arity("wrong_number_of_arguments", span);
+        checker.typecheck_call_arg_exprs(args);
+        return checker.error_type;
+    }
+    let arg_ty = checker.check_expr(&mut args[0].expr);
+    let arg_ty = checker.resolve_inferred_type(arg_ty);
+    let arg_span = args[0].expr.span;
+    if matches!(checker.types.get(arg_ty), Type::Error) {
+        return receiver_ty;
+    }
+    if is_ldexp_integer_scalar(checker.types, arg_ty) {
+        return receiver_ty;
+    }
+    let (_, recv_peeled) = checker.types.peel_access_marker(receiver_ty);
+    let (_, arg_peeled) = checker.types.peel_access_marker(arg_ty);
+    let matched_shape = match (
+        entry.receiver,
+        checker.types.get(recv_peeled).clone(),
+        checker.types.get(arg_peeled).clone(),
+    ) {
+        (
+            radix_intrinsics::IntrinsicReceiver::Tensor,
+            Type::Tensor(_, recv_shape),
+            Type::Tensor(arg_elem, arg_shape),
+        ) if is_ldexp_integer_scalar(checker.types, arg_elem) => Some((recv_shape, arg_shape)),
+        (
+            radix_intrinsics::IntrinsicReceiver::Vector,
+            Type::Vector(_, recv_w),
+            Type::Vector(arg_elem, arg_w),
+        ) if is_ldexp_integer_scalar(checker.types, arg_elem) => Some((recv_w, arg_w)),
+        (
+            radix_intrinsics::IntrinsicReceiver::Matrix,
+            Type::Matrix(_, recv_s),
+            Type::Matrix(arg_elem, arg_s),
+        ) if is_ldexp_integer_scalar(checker.types, arg_elem) => Some((recv_s, arg_s)),
+        _ => None,
+    };
+    if let Some((recv_shape, arg_shape)) = matched_shape {
+        if super::tensor_index::unify_tensor_shape_indices(checker, recv_shape, arg_shape, arg_span)
+            .is_err()
+        {
+            return checker.error_type;
+        }
+        return receiver_ty;
+    }
+    checker.invalid_operand_types("ldexp_exponent_must_be_integer", arg_span);
+    checker.error_type
 }
 
 /// Build a synchronous, infallible, monomorphic signature with required owned slots.
@@ -1373,6 +1460,7 @@ fn resolve_param_kind(
             checker.types.function(simple_sig(vec![inner], ret))
         }
         IntrinsicParamKind::ReceiverSelf => ctx.receiver_ty.unwrap_or(checker.error_type),
+        IntrinsicParamKind::LdexpExponent => checker.number_type(),
         IntrinsicParamKind::TensorPeer => {
             // WHY: broadcast elementwise operands share the receiver's element
             // type (strict) but carry an independent shape hole so the argument

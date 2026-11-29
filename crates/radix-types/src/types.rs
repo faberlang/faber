@@ -843,6 +843,7 @@ impl TypeTable {
                 | Type::WitnessRangedInt { .. }
                 | Type::PolicyFloat(_, _)
                 | Type::RangedFloat { .. }
+                | Type::SymbolicFloat { .. }
                 | Type::SizedInstans(_)
                 | Type::Struct(_)
                 | Type::Enum(_)
@@ -1278,6 +1279,7 @@ impl TypeTable {
             | Type::WitnessRangedInt { .. }
             | Type::PolicyFloat(_, _)
             | Type::RangedFloat { .. }
+            | Type::SymbolicFloat { .. }
             | Type::SizedInstans(_) => true,
             _ => false,
         }
@@ -1728,14 +1730,16 @@ impl TypeTable {
         hi_inclusive: bool,
     ) -> TypeId {
         let round = |value: f64| {
-            let value = if width == NumericWidth::F32 {
-                #[allow(clippy::cast_possible_truncation)]
-                {
-                    value as f32 as f64
+            if !value.is_finite() {
+                return value;
+            }
+            if let Some(format) = width.float_format() {
+                if format.is_exponent_only() {
+                    return if value == 0.0 { 0.0 } else { value };
                 }
-            } else {
-                value
-            };
+                let rounded = format.round_f64(value);
+                return if rounded == 0.0 { 0.0 } else { rounded };
+            }
             if value == 0.0 { 0.0 } else { value }
         };
         // Always intern the plain policy-float form beside a ranged cell so a
@@ -1748,6 +1752,29 @@ impl TypeTable {
             hi: round(hi).to_bits(),
             hi_inclusive,
         })
+    }
+
+    /// Allocate a symbolic parameterized binary float (`float[S, E, M]` when at least one
+    /// parameter depends on a generic `size` parameter). If all three indices are concrete
+    /// literals forming a valid [`FloatFormat`], canonicalizes to `Type::SizedNumeric`.
+    pub fn symbolic_float(&mut self, sign: IndexId, exp: IndexId, mant: IndexId) -> TypeId {
+        if let (IndexExpr::Literal(s), IndexExpr::Literal(e), IndexExpr::Literal(m)) = (
+            self.get_index(sign).clone(),
+            self.get_index(exp).clone(),
+            self.get_index(mant).clone(),
+        ) && let (Some(signed), Ok(exp_bits), Ok(mant_bits)) = (
+            match s {
+                0 => Some(false),
+                1 => Some(true),
+                _ => None,
+            },
+            u8::try_from(e),
+            u8::try_from(m),
+        ) && let Some(width) = NumericWidth::float_bits(signed, exp_bits, mant_bits)
+        {
+            return self.sized_numeric(Primitive::Fractus, width);
+        }
+        self.intern(Type::SymbolicFloat { sign, exp, mant })
     }
 
     /// Policy, width, rounded endpoint bits and upper-end posture of a ranged float; aliases peeled.
@@ -1933,6 +1960,22 @@ impl TypeTable {
                     hi_inclusive: bi,
                 },
             ) => ap == bp && aw == bw && alo == blo && ahi == bhi && ai == bi,
+            (
+                Type::SymbolicFloat {
+                    sign: a_s,
+                    exp: a_e,
+                    mant: a_m,
+                },
+                Type::SymbolicFloat {
+                    sign: b_s,
+                    exp: b_e,
+                    mant: b_m,
+                },
+            ) => {
+                self.index_equals(*a_s, *b_s)
+                    && self.index_equals(*a_e, *b_e)
+                    && self.index_equals(*a_m, *b_m)
+            }
             (Type::SizedInstans(ap), Type::SizedInstans(bp)) => ap == bp,
             // Bare seconds default and explicit `instans<N>` are distinct semantic types.
             (Type::Primitive(Primitive::Instans), Type::SizedInstans(_))
@@ -2380,6 +2423,24 @@ impl TypeTable {
             (Type::Array(_) | Type::Map(_, _), Type::Primitive(Primitive::Valor)) => true,
             // The internal byte-buffer carrier widens to `valor` like any list.
             (Type::Primitive(Primitive::Octeti), Type::Primitive(Primitive::Valor)) => true,
+
+            (
+                Type::SymbolicFloat {
+                    sign: a_s,
+                    exp: a_e,
+                    mant: a_m,
+                },
+                Type::SymbolicFloat {
+                    sign: b_s,
+                    exp: b_e,
+                    mant: b_m,
+                },
+            ) => {
+                self.index_equals(*a_s, *b_s)
+                    && self.index_equals(*a_e, *b_e)
+                    && self.index_equals(*a_m, *b_m)
+            }
+            (Type::SymbolicFloat { .. }, Type::Primitive(Primitive::Valor)) => true,
 
             // Structural assignability: type-argument positions are invariant
             // everywhere. A container of one element type never stands in for
@@ -2880,6 +2941,15 @@ pub enum Type {
     /// Recovery sentinel substituted after an earlier type error so one
     /// mistake does not cascade; equal only to itself and assignable nowhere.
     Error,
+
+    /// Parameterized binary float `float[S, E, M]` whose sign, exponent, or mantissa
+    /// extent is a symbolic `size` term (generic `<size E, size M>`). Concrete literal
+    /// extents canonicalize to [`Type::SizedNumeric`] via [`TypeTable::symbolic_float`].
+    SymbolicFloat {
+        sign: IndexId,
+        exp: IndexId,
+        mant: IndexId,
+    },
 }
 
 impl Hash for Type {
@@ -3005,6 +3075,11 @@ impl Hash for Type {
             }
             Self::Union(members) | Self::Tuple(members) | Self::Intersection(members) => {
                 members.hash(state);
+            }
+            Self::SymbolicFloat { sign, exp, mant } => {
+                sign.hash(state);
+                exp.hash(state);
+                mant.hash(state);
             }
             Self::Error => {}
         }
@@ -3727,6 +3802,9 @@ fn type_refs_in_bounds(ty: &Type, types_len: usize, indices_len: usize) -> bool 
         | Type::BoundedOcteti { capacity }
         | Type::Words { count: capacity }
         | Type::Pages { count: capacity } => index_in_bounds(capacity),
+        Type::SymbolicFloat { sign, exp, mant } => {
+            index_in_bounds(sign) && index_in_bounds(exp) && index_in_bounds(mant)
+        }
         Type::Primitive(_)
         | Type::TensorEdgePolicy(_)
         | Type::SizedNumeric(_, _)

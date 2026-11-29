@@ -253,7 +253,12 @@ impl super::FaberCodegen<'_> {
             // `float<f32>` spellings are retired; the policy words
             // (`trapping`, `wrapping`, `saturating`) keep their own heads.
             Type::SizedNumeric(prim, width) => match prim {
-                Primitive::Numerus | Primitive::Fractus => width.faber_marker().to_owned(),
+                Primitive::Numerus => width.faber_marker().to_owned(),
+                Primitive::Fractus => width
+                    .faber_spelling(
+                        surface.type_surface(TypeBindingKind::Primitive(Primitive::Fractus)),
+                    )
+                    .into_owned(),
                 _ => surface
                     .type_surface(TypeBindingKind::Primitive(Primitive::Ignotum))
                     .to_owned(),
@@ -296,7 +301,9 @@ impl super::FaberCodegen<'_> {
             Type::PolicyFloat(policy, width) => format!(
                 "{}<{}>",
                 surface.type_surface(policy_word_binding(*policy)),
-                width.faber_marker()
+                width.faber_spelling(
+                    surface.type_surface(TypeBindingKind::Primitive(Primitive::Fractus))
+                )
             ),
 
             Type::Option(inner) => {
@@ -488,6 +495,17 @@ impl super::FaberCodegen<'_> {
                     self.list_count_to_faber(*count, surface)
                 ),
             },
+            Type::SymbolicFloat { sign, exp, mant } => {
+                let head = surface.type_surface(TypeBindingKind::Primitive(Primitive::Fractus));
+                let exp_s = self.format_figura(*exp, surface);
+                let mant_s = self.format_figura(*mant, surface);
+                if matches!(self.types.get_index(*sign), IndexExpr::Literal(1)) {
+                    format!("{head}[{exp_s}, {mant_s}]")
+                } else {
+                    let sign_s = self.format_figura(*sign, surface);
+                    format!("{head}[{sign_s}, {exp_s}, {mant_s}]")
+                }
+            }
         }
     }
 
@@ -693,7 +711,9 @@ impl super::FaberCodegen<'_> {
                 Ok(format!(
                     "{}<{}>",
                     surface.type_surface(policy_word_binding(*policy)),
-                    width.faber_marker()
+                    width.faber_spelling(
+                        surface.type_surface(TypeBindingKind::Primitive(Primitive::Fractus))
+                    )
                 ))
             }
             Type::RangedFloat {
@@ -706,7 +726,9 @@ impl super::FaberCodegen<'_> {
                 Some(range) => Ok(format!(
                     "{}<{}, {}>",
                     surface.type_surface(policy_word_binding(*policy)),
-                    width.faber_marker(),
+                    width.faber_spelling(
+                        surface.type_surface(TypeBindingKind::Primitive(Primitive::Fractus))
+                    ),
                     range
                 )),
                 None => Ok(Self::ranged_float_to_faber(
@@ -1019,10 +1041,27 @@ impl super::FaberCodegen<'_> {
             Type::SizedNumeric(prim, width) => {
                 Self::expect_no_form_args(form)?;
                 match prim {
-                    Primitive::Numerus | Primitive::Fractus => Ok(width.faber_marker().to_owned()),
+                    Primitive::Numerus => Ok(width.faber_marker().to_owned()),
+                    Primitive::Fractus => Ok(width
+                        .faber_spelling(
+                            surface.type_surface(TypeBindingKind::Primitive(Primitive::Fractus)),
+                        )
+                        .into_owned()),
                     _ => Err(malformed_type_form(
                         "sized numeric witness carries an unsupported primitive family".to_owned(),
                     )),
+                }
+            }
+            Type::SymbolicFloat { sign, exp, mant } => {
+                Self::expect_no_form_args(form)?;
+                let head = surface.type_surface(TypeBindingKind::Primitive(Primitive::Fractus));
+                let exp_s = self.format_figura(*exp, surface);
+                let mant_s = self.format_figura(*mant, surface);
+                if matches!(self.types.get_index(*sign), IndexExpr::Literal(1)) {
+                    Ok(format!("{head}[{exp_s}, {mant_s}]"))
+                } else {
+                    let sign_s = self.format_figura(*sign, surface);
+                    Ok(format!("{head}[{sign_s}, {exp_s}, {mant_s}]"))
                 }
             }
             Type::SizedInstans(precision) => {
@@ -1082,7 +1121,9 @@ impl super::FaberCodegen<'_> {
                 Ok(format!(
                     "{}<{}>",
                     surface.type_surface(policy_word_binding(*policy)),
-                    width.faber_marker()
+                    width.faber_spelling(
+                        surface.type_surface(TypeBindingKind::Primitive(Primitive::Fractus))
+                    )
                 ))
             }
             Type::RangedFloat {
@@ -1095,7 +1136,9 @@ impl super::FaberCodegen<'_> {
                 Some(range) => Ok(format!(
                     "{}<{}, {}>",
                     surface.type_surface(policy_word_binding(*policy)),
-                    width.faber_marker(),
+                    width.faber_spelling(
+                        surface.type_surface(TypeBindingKind::Primitive(Primitive::Fractus))
+                    ),
                     range
                 )),
                 None => Ok(Self::ranged_float_to_faber(
@@ -1724,7 +1767,9 @@ impl super::FaberCodegen<'_> {
         format!(
             "{}<{}, {range}>",
             surface.type_surface(policy_word_binding(policy)),
-            width.faber_marker()
+            width.faber_spelling(
+                surface.type_surface(TypeBindingKind::Primitive(Primitive::Fractus))
+            )
         )
     }
 

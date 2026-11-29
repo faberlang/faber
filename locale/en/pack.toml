@@ -485,6 +485,7 @@ log2 = "log2"
 expm1 = "expm1"
 log1p = "log1p"
 hypot = "hypot"
+ldexp = "ldexp"
 relu = "relu"
 cross_entropy = "cross_entropy"
 softmax = "softmax"
@@ -1662,6 +1663,10 @@ help = "a bare `∪` is a type hole; use concrete types before `∩`, such as `A
 message = "`∪` cannot follow a `∪` hole in a type"
 help = "use bare `∪` by itself as a type hole, or write a member after a binary union: `A ∪ B`"
 
+[diagnostics.PARSE040.issues.param_float_arity]
+message = "parameterized {fractus} expects 2 or 3 bracketed parameters (`[E, M]` or `[S, E, M]`), got {count}"
+help = "write `{fractus}[E, M]` for a signed format (e.g. `{fractus}[4, 3]`) or `{fractus}[S, E, M]` with sign bit count `0` or `1` (e.g. `{fractus}[0, 8, 0]`)"
+
 [diagnostics.PARSE041]
 message = "invalid type annotation"
 help = "check type annotation form"
@@ -2128,6 +2133,14 @@ help = "start the range at 0, or use a signed width such as i32"
 [diagnostics.SEM008.issues.ranged_policy_width_unsupported]
 message = "a ranged store policy needs a bounded integer width"
 help = "use an integer width such as u8 or i32, or a float width such as f32 or f64"
+
+[diagnostics.SEM008.issues.param_float_extent_not_static]
+message = "parameterized {fractus} parameters must resolve to static integer constants"
+help = "use integer literals or in-scope `size` generic parameters in `{fractus}[E, M]` / `{fractus}[S, E, M]`"
+
+[diagnostics.SEM008.issues.param_float_invalid_format]
+message = "invalid parameterized {fractus} format"
+help = "require `S` in `0..=1`, `E` in `1..=11` (`E >= 2` when `M >= 1`), `M` in `0..=52`, and `S + E + M <= 64`"
 
 [diagnostics.SEM008.issues.ranged_policy_float_bound_integer_width]
 message = "a float bound needs a float width"
@@ -4143,6 +4156,10 @@ help = "pass string or ascii values that contain exactly one Unicode scalar"
 [diagnostics.SEM011.issues.numeric_operand_required]
 message = "numeric operand required"
 help = "use a numeric operand for this operator"
+
+[diagnostics.SEM011.issues.ldexp_exponent_must_be_integer]
+message = "`ldexp` exponent must be a fixed-width integer"
+help = "pass a fixed signed or unsigned integer (e.g. `int`, `i32`, `u8`) or an equal-shape integer container"
 
 [diagnostics.SEM011.issues.numeric_value_equality_operands_required]
 message = "≈ requires numeric operands; use ≅ for promoted exact equality or .approx for explicit tolerance"

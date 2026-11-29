@@ -1817,6 +1817,12 @@ pub(super) fn import_semantic_type_with_nominal(
             let capacity = import_index_expr_with_nominal(source, target, capacity, nominal);
             target.bounded_octeti(capacity)
         }
+        Type::SymbolicFloat { sign, exp, mant } => {
+            let sign = import_index_expr_with_nominal(source, target, sign, nominal);
+            let exp = import_index_expr_with_nominal(source, target, exp, nominal);
+            let mant = import_index_expr_with_nominal(source, target, mant, nominal);
+            target.symbolic_float(sign, exp, mant)
+        }
         Type::Map(key, value) => {
             let key = import_semantic_type_with_nominal(source, target, key, imported, nominal);
             let value = import_semantic_type_with_nominal(source, target, value, imported, nominal);

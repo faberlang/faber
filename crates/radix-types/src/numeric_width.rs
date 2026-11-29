@@ -18,9 +18,11 @@
 //! memoization; there is no file or process I/O here. Invalid arena/interner IDs can panic,
 //! callback panics propagate, and recursive alias queries have no depth guard.
 
+use crate::float_format::FloatFormat;
 use crate::index::{IndexExpr, IndexId};
 use crate::{FloatPolicy, InferVar, IntPolicy, MarkerFamily, Primitive, Type, TypeId, TypeTable};
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 
 /// Locale-neutral marker for a fixed-width number or the unbounded integer.
 ///
@@ -60,9 +62,14 @@ pub enum NumericWidth {
     /// Decimal `numerus` carrier: an `i64` scaled by `10^-8`, not a binary float.
     D64,
     /// Unbounded integer `inf`: finite integer values without fixed magnitude limits.
-    /// There is no infinity value and `integer_range()` returns `None`. Kept last to
-    /// preserve the serialized indices of the earlier variants.
+    /// There is no infinity value and `integer_range()` returns `None`. Kept before
+    /// later extensions to preserve serialized indices of earlier variants.
     Inf,
+    /// Parameterized binary float `float[E, M]` or `float[S, E, M]` for formats other
+    /// than the canonical aliases `f16` (`float[5, 10]`), `bf16` (`float[8, 7]`),
+    /// `f32` (`float[8, 23]`), and `f64` (`float[11, 52]`). Kept at the end to
+    /// preserve existing serialized indices.
+    FloatBits(FloatFormat),
 }
 
 /// Raw-bits width marker (`b8`, `b16`, `b32`, `b64`).
@@ -309,6 +316,11 @@ pub enum WidthLowerIssue {
     /// one-argument shapes (`wrapping<list<T>>`) keep their own width-shape
     /// issues.
     RangedListPolicyWord,
+    /// Parameterized float `float[E, M]` / `float[S, E, M]` extent is not a static size.
+    ParamFloatExtentNotStatic,
+    /// Parameterized float `float[E, M]` / `float[S, E, M]` violates `S in 0..=1`,
+    /// `E in 1..=11` (`E >= 2` when `M >= 1`), `M in 0..=52`, or `S + E + M <= 64`.
+    ParamFloatInvalidFormat,
 }
 
 impl WidthLowerIssue {
@@ -362,6 +374,10 @@ impl WidthLowerIssue {
     pub const RANGED_LIST_BOUND_NEGATIVE: &str = "ranged_list_bound_negative";
     /// Diagnostic key for a list range wrapped in a numeric store-policy word.
     pub const RANGED_LIST_POLICY_WORD: &str = "ranged_list_policy_word";
+    /// Diagnostic key for a non-static extent inside `float[E, M]` / `float[S, E, M]`.
+    pub const PARAM_FLOAT_EXTENT_NOT_STATIC: &str = "param_float_extent_not_static";
+    /// Diagnostic key for out-of-bounds `(S, E, M)` in `float[E, M]` / `float[S, E, M]`.
+    pub const PARAM_FLOAT_INVALID_FORMAT: &str = "param_float_invalid_format";
     /// A list count written without the `size` marker: a bare number or name
     /// (`list<T, 4>`, retired) or a bare range (`list<T, 1…8>`, which would
     /// bound a value). The count is `list<T, size 4>` or `list<T, size 1…8>`.
@@ -405,6 +421,8 @@ impl WidthLowerIssue {
             Self::RangedListEmpty => Self::RANGED_LIST_EMPTY,
             Self::RangedListBoundNegative => Self::RANGED_LIST_BOUND_NEGATIVE,
             Self::RangedListPolicyWord => Self::RANGED_LIST_POLICY_WORD,
+            Self::ParamFloatExtentNotStatic => Self::PARAM_FLOAT_EXTENT_NOT_STATIC,
+            Self::ParamFloatInvalidFormat => Self::PARAM_FLOAT_INVALID_FORMAT,
         }
     }
 }
@@ -436,6 +454,59 @@ impl NumericWidth {
         }
     }
 
+    /// Construct the canonical binary-float width for `(signed, exp_bits, mant_bits)`, or `None`.
+    ///
+    /// Canonicalizes the four built-in aliases:
+    /// - `(true, 5, 10)` -> `F16`
+    /// - `(true, 8, 7)` -> `BF16`
+    /// - `(true, 8, 23)` -> `F32`
+    /// - `(true, 11, 52)` -> `F64`
+    #[must_use]
+    pub const fn float_bits(signed: bool, exp_bits: u8, mant_bits: u8) -> Option<Self> {
+        let Some(format) = FloatFormat::new(signed, exp_bits, mant_bits) else {
+            return None;
+        };
+        if signed {
+            match (exp_bits, mant_bits) {
+                (5, 10) => return Some(Self::F16),
+                (8, 7) => return Some(Self::BF16),
+                (8, 23) => return Some(Self::F32),
+                (11, 52) => return Some(Self::F64),
+                _ => {}
+            }
+        }
+        Some(Self::FloatBits(format))
+    }
+
+    /// Parameterized binary-float descriptor for every binary float width (`f16`, `bf16`,
+    /// `f32`, `f64`, and `FloatBits`); `None` for integer, decimal, and `inf` widths.
+    #[must_use]
+    pub const fn float_format(self) -> Option<FloatFormat> {
+        match self {
+            Self::F16 => Some(FloatFormat::F16),
+            Self::BF16 => Some(FloatFormat::BF16),
+            Self::F32 => Some(FloatFormat::F32),
+            Self::F64 => Some(FloatFormat::F64),
+            Self::FloatBits(format) => Some(format),
+            _ => None,
+        }
+    }
+
+    /// Whether this is a non-alias parameterized float width (`FloatBits`).
+    #[must_use]
+    pub const fn is_non_native_float(self) -> bool {
+        matches!(self, Self::FloatBits(_))
+    }
+
+    /// Bit width of a binary float (`1..=64`); `None` for integer, decimal, and `inf` widths.
+    #[must_use]
+    pub const fn float_bit_width(self) -> Option<u8> {
+        match self.float_format() {
+            Some(format) => Some(format.total_bits()),
+            None => None,
+        }
+    }
+
     /// Whether this is a non-native bit-packed integer width (`u1`–`u63`, `i2`–`i63`
     /// excluding `{8, 16, 32}`).
     #[must_use]
@@ -453,7 +524,13 @@ impl NumericWidth {
             Self::I32 | Self::U32 => Some(32),
             Self::I64 | Self::U64 => Some(64),
             Self::SignedBits(bits) | Self::UnsignedBits(bits) => Some(bits),
-            Self::F16 | Self::BF16 | Self::F32 | Self::F64 | Self::D64 | Self::Inf => None,
+            Self::F16
+            | Self::BF16
+            | Self::F32
+            | Self::F64
+            | Self::FloatBits(_)
+            | Self::D64
+            | Self::Inf => None,
         }
     }
 
@@ -558,10 +635,14 @@ impl NumericWidth {
         }
     }
 
-    /// Whether this is a binary float width, including `f16` and `bf16`; excludes `d64`.
+    /// Whether this is a binary float width, including `f16`, `bf16`, and parameterized
+    /// `float[S, E, M]` widths; excludes `d64`.
     #[must_use]
     pub fn is_float(self) -> bool {
-        matches!(self, Self::F16 | Self::BF16 | Self::F32 | Self::F64)
+        matches!(
+            self,
+            Self::F16 | Self::BF16 | Self::F32 | Self::F64 | Self::FloatBits(_)
+        )
     }
 
     /// Whether the width has no value bound (`inf`).
@@ -598,6 +679,7 @@ impl NumericWidth {
             Self::BF16 => "bf16",
             Self::F32 => "f32",
             Self::F64 => "f64",
+            Self::FloatBits(_) => "fractus",
             Self::D64 => "d64",
             Self::Inf => "inf",
         }
@@ -607,6 +689,23 @@ impl NumericWidth {
     #[must_use]
     pub fn faber_marker(self) -> &'static str {
         self.rust_type()
+    }
+
+    /// Locale-aware Faber type spelling for diagnostics and formatting (`"float"` for `en`,
+    /// `"fractus"` for `la`). Standard markers return a borrowed static string; parameterized
+    /// floats allocate `<float_head>[E, M]` or `<float_head>[0, E, M]`.
+    #[must_use]
+    pub fn faber_spelling(self, float_head: &str) -> Cow<'static, str> {
+        match self {
+            Self::FloatBits(format) => Cow::Owned(format.format_spelling(float_head)),
+            _ => Cow::Borrowed(self.faber_marker()),
+        }
+    }
+
+    /// Canonical Latin-canonicalized marker spelling for diagnostics and internal display.
+    #[must_use]
+    pub fn display_marker(self) -> Cow<'static, str> {
+        self.faber_spelling("fractus")
     }
 
     /// Family-local widening rank: a larger rank is strictly wider.
@@ -968,6 +1067,17 @@ pub fn lower_modular_word(
             var: InferVar(params[0].span.start),
         });
     }
+    match resolve_param_float_width(&params[0], &mut |_| None) {
+        Ok(Some(_)) => {
+            report(WidthLowerIssue::ModularWordUnsignedRequired);
+            return types.intern(Type::Error);
+        }
+        Err(issue) => {
+            report(issue);
+            return types.intern(Type::Error);
+        }
+        Ok(None) => {}
+    }
     let Some(marker) = type_expr_width_marker(&params[0], interner) else {
         report(WidthLowerIssue::ModularWordShape);
         return types.intern(Type::Error);
@@ -1024,6 +1134,14 @@ pub fn lower_saturating_word(
             var: InferVar(params[0].span.start),
         });
     }
+    match resolve_param_float_width(&params[0], &mut |_| None) {
+        Ok(Some(width)) => return types.intern(Type::PolicyFloat(FloatPolicy::Saturating, width)),
+        Err(issue) => {
+            report(issue);
+            return types.intern(Type::Error);
+        }
+        Ok(None) => {}
+    }
     let Some(marker) = type_expr_width_marker(&params[0], interner) else {
         report(WidthLowerIssue::SaturatingWordShape);
         return types.intern(Type::Error);
@@ -1078,25 +1196,31 @@ pub fn resolve_ranged_float(
     hi: f64,
     inclusive: bool,
 ) -> Result<(f64, f64), WidthLowerIssue> {
-    let max = match width {
-        NumericWidth::F32 => f64::from(f32::MAX),
-        NumericWidth::F64 => f64::MAX,
-        _ => return Err(WidthLowerIssue::RangedWidthUnsupported),
+    let Some(format) = width.float_format() else {
+        return Err(WidthLowerIssue::RangedWidthUnsupported);
     };
+    let max = format.max_finite();
     if lo == f64::INFINITY || hi == f64::NEG_INFINITY {
         return Err(WidthLowerIssue::RangedOutsideWidth);
     }
+    if !format.is_signed() && ((lo.is_finite() && lo < 0.0) || (hi.is_finite() && hi < 0.0)) {
+        return Err(WidthLowerIssue::RangedOutsideWidth);
+    }
     let round = |value: f64| {
-        let value = match width {
-            NumericWidth::F32 if value.is_finite() => {
-                #[allow(clippy::cast_possible_truncation)]
-                {
-                    value as f32 as f64
-                }
+        if !value.is_finite() {
+            return value;
+        }
+        // Exponent-only formats (`M == 0`, e.g. `float[8, 0]`) have no `0.0` encoding,
+        // but `0.0` is still a valid range boundary separating negative from positive
+        // powers of two (`trapping<float[8, 0], 0…128>`).
+        if format.is_exponent_only() {
+            if value == 0.0 {
+                return 0.0;
             }
-            _ => value,
-        };
-        if value == 0.0 { 0.0 } else { value }
+            return value;
+        }
+        let rounded = format.round_f64(value);
+        if rounded == 0.0 { 0.0 } else { rounded }
     };
     let rounded_lo = round(lo);
     let rounded_hi = round(hi);
@@ -1272,6 +1396,64 @@ pub fn lower_ranged_word_with_sizes(
         IntPolicy::Wrapping => WidthLowerIssue::ModularWordShape,
         IntPolicy::Saturating => WidthLowerIssue::SaturatingWordShape,
     };
+    if let GenericArgExpr::Type(ty) = width_arg {
+        match resolve_param_float_width(ty, size_value) {
+            Ok(Some(width)) => {
+                if matches!(policy, IntPolicy::Wrapping) {
+                    return Some(fail(WidthLowerIssue::ModularWordUnsignedRequired, types));
+                }
+                let float_end = |bound: &RangeBoundExpr| -> Result<f64, WidthLowerIssue> {
+                    match bound {
+                        RangeBoundExpr::Literal { value, .. } =>
+                        {
+                            #[allow(clippy::cast_precision_loss)]
+                            Ok(*value as f64)
+                        }
+                        RangeBoundExpr::Float { value, .. } => Ok(*value),
+                        RangeBoundExpr::Unbounded { negative: true, .. } => Ok(f64::NEG_INFINITY),
+                        RangeBoundExpr::Unbounded {
+                            negative: false, ..
+                        } => Ok(f64::INFINITY),
+                        RangeBoundExpr::Name { .. } | RangeBoundExpr::Affine { .. } => {
+                            Err(WidthLowerIssue::RangedBoundNotConstant)
+                        }
+                    }
+                };
+                let (lo, hi) = match float_end(&range.lo)
+                    .and_then(|lo| float_end(&range.hi).map(|hi| (lo, hi)))
+                {
+                    Ok(bounds) => bounds,
+                    Err(issue) => return Some(fail(issue, types)),
+                };
+                return match resolve_ranged_float(
+                    width,
+                    lo,
+                    hi,
+                    matches!(range.kind, RangeKind::Inclusive),
+                ) {
+                    Ok((lo, hi)) => Some(types.ranged_float(
+                        match policy {
+                            IntPolicy::Trapping => FloatPolicy::Trapping,
+                            IntPolicy::Saturating => FloatPolicy::Saturating,
+                            IntPolicy::Wrapping => {
+                                return Some(fail(
+                                    WidthLowerIssue::ModularWordUnsignedRequired,
+                                    types,
+                                ));
+                            }
+                        },
+                        width,
+                        lo,
+                        hi,
+                        matches!(range.kind, RangeKind::Inclusive),
+                    )),
+                    Err(issue) => Some(fail(issue, types)),
+                };
+            }
+            Err(issue) => return Some(fail(issue, types)),
+            Ok(None) => {}
+        }
+    }
     let marker = match width_arg {
         GenericArgExpr::Type(ty) => type_expr_width_marker(ty, interner),
         GenericArgExpr::Name(ident) => Some(interner.resolve(ident.name)),
@@ -1289,13 +1471,11 @@ pub fn lower_ranged_word_with_sizes(
             types,
         ));
     };
-    // Binary f32/f64 ranges refine a float cell; other float widths remain unsupported.
+    // Binary float ranges refine any binary float width (`f16`, `bf16`, `f32`, `f64`,
+    // and parameterized `float[S, E, M]`).
     if let Ok(width) = NumericWidth::from_marker(marker, Primitive::Fractus) {
         if matches!(policy, IntPolicy::Wrapping) {
             return Some(fail(WidthLowerIssue::ModularWordUnsignedRequired, types));
-        }
-        if !matches!(width, NumericWidth::F32 | NumericWidth::F64) {
-            return Some(fail(WidthLowerIssue::RangedWidthUnsupported, types));
         }
         let float_end = |bound: &RangeBoundExpr| -> Result<f64, WidthLowerIssue> {
             match bound {
@@ -1518,6 +1698,14 @@ pub fn lower_trapping_word(
         report(WidthLowerIssue::TrappingWordRequired);
         return types.intern(Type::Error);
     }
+    match resolve_param_float_width(&params[0], &mut |_| None) {
+        Ok(Some(width)) => return types.intern(Type::PolicyFloat(FloatPolicy::Trapping, width)),
+        Err(issue) => {
+            report(issue);
+            return types.intern(Type::Error);
+        }
+        Ok(None) => {}
+    }
     let Some(marker) = type_expr_width_marker(&params[0], interner) else {
         report(WidthLowerIssue::TrappingWordShape);
         return types.intern(Type::Error);
@@ -1638,6 +1826,65 @@ pub fn lower_ranged_list(
     }
 }
 
+/// Evaluate a static dimension expression inside `float[E, M]` / `float[S, E, M]`.
+fn eval_param_float_dim(
+    dim: &radix_syntax::FiguraExpr,
+    size_value: &mut dyn FnMut(&radix_syntax::Ident) -> Option<u64>,
+) -> Option<u64> {
+    use radix_syntax::FiguraExpr;
+    match dim {
+        FiguraExpr::Literal(value) => Some(*value),
+        FiguraExpr::Var(ident) => size_value(ident),
+        FiguraExpr::Add(inner, rhs) => eval_param_float_dim(inner, size_value)?.checked_add(*rhs),
+        FiguraExpr::Subtract(inner, rhs) => {
+            eval_param_float_dim(inner, size_value)?.checked_sub(*rhs)
+        }
+        FiguraExpr::Divide(inner, rhs) if *rhs > 0 => {
+            let lhs = eval_param_float_dim(inner, size_value)?;
+            (lhs % rhs == 0).then_some(lhs / rhs)
+        }
+        _ => None,
+    }
+}
+
+/// Resolve a concrete `TypeExprKind::ParamFloat` into its canonical [`NumericWidth`].
+///
+/// Returns `Ok(None)` when `ty` is not a `ParamFloat` syntax node, `Ok(Some(width))`
+/// when all extents resolve to a valid [`FloatFormat`], or `Err(WidthLowerIssue)` when
+/// an extent is non-static or the resolved `(S, E, M)` tuple is out of bounds.
+///
+/// # Errors
+///
+/// Returns `ParamFloatExtentNotStatic` or `ParamFloatInvalidFormat`.
+pub fn resolve_param_float_width(
+    ty: &radix_syntax::TypeExpr,
+    size_value: &mut dyn FnMut(&radix_syntax::Ident) -> Option<u64>,
+) -> Result<Option<NumericWidth>, WidthLowerIssue> {
+    let radix_syntax::TypeExprKind::ParamFloat { sign, exp, mant } = &ty.kind else {
+        return Ok(None);
+    };
+    let s = match sign {
+        Some(dim) => eval_param_float_dim(dim, size_value)
+            .ok_or(WidthLowerIssue::ParamFloatExtentNotStatic)?,
+        None => 1,
+    };
+    let e =
+        eval_param_float_dim(exp, size_value).ok_or(WidthLowerIssue::ParamFloatExtentNotStatic)?;
+    let m =
+        eval_param_float_dim(mant, size_value).ok_or(WidthLowerIssue::ParamFloatExtentNotStatic)?;
+    let signed = match s {
+        0 => false,
+        1 => true,
+        _ => return Err(WidthLowerIssue::ParamFloatInvalidFormat),
+    };
+    let (Ok(exp_bits), Ok(mant_bits)) = (u8::try_from(e), u8::try_from(m)) else {
+        return Err(WidthLowerIssue::ParamFloatInvalidFormat);
+    };
+    let width = NumericWidth::float_bits(signed, exp_bits, mant_bits)
+        .ok_or(WidthLowerIssue::ParamFloatInvalidFormat)?;
+    Ok(Some(width))
+}
+
 /// Borrow a bare, unapplied named type's spelling; do not resolve aliases or infer holes.
 /// This shape check keeps policy-width arguments from accepting arbitrary type expressions.
 fn type_expr_width_marker<'a>(
@@ -1652,58 +1899,44 @@ fn type_expr_width_marker<'a>(
     }
 }
 
-/// Significand bits (including the implicit one) and largest exponent of a
-/// float width; `None` for integer and decimal widths.
-fn float_format(width: NumericWidth) -> Option<(u32, i32)> {
-    match width {
-        NumericWidth::F16 => Some((11, 15)),
-        NumericWidth::BF16 => Some((8, 127)),
-        NumericWidth::F32 => Some((24, 127)),
-        NumericWidth::F64 => Some((53, 1023)),
-        _ => None,
-    }
-}
-
-/// Whether a finite `f64` magnitude would round to infinity in the requested float width.
+/// Whether a finite `f64` magnitude would round to overflow in the requested float width.
 ///
-/// Uses the round-to-nearest overflow threshold for `f16`, `bf16`, or `f32`. Returns
+/// Uses the round-to-nearest overflow threshold for any binary float width. Returns
 /// `false` for nonfloat widths, `f64`, and already nonfinite input. In particular, this
 /// is not a NaN/infinity validity check; callers requiring finite values must test them.
 /// No conversion is performed and the sign is ignored.
 #[must_use]
 pub fn float_overflows(width: NumericWidth, value: f64) -> bool {
-    let Some((precision, emax)) = float_format(width) else {
+    let Some(format) = width.float_format() else {
         return false;
     };
-    if emax >= 1023 || !value.is_finite() {
-        return false;
-    }
-    // Largest finite value plus half an ulp is the first magnitude that rounds up.
-    let threshold = 2f64.powi(emax + 1) - 2f64.powi(emax - precision.cast_signed());
-    value.abs() >= threshold
+    format.overflows_f64(value)
 }
 
 /// Whether an `i128` integer is exactly representable and finite in a binary-float width.
 ///
 /// Discards trailing zero bits before testing significand precision, so large powers of
 /// two can succeed even when neighboring integers cannot. Zero succeeds for every binary
-/// float width; nonfloat widths return `false`, including for zero. No value is converted
-/// for the caller and no diagnostic is emitted.
+/// float width with `M >= 1` (and fails for exponent-only `M == 0`); negative values fail
+/// for unsigned (`S == 0`) float formats. Nonfloat widths return `false`.
 #[must_use]
 #[allow(clippy::cast_precision_loss)]
 pub fn float_holds_integer(width: NumericWidth, value: i128) -> bool {
-    let Some((precision, _)) = float_format(width) else {
+    let Some(format) = width.float_format() else {
         return false;
     };
+    if !format.is_signed() && value < 0 {
+        return false;
+    }
     let magnitude = value.unsigned_abs();
     if magnitude == 0 {
-        return true;
+        return !format.is_exponent_only();
     }
     // Trailing zeros contribute only to the exponent, not the required precision.
     let significant = 128 - magnitude.leading_zeros() - magnitude.trailing_zeros();
     // The cast feeds only the range check after precision has passed; it cannot lose
     // significant integer bits on that path.
-    significant <= precision && !float_overflows(width, magnitude as f64)
+    significant <= format.precision_bits() && !format.overflows_f64(magnitude as f64)
 }
 
 /// Return the carrier width for supported numeric representations, peeling aliases.

@@ -1,0 +1,25 @@
++++ toml
+term = "param-float"
+kind = "type"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "param_float_type", "figura", "conversio_expr", "expression", "literal", "nota_stmt"]
+category = "arithmetic"
+canonical = true
+summary = "Parameterized binary floating-point types `float[E, M]` (signed) and `float[S, E, M]` (explicit sign bit count `0` or `1`), unifying with canonical aliases (`f16`, `bf16`, `f32`, `f64`) and supporting OCP exponent-only formats (`M = 0`)."
+syntax = "float[E, M] | float[S, E, M]"
+related = ["f16", "bf16", "f32", "f64", "trapping"]
+locale = "en"
+
++++ faber
+main {
+    let float[4, 3] fp8 ← 1.5
+    let float[0, 8, 0] scale ← 2.0
+    let b8 scale_bits ← scale ↦ b8
+    print fp8
+    print scale.ldexp(2)
+    print scale_bits ↦ u8
+}
+
++++ text stdout
+1.5
+8.0
+128

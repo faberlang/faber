@@ -146,7 +146,10 @@ impl Widen<'_> {
             Type::SizedNumeric(Primitive::Fractus, width)
                 if matches!(
                     width,
-                    NumericWidth::F16 | NumericWidth::BF16 | NumericWidth::F32
+                    NumericWidth::F16
+                        | NumericWidth::BF16
+                        | NumericWidth::F32
+                        | NumericWidth::FloatBits(_)
                 ) =>
             {
                 Some(*width)
@@ -163,7 +166,7 @@ impl Widen<'_> {
     /// every other recognized method, `None` for a method that is not scalar float math.
     fn math_operations(&self, name: radix_lexer::Symbol, argument_count: usize) -> Option<u32> {
         let name = self.interner.resolve(name);
-        if name == "atan2" {
+        if matches!(name, "atan2" | "hypot" | "ldexp") {
             return (argument_count == 1).then_some(1);
         }
         if argument_count != 0 {

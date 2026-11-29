@@ -72,6 +72,8 @@ pub mod names;
 pub mod non_native_int_gate;
 /// 4 KiB page-aligned buffer (`p1`–`p32` / `paginae<magnitudo N>`) admission checks.
 pub mod pages_gate;
+/// Parameterized binary float (`float[E, M]` / `float[S, E, M]`) admission checks.
+pub mod param_float_gate;
 /// Type admission and unlowered ranged-value rejection; see the module contracts.
 pub mod ranged_int_gate;
 /// Shared runtime call-label vocabulary; see the owning module.
@@ -485,6 +487,8 @@ pub use list_window_gate::reject_list_window;
 pub use non_native_int_gate::reject_non_native_int_type;
 /// Page-buffer type admission, owned by [`pages_gate`].
 pub use pages_gate::reject_pages_type;
+/// Parameterized binary float admission, owned by [`param_float_gate`].
+pub use param_float_gate::reject_param_float_type;
 /// Ranged-value rejection helpers, owned by [`ranged_int_gate`].
 pub use ranged_int_gate::{
     reject_ranged_float_type, reject_ranged_int_type, reject_ranged_list_type,

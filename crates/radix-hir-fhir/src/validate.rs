@@ -3102,6 +3102,11 @@ pub(crate) fn validate_referential_integrity(
             | radix_types::Type::Pages { count: capacity } => {
                 checks.check_index(*capacity)?;
             }
+            radix_types::Type::SymbolicFloat { sign, exp, mant } => {
+                checks.check_index(*sign)?;
+                checks.check_index(*exp)?;
+                checks.check_index(*mant)?;
+            }
             radix_types::Type::Struct(d)
             | radix_types::Type::Enum(d)
             | radix_types::Type::Interface(d) => {
