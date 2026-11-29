@@ -309,7 +309,7 @@ pub(super) fn cmd_run(args: &RunArgs) {
                     std::process::exit(status);
                 }
             };
-            let stats_reporter = if args.stats || args.stats_file.is_some() {
+            let stats_reporter = if args.requests_run_stats() {
                 let package = match run_stats::package_metadata(&input_path) {
                     Ok(metadata) => metadata,
                     Err(diagnostic) => {
@@ -564,7 +564,7 @@ fn default_engine_route(
                 std::process::exit(status);
             }
         };
-        let stats_requested = args.stats || args.stats_file.is_some();
+        let stats_requested = args.requests_run_stats();
         #[cfg(not(feature = "device-runtime"))]
         if stats_requested {
             return Some(HostFallback::Stats);

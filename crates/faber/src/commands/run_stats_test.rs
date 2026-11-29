@@ -882,6 +882,79 @@ device = "metal"
     );
 }
 
+#[cfg(feature = "device-runtime")]
+#[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
+fn stats_file_reports_the_preparation_failure_instead_of_the_stats_refusal() {
+    // A package that fails preparation must report its own diagnostic on the stats route; the
+    // stats sink never turns a preparation failure into the interpreter-only refusal.
+    let (_dir, package) = write_package("stats-prepare-failure", "main { print missing }\n");
+    let output_dir = tempfile::tempdir().expect("create stats output directory");
+    let stats_file = output_dir.path().join("stats.json");
+    let stats_arg = stats_file.to_str().expect("UTF-8 stats path");
+    let output = run_faber_with_flags(&package, &["--device", "cpu", "--stats-file", stats_arg]);
+    assert!(!output.status.success(), "preparation must fail");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("undefined_name"),
+        "the preparation diagnostic must reach stderr: {stderr}"
+    );
+    assert!(
+        !stderr.contains("ENGINE001:refused"),
+        "the stats route must not mask the failure as an engine refusal: {stderr}"
+    );
+    assert!(
+        !stats_file.exists(),
+        "a preparation failure emits no stats artifact: {}",
+        stats_file.display()
+    );
+}
+
+#[cfg(feature = "device-runtime")]
+#[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
+fn stats_file_reports_invalid_mir_for_cpu_package() {
+    // This projection is a known MIR-validation probe, independent of conversion lowering.
+    let source = r#"kernel pick(tensor<vector<f32, size 4>, [4]> t, i32 x) → vector<f32, size 4> {
+    return t[x]
+}
+@ public
+kernel k(tensor<vector<f32, size 4>, [4]> t) → f32 {
+    let vector<f32, size 4> v ← pick(t, 1)
+    return v[0]
+}
+main { print 0 }
+"#;
+    let (_dir, package) = write_package("stats-invalid-mir", source);
+    let output_dir = tempfile::tempdir().expect("create stats output directory");
+    let stats_file = output_dir.path().join("stats.json");
+    let output = run_faber_with_flags(
+        &package,
+        &[
+            "--device",
+            "cpu",
+            "--stats-file",
+            stats_file.to_str().unwrap(),
+        ],
+    );
+    assert!(!output.status.success(), "MIR validation must fail");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains(
+            "PKG001:mir_validation_tensor_runtime_aggregate_has_no_device_view_projection_contract"
+        ),
+        "the MIR validation diagnostic must reach stderr: {stderr}"
+    );
+    assert!(
+        !stderr.contains("ENGINE001:refused"),
+        "the stats route must not mask the MIR failure: {stderr}"
+    );
+    assert!(
+        !stats_file.exists(),
+        "MIR validation emits no stats artifact"
+    );
+}
+
 /// CPU phase values retain measured zero separately from an absent sample.
 #[cfg(feature = "device-runtime")]
 #[test]

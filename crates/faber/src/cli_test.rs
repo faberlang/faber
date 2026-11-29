@@ -422,6 +422,7 @@ fn cli_parses_run_stats_sinks_and_rejects_profile_name() {
     };
     assert!(args.stats);
     assert!(args.stats_file.is_none());
+    assert!(args.requests_run_stats());
     assert_eq!(args.path, std::path::PathBuf::from("pkg"));
 
     let stats_file = Cli::try_parse_from(["faber", "run", "--stats-file", "out.json", "pkg"])
@@ -431,6 +432,7 @@ fn cli_parses_run_stats_sinks_and_rejects_profile_name() {
     };
     assert!(!args.stats);
     assert_eq!(args.stats_file, Some(std::path::PathBuf::from("out.json")));
+    assert!(args.requests_run_stats());
 
     let both = Cli::try_parse_from(["faber", "run", "--stats", "--stats-file", "out.json", "pkg"])
         .expect("parse both stats sinks");
@@ -439,6 +441,13 @@ fn cli_parses_run_stats_sinks_and_rejects_profile_name() {
     };
     assert!(args.stats);
     assert_eq!(args.stats_file, Some(std::path::PathBuf::from("out.json")));
+    assert!(args.requests_run_stats());
+
+    let plain = Cli::try_parse_from(["faber", "run", "pkg"]).expect("parse plain run");
+    let Some(crate::cli::Command::Run(args)) = plain.command else {
+        panic!("expected run command");
+    };
+    assert!(!args.requests_run_stats());
 
     let error = Cli::try_parse_from(["faber", "run", "--profile", "debug", "pkg"])
         .expect_err("--profile is not a run stats spelling");

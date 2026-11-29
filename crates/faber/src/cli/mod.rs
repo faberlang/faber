@@ -1464,6 +1464,13 @@ pub struct RunArgs {
     pub args: Vec<String>,
 }
 
+impl RunArgs {
+    /// Both statistics sinks (`--stats` and `--stats-file`) select the same measured run route.
+    pub fn requests_run_stats(&self) -> bool {
+        self.stats || self.stats_file.is_some()
+    }
+}
+
 /// Membership and transport configuration for the device worker command.
 ///
 /// The dispatcher requires device-runtime support, then lets the product worker service read the

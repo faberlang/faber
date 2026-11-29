@@ -112,7 +112,7 @@ kind = "bin"
         stats_reporter: None,
     };
     std::fs::write(&entry, "main { print missing }\n").expect("source");
-    // Both --stats and --stats-file set the same routing.stats flag.
+    // Both --stats and --stats-file set the same routing.stats flag (`cli_test` pins that wiring).
     let result = try_kernel_route(
         KernelEntry::Default {
             routing: &route(true),
