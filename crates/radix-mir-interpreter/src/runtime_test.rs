@@ -208,3 +208,26 @@ fn text_slice_traps_on_out_of_bounds_and_preserves_valid_slices() {
         );
     }
 }
+
+#[test]
+fn list_lift_labels_match_c_runtime() {
+    let c = include_str!("../../../runtime/c/faber_elementwise.inc");
+    for (op, expected) in [
+        (MirLiftOp::Add, "list add"),
+        (MirLiftOp::Sub, "list sub"),
+        (MirLiftOp::Mul, "list mul"),
+        (MirLiftOp::Div, "list div"),
+        (MirLiftOp::Lt, "list lt"),
+        (MirLiftOp::Gt, "list gt"),
+        (MirLiftOp::LtEq, "list lt-eq"),
+        (MirLiftOp::GtEq, "list gt-eq"),
+        (MirLiftOp::Eq, "list value-eq"),
+        (MirLiftOp::NotEq, "list value-not-eq"),
+    ] {
+        assert_eq!(lista_label(op), expected);
+        assert!(
+            c.contains(&format!("\"{expected}\"")),
+            "missing C label {expected}"
+        );
+    }
+}

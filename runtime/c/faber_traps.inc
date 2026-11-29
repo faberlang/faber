@@ -104,7 +104,7 @@ static inline int64_t faber_instans_quantum(int precision) {
         case 1: return INT64_C(1000000);
         case 2: return INT64_C(1000);
         case 3: return INT64_C(1);
-        default: faber_trap("invalid instans precision");
+        default: faber_trap("invalid instant precision");
     }
 }
 

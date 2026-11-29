@@ -796,7 +796,7 @@ static inline void faber_valor_tabula_put(faber_valor *table, faber_text key,
                                           faber_valor *value) {
     int64_t at;
     if (table == NULL || table->tag != FABER_VALOR_TABULA) {
-        faber_trap("valor table construction failed");
+        faber_trap("value table construction failed");
     }
     for (at = 0; at < table->as.tabula.len; ++at) {
         int order = strcmp(table->as.tabula.items[at].key, key);
@@ -809,7 +809,7 @@ static inline void faber_valor_tabula_put(faber_valor *table, faber_text key,
         }
     }
     if (table->as.tabula.len >= table->as.tabula.cap) {
-        faber_trap("valor table capacity exceeded");
+        faber_trap("value table capacity exceeded");
     }
     memmove(table->as.tabula.items + at + 1, table->as.tabula.items + at,
             (size_t)(table->as.tabula.len - at) * sizeof *table->as.tabula.items);
@@ -969,7 +969,7 @@ static inline size_t faber_valor_show_size(const faber_valor *value, faber_text 
         }
         return size;
     }
-    faber_trap("invalid valor tag");
+    faber_trap("invalid value tag");
 }
 
 static inline size_t faber_valor_show_write(const faber_valor *value, faber_text yes,
@@ -1047,7 +1047,7 @@ static inline size_t faber_valor_show_write(const faber_valor *value, faber_text
         out[at++] = '}';
         return at;
     }
-    faber_trap("invalid valor tag");
+    faber_trap("invalid value tag");
 }
 
 static inline faber_text faber_valor_show(faber_arena *arena, const faber_valor *value,
