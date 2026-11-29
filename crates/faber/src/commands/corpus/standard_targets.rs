@@ -357,7 +357,8 @@ fn python_recipe() -> SuiteTarget {
     recipe
 }
 
-/// WebAssembly: assemble WAT and invoke the exported Faber entry through wasmtime.
+/// WebAssembly: assemble WAT and invoke the exported Faber entry through the
+/// repository's Node wasm host.
 fn wasm_recipe(runtime: PathBuf) -> SuiteTarget {
     let mut recipe = shell(Some(runtime));
     recipe.runtime_tool = Some("node".to_owned());

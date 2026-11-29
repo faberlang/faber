@@ -424,6 +424,13 @@ fn faber_target_capabilities(target: crate::codegen::Target) -> TargetCapabiliti
             package: true,
             note: "Metal device execution via `faber run --device metal` (in process, Apple GPUs); `-t metal-text` remains emit-only",
         },
+        crate::codegen::Target::MirWasm => TargetCapabilities {
+            check: true,
+            build: true,
+            run: false,
+            package: true,
+            note: "package build via `faber build --target wasm`: a package-aware module set + link manifest (external wat2wasm/wasm-tools conversion, execution by an external host); single-module corpus execution is that host route, not faber run",
+        },
         crate::codegen::Target::HirRust => capabilities,
         _ => {
             capabilities.package = false;

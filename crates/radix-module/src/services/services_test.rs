@@ -227,6 +227,35 @@ fn faber_surface_fhir_row_is_package_capable_and_not_run() {
 }
 
 #[test]
+fn faber_surface_wasm_row_reports_package_build_and_not_run() {
+    // `faber build --target wasm` links a package's module set + link manifest
+    // through external tooling, so the Faber surface advertises package truth;
+    // the neutral Radix surface keeps file-emission-only metadata. Neither
+    // surface advertises `faber run`.
+    let radix = target_capabilities_for_surface(TargetCommandSurface::Radix, crate::codegen::Target::MirWasm);
+    assert!(radix.check);
+    assert!(radix.build);
+    assert!(!radix.run);
+    assert!(!radix.package);
+    assert!(
+        radix.note.contains("not faber run/package"),
+        "unexpected Radix wasm note: {}",
+        radix.note
+    );
+
+    let faber = target_capabilities_for_surface(TargetCommandSurface::Faber, crate::codegen::Target::MirWasm);
+    assert!(faber.check);
+    assert!(faber.build);
+    assert!(!faber.run);
+    assert!(faber.package);
+    assert!(
+        faber.note.contains("faber build --target wasm") && faber.note.contains("not faber run"),
+        "unexpected Faber wasm note: {}",
+        faber.note
+    );
+}
+
+#[test]
 fn llvm_text_and_llvm_host_are_neither_discoverable_nor_parseable() {
     let names = discoverable_targets()
         .iter()

@@ -292,6 +292,65 @@ fn every_row_feature_is_compiled_in_the_default_test_build() {
     }
 }
 
+/// The compiled `mir-wasm` build reports both wasm rows available and
+/// package-capable; a build without the feature masks them.
+#[cfg(feature = "mir-wasm")]
+#[test]
+fn wasm_spelling_rows_report_package_build_without_run() {
+    // `faber build --target wasm` links a package's module set + link manifest
+    // through external tooling, so both spellings advertise package truth; no
+    // `faber run` route reaches wasm.
+    let rows = target_rows(&compiled_features()).expect("every CLI target maps to a faber feature");
+    for name in ["wasm", "wasm-text"] {
+        let r = rows
+            .iter()
+            .find(|r| r.name == name)
+            .unwrap_or_else(|| panic!("missing row {name}"));
+        assert!(
+            r.available,
+            "{name} must be available under mir-wasm:\n{}",
+            r.render()
+        );
+        assert!(
+            r.capabilities.check
+                && r.capabilities.build
+                && !r.capabilities.run
+                && r.capabilities.package,
+            "{name} must claim check/build/package and no run:\n{}",
+            r.render()
+        );
+        assert!(
+            r.capabilities.note.contains("faber build --target wasm")
+                && r.capabilities.note.contains("not faber run"),
+            "{name} note must describe the external package link route:\n{}",
+            r.render()
+        );
+    }
+
+    // Feature masking: without `mir-wasm`, both spellings keep check and the
+    // note but lose availability, build, run and package.
+    let rows = target_rows(&BTreeSet::new()).expect("every CLI target maps to a faber feature");
+    for name in ["wasm", "wasm-text"] {
+        let r = rows
+            .iter()
+            .find(|r| r.name == name)
+            .unwrap_or_else(|| panic!("missing row {name}"));
+        assert!(
+            !r.available,
+            "{name} must be unavailable without mir-wasm:\n{}",
+            r.render()
+        );
+        assert!(
+            r.capabilities.check
+                && !r.capabilities.build
+                && !r.capabilities.run
+                && !r.capabilities.package,
+            "{name} must mask build/run/package when its feature is absent:\n{}",
+            r.render()
+        );
+    }
+}
+
 /// The `run` column and `faber run`'s dispatch agree, both ways.
 ///
 /// `faber run` interprets source and takes no `--target`; a device choice is
