@@ -22,6 +22,24 @@ use radix_types::{
 };
 
 #[test]
+fn char_classification_receiver_is_isolated_without_admitting_methods() {
+    let char_type = Type::Primitive(Primitive::Littera);
+    assert_eq!(
+        receivers_for_type(&char_type),
+        &[IntrinsicReceiver::Littera]
+    );
+    assert_ne!(
+        receivers_for_type(&Type::Primitive(Primitive::Ascii)),
+        &[IntrinsicReceiver::Littera]
+    );
+    for name in [
+        "digit", "letter", "space", "upper", "lower", "control", "ascii",
+    ] {
+        assert!(lookup_method(IntrinsicReceiver::Littera, name, 0).is_none());
+    }
+}
+
+#[test]
 fn registry_rows_are_unique_per_receiver_name_generic_arity_and_value_arity() {
     let mut seen = std::collections::HashSet::new();
     for entry in INTRINSICS {

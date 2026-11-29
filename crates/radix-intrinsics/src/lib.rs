@@ -239,6 +239,7 @@ pub fn receivers_for_type(ty: &Type) -> &'static [IntrinsicReceiver] {
         Type::Stack(_) | Type::BoundedStack { .. } => &[IntrinsicReceiver::Stack],
         Type::Map(_, _) => &[IntrinsicReceiver::Tabula],
         Type::Set(_) => &[IntrinsicReceiver::Copia],
+        Type::Primitive(Primitive::Littera) => &[IntrinsicReceiver::Littera],
         Type::Primitive(Primitive::Textus) | Type::BoundedTextus { .. } => {
             &[IntrinsicReceiver::Textus]
         }

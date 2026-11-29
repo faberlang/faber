@@ -85,6 +85,16 @@ fn numeric_dtypes() -> Vec<Dtype> {
 
 fn dtypes_for(receiver: IntrinsicReceiver) -> Vec<Dtype> {
     match receiver {
+        IntrinsicReceiver::Littera => vec![dtype(
+            "littera",
+            "littera",
+            "varia littera r ← 'a'",
+            "",
+            "",
+            "'a'",
+            "littera",
+            "0",
+        )],
         IntrinsicReceiver::Lista => list_dtypes(),
         IntrinsicReceiver::Numeric => numeric_dtypes(),
         IntrinsicReceiver::Fractus => vec![dtype(

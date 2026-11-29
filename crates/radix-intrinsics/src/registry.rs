@@ -28,6 +28,8 @@ use radix_types::{
 /// consumer checks. A family alone neither authorizes a source spelling nor proves a call valid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum IntrinsicReceiver {
+    /// Character receiver family, reserved for scalar classification methods.
+    Littera,
     /// List methods, also shared by byte buffers; capacity and length ranges stay in the type.
     Lista,
     /// Map methods parameterized by key and value types; callers adapt ledger receivers here.
