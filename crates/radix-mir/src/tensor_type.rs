@@ -179,6 +179,7 @@ pub fn is_kernel_element_layout(layout: MirScalarLayout) -> bool {
             | MirScalarLayout::I64
             | MirScalarLayout::U64
             | MirScalarLayout::D64
+            | MirScalarLayout::I8
             | MirScalarLayout::U8
     )
 }

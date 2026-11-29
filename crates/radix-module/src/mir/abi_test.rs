@@ -1931,6 +1931,32 @@ fn kernel_abi_admits_64_bit_integer_device_view_elements() {
 }
 
 #[test]
+fn kernel_abi_admits_signed_byte_device_view_elements() {
+    let mut types = TypeTable::new();
+    let tensor_ty = rank1_tensor_type(&mut types, Primitive::Numerus, NumericWidth::I8);
+    let index_ty = u32_type(&mut types);
+    let return_ty = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let validation = validation_with_device_tensor_layouts(&types);
+    let function = indexed_kernel_function(tensor_ty, index_ty, return_ty);
+    let signature = MirKernelSignature::storage_buffer_kernel(&function, &validation)
+        .expect("signed byte device view elements are admitted");
+    let reflection = MirKernelReflection::from_signature("identity", &signature, &validation)
+        .expect("signed byte device view resources reflect their one-byte cell width");
+    let buffers = reflection
+        .resources
+        .iter()
+        .filter(|resource| resource.kind == MirKernelResourceKind::StorageBuffer)
+        .collect::<Vec<_>>();
+    assert_eq!(buffers.len(), 2);
+    for resource in buffers {
+        assert_eq!(resource.element_layout, MirScalarLayout::I8);
+        assert_eq!(resource.element_byte_width, 1);
+        assert_eq!(resource.element_count, 4);
+        assert_eq!(resource.buffer_byte_len, 4);
+    }
+}
+
+#[test]
 fn kernel_abi_rejects_unsupported_scalar_device_view_elements() {
     // f16 is admitted kernel-wide (03147db70e); i16 stays outside the ABI.
     let (primitive, width, element, expected) = (Primitive::Numerus, NumericWidth::I16, MirScalarLayout::I16, "i16");
