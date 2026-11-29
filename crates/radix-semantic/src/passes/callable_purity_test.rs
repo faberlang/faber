@@ -514,6 +514,66 @@ incipit {
 }
 
 #[test]
+fn pure_closure_rejects_captured_mut_arguments() {
+    for call in ["cresce(varia n)", "c.cresce(varia n)"] {
+        let source = format!(
+            r"
+functio cresce(varia numerus x) purus → vacuum {{ x ↑ }}
+genus Capsa {{
+    functio cresce(varia numerus x) purus → vacuum {{ x ↑ }}
+}}
+incipit {{
+    varia numerus n ← 10
+    sit Capsa c ← Capsa {{}}
+    sit () purus → numerus g ← () purus → numerus ∴ fac {{
+        {call}
+        redde n
+    }}
+    sit numerus ? ← g()
+}}
+"
+        );
+        assert_only_issue_la(&source, "pure_capture_mutation_forbidden");
+    }
+    assert_ok_la(
+        r"
+functio cresce(varia numerus x) purus → vacuum { x ↑ }
+incipit {
+    sit () purus → numerus g ← () purus → numerus ∴ fac {
+        varia numerus n ← 10
+        cresce(varia n)
+        redde n
+    }
+    sit numerus ? ← g()
+}
+",
+    );
+}
+
+#[test]
+fn pure_captured_mut_argument_corpus_rejects_both_calls() {
+    use crate::PassConfig;
+    use crate::locale::LocalePack;
+    use crate::test_support::analyze_source_with_config;
+
+    let case = include_str!(
+        "../../../../corpus/reference/reject/callable-purity/pure-captured-mut-argument.fab"
+    );
+    let source = case.split_once("+++ faber\n").unwrap().1;
+    let mut config = PassConfig::for_target(radix_target::Target::HirRust);
+    config.locale_pack =
+        Some(LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en")).unwrap());
+    let result = analyze_source_with_config(source, config);
+    let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
+    assert_eq!(errors.len(), 2, "unexpected errors: {errors:?}");
+    assert!(
+        errors
+            .iter()
+            .all(|d| has_issue(d, "pure_capture_mutation_forbidden"))
+    );
+}
+
+#[test]
 fn pure_closure_rejects_mutation_of_captured_ego() {
     for operation in ["ego.valor ← 11", "ego.valor ↑", "ego.cresce()"] {
         let source = format!(

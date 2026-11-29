@@ -20,8 +20,8 @@ use crate::{Resolver, SemanticError, SemanticErrorKind, SymbolKind, Type, TypeId
 use handroll::FxHashMap;
 use radix_hir::visit::{HirVisitor, walk_block, walk_expr, walk_local, walk_stmt};
 use radix_hir::{
-    DefId, HirBlock, HirExpression, HirExpressionKind, HirFunction, HirItemKind, HirLocal,
-    HirModule, HirStatement, HirStatementKind,
+    DefId, HirArgMarker, HirBlock, HirExpression, HirExpressionKind, HirFunction, HirItemKind,
+    HirLocal, HirModule, HirStatement, HirStatementKind,
 };
 use radix_intrinsics::{is_mutating_receiver, lookup_method_for_type_id};
 use radix_lexer::{Interner, Span, Symbol};
@@ -409,11 +409,21 @@ impl HirVisitor for PurityChecker<'_> {
                 HirExpressionKind::SinkInto { sink, .. } => {
                     self.check_outer_capture_mutation(sink, expr.span);
                 }
-                HirExpressionKind::Call(callee, _, _, _) => {
+                HirExpressionKind::Call(callee, _, args, _) => {
                     self.check_call_target(callee, expr.span);
+                    for arg in args {
+                        if arg.marker == Some(HirArgMarker::Mut) {
+                            self.check_outer_capture_mutation(&arg.expr, arg.span);
+                        }
+                    }
                 }
                 HirExpressionKind::MethodCall(receiver, method, _, args, _) => {
                     self.check_method_call_target(receiver, *method, expr.span);
+                    for arg in args {
+                        if arg.marker == Some(HirArgMarker::Mut) {
+                            self.check_outer_capture_mutation(&arg.expr, arg.span);
+                        }
+                    }
                     if self.method_mutates_receiver(receiver, *method, args.len()) {
                         self.check_outer_capture_mutation(receiver, expr.span);
                     }

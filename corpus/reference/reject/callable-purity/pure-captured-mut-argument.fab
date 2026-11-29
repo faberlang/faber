@@ -1,0 +1,30 @@
++++ toml
+term = "purus"
+kind = "reject"
+grammar = ["fab_file", "program"]
+category = "function"
+canonical = false
+summary = "A pure closure cannot pass a captured binding as a mutable argument."
+syntax = "grow(mut n)"
+related = ["purus"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "SEM010:pure_capture_mutation_forbidden"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn grow(mut int n) pure → void { n ↑ }
+class Worker {
+    fn grow(mut int n) pure → void { n ↑ }
+}
+main {
+    mut int n ← 10
+    let Worker worker ← Worker {}
+    let () pure → int f ← () pure → int ∴ do {
+        grow(mut n)
+        worker.grow(mut n)
+        return n
+    }
+}
