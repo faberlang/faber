@@ -87,6 +87,25 @@ main {
 }
 
 #[test]
+fn host_runtime_coordinate_conversions_validate_in_mir() {
+    let source = r"
+fn rt(int v) → int { return v }
+main {
+    let int n ← rt(3)
+    let list<f32> flat ← [1.0, 2.0, 3.0]
+    let tf32[size n] a ← flat ↦ tensor<f32, [size n]>
+    mut f32 total ← 0.0
+    for from a at [j] let c {
+        total ← total + (j ↦ f32) + c
+    }
+    print total
+}
+";
+    let dumped = dump(source);
+    assert!(dumped.contains("convert"), "host coordinate conversions emit convert: {dumped}");
+}
+
+#[test]
 fn host_coordinate_conversions_validate_in_mir() {
     let source = r"
 fn rt(int v) → int { return v }
