@@ -5176,12 +5176,6 @@ impl Emitter<'_> {
                 .with_effect(value.effect)),
                 _ => Ok(value),
             },
-            Ty::Matrix(element, rows, columns)
-                if value.value == Value::Matrix(element, rows, columns) =>
-            {
-                Ok(value)
-            }
-            Ty::Vector(element, width) if value.value == Value::Vector(element, width) => Ok(value),
             _ => Ok(value),
         }
     }
