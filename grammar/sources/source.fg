@@ -1054,11 +1054,12 @@ program       := regio_decl? statement*
 # error; alias one with `ut`.
 regio_decl    := 'regio' IDENTIFIER
 statement     := annotation* statement_core | kernel_decl | ad_handler_decl | nondum_functio_decl
-# An `@ ad '<route>'` annotation must be followed — directly, or after further
-# stacked annotations — by a `functio` (`answer_annotation_requires_functio`); it
-# attaches to no other declaration and to no `genus` member, `discretio` field
-# or `implendum` method, so `annotation` below leaves it out. Top-level
-# placement, handler shape and reserved routes are semantic.
+# An `@ responsum '<route>'` annotation must be followed — directly, or after
+# further stacked annotations — by a `functio`
+# (`answer_annotation_requires_functio`); it attaches to no other declaration
+# and to no `genus` member, `discretio` field or `implendum` method, so
+# `annotation` below leaves it out. Top-level placement, handler shape and
+# reserved routes are semantic. Latin spells the annotation `@ ad`.
 ad_handler_decl := annotation* ad_annotation annotation* functio_decl
 # A top-level `functio` marked `@ nondum` (en `@ unstable`) may omit its
 # block: the declaration is part of the interface and is unavailable, so any
@@ -1325,12 +1326,15 @@ nucleum_tier           := 'laxus' | 'intutus'
 # name. `"ordering"` is the only recognized role today.
 radix_annotation       := '@' 'radix' radix_directive NEWLINE
 radix_directive        := 'lane' STRING | 'backward' STRING | 'contract' STRING | 'typus' IDENTIFIER 'in' concrete_type+
-# `@ ad '<route>'` (en `@ answer`) registers a top-level `functio` as the
-# handler for one exact route. Pattern routes (`@ ad sed "…"`) are deferred.
-# The annotation keyword is its own registry identity (`responsum`): a pack
-# may spell both ends alike (la keeps `ad`) or apart (en spells the annotation
-# `answer` and keeps `call` for the route expression).
-ad_annotation          := '@' ('ad' | 'responsum') ASCII_STRING NEWLINE
+# `@ responsum '<route>'` (en `@ answer`) registers a top-level `functio` as
+# the handler for one exact route. Pattern routes (`@ responsum sed "…"`) are
+# deferred. The annotation keyword is its own registry identity (`responsum`):
+# every pack that owns that row accepts exactly this spelling, and en spells it
+# `answer` while keeping `call` for the route expression. A pack that owns no
+# `responsum` row (Latin) accepts its route-opener spelling (`ad`) in the
+# annotation slot instead, and only then: the parser dispatches `@ ad` as this
+# annotation when the pack owns no `responsum` row.
+ad_annotation          := '@' 'responsum' ASCII_STRING NEWLINE
 # `@ nondum [TARGET] ["REASON"]` (en `@ unstable`): the availability marker.
 # Without a target the declaration is unavailable on every target. It is an
 # `annotation_sugar` or `braced_annotation` with the claimed name `nondum`

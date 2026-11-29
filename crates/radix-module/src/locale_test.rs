@@ -1089,6 +1089,42 @@ fn declaration_issue_templates_render_their_exact_rows_in_all_installed_packs() 
     assert_eq!(checked, 280);
 }
 
+/// The deferred-pattern-route row names the handler-annotation spelling each
+/// pack actually dispatches: its `responsum` row where it owns one, and the
+/// route-opener `ad` spelling in Latin, which owns no `responsum` row. The
+/// other translated packs own no row and fall back to the missing-row message.
+#[test]
+fn answer_pattern_route_template_names_the_annotation_spelling_each_pack_dispatches() {
+    for locale in ["en", "la", "vi"] {
+        let pack = installed_pack(locale);
+        let ad = pack.contextual_keyword_surface("ad");
+        let responsum = pack.contextual_keyword_surface("responsum");
+        let expected = if locale == "la" { ad } else { responsum };
+        let diagnostic = diagnostic_with_code(
+            "PARSE018",
+            vec![
+                diagnostic_arg("issue", "answer_pattern_route_deferred"),
+                diagnostic_arg("ad", ad),
+                diagnostic_arg("responsum", responsum),
+            ],
+        );
+        let rendered = pack
+            .render_diagnostic_text(&diagnostic)
+            .unwrap_or_else(|err| panic!("{locale} answer_pattern_route_deferred should render: {err:?}"))
+            .unwrap_or_else(|| panic!("{locale} answer_pattern_route_deferred row should exist"));
+        let help = rendered.help.unwrap_or_default();
+        assert!(
+            rendered.message.contains(&format!("`@ {expected}`")),
+            "{locale} message should name the dispatched annotation spelling: {}",
+            rendered.message
+        );
+        assert!(
+            help.contains(&format!("`@ {expected} ")),
+            "{locale} help should name the dispatched annotation spelling: {help}"
+        );
+    }
+}
+
 #[test]
 fn pack_render_returns_none_when_code_has_no_template_row() {
     let pack = latin_locale_pack();

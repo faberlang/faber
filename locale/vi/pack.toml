@@ -791,8 +791,8 @@ message = "annotation `@ {annotation}` chưa được khai báo trên bề mặt
 help = "dùng `@ {expected}` cho locale reader của tệp này"
 
 [diagnostics.PARSE018.issues.answer_pattern_route_deferred]
-message = "route dạng mẫu sau `@ {ad}` chưa được hỗ trợ"
-help = "chỉ phục vụ một route chính xác: `@ {ad} 'prefix:name'`"
+message = "route dạng mẫu sau `@ {responsum}` chưa được hỗ trợ"
+help = "chỉ phục vụ một route chính xác: `@ {responsum} 'prefix:name'`"
 
 [diagnostics.PARSE018.issues.duplicate_nucleum]
 message = "một khai báo mang nhiều hơn một annotation `@ nucleum`"

@@ -183,7 +183,7 @@ radix_annotation ::= '@' 'radix' radix_directive NEWLINE
 # [086] radix_directive
 radix_directive ::= 'lane' STRING | 'backward' STRING | 'contract' STRING | 'kiểu_tên' IDENTIFIER 'vào' concrete_type+
 # [087] ad_annotation
-ad_annotation ::= '@' ('gọi' | 'trả_lời') ASCII_STRING NEWLINE
+ad_annotation ::= '@' 'trả_lời' ASCII_STRING NEWLINE
 # [088] nondum_annotation
 nondum_annotation ::= '@' 'không_ổn_định' NON_NEWLINE_TOKEN* NEWLINE | '@' 'không_ổn_định' '{' annotation_field_list? '}'
 # [089] implendum_decl
@@ -1747,15 +1747,16 @@ to `target = field`; attaching a `target = fn` contract to a class field is
 refused. Payload scalars are `textus`, `numerus`, `thập_phân`, and `bivalens`
 (optional via `tự_nguyện` or `T ∪ nihil`). Web, HTTP, controller, and framework
 route families are not compiler-owned; they are built as libraries, from
-annotation contracts or on top of `@ gọi`. The one exception is `@ gọi` itself:
-it is the compiler-owned serving half of `gọi` (see Capability Calls).
+annotation contracts or on top of `@ trả_lời`. The one exception is
+`@ trả_lời` itself: it is the compiler-owned serving half of `gọi` (see
+Capability Calls).
 
 User annotations are metadata and never change what a program means. A contract
 bound in its declaring library's target manifest may select that target's
 emission form for the annotated declaration. Any other annotation that changes
 compilation is compiler-owned. Unbound contracts, and every other target, stay
 metadata only. Compiler-owned annotations that change compilation include
-`@ json`, `@ gọi`, and `@ radix`.
+`@ json`, `@ trả_lời`, and `@ radix`.
 
 **JSON genera:** `@ json` on a `kiểu` is a compiler-owned data-model contract,
 not a generic annotation schema. Fields must be JSON-safe (`textus`, `ascii`,
@@ -3625,7 +3626,7 @@ ordinary postfix `conversio` materializes the resulting conversation handle.
   `R` is each item frame back. `sermo` (en `channel`) takes zero or exactly
   two type arguments — bare `sermo` means `sermo<valor, valor>`, the same
   rule as bare `numerus` meaning `i64` (any other argument count is
-  `sermo_arity`). For a route served by a Faber `@ gọi` handler visible to the
+  `sermo_arity`). For a route served by a Faber `@ trả_lời` handler visible to the
   caller's module (its own handlers plus its imports), the compiler fills
   `O`/`R` from that handler's own signature — its one parameter (or `nihil`)
   and its item type; every other route (a host route, or a handler outside
@@ -3648,10 +3649,12 @@ parameter.
 `gọi` is the effect boundary. Effects reach the outside world through `gọi`
 conversations, which stay portable across backends.
 
-`@ gọi` on a function is the compiler-owned serving half of `gọi`: it lets
-Faber code answer a route. `@ gọi 'prefix:name'` (en `@ answer`; the route
-expression itself stays en `call`) on a top-level,
-non-generic, bodied `hàm` serves that route.
+`@ trả_lời` on a function is the compiler-owned serving half of `gọi`: it
+lets Faber code answer a route. `@ trả_lời 'prefix:name'` (en `@ answer`;
+the route expression itself stays en `call`) on a top-level,
+non-generic, bodied `hàm` serves that route. A pack that owns no
+`trả_lời` row (Latin) keeps the route-opener spelling la `ad` in the
+annotation slot instead.
 
 - Routes are exact: `prefix:name` or `prefix/name`. Pattern routes are deferred.
 - The annotation must be followed — directly, or after further stacked annotations — by a `hàm`; before any other declaration it is a parse error (`answer_annotation_requires_functio`), and it is never a `kiểu` member, `hợp_nhất` field or `giao_ước` method annotation.

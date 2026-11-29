@@ -183,7 +183,7 @@ radix_annotation ::= '@' 'radix' radix_directive NEWLINE
 # [086] radix_directive
 radix_directive ::= 'lane' STRING | 'backward' STRING | 'contract' STRING | '类型' IDENTIFIER '传入' concrete_type+
 # [087] ad_annotation
-ad_annotation ::= '@' ('调用' | '应答') ASCII_STRING NEWLINE
+ad_annotation ::= '@' '应答' ASCII_STRING NEWLINE
 # [088] nondum_annotation
 nondum_annotation ::= '@' '不稳定' NON_NEWLINE_TOKEN* NEWLINE | '@' '不稳定' '{' annotation_field_list? '}'
 # [089] implendum_decl
@@ -1747,15 +1747,16 @@ to `target = field`; attaching a `target = fn` contract to a class field is
 refused. Payload scalars are `textus`, `numerus`, `小数`, and `bivalens`
 (optional via `可选` or `T ∪ nihil`). Web, HTTP, controller, and framework
 route families are not compiler-owned; they are built as libraries, from
-annotation contracts or on top of `@ 调用`. The one exception is `@ 调用` itself:
-it is the compiler-owned serving half of `调用` (see Capability Calls).
+annotation contracts or on top of `@ 应答`. The one exception is
+`@ 应答` itself: it is the compiler-owned serving half of `调用` (see
+Capability Calls).
 
 User annotations are metadata and never change what a program means. A contract
 bound in its declaring library's target manifest may select that target's
 emission form for the annotated declaration. Any other annotation that changes
 compilation is compiler-owned. Unbound contracts, and every other target, stay
 metadata only. Compiler-owned annotations that change compilation include
-`@ json`, `@ 调用`, and `@ radix`.
+`@ json`, `@ 应答`, and `@ radix`.
 
 **JSON genera:** `@ json` on a `类` is a compiler-owned data-model contract,
 not a generic annotation schema. Fields must be JSON-safe (`textus`, `ascii`,
@@ -3625,7 +3626,7 @@ ordinary postfix `conversio` materializes the resulting conversation handle.
   `R` is each item frame back. `sermo` (en `channel`) takes zero or exactly
   two type arguments — bare `sermo` means `sermo<valor, valor>`, the same
   rule as bare `numerus` meaning `i64` (any other argument count is
-  `sermo_arity`). For a route served by a Faber `@ 调用` handler visible to the
+  `sermo_arity`). For a route served by a Faber `@ 应答` handler visible to the
   caller's module (its own handlers plus its imports), the compiler fills
   `O`/`R` from that handler's own signature — its one parameter (or `nihil`)
   and its item type; every other route (a host route, or a handler outside
@@ -3648,10 +3649,12 @@ parameter.
 `调用` is the effect boundary. Effects reach the outside world through `调用`
 conversations, which stay portable across backends.
 
-`@ 调用` on a function is the compiler-owned serving half of `调用`: it lets
-Faber code answer a route. `@ 调用 'prefix:name'` (en `@ answer`; the route
-expression itself stays en `call`) on a top-level,
-non-generic, bodied `函数` serves that route.
+`@ 应答` on a function is the compiler-owned serving half of `调用`: it
+lets Faber code answer a route. `@ 应答 'prefix:name'` (en `@ answer`;
+the route expression itself stays en `call`) on a top-level,
+non-generic, bodied `函数` serves that route. A pack that owns no
+`应答` row (Latin) keeps the route-opener spelling la `ad` in the
+annotation slot instead.
 
 - Routes are exact: `prefix:name` or `prefix/name`. Pattern routes are deferred.
 - The annotation must be followed — directly, or after further stacked annotations — by a `函数`; before any other declaration it is a parse error (`answer_annotation_requires_functio`), and it is never a `类` member, `判别` field or `契约` method annotation.
