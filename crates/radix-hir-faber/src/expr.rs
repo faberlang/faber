@@ -420,7 +420,18 @@ impl super::FaberCodegen<'_> {
                 } else {
                     op_prec
                 };
-                self.write_expr_prec(lhs, lhs_prec, names, surface, writer);
+                // A following logical AND is reserved for reduction sources.
+                // Keep the result grouped, even when the reduction has no body.
+                if *op == radix_hir::HirBinOp::And
+                    && matches!(lhs.kind, HirExpressionKind::Reduction { .. })
+                    && self.axis_sugar_call(lhs).is_none()
+                {
+                    writer.write("(");
+                    self.write_expr(lhs, names, surface, writer);
+                    writer.write(")");
+                } else {
+                    self.write_expr_prec(lhs, lhs_prec, names, surface, writer);
+                }
                 writer.write(" ");
                 writer.write(&self.binop_to_faber(*op, surface));
                 // An authored `coalesce each` keeps its modifier.

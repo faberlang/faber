@@ -15,6 +15,7 @@ struct EnglishSurface;
 impl KeywordSurface for EnglishSurface {
     fn keyword(&self, kind: TokenKind) -> &str {
         match kind {
+            TokenKind::Via => "via",
             TokenKind::Ex => "from",
             TokenKind::De => "ref",
             TokenKind::Et => "and",
@@ -29,6 +30,7 @@ impl KeywordSurface for EnglishSurface {
     fn contextual_keyword(&self, key: &'static str) -> &str {
         match key {
             "reducta" => "reduce",
+            "omnia" => "all",
             "cum" => "with",
             "fer" => "carry",
             "siste" => "stop",
@@ -56,6 +58,7 @@ struct LatinSurface;
 impl KeywordSurface for LatinSurface {
     fn keyword(&self, kind: TokenKind) -> &str {
         match kind {
+            TokenKind::Via => "via",
             TokenKind::Ex => "ex",
             TokenKind::De => "de",
             TokenKind::Et => "et",
@@ -496,4 +499,65 @@ fn lockstep_reduction_emits_localized_cum_sources_and_binders() {
     let mut la_writer = CodeWriter::new();
     codegen.write_expr(&reduction, &names, &LatinSurface, &mut la_writer);
     assert_eq!(la_writer.finish(), "∑ ex xs cum ys sit x cum y ∴ x * y");
+}
+
+#[test]
+fn reduction_result_and_is_parenthesized_in_both_locales() {
+    let types = TypeTable::new();
+    let mut interner = Interner::new();
+    let flags = interner.intern("flags");
+    let ready = interner.intern("ready");
+    let reduction = HirExpression {
+        id: HirId(400),
+        kind: HirExpressionKind::Reduction {
+            op: radix_hir::HirReductionOp::All,
+            source: Box::new(path_expr(401, DefId(1))),
+            lockstep: Vec::new(),
+            coordinates: Vec::new(),
+            walk_coordinates: Vec::new(),
+            group: None,
+            filum: false,
+            binding: None,
+            filter: None,
+            body: None,
+            identity: None,
+            mutable: false,
+            prelude: Vec::new(),
+            raw_binding: None,
+        },
+        ty: None,
+        span: Span::default(),
+    };
+    let expr = HirExpression {
+        id: HirId(402),
+        kind: HirExpressionKind::Binary(
+            HirBinOp::And,
+            Box::new(reduction),
+            Box::new(path_expr(403, DefId(2))),
+        ),
+        ty: None,
+        span: Span::default(),
+    };
+    let names = FxHashMap::from_iter([(DefId(1), flags), (DefId(2), ready)]);
+    let codegen = FaberCodegen::new(&types, &interner);
+    let mut en = CodeWriter::new();
+    codegen.write_expr(&expr, &names, &EnglishSurface, &mut en);
+    assert_eq!(en.finish(), "(reduce via all from flags) and ready");
+    let mut la = CodeWriter::new();
+    codegen.write_expr(&expr, &names, &LatinSurface, &mut la);
+    assert_eq!(la.finish(), "(reducta via omnia ex flags) et ready");
+
+    let plain = HirExpression {
+        id: HirId(404),
+        kind: HirExpressionKind::Binary(
+            HirBinOp::And,
+            Box::new(path_expr(405, DefId(1))),
+            Box::new(path_expr(406, DefId(2))),
+        ),
+        ty: None,
+        span: Span::default(),
+    };
+    let mut writer = CodeWriter::new();
+    codegen.write_expr(&plain, &names, &EnglishSurface, &mut writer);
+    assert_eq!(writer.finish(), "flags and ready");
 }
