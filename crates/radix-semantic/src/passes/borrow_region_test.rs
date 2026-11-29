@@ -627,6 +627,49 @@ incipit { }
 }
 
 #[test]
+fn borrow_returning_byte_list_parameter_carries_parameter_provenance() {
+    let (_regions, table, hir) = reduced(
+        r"
+functio eadem(de lista<b8> xs) → de lista<b8> {
+    redde xs
+}
+incipit { }
+",
+    );
+    let row = table.get(first_function_def(&hir)).expect("row");
+    let param = match &hir.items[0].kind {
+        radix_hir::HirItemKind::Function(function) => function.params[0].def_id,
+        _ => panic!("function item"),
+    };
+    assert_eq!(
+        row.returned_borrow,
+        radix_types::ReturnedBorrowProvenance::Parameter(param)
+    );
+    assert_eq!(
+        row.required_regions,
+        [] as [radix_types::RegionRelationship; 0]
+    );
+}
+
+#[test]
+fn absent_regions_fail_closed_for_borrow_returning_byte_list() {
+    let result = analyze_source_la(
+        r"
+functio eadem(de lista<b8> xs) → de lista<b8> {
+    redde xs
+}
+incipit { }
+",
+    );
+    let hir = result.hir.as_ref().expect("typed HIR");
+    let error = borrow_region::reduce(hir, &result.types, None).expect_err("fail closed");
+    assert!(matches!(
+        error,
+        borrow_region::ProvenanceError::Unavailable { .. }
+    ));
+}
+
+#[test]
 fn absent_regions_fail_closed_for_borrow_returning_function() {
     let result = analyze_source_la(
         r"
