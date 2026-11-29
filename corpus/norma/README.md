@@ -9,12 +9,14 @@ Each package directory is one case; its id is its path here
 Cases are embedded-only. They build against the Norma library and the runtime
 carried by the `faber` binary itself, so `FABER_LIBRARY_HOME` and
 `FABER_SUPPORT_PATH_OVERRIDE` must be unset; the runner refuses the suite when
-either is set. Build the product binary first: `cargo build -p faber`.
+either is set. Build the product binary first with the needed target features
+(for example `cargo build -p faber --features full-targets,interpreter` to run
+all four lanes below; `clif-jit` works with the default `cargo build -p faber`).
 
 ```bash
-target/debug/faber corpus corpus/norma --target runner
+target/debug/faber corpus corpus/norma --target interpreter
 target/debug/faber corpus corpus/norma --target rust
-target/debug/faber corpus corpus/norma --target runner --filter fs/
+target/debug/faber corpus corpus/norma --target interpreter --filter fs/
 target/debug/faber corpus corpus/norma --target go --filter clock/
 ```
 

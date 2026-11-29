@@ -83,7 +83,9 @@ Before using CLI annotations or argument-binding forms, verify current support i
 
 `faber check` on `corpus/reference/annotation/cli/cli.fab` is the proof that the current annotation spellings are legal.
 
-Without `--target`, `faber run` executes source through the MIR runner. For packages,
+Without `--target`, `faber run` compiles and runs in memory on the Cranelift JIT
+(`clif-jit`), and refuses interpreter fallback (`ENGINE001`); pass `--device interpreter`
+to select the MIR interpreter. For packages,
 `faber run --target go` and `--target ts` build and run the compiled
 program, forwarding its arguments, standard streams and exit status (TypeScript needs `tsc`
 and Node; Go needs its target tools; build settings live in `[target.go]`

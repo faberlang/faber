@@ -360,8 +360,8 @@ by default; each accepts `--no-diagnostics` for compact output.
   `en`); a term from another locale gets a hint naming the reader's spelling, not
   an alias. `--diagnostics-locale` picks the diagnostic-message language
   independently.
-- `faber verify` prints the expanded record without message or help (it passes
-  no pack); do not read its silence as a missing template.
+- `faber library verify` prints expanded records without message or help unless
+  `--diagnostics-locale` is given; do not read its default silence as a missing template.
 - Never infer a fix from the bare code. Read the default message and help, or
   use `faber explain`, before editing source.
 

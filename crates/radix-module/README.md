@@ -17,7 +17,7 @@ façade compile without call-site churn.
 This crate has no binary. The **`faber`** CLI (`../faber`, Cargo package
 `faber`) drives it and owns package and project workflows.
 
-- inspection commands: `faber lex`, `parse`, `hir`, `mir`, `cli-ir`, `emit`, `check`, `targets`
+- inspection commands: `faber debug lex`, `faber debug parse`, `faber debug hir`, `faber debug mir`, `faber debug cli-ir`, `faber emit`, `faber check`, `faber targets`
 - `faber build` for package builds and `faber emit` for stdout-oriented file emission
 - `faber format` and `faber convert` are thin compile entries over the HIR-backed Faber source emitter (`radix-hir-faber`); this crate's entry point for them is `src/driver/faber_format/compile.rs`
 
@@ -26,6 +26,6 @@ This crate has no binary. The **`faber`** CLI (`../faber`, Cargo package
 - Frontend stages: lexing -> parsing -> semantic passes (in `radix-semantic`).
 - Semantic passes: collect -> resolve -> lower -> typecheck -> borrow -> exhaustive -> lint.
 - HIR is the stable, resolved AST used for codegen across targets.
-- MIR is the validated middle IR used by `faber mir` and systems-lane emitters such as `wasm-text` and `clif`.
+- MIR is the validated middle IR used by `faber debug mir` and systems-lane emitters such as `wasm-text` and `clif`.
 - Types are interned in a `TypeTable` and referenced by `TypeId`.
 - Name resolution uses a scoped symbol table keyed by `DefId`.

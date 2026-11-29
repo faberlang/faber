@@ -56,7 +56,7 @@ the checked reconstruction (see PROVENANCE.md). Run from the repository root:
 
 ```sh
 target/debug/faber run corpus/simulations/h264-encoder/smoke
-target/debug/faber corpus corpus/simulations --target runner --case h264-encoder/smoke
+target/debug/faber corpus corpus/simulations --target clif-jit --case h264-encoder/smoke
 ```
 
 Plain `faber run` runs the serial path on the Cranelift JIT (`clif-jit`); it is

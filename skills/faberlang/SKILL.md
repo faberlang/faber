@@ -59,8 +59,8 @@ Bare `cargo build` builds only the default members (the compiler crates and the
 The `radix` crate is a library only: it has no binary.
 
 `faber debug` carries single-file phase commands (`lex`, `parse`, `hir`, `mir`,
-`cli-ir`), alongside `faber emit`, so most probes need only that binary. `faber -c '<source>'`
-and `faber repl` interpret one-liners. Read diagnostics with the default expanded `faber check` output or
+`cli-ir`), alongside `faber emit`, so most probes need only that binary. `faber --device interpreter -c '<source>'`
+and `faber repl --device interpreter` interpret one-liners. Read diagnostics with the default expanded `faber check` output or
 `faber explain <CODE>[.<issue>]`; `--no-diagnostics` selects the compact code-first identity.
 
 `faber check --lower <file-or-package>` also lowers what it checked to MIR (the
@@ -265,8 +265,8 @@ target/debug/faber corpus corpus/reference --target interpreter --filter <substr
 target/debug/faber corpus corpus/<term>/<name>.fab      # one file against its stdout section
 ```
 
-Targets are chosen per run (`--target`); the public build has `runner`,
-`roundtrip` and `mir`. A pass is `failed: 0`. The run log is JSON lines and
+Targets are chosen per run (`--target`); the public build has `clif-jit`,
+`clif`, `roundtrip` and `mir` (plus `interpreter` when built with `--features interpreter`). A pass is `failed: 0`. The run log is JSON lines and
 large: redirect it to a file and parse it, never print it.
 
 Add an exemplar:

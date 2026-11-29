@@ -386,9 +386,8 @@ Every target is held to the same reference: the MIR runner
 and exit status match the runner's; a construct a target cannot express yet is
 rejected by name (`unsupported on target <t>: <construct>`), never approximated.
 
-A plain `faber run` compiles in memory with Cranelift and uses the runner when
-Cranelift declines the program. The choice is made before anything runs, so a
-program is never run twice.
+A plain `faber run` compiles in memory with Cranelift (`clif-jit`) and refuses
+interpreter fallback (`ENGINE001`) unless `--device interpreter` is passed.
 
 <!-- target-maturity:begin -->
 How mature each target is, measured on the corpus (906 programs the suite runs, each with expected output; 306 more are meant to be refused). "Suite" counts are cases that pass in the corpus suites (`faber corpus`) out of the cases the suite applies to; the rest are pinned expected failures. A library file with no entry function has nothing to run, so it counts on a compiled target when it emits and builds, and on the runner when it checks and lowers to valid MIR. C and Haskell are measured outside the suite: each single-file program the runner executes and passes was emitted, built with the real toolchain, and its output and exit status compared with the runner's.
@@ -428,9 +427,9 @@ Notes:
   source was produced, not that it built.
 - The C and Cranelift targets are previews. Both are in the default `faber`
   build, and a construct either cannot express yet is rejected by name.
-  `--target clif-jit` selects the in-memory Cranelift route with no fallback;
-  tensors, matrices and other device values are outside its subset, so a plain
-  `faber run` hands them to the runner.
+  `--target clif-jit` selects the in-memory Cranelift route with no fallback
+  (also the default for plain `faber run`); tensors, matrices and other device
+  values require `--device interpreter` or a device flag (`--device cpu|metal|cuda|amd`).
 - The experimental historical targets (Fortran, COBOL, Pascal, Odin, BASIC)
   cover a deliberate subset (scalars, text, simple collections) and reject the
   rest by name. They exist partly as a test of the rule that targets implement

@@ -36,7 +36,7 @@ source (`--device NAME`, or a `[device]` table in `faber.toml`):
   scalar math calls `libm` directly, but general scalar codegen remains off
   rustc.
 
-The MIR runner (plain `faber run` of device code without a device) is a
+The MIR interpreter (`faber run --device interpreter`) is a
 correctness oracle, never a performance row — runner/CLIF numbers quoted as
 GPU claims are invalid by rule and wrong by 2-3 orders in the receipts. When a
 kernel is the cost, route choice spans orders of magnitude: fusion-containment
