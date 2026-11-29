@@ -3061,7 +3061,11 @@ impl Emitter<'_> {
                 op,
                 HirBinOp::NotEq | HirBinOp::StrictNotEq | HirBinOp::ApproxNotEq
             );
-            let text = if negate { format!("(!{call})") } else { call };
+            let text = if negate {
+                format!("(!{call})")
+            } else {
+                format!("({call})")
+            };
             return Ok(Operand::new(wrap(&prelude, &text), Value::Truth).with_effect(effect));
         }
         let op_name = match op {
@@ -3175,6 +3179,8 @@ impl Emitter<'_> {
             Ty::Modular(_) | Ty::Saturating(_) => {
                 Operand::new(format!("((int64_t){cell})"), Value::Int)
             }
+            Ty::Bits(BitsWidth::B64) => Operand::new(format!("((faber_i128){cell})"), Value::Exact),
+            Ty::Bits(_) => Operand::new(format!("((int64_t){cell})"), Value::Int),
             other => Operand::new(cell.to_owned(), other.into()),
         }
     }

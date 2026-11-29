@@ -142,3 +142,69 @@ fn bits_float_list_views_copy_each_element_at_its_width() {
         "{code}"
     );
 }
+
+#[test]
+fn bounded_b8_list_equality_and_element_printing_compile_with_werror() {
+    let source = concat!(
+        "main {\n",
+        "    let list<b8> raw ← |61 62|\n",
+        "    let list<b8, size 8> a ← raw ↦ list<b8, size 8>\n",
+        "    let list<b8, size 8> b ← raw ↦ list<b8, size 8>\n",
+        "    if a ≡ b {\n",
+        "        print 1\n",
+        "    }\n",
+        "    if a ≢ b {\n",
+        "        print 2\n",
+        "    }\n",
+        "    for from a let elem {\n",
+        "        print elem\n",
+        "    }\n",
+        "}\n",
+    );
+    let code = emitted(source);
+    assert!(code.contains("if (faber_list_b8_equal("), "{code}");
+    assert!(code.contains("if (!faber_list_b8_equal("), "{code}");
+    assert!(code.contains("((int64_t)"), "{code}");
+
+    let directory =
+        std::env::temp_dir().join(format!("radix-hir-c-b8-list-test-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).expect("create temp test directory");
+    let c_path = directory.join("main.c");
+    let bin_path = directory.join("main");
+    std::fs::write(&c_path, &code).expect("write generated C source");
+    let runtime = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../runtime/c");
+    let compiler = std::env::var_os("CC").unwrap_or_else(|| "cc".into());
+    let build = std::process::Command::new(compiler)
+        .args([
+            "-std=c11",
+            "-pedantic",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-Wno-unused-variable",
+            "-pthread",
+            "-I",
+        ])
+        .arg(&runtime)
+        .arg(&c_path)
+        .arg("-lm")
+        .arg("-o")
+        .arg(&bin_path)
+        .output()
+        .expect("run C compiler");
+    assert!(
+        build.status.success(),
+        "C compilation with -Werror failed:\n{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let run = std::process::Command::new(&bin_path)
+        .output()
+        .expect("run compiled test binary");
+    let _ = std::fs::remove_dir_all(&directory);
+    assert!(
+        run.status.success(),
+        "compiled binary failed: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "1\n97\n98\n");
+}
