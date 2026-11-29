@@ -228,6 +228,24 @@ fn nested_sum_and_product_reductions_in_terms_remain_refused() {
     }
 }
 
+/// Every reduction operator nested in a term body is refused, not only `sum`/`product`:
+/// the ruling of 2026-11-29 keeps them outside the term-body subset.
+#[test]
+fn non_sum_product_nested_reductions_remain_refused_in_term_bodies() {
+    use crate::test_support::assert_rejects_with_issue_la;
+
+    for inner in [
+        "reducta via maxima ante k",
+        "reducta via minima ante k",
+        "reducta via numeratio ante k",
+        "reducta via prima ante k sit j { redde j ≻ 0 }",
+    ] {
+        let program =
+            format!("incipit {{ nota reducta via summa usque 1 sit k {{ redde {inner} }} }}");
+        assert_rejects_with_issue_la(&program, "reducta_body_effect");
+    }
+}
+
 #[test]
 fn bodyless_boolean_range_reductions_without_element_values_still_require_bodies() {
     use crate::test_support::assert_rejects_with_issue_la;

@@ -2055,8 +2055,9 @@ impl ReductionBodyState {
                 }
                 self.walk_block(checker, body);
             }
-            // Nested reductions, carried folds, scans and sorts remain outside
-            // this term-body subset until they receive an explicit language ruling.
+            // No reduction, carried fold, scan or sort is admitted in a term body: a
+            // nested reduction stays refused here (ruling 2026-11-29 on nested body
+            // reductions), and the unruled constructs keep the same refusal.
             HirExpressionKind::Reduction { .. }
             | HirExpressionKind::CarriedReduction { .. }
             | HirExpressionKind::CarriedReduce { .. }
