@@ -3473,11 +3473,11 @@ pub struct HirPresentation {
     pub elige_expr_ids: Vec<HirId>,
 
     /// Ids of `MethodCall` expressions lowered from a source-only glyph form:
-    /// the `ᵀ` transpose suffix and the rounding delimiters (`⌊x⌋`, `⌈x⌉`,
+    /// the `⊺` transpose suffix and the rounding delimiters (`⌊x⌋`, `⌈x⌉`,
     /// `⌊x⌉`). Typecheck rewrites the glyph marker to the canonical intrinsic
     /// and keeps the node id; Faber re-emission prints the glyph form for
     /// exactly these ids instead of the method call (`.transpose()`, `.floor()`).
-    /// The id only marks a glyph-authored method twin: emission picks `ᵀ` or the
+    /// The id only marks a glyph-authored method twin: emission picks `⊺` or the
     /// rounding delimiters from the rewritten twin's name.
     pub glyph_ids: Vec<HirId>,
 

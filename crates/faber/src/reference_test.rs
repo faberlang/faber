@@ -225,3 +225,27 @@ fn extrema_glyphs_and_legacy_redirects_resolve() {
         ));
     }
 }
+
+#[test]
+fn transpose_glyph_and_legacy_redirect_resolve() {
+    let registry = Registry::load().expect("embedded registry");
+    let canonical = registry
+        .lookup("⊺")
+        .expect("canonical transpose glyph resolves");
+    match &canonical {
+        Lookup::Exact(entry) => assert_eq!(entry.term, "⊺"),
+        other => panic!("expected exact canonical entry for ⊺, got {other:?}"),
+    }
+    let legacy = registry
+        .lookup("ᵀ")
+        .expect("retired transpose glyph redirect resolves");
+    match &legacy {
+        Lookup::Legacy {
+            query, canonical, ..
+        } => {
+            assert_eq!(query, "ᵀ");
+            assert_eq!(canonical.term, "⊺");
+        }
+        other => panic!("expected legacy redirect to ⊺, got {other:?}"),
+    }
+}
