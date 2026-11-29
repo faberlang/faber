@@ -917,16 +917,22 @@ fn every_runtime_route_carries_the_english_arithmetic_and_index_texts() {
     ];
     for (route, text) in ["C", "Go", "TypeScript", "Rust"].into_iter().zip(&routes) {
         assert!(!text.is_empty(), "runtime route {route} has no source text");
+        for phrase in [
+            "integer overflow",
+            "integer division failed",
+            "integer power failed: negative exponent",
+        ] {
+            assert!(
+                text.contains(phrase),
+                "runtime route {route} lacks {phrase:?}"
+            );
+        }
     }
     let all: String = routes.concat();
-    for phrase in [
-        "integer overflow",
-        "integer division failed",
-        "integer power failed: negative exponent",
-        "expected non-negative integer index",
-    ] {
-        assert!(all.contains(phrase), "no runtime route carries {phrase:?}");
-    }
+    assert!(
+        all.contains("expected non-negative integer index"),
+        "no runtime route carries the expected non-negative integer index phrase"
+    );
     for retired in [
         &["numerus", "overflow"][..],
         &["numerus", "division", "failed"][..],
