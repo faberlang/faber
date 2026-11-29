@@ -218,21 +218,14 @@ impl BorrowChecker<'_> {
         if let HirExpressionKind::Path(def_id) = &target.kind {
             self.own.pending.remove(def_id);
             self.own.move_spans.remove(def_id);
-            if let Some(state) = self.states.get_mut(def_id) {
-                state.moved = false;
-            }
+            self.body.ledger.revive(*def_id);
         }
     }
 
     /// Snapshot moved flags and pending transfers before a branch or loop check.
     pub(super) fn flow_marks(&self) -> FlowMarks {
         FlowMarks {
-            moved: self
-                .states
-                .iter()
-                .filter(|(_, state)| state.moved)
-                .map(|(def_id, _)| *def_id)
-                .collect(),
+            moved: self.body.ledger.snapshot_moved(),
             pending: self.own.pending.clone(),
         }
     }
@@ -243,9 +236,7 @@ impl BorrowChecker<'_> {
     /// nor rolls back diagnostics or the auxiliary move-span and capture maps. Borrow counts are
     /// unchanged: the caller's scoped borrow ledger, not these marks, owns borrow release.
     pub(super) fn restore_marks(&mut self, marks: &FlowMarks) {
-        for (def_id, state) in &mut self.states {
-            state.moved = marks.moved.contains(def_id);
-        }
+        self.body.ledger.restore_moved(&marks.moved);
         self.own.pending.clone_from(&marks.pending);
     }
 
@@ -268,7 +259,7 @@ impl BorrowChecker<'_> {
     /// Snapshot known and already-dead bindings immediately before traversing a loop body.
     pub(super) fn loop_entry(&self) -> LoopEntry {
         LoopEntry {
-            known: self.states.keys().copied().collect(),
+            known: self.body.ledger.known_defs(),
             moved: self.flow_marks().moved,
             pending: self.own.pending.keys().copied().collect(),
         }
@@ -288,13 +279,12 @@ impl BorrowChecker<'_> {
         let mut repeated: Vec<(DefId, radix_lexer::Span)> = Vec::new();
         // Only entry-known roots can be consumed again on the next iteration. A binding declared
         // in the body denotes a fresh per-iteration value even though this traversal sees one ID.
-        for (def_id, state) in &self.states {
-            if state.moved
-                && !entry.moved.contains(def_id)
-                && entry.known.contains(def_id)
-                && let Some(span) = self.own.move_spans.get(def_id)
+        for def_id in self.body.ledger.snapshot_moved() {
+            if !entry.moved.contains(&def_id)
+                && entry.known.contains(&def_id)
+                && let Some(span) = self.own.move_spans.get(&def_id)
             {
-                repeated.push((*def_id, *span));
+                repeated.push((def_id, *span));
             }
         }
         for (def_id, span) in &self.own.pending {
@@ -346,8 +336,7 @@ impl BorrowChecker<'_> {
             return;
         };
         let dead = captured.iter().any(|def_id| {
-            self.own.pending.contains_key(def_id)
-                || self.states.get(def_id).is_some_and(|state| state.moved)
+            self.own.pending.contains_key(def_id) || self.body.ledger.is_moved(*def_id)
         });
         if dead {
             self.error(

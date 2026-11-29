@@ -1,0 +1,576 @@
+//! Expression traversal and `HirVisitor` implementation for the borrow checker.
+//!
+//! [`BorrowChecker::visit_expr`] routes each access-sensitive HIR expression
+//! kind to a dedicated handler; all other expression shapes delegate to
+//! [`radix_hir::visit::walk_expr`]. Separating routing from handler bodies keeps
+//! branch-join, loop, assignment, closure, and mutating-receiver rules readable
+//! and preserves exact traversal order.
+
+use super::state::{BindingFlags, Rebind};
+use super::views::closure_captures_tensor_view;
+use super::{
+    BorrowChecker, ISSUE_BOUNDED_BUFFER_CAPTURE, ISSUE_TENSOR_VIEW_ESCAPE,
+    ISSUE_TENSOR_VIEW_READ_ONLY, own_arg,
+};
+use crate::{
+    ISSUE_ASSIGN_TO_DE_PARAMETER, SemanticError, SemanticErrorKind, Type, TypeId, TypeTable,
+};
+use handroll::FxHashSet;
+use radix_hir::visit::{HirVisitor, walk_expr};
+use radix_hir::{
+    DefId, HirBlock, HirCallArg, HirCape, HirCasuArm, HirExpression, HirExpressionKind,
+    HirIteraMode, HirParam, HirParamMode,
+};
+use radix_lexer::{Span, Symbol};
+
+// Special traversal is required where generic child walks would treat a write
+// as a read, lose an acquisition, or visit sibling branches with stale dead names.
+impl HirVisitor for BorrowChecker<'_> {
+    /// Route nested blocks through their borrow-release boundary.
+    fn visit_block(&mut self, block: &HirBlock) {
+        self.check_block(block);
+    }
+
+    /// Apply access events in the pass's HIR traversal order. Explicit cases
+    /// own their recursive visits; all other shapes use the shared HIR walker.
+    /// Only `Si` and `Discerne` restore sibling dead-name marks.
+    fn visit_expr(&mut self, expr: &HirExpression) {
+        let returns = self.body.control.take_return();
+        if returns {
+            self.check_bounded_return(expr);
+        }
+        match &expr.kind {
+            HirExpressionKind::Block(block) if returns => self.check_return_block(block),
+            HirExpressionKind::Path(def_id) => self.read_use(*def_id, expr.span),
+            HirExpressionKind::Field(object, _) | HirExpressionKind::Index(object, _)
+                if matches!(object.kind, HirExpressionKind::Path(_)) =>
+            {
+                self.read_element_storage(expr);
+                walk_expr(self, expr);
+            }
+            HirExpressionKind::Call(callee, _, args, _) => {
+                self.visit_call(callee, args, expr.span);
+            }
+            HirExpressionKind::OptionalChain(_, radix_hir::HirOptionalChainKind::Call(args))
+            | HirExpressionKind::NonNull(_, radix_hir::HirNonNullKind::Call(args)) => {
+                self.note_mut_forwarding(args);
+                walk_expr(self, expr);
+            }
+            HirExpressionKind::Discerne {
+                scrutinees, arms, ..
+            } => self.visit_discerne(scrutinees, arms, returns),
+            HirExpressionKind::Si {
+                cond,
+                then_block,
+                then_catch,
+                else_block,
+            } => self.visit_si(
+                cond,
+                then_block,
+                then_catch.as_deref(),
+                else_block.as_ref(),
+                returns,
+            ),
+            HirExpressionKind::Dum(cond, block) => {
+                self.visit_expr(cond);
+                self.visit_loop_body(block);
+            }
+            HirExpressionKind::Loop(block) => self.visit_loop_body(block),
+            HirExpressionKind::IteraRange { ranges, body, .. } => {
+                for range in ranges {
+                    self.visit_expr(range);
+                }
+                self.visit_loop_body(body);
+            }
+            HirExpressionKind::IteraLockstep {
+                sources,
+                bindings,
+                body,
+                ..
+            } => self.visit_itera_lockstep(sources, bindings, body),
+            HirExpressionKind::Itera {
+                mode,
+                binding,
+                binding_ty,
+                iter,
+                body: block,
+                mutable,
+                ..
+            } => self.visit_itera(*mode, *binding, *binding_ty, iter, block, *mutable),
+            HirExpressionKind::Assign(target, value) => self.visit_assign(target, value),
+            HirExpressionKind::CopyInto { target, value } => self.check_copy_into(target, value),
+            HirExpressionKind::ConversioAssign {
+                target,
+                source,
+                recovery,
+                ..
+            } => self.visit_conversio_assign(target, source, recovery.as_deref()),
+            HirExpressionKind::Clausura(params, _, _, body) => {
+                self.visit_clausura(params, body, expr.span);
+            }
+            HirExpressionKind::Ref(kind, inner) => self.visit_ref(*kind, inner, expr.span),
+            HirExpressionKind::MethodCall(receiver, method, _type_args, args, _) => {
+                self.visit_method_call(expr, receiver, *method, args);
+            }
+            HirExpressionKind::SinkInto { sink, item } => self.visit_sink_into(expr, sink, item),
+            _ => walk_expr(self, expr),
+        }
+    }
+}
+
+impl BorrowChecker<'_> {
+    /// Check a direct function/closure call expression.
+    fn visit_call(&mut self, callee: &HirExpression, args: &[HirCallArg], span: Span) {
+        self.note_mut_forwarding(args);
+        self.visit_expr(callee);
+        self.check_call_args(callee, args);
+        self.check_closure_call(callee, span);
+    }
+
+    /// Check `discerne` scrutinees and arms with independent sibling dead-name snapshots.
+    fn visit_discerne(&mut self, scrutinees: &[HirExpression], arms: &[HirCasuArm], returns: bool) {
+        // Each arm starts from the same dead-name facts: a move in one
+        // alternative must not poison its sibling. Only fallthrough arms
+        // contribute to the joined facts; aliases are not restored by these
+        // snapshots, and borrow ledgers have their own scopes.
+        for scrutinee in scrutinees {
+            self.visit_expr(scrutinee);
+        }
+        let base = self.flow_marks();
+        let mut joined = Vec::new();
+        for arm in arms {
+            self.restore_marks(&base);
+            self.push_scope();
+            if returns {
+                self.check_return_expr(&arm.body);
+            } else {
+                self.visit_expr(&arm.body);
+            }
+            self.pop_scope();
+            if !matches!(&arm.body.kind, HirExpressionKind::Block(block) if own_arg::block_diverges(block))
+            {
+                joined.push(self.flow_marks());
+            }
+        }
+        if joined.is_empty() {
+            joined.push(base);
+        }
+        self.join_marks(joined);
+    }
+
+    /// Check `si` condition, `then`/`else` branches, and optional catch with branch-mark joins.
+    fn visit_si(
+        &mut self,
+        cond: &HirExpression,
+        then_block: &HirBlock,
+        then_catch: Option<&HirCape>,
+        else_block: Option<&HirBlock>,
+        returns: bool,
+    ) {
+        self.visit_expr(cond);
+        // A missing else is a fallthrough path with the incoming facts.
+        // Syntactically diverging blocks do not constrain later uses.
+        let base = self.flow_marks();
+        self.check_branch_block(then_block, returns);
+        if let Some(catch) = then_catch {
+            self.visit_cape(catch);
+        }
+        let mut joined = Vec::new();
+        if !own_arg::block_diverges(then_block) {
+            joined.push(self.flow_marks());
+        }
+        self.restore_marks(&base);
+        if let Some(else_block) = else_block {
+            self.check_branch_block(else_block, returns);
+            if !own_arg::block_diverges(else_block) {
+                joined.push(self.flow_marks());
+            }
+        } else {
+            joined.push(self.flow_marks());
+        }
+        if joined.is_empty() {
+            joined.push(base);
+        }
+        self.join_marks(joined);
+    }
+
+    /// Route a branch block through either return-position or ordinary block checking.
+    fn check_branch_block(&mut self, block: &HirBlock, returns: bool) {
+        if returns {
+            self.check_return_block(block);
+        } else {
+            self.check_block(block);
+        }
+    }
+
+    /// Walk a loop body once with entry/exit repeated-move detection.
+    fn visit_loop_body(&mut self, block: &HirBlock) {
+        let entry = self.loop_entry();
+        self.check_block(block);
+        self.finish_loop(&entry, block);
+    }
+
+    /// Check a lockstep `itera` loop, scoping its per-iteration binders cleanly.
+    fn visit_itera_lockstep(
+        &mut self,
+        sources: &[HirExpression],
+        bindings: &[(DefId, Symbol)],
+        body: &HirBlock,
+    ) {
+        for source in sources {
+            self.visit_expr(source);
+        }
+        let frame = self.body.lexical.enter_block();
+        for (index, (binding, _)) in bindings.iter().enumerate() {
+            self.body.ledger.ensure_state(*binding);
+            let is_bounded = sources
+                .get(index)
+                .and_then(|source| source.ty)
+                .and_then(|ty| iterable_element_type(ty, self.types))
+                .is_some_and(|ty| self.types.is_explicit_value(ty));
+            self.body.lexical.bind_local(*binding, is_bounded);
+            self.own.note_loop_binder(*binding);
+        }
+        self.visit_loop_body(body);
+        self.body.lexical.exit_block(frame);
+    }
+
+    /// Check a single-source `itera` loop, scoping its iteration binder and read-only alias.
+    fn visit_itera(
+        &mut self,
+        mode: HirIteraMode,
+        binding: DefId,
+        binding_ty: Option<TypeId>,
+        iter: &HirExpression,
+        block: &HirBlock,
+        mutable: bool,
+    ) {
+        self.visit_expr(iter);
+        let frame = self.body.lexical.enter_block();
+        let is_bounded = binding_ty.is_some_and(|ty| self.types.is_explicit_value(ty));
+        self.body.lexical.bind_local(binding, is_bounded);
+        self.body.ledger.ensure_state(binding);
+        self.note_itera_binder_alias(binding, mode, iter, mutable);
+        self.own.note_loop_binder(binding);
+        self.visit_loop_body(block);
+        self.body.lexical.exit_block(frame);
+    }
+
+    /// Check `target ← value`: rebind depth, revival, lvalue access, provenance, and RHS mode.
+    fn visit_assign(&mut self, target: &HirExpression, value: &HirExpression) {
+        // Type checking already diagnoses bounded named assignment sources.
+        let rebind = self.body.control.assign_rebind();
+        self.body.control.enter_nested_flow();
+        // A whole-binding replacement can revive a dead name before checking
+        // its new write. Projection writes cannot revive the containing value,
+        // and nested assignments only may rebind.
+        self.revive_on_assign(target);
+        self.check_lvalue(target);
+        if self.stores_tensor_view(value) {
+            self.error(
+                SemanticErrorKind::ModeMismatch,
+                ISSUE_TENSOR_VIEW_ESCAPE,
+                value.span,
+            );
+        } else {
+            self.check_mut_tensor_param_rebind(target);
+        }
+        self.update_assign_provenance(target, value, rebind);
+        self.check_assign_rhs(target, value);
+        self.body.control.exit_nested_flow();
+    }
+
+    /// Update field-storage or whole-binding alias provenance for `target ← value`.
+    fn update_assign_provenance(
+        &mut self,
+        target: &HirExpression,
+        value: &HirExpression,
+        rebind: Rebind,
+    ) {
+        if let HirExpressionKind::Field(_, _) = &target.kind
+            && let Some((root, path)) = Self::place_key(target)
+            && !path.is_empty()
+        {
+            self.seed_place_root(target);
+            self.note_field_write(root, &path, value, rebind);
+        }
+        if let HirExpressionKind::Path(def_id) = &target.kind {
+            self.note_bind_alias(*def_id, target.ty, value, rebind);
+        }
+    }
+
+    /// Apply copy/own/mut/plain acquisition rules to the RHS of `target ← value`.
+    fn check_assign_rhs(&mut self, target: &HirExpression, value: &HirExpression) {
+        let root = Self::root_def_id(target);
+        if target.ty.is_some_and(|ty| self.types.is_copy_view(ty))
+            || root.is_some_and(|id| self.body.bindings.has_flag(id, BindingFlags::COPY_ROOT))
+        {
+            self.bind_copy_from(value);
+        } else if target.ty.is_some_and(|ty| self.types.is_own_view(ty))
+            || root.is_some_and(|id| self.body.bindings.has_flag(id, BindingFlags::OWN_ROOT))
+        {
+            self.bind_own_from(value);
+        } else if !self.is_scalar_place(target)
+            && (target.ty.is_some_and(|ty| self.types.is_mut_view(ty))
+                || root.is_some_and(|id| self.body.bindings.has_flag(id, BindingFlags::MUT_ROOT)))
+        {
+            self.bind_mut_from(value, None);
+        } else {
+            self.visit_expr(value);
+        }
+    }
+
+    /// Check `target ↤ source (⇥ recovery)` conversion assignment.
+    fn visit_conversio_assign(
+        &mut self,
+        target: &HirExpression,
+        source: &HirExpression,
+        recovery: Option<&HirExpression>,
+    ) {
+        // `↤` writes the target place (declared ownership/access rules apply)
+        // before visiting the conversion source and its `⇥` recovery.
+        self.check_lvalue(target);
+        if self.stores_tensor_view(source) {
+            self.error(
+                SemanticErrorKind::ModeMismatch,
+                ISSUE_TENSOR_VIEW_ESCAPE,
+                source.span,
+            );
+        }
+        self.visit_expr(source);
+        if let Some(recovery) = recovery {
+            self.visit_expr(recovery);
+        }
+    }
+
+    /// Check closure capture restrictions and traverse its body in an isolated closure frame.
+    fn visit_clausura(&mut self, params: &[HirParam], body: &HirExpression, span: Span) {
+        if closure_captures_tensor_view(body, &self.body.aliases.tensor_view_roots) {
+            self.error(
+                SemanticErrorKind::ModeMismatch,
+                ISSUE_TENSOR_VIEW_ESCAPE,
+                span,
+            );
+        }
+        self.check_bounded_buffer_captures(body, span);
+        // Closure bodies share this checker's outer state and parameter usage
+        // summaries; the new scope releases borrows, not moves.
+        let frame = self.body.lexical.enter_closure();
+        self.push_scope();
+        for param in params {
+            self.register_closure_param(param);
+        }
+        self.check_return_expr(body);
+        self.pop_scope();
+        self.body.lexical.exit_closure(frame);
+    }
+
+    /// Reject capturing any in-scope bounded buffer inside a closure body.
+    fn check_bounded_buffer_captures(&mut self, body: &HirExpression, span: Span) {
+        let mut finder = BoundedBufferCaptureFinder {
+            bounded_roots: &self.body.lexical.bounded_buffer_roots,
+            named_roots: &self.body.lexical.named_roots,
+            types: self.types,
+            captures: FxHashSet::default(),
+        };
+        finder.visit_expr(body);
+        let mut captures: Vec<DefId> = finder.captures.into_iter().collect();
+        captures.sort_by_key(|def_id| def_id.0);
+        for def_id in captures {
+            let mut error =
+                SemanticError::structured(SemanticErrorKind::BoundedBufferCapture, span)
+                    .with_arg("issue", ISSUE_BOUNDED_BUFFER_CAPTURE);
+            if let Some(name) = self.def_spelling(def_id) {
+                error = error.with_arg("name", name);
+            }
+            self.errors.push(error);
+        }
+    }
+
+    /// Seed lexical visibility, borrow state, and unmarked-parameter restrictions for a closure param.
+    fn register_closure_param(&mut self, param: &HirParam) {
+        self.body.bindings.set_name(param.def_id, param.name);
+        self.body.lexical.bind_param(
+            param.def_id,
+            self.types.is_explicit_value(param.ty),
+            self.param_return_is_borrowed(param),
+        );
+        self.body.ledger.ensure_state(param.def_id);
+        if matches!(param.mode, HirParamMode::Owned | HirParamMode::Axis)
+            && self.types.peel_access_marker(param.ty).0.is_none()
+        {
+            self.own.note_unmarked_param(param.def_id);
+        }
+    }
+
+    /// Check an explicit `&`/`&mut` reference expression.
+    fn visit_ref(&mut self, kind: radix_hir::HirRefKind, inner: &HirExpression, span: Span) {
+        match Self::root_def_id(inner) {
+            Some(def_id) if self.tracks_explicit_ref(def_id) => {
+                self.check_projection_inputs(inner);
+                match kind {
+                    radix_hir::HirRefKind::Shared => self.borrow_shared(def_id, span),
+                    radix_hir::HirRefKind::Mutable => self.borrow_mut(def_id, span),
+                }
+            }
+            _ => self.visit_expr(inner),
+        }
+    }
+
+    /// Check a method call's receiver access and argument contracts.
+    fn visit_method_call(
+        &mut self,
+        expr: &HirExpression,
+        receiver: &HirExpression,
+        method: Symbol,
+        args: &[HirCallArg],
+    ) {
+        if self.is_container_element_read_method(receiver, method, args.len()) {
+            self.read_element_storage(expr);
+        }
+        let is_mutating = self.method_call_writes_receiver(expr, receiver, method, args);
+        self.visit_method_receiver(
+            expr,
+            receiver,
+            method,
+            is_mutating,
+            args.iter().map(|arg| &arg.expr),
+        );
+        // A declared class method is held to its parameter modes like a named
+        // function: a `mut` argument may not overlap another.
+        if let Some(params) = self
+            .user_method_params(receiver, method)
+            .or_else(|| self.namespace_function_params(receiver, method))
+        {
+            self.check_args_against(&params, false, args);
+        } else {
+            self.note_mut_forwarding(args);
+            for arg in args {
+                self.check_arg_expr(arg);
+            }
+        }
+    }
+
+    /// Check a `sink ⇽ item` expression, sharing receiver-mutation validation with `MethodCall`.
+    fn visit_sink_into(
+        &mut self,
+        expr: &HirExpression,
+        sink: &HirExpression,
+        item: &HirExpression,
+    ) {
+        if let Some(method) = self.interner.lookup("sink") {
+            let is_mutating = self.method_call_writes_receiver(expr, sink, method, &[]);
+            self.visit_method_receiver(expr, sink, method, is_mutating, std::iter::once(item));
+        } else {
+            self.visit_expr(sink);
+        }
+        self.visit_expr(item);
+    }
+
+    /// Validate receiver access for a method call or `SinkInto`, diagnosing
+    /// read-only tensor views, non-`mut` parameter origins, and view-argument
+    /// self-aliasing when `is_mutating` is true.
+    fn visit_method_receiver<'e>(
+        &mut self,
+        call_expr: &HirExpression,
+        receiver: &HirExpression,
+        method: Symbol,
+        is_mutating: bool,
+        arg_exprs: impl IntoIterator<Item = &'e HirExpression>,
+    ) {
+        if !is_mutating {
+            self.visit_expr(receiver);
+            return;
+        }
+        if !self.tensor_view_origins(receiver).is_empty() {
+            self.error(
+                SemanticErrorKind::ModeMismatch,
+                ISSUE_TENSOR_VIEW_READ_ONLY,
+                call_expr.span,
+            );
+        }
+        let receiver_root = Self::root_def_id(receiver);
+        if self.is_tensor_typed(receiver)
+            && let Some(origin) =
+                receiver_root.and_then(|d| self.body.bindings.nonmut_tensor_origin(d))
+        {
+            self.nonmut_tensor_write_error(origin, call_expr.span);
+        }
+        if let Some(origin) =
+            receiver_root.and_then(|d| self.body.bindings.nonmut_agg_alias_origin(d))
+        {
+            self.nonmut_agg_method_error(origin, method, call_expr.span);
+        }
+        if let Some(receiver_root) = receiver_root {
+            for arg_expr in arg_exprs {
+                if self.is_tensor_view(arg_expr)
+                    && self.tensor_view_origins(arg_expr).contains(&receiver_root)
+                {
+                    self.error(
+                        SemanticErrorKind::ModeMismatch,
+                        ISSUE_TENSOR_VIEW_READ_ONLY,
+                        arg_expr.span,
+                    );
+                }
+            }
+        }
+        let Some(def_id) = receiver_root else {
+            self.visit_expr(receiver);
+            return;
+        };
+        self.check_projection_inputs(receiver);
+        if self.body.bindings.is_de_param(def_id)
+            || self.body.bindings.has_flag(def_id, BindingFlags::DE_ALIAS)
+        {
+            self.error(
+                SemanticErrorKind::AssignToImmutableBorrow,
+                ISSUE_ASSIGN_TO_DE_PARAMETER,
+                call_expr.span,
+            );
+        }
+        self.write_use(def_id, call_expr.span);
+    }
+}
+
+/// Infer an iteration binder type from a collection value, if its HIR row does not carry one.
+pub(super) fn iterable_element_type(ty: TypeId, types: &TypeTable) -> Option<TypeId> {
+    let (_, carrier) = types.peel_access_marker(ty);
+    match types.get(carrier) {
+        Type::Alias(_, inner) => iterable_element_type(*inner, types),
+        Type::Array(element)
+        | Type::Queue(element)
+        | Type::Stack(element)
+        | Type::BoundedArray { element, .. }
+        | Type::RangedArray { element, .. }
+        | Type::BoundedQueue { element, .. }
+        | Type::BoundedStack { element, .. } => Some(*element),
+        _ => None,
+    }
+}
+
+/// Find bounded-buffer places named by a closure body. Definition identities distinguish
+/// outer captures from same-spelled closure parameters and locals; projected expressions are
+/// included when their result type is bounded and their base is an in-scope named place.
+struct BoundedBufferCaptureFinder<'a> {
+    bounded_roots: &'a FxHashSet<DefId>,
+    named_roots: &'a FxHashSet<DefId>,
+    types: &'a TypeTable,
+    captures: FxHashSet<DefId>,
+}
+
+impl HirVisitor for BoundedBufferCaptureFinder<'_> {
+    fn visit_expr(&mut self, expr: &HirExpression) {
+        if let HirExpressionKind::Path(def_id) = &expr.kind
+            && self.bounded_roots.contains(def_id)
+        {
+            self.captures.insert(*def_id);
+        }
+        if expr.ty.is_some_and(|ty| self.types.is_explicit_value(ty))
+            && let Some(root) = BorrowChecker::root_def_id(expr)
+            && self.named_roots.contains(&root)
+        {
+            self.captures.insert(root);
+        }
+        walk_expr(self, expr);
+    }
+}

@@ -195,6 +195,9 @@ mod inf_type_test;
 mod air_unroll_test;
 
 #[cfg(test)]
+#[path = "borrow_proof_test.rs"]
+mod borrow_proof_test;
+#[cfg(test)]
 #[path = "borrow_test.rs"]
 mod borrow_test;
 
