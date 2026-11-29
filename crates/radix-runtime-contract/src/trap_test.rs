@@ -915,10 +915,10 @@ fn every_runtime_route_carries_the_english_arithmetic_and_index_texts() {
             name.ends_with("_test.rs")
         }),
     ];
-    let all: String = routes.concat();
-    if all.is_empty() {
-        return; // not a checkout that carries the runtime routes
+    for (route, text) in ["C", "Go", "TypeScript", "Rust"].into_iter().zip(&routes) {
+        assert!(!text.is_empty(), "runtime route {route} has no source text");
     }
+    let all: String = routes.concat();
     for phrase in [
         "integer overflow",
         "integer division failed",
