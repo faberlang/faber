@@ -1842,6 +1842,39 @@ fn retired_transpose_glyph_reports_migration_and_recovers_as_transpose() {
 }
 
 #[test]
+fn retired_transpose_glyph_recovers_when_spaced_from_its_receiver() {
+    let result = parse_program_la("sit _ t ← value ᵀ");
+    let diagnostic = result
+        .errors
+        .iter()
+        .find(|error| {
+            error
+                .args
+                .iter()
+                .any(|arg| arg.name == "issue" && arg.value == "transpose_glyph_retired")
+        })
+        .expect("retired-glyph diagnostic");
+    let arg = |name: &str| {
+        diagnostic
+            .args
+            .iter()
+            .find(|arg| arg.name == name)
+            .map(|arg| arg.value.as_str())
+    };
+    assert_eq!(arg("glyph"), Some("ᵀ"));
+    assert_eq!(arg("replacement"), Some("⊺"));
+    assert_eq!(diagnostic.span, radix_lexer::Span::new(18, 21));
+    let program = result.program.as_ref().expect("recovered program");
+    let StmtKind::Var(var) = &program.statements[0].kind else {
+        panic!("expected variable")
+    };
+    assert!(matches!(
+        var.init.as_deref().map(|expr| &expr.kind),
+        Some(ExprKind::Call(_))
+    ));
+}
+
+#[test]
 fn transpose_accepts_adjacent_glyph_and_binds_on_either_side_of_dot() {
     let right = parse_ok_la("sit _ g ← a⊺ · b");
     let p = right.program.as_ref().expect("program");

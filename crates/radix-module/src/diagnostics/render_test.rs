@@ -710,15 +710,15 @@ exemplars = ["./exemplars/salve-munde.fab"]
         .with_args(vec![
             DiagnosticArg::new("issue", "homoglyph_did_you_mean"),
             DiagnosticArg::new("char", "ᵗ"),
-            DiagnosticArg::new("suggestion", "ᵀ"),
+            DiagnosticArg::new("suggestion", "⊺"),
         ]);
 
     let rendered = pack
         .render_diagnostic_text(&diagnostic)
         .expect("issue row should render")
         .expect("LEX004 template row");
-    assert_eq!(rendered.message, "unexpected character: 'ᵗ'; did you mean 'ᵀ'?");
-    assert_eq!(rendered.help.as_deref(), Some("replace 'ᵗ' with the canonical spelling 'ᵀ'"));
+    assert_eq!(rendered.message, "unexpected character: 'ᵗ'; did you mean '⊺'?");
+    assert_eq!(rendered.help.as_deref(), Some("replace 'ᵗ' with the canonical spelling '⊺'"));
 }
 
 /// A missing issue row must degrade loudly (DEF S14-1): silently rendering the
@@ -747,7 +747,7 @@ exemplars = ["./exemplars/salve-munde.fab"]
         .with_args(vec![
             DiagnosticArg::new("issue", "homoglyph_did_you_mean"),
             DiagnosticArg::new("char", "ᵗ"),
-            DiagnosticArg::new("suggestion", "ᵀ"),
+            DiagnosticArg::new("suggestion", "⊺"),
         ]);
 
     let rendered = pack
@@ -777,7 +777,7 @@ fn every_installed_pack_renders_homoglyph_did_you_mean() {
         .with_args(vec![
             DiagnosticArg::new("issue", "homoglyph_did_you_mean"),
             DiagnosticArg::new("char", "ᵗ"),
-            DiagnosticArg::new("suggestion", "ᵀ"),
+            DiagnosticArg::new("suggestion", "⊺"),
         ]);
 
     for locale in INSTALLED_LOCALES {
@@ -791,7 +791,7 @@ fn every_installed_pack_renders_homoglyph_did_you_mean() {
             .unwrap_or_else(|err| panic!("{locale} LEX004 should render: {err:?}"))
             .expect("LEX004 template row");
         assert!(
-            rendered.message.contains("'ᵗ'") && rendered.message.contains("'ᵀ'"),
+            rendered.message.contains("'ᵗ'") && rendered.message.contains("'⊺'"),
             "{locale} LEX004 homoglyph_did_you_mean must name the char and the canonical suggestion: {:?}",
             rendered.message
         );

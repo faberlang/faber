@@ -1379,24 +1379,32 @@ fn format_control_file_unchanged() {
 }
 
 /// Need: `faber format` keeps the authored `⊺` glyph, including on
-/// a compound receiver (which re-emits parenthesized), and never rewrites it
-/// to the `.transpose()` method form.
+/// a compound receiver (which re-emits parenthesized), spaces an adjacent
+/// `b⊺` to the canonical single space, never rewrites the glyph to the
+/// `.transpose()` method form, and is idempotent.
 #[test]
 #[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn format_cli_keeps_the_transpose_glyph() {
-    let source = "+++ toml\nlocale = \"en\"\n\n+++ faber\nfn product_transposed(tensor<f32, [2, 2]> a, tensor<f32, [2, 2]> b) → tensor<f32, [2, 2]> {\n    return (a · b) ⊺.materialize()\n}\n\nfn flipped(tensor<f32, [2, 2]> a) → tensor<f32, [2, 2]> {\n    return a ⊺.materialize()\n}\n";
+    let source = "+++ toml\nlocale = \"en\"\n\n+++ faber\nfn product_transposed(tensor<f32, [2, 2]> a, tensor<f32, [2, 2]> b) → tensor<f32, [2, 2]> {\n    return (a · b) ⊺.materialize()\n}\n\nfn flipped(tensor<f32, [2, 2]> a) → tensor<f32, [2, 2]> {\n    return a ⊺.materialize()\n}\n\nfn adjacent(tensor<f32, [2, 2]> b) → tensor<f32, [2, 2]> {\n    return b⊺.materialize()\n}\n";
     let fixture = std::env::temp_dir().join("faber-format-glyph-transpose-cli.fab");
     fs::write(&fixture, source).expect("write glyph transpose fixture");
 
     let formatted = run_faber_format_stdout(&fixture);
-    let _ = fs::remove_file(&fixture);
 
     let body = radix::module::driver::split_frontmatter(&formatted)
         .expect("split")
         .body;
     assert!(
-        body.contains("return (a · b) ⊺") && body.contains("return a ⊺"),
-        "format must keep the transpose glyph:\n{formatted}"
+        body.contains("return (a · b) ⊺.materialize()"),
+        "format must keep the complete compound-receiver glyph expression:\n{formatted}"
+    );
+    assert!(
+        body.contains("return a ⊺.materialize()"),
+        "format must keep the complete atomic-receiver glyph expression:\n{formatted}"
+    );
+    assert!(
+        body.contains("return b ⊺.materialize()"),
+        "format must respace an adjacent authored `b⊺` to the canonical `b ⊺`:\n{formatted}"
     );
     assert!(
         !body.contains("transpose("),
@@ -1404,6 +1412,53 @@ fn format_cli_keeps_the_transpose_glyph() {
     );
     assert_canonical_reparses_with(body, "glyph transpose CLI --stdout", Some(&english_pack()))
         .expect("reparse");
+
+    // Idempotence: formatting the formatted output changes nothing.
+    let again_fixture = std::env::temp_dir().join("faber-format-glyph-transpose-cli-again.fab");
+    fs::write(&again_fixture, &formatted).expect("write formatted glyph fixture");
+    let again = run_faber_format_stdout(&again_fixture);
+    let _ = fs::remove_file(&again_fixture);
+    let _ = fs::remove_file(&fixture);
+    assert_eq!(
+        again, formatted,
+        "format must be idempotent on the glyph source"
+    );
+}
+
+/// An authored explicit `.transpose()` method call is not rewritten either:
+/// `faber format` keeps it byte-identically (the glyph is sugar for it, not
+/// the other way around).
+#[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
+fn format_cli_keeps_the_explicit_transpose_method() {
+    let source = "+++ toml\nlocale = \"en\"\n\n+++ faber\nfn explicit(tensor<f32, [2, 2]> a) → tensor<f32, [2, 2]> {\n    return a.transpose().materialize()\n}\n";
+    let fixture = std::env::temp_dir().join("faber-format-transpose-method-cli.fab");
+    fs::write(&fixture, source).expect("write transpose method fixture");
+
+    let formatted = run_faber_format_stdout(&fixture);
+    let _ = fs::remove_file(&fixture);
+    assert_eq!(
+        formatted, source,
+        "format must keep an explicit .transpose() method call byte-identical"
+    );
+}
+
+/// `faber convert` carries the `⊺` glyph across locales with the canonical
+/// spacing, respaces an adjacent authored form, and keeps an explicit
+/// `.transpose()` method call.
+#[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
+fn convert_keeps_the_transpose_glyph_across_locales() {
+    let source = "+++ toml\nlocale = \"en\"\n\n+++ faber\nfn flipped(tensor<f32, [2, 2]> a) → tensor<f32, [2, 2]> {\n    return a ⊺.materialize()\n}\n\nfn adjacent(tensor<f32, [2, 2]> b) → tensor<f32, [2, 2]> {\n    return b⊺.materialize()\n}\n\nfn explicit(tensor<f32, [2, 2]> c) → tensor<f32, [2, 2]> {\n    return c.transpose().materialize()\n}\n";
+    let (stdout, stderr, success) =
+        run_faber_capture_stdout(&["convert", "--from", "en", "--to", "la", "-"], source);
+    assert!(success, "{stderr}");
+    assert!(stdout.contains("redde a ⊺.materialize()"), "{stdout}");
+    assert!(stdout.contains("redde b ⊺.materialize()"), "{stdout}");
+    assert!(
+        stdout.contains("redde c.transpose().materialize()"),
+        "{stdout}"
+    );
 }
 
 /// Need: the glyph id set covers the rounding delimiters and the
