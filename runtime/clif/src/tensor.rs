@@ -4529,9 +4529,11 @@ fn row_rope(
 /// rejection, as the empty-input reductions do.
 // WHY: arena, region, kind, shape, cells, axis, result code and handle arrive
 // as the dispatcher's explicit slots, as in every row operation here.
-#[allow(clippy::cast_precision_loss)]
-#[allow(clippy::too_many_lines)]
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::too_many_lines,
+    clippy::too_many_arguments
+)]
 fn row_sum_axis(
     arena: *const Arena,
     alloc: RegionAllocator,
