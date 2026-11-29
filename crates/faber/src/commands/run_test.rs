@@ -886,22 +886,39 @@ fn clif_jit_stats_file_refuses_no_package_inputs_without_artifact() {
     let entry = dir.join("main.fab");
     let stats = dir.join("stats.json");
     std::fs::write(&entry, "main { print \"must-not-run\" }\n").expect("write source");
-    let output = Command::new(crate::commands::format_test::faber_binary())
-        .arg("run")
-        .arg("--target")
-        .arg("clif-jit")
-        .arg("--device")
-        .arg("cpu")
-        .arg("--no-package")
-        .arg(&entry)
-        .arg("--stats-file")
-        .arg(&stats)
-        .output()
-        .expect("run faber binary");
-    assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("ENGINE001"));
-    assert!(!String::from_utf8_lossy(&output.stdout).contains("must-not-run"));
-    assert!(!stats.exists(), "refusal must not leave a phase artifact");
+    let diagnostic =
+        crate::engine_route::host_interpreter_diagnostic(&crate::engine_route::HostFallback::Stats);
+    for compact in [false, true] {
+        let mut command = Command::new(crate::commands::format_test::faber_binary());
+        command
+            .arg("run")
+            .arg("--target")
+            .arg("clif-jit")
+            .arg("--device")
+            .arg("cpu")
+            .arg("--no-package");
+        if compact {
+            command.arg("--no-diagnostics");
+        }
+        let output = command
+            .arg(&entry)
+            .arg("--stats-file")
+            .arg(&stats)
+            .output()
+            .expect("run faber binary");
+        assert!(!output.status.success());
+        let expected = if compact {
+            crate::postprocess::render_normal(&diagnostic, None)
+        } else {
+            radix::module::diagnostics::render_expanded_diagnostics(std::slice::from_ref(
+                &diagnostic,
+            ))
+        };
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains(&expected), "{stderr}");
+        assert!(!String::from_utf8_lossy(&output.stdout).contains("must-not-run"));
+        assert!(!stats.exists(), "refusal must not leave a phase artifact");
+    }
 }
 
 #[test]
