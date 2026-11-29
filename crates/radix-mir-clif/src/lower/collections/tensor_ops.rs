@@ -1,0 +1,748 @@
+//! Tensor matmul, row reductions, unary/binary maps, lifts, edge policies, and selection.
+
+use crate::abi::{self, RuntimeSymbol};
+use crate::lower::{
+    Decline, FunctionLower, InstBuilder, IntCC, Lowered, MemFlagsData, MirBinaryMathFunction,
+    MirBuiltinEdgePolicy, MirCollectionOp, MirLiftOp, MirMathFunction, MirOperand, MirPlace,
+    MirRuntimeCall, NumericWidth, Primitive, Rep, Type, Value, packed_tensor_kind_code, rep_of,
+    resolve, tensor_kind_code, tensor_store_kind_code, types,
+};
+
+use super::scalar::is_unsigned_int_type;
+
+/// Operands packed into the `TENSOR_ROWS` bridge signature.
+struct TensorRowArgs {
+    axis: Value,
+    epsilon: Value,
+    gamma: Value,
+    beta: Value,
+}
+
+impl FunctionLower<'_, '_> {
+    /// Multiply a rank-two tensor by a rank-two tensor or a vector through the
+    /// tensor ABI, with the result element kind from the call's result type.
+    pub(in crate::lower) fn tensor_matmul(
+        &mut self,
+        destination: Option<&MirPlace>,
+        call: &MirRuntimeCall,
+        args: &[MirOperand],
+    ) -> Lowered<()> {
+        let [left, right] = args else {
+            return Err(Decline::new("tensor matmul arity"));
+        };
+        let Some(destination) = destination else {
+            return Err(Decline::new("tensor matmul without destination"));
+        };
+        // TARGET: every finished dot product is stored under the declared element
+        // width, not the collapsed cell carrier (see `tensor_store_kind_code`), so
+        // the small widths cross under their own checked bridge codes and the host
+        // matmul range-checks each completed cell, as the interpreter's per-element
+        // store does.
+        let kind = self.tensor_result_store_kind(call)?;
+        let (left, left_rep) = self.scalar(left)?;
+        if left_rep != Rep::Tensor {
+            return Err(Decline::new("tensor matmul left operand"));
+        }
+        let (right, right_rep) = self.scalar(right)?;
+        if right_rep != Rep::Tensor {
+            return Err(Decline::new("tensor matmul right operand"));
+        }
+        let kind = self.builder.ins().iconst(types::I64, kind);
+        let handle = self
+            .call_runtime(&abi::device::TENSOR_MATMUL, &[left, right, kind])?
+            .ok_or_else(|| Decline::new("tensor matmul result"))?;
+        self.define_result(destination, Some(handle), Rep::Tensor)
+    }
+
+    /// Carry row operations to the tensor bridge without splitting or interpreting a kernel.
+    pub(in crate::lower) fn tensor_rows(
+        &mut self,
+        destination: Option<&MirPlace>,
+        op: MirCollectionOp,
+        call: &MirRuntimeCall,
+        args: &[MirOperand],
+    ) -> Lowered<()> {
+        let Some(receiver) = args.first() else {
+            return Err(Decline::new("tensor row receiver"));
+        };
+        let (handle, rep) = self.scalar(receiver)?;
+        if rep != Rep::Tensor {
+            return Err(Decline::new("tensor row receiver"));
+        }
+        let code = tensor_row_op_code(op, args.len())
+            .ok_or_else(|| Decline::new("tensor row operation arity"))?;
+        let packed = self.pack_tensor_row_args(code, receiver, call, args)?;
+        let operation = self.builder.ins().iconst(types::I64, code);
+        let result = self
+            .call_runtime(
+                &abi::device::TENSOR_ROWS,
+                &[
+                    handle,
+                    operation,
+                    packed.axis,
+                    packed.epsilon,
+                    packed.gamma,
+                    packed.beta,
+                ],
+            )?
+            .ok_or_else(|| Decline::new("tensor row result"))?;
+        self.finish_tensor_row_result(destination, code, call, result)
+    }
+
+    fn pack_tensor_row_args(
+        &mut self,
+        code: i64,
+        receiver: &MirOperand,
+        call: &MirRuntimeCall,
+        args: &[MirOperand],
+    ) -> Lowered<TensorRowArgs> {
+        let mut packed = TensorRowArgs {
+            axis: self.builder.ins().iconst(types::I64, -1),
+            epsilon: self.builder.ins().f64const(0.0),
+            gamma: self.builder.ins().iconst(types::I64, 0),
+            beta: self.builder.ins().iconst(types::I64, 0),
+        };
+        match code {
+            9 => self.pack_tensor_sum_axis_args(receiver, call, args, &mut packed)?,
+            2 | 3 => self.pack_tensor_norm_args(args, &mut packed)?,
+            4 | 6 => self.pack_tensor_peer_args(args, &mut packed)?,
+            7 | 8 => self.pack_tensor_rope_args(args, &mut packed)?,
+            _ => {}
+        }
+        Ok(packed)
+    }
+
+    fn pack_tensor_sum_axis_args(
+        &mut self,
+        receiver: &MirOperand,
+        call: &MirRuntimeCall,
+        args: &[MirOperand],
+        packed: &mut TensorRowArgs,
+    ) -> Lowered<()> {
+        let (value, axis_rep) = self.scalar(&args[1])?;
+        if axis_rep != Rep::Int {
+            return Err(Decline::new("tensor sum axis representation"));
+        }
+        packed.axis = value;
+        let receiver_ty = self.operand_type(receiver)?;
+        let Type::Tensor(source_element, source_shape) =
+            resolve(self.state.input.types, receiver_ty.semantic_id())
+        else {
+            return Err(Decline::new("tensor sum axis receiver type"));
+        };
+        if !matches!(
+            self.state.input.types.get_index(*source_shape),
+            radix_types::IndexExpr::Tuple(axes) if axes.len() == 2
+        ) {
+            return Err(Decline::new("tensor sum axis requires rank two"));
+        }
+        if !matches!(
+            resolve(self.state.input.types, *source_element),
+            Type::Primitive(Primitive::Fractus)
+                | Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32 | NumericWidth::F64)
+        ) {
+            return Err(Decline::new("tensor sum axis source element"));
+        }
+        let result_kind = self.tensor_result_kind(call)?;
+        if !matches!(
+            result_kind,
+            abi::device::DENSE_KIND_F32 | abi::device::DENSE_KIND_F64
+        ) {
+            return Err(Decline::new("tensor sum axis result element"));
+        }
+        packed.beta = self.builder.ins().iconst(types::I64, result_kind);
+        Ok(())
+    }
+
+    fn pack_tensor_norm_args(
+        &mut self,
+        args: &[MirOperand],
+        packed: &mut TensorRowArgs,
+    ) -> Lowered<()> {
+        (packed.axis, _) = self.scalar(&args[1])?;
+        (packed.epsilon, _) = self.scalar(&args[2])?;
+        if let Some(argument) = args.get(3) {
+            (packed.gamma, _) = self.scalar(argument)?;
+        }
+        if let Some(argument) = args.get(4) {
+            (packed.beta, _) = self.scalar(argument)?;
+        }
+        Ok(())
+    }
+
+    fn pack_tensor_peer_args(
+        &mut self,
+        args: &[MirOperand],
+        packed: &mut TensorRowArgs,
+    ) -> Lowered<()> {
+        let (peer, peer_rep) = self.scalar(&args[1])?;
+        if peer_rep != Rep::Tensor {
+            return Err(crate::lower::decline_not_yet!(
+                "tensor_row_peer",
+                "tensor row peer"
+            ));
+        }
+        packed.gamma = peer;
+        Ok(())
+    }
+
+    fn pack_tensor_rope_args(
+        &mut self,
+        args: &[MirOperand],
+        packed: &mut TensorRowArgs,
+    ) -> Lowered<()> {
+        // The rotated width rides `axis`; the position operand is not read by the host.
+        let (width, width_rep) = self.scalar(&args[2])?;
+        let (table, table_rep) = self.scalar(&args[3])?;
+        if width_rep != Rep::Int || table_rep != Rep::Tensor {
+            return Err(Decline::new("tensor rope operands"));
+        }
+        packed.axis = width;
+        packed.gamma = table;
+        Ok(())
+    }
+
+    fn finish_tensor_row_result(
+        &mut self,
+        destination: Option<&MirPlace>,
+        code: i64,
+        call: &MirRuntimeCall,
+        result: Value,
+    ) -> Lowered<()> {
+        match code {
+            5 => {
+                // The norm crosses as binary64 bits; an integer tensor's norm truncates to its
+                // integer result, as the runner's does.
+                let norm = self
+                    .builder
+                    .ins()
+                    .bitcast(types::F64, MemFlagsData::new(), result);
+                match rep_of(self.state.input.types, call.return_ty)? {
+                    Rep::Float => self.finish_collection(destination, (Some(norm), Rep::Float)),
+                    Rep::Int => {
+                        let whole = self.builder.ins().fcvt_to_sint_sat(types::I64, norm);
+                        self.finish_collection(destination, (Some(whole), Rep::Int))
+                    }
+                    _ => Err(Decline::new("tensor norm result representation")),
+                }
+            }
+            4 => {
+                let result = self
+                    .builder
+                    .ins()
+                    .bitcast(types::F64, MemFlagsData::new(), result);
+                self.finish_collection(destination, (Some(result), Rep::Float))
+            }
+            _ => self.finish_collection(destination, (Some(result), Rep::Tensor)),
+        }
+    }
+
+    /// Lower unary tensor math/activation calls through the host tensor bridge.
+    pub(in crate::lower) fn tensor_map(
+        &mut self,
+        destination: Option<&MirPlace>,
+        op: MirCollectionOp,
+        call: &MirRuntimeCall,
+        args: &[MirOperand],
+    ) -> Lowered<()> {
+        let ([receiver], Some(destination)) = (args, destination) else {
+            return Err(Decline::new("tensor unary operation shape"));
+        };
+        let (handle, rep) = self.scalar(receiver)?;
+        if rep != Rep::Tensor {
+            return Err(Decline::new("tensor unary receiver"));
+        }
+        let operation = tensor_unary_op_code(op).ok_or_else(|| {
+            crate::lower::decline_not_yet!("tensor_unary_operator", "tensor unary operator")
+        })?;
+        let Type::Tensor(element, _) = self.state.input.types.get(call.return_ty.semantic_id())
+        else {
+            return Err(Decline::new("tensor unary result type"));
+        };
+        let kind = tensor_kind_code(self.state.input.types, *element).ok_or_else(|| {
+            crate::lower::decline_not_yet!(
+                "tensor_unary_result_element",
+                "tensor unary result element"
+            )
+        })?;
+        let operation = self.builder.ins().iconst(types::I64, operation);
+        let kind = self.builder.ins().iconst(types::I64, kind);
+        let result = self
+            .call_runtime(&abi::device::TENSOR_MAP, &[handle, operation, kind])?
+            .ok_or_else(|| Decline::new("tensor unary result"))?;
+        self.define_result(destination, Some(result), Rep::Tensor)
+    }
+
+    /// Lower binary tensor math over two equal-shape tensors through the host
+    /// tensor bridge: op 0 is atan2 (`y` is the receiver, `x` the argument),
+    /// op 1 is hypot. The bridge computes each element pair in f64 and a f32
+    /// result element narrows per element.
+    pub(in crate::lower) fn tensor_map2(
+        &mut self,
+        destination: Option<&MirPlace>,
+        function: MirBinaryMathFunction,
+        call: &MirRuntimeCall,
+        args: &[MirOperand],
+    ) -> Lowered<()> {
+        let ([receiver, argument], Some(destination)) = (args, destination) else {
+            return Err(Decline::new("tensor binary operation shape"));
+        };
+        let (left, left_rep) = self.scalar(receiver)?;
+        let (right, right_rep) = self.scalar(argument)?;
+        if left_rep != Rep::Tensor || right_rep != Rep::Tensor {
+            return Err(Decline::new("tensor binary receiver"));
+        }
+        let operation = tensor_binary_op_code(function);
+        let Type::Tensor(element, _) = self.state.input.types.get(call.return_ty.semantic_id())
+        else {
+            return Err(Decline::new("tensor binary result type"));
+        };
+        let kind = tensor_kind_code(self.state.input.types, *element).ok_or_else(|| {
+            crate::lower::decline_not_yet!(
+                "tensor_binary_result_element",
+                "tensor binary result element"
+            )
+        })?;
+        let operation = self.builder.ins().iconst(types::I64, operation);
+        let kind = self.builder.ins().iconst(types::I64, kind);
+        let result = self
+            .call_runtime(&abi::device::TENSOR_MAP2, &[left, right, operation, kind])?
+            .ok_or_else(|| Decline::new("tensor binary result"))?;
+        self.define_result(destination, Some(result), Rep::Tensor)
+    }
+
+    /// Lower `tensor.ldexp(k)` with either a scalar integer exponent or an equal-shape integer
+    /// tensor of exponents through the host tensor bridge.
+    pub(in crate::lower) fn tensor_ldexp(
+        &mut self,
+        destination: Option<&MirPlace>,
+        call: &MirRuntimeCall,
+        args: &[MirOperand],
+    ) -> Lowered<()> {
+        let ([receiver, exponent], Some(destination)) = (args, destination) else {
+            return Err(Decline::new("tensor ldexp operation shape"));
+        };
+        let (left, left_rep) = self.scalar(receiver)?;
+        let (right, right_rep) = self.scalar(exponent)?;
+        if left_rep != Rep::Tensor {
+            return Err(Decline::new("tensor ldexp receiver"));
+        }
+        let Type::Tensor(element, _) =
+            resolve(self.state.input.types, call.return_ty.semantic_id())
+        else {
+            return Err(Decline::new("tensor ldexp result type"));
+        };
+        let kind = tensor_kind_code(self.state.input.types, *element)
+            .or_else(|| packed_tensor_kind_code(self.state.input.types, *element))
+            .ok_or_else(|| {
+                crate::lower::decline_not_yet!(
+                    "tensor_ldexp_result_element",
+                    "tensor ldexp result element"
+                )
+            })?;
+        let kind_val = self.builder.ins().iconst(types::I64, kind);
+        let result = match right_rep {
+            Rep::Int => {
+                let unsigned_exp = self
+                    .operand_type(exponent)
+                    .is_ok_and(|ty| is_unsigned_int_type(self.state.input.types, ty.semantic_id()));
+                let unsigned_flag = self
+                    .builder
+                    .ins()
+                    .iconst(types::I32, i64::from(unsigned_exp));
+                self.call_runtime(
+                    &abi::device::TENSOR_LDEXP_SCALAR,
+                    &[left, right, unsigned_flag, kind_val],
+                )?
+                .ok_or_else(|| Decline::new("tensor ldexp scalar result"))?
+            }
+            Rep::Tensor => {
+                let unsigned_exp = self.operand_type(exponent).is_ok_and(|ty| {
+                    matches!(
+                        resolve(self.state.input.types, ty.semantic_id()),
+                        Type::Tensor(exp_elem, _)
+                            if is_unsigned_int_type(self.state.input.types, *exp_elem)
+                    )
+                });
+                let unsigned_flag = self
+                    .builder
+                    .ins()
+                    .iconst(types::I32, i64::from(unsigned_exp));
+                self.call_runtime(
+                    &abi::device::TENSOR_LDEXP_TENSOR,
+                    &[left, right, unsigned_flag, kind_val],
+                )?
+                .ok_or_else(|| Decline::new("tensor ldexp tensor result"))?
+            }
+            _ => return Err(Decline::new("tensor ldexp exponent representation")),
+        };
+        self.define_result(destination, Some(result), Rep::Tensor)
+    }
+
+    /// Lower whole-tensor equality, whose result is one scalar boolean.
+    pub(in crate::lower) fn tensor_whole_eq(
+        &mut self,
+        destination: Option<&MirPlace>,
+        op: MirLiftOp,
+        args: &[MirOperand],
+    ) -> Lowered<()> {
+        let [left, right] = args else {
+            return Err(Decline::new("whole tensor equality arity"));
+        };
+        let Some(destination) = destination else {
+            return Err(Decline::new("whole tensor equality without destination"));
+        };
+        let (left, left_rep) = self.scalar(left)?;
+        let (right, right_rep) = self.scalar(right)?;
+        if left_rep != Rep::Tensor || right_rep != Rep::Tensor {
+            return Err(Decline::new("whole tensor equality operands"));
+        }
+        let equal = self
+            .call_runtime(&abi::device::TENSOR_WHOLE_EQ, &[left, right])?
+            .ok_or_else(|| Decline::new("whole tensor equality result"))?;
+        let result = if op == MirLiftOp::WholeNotEq {
+            let zero = self.builder.ins().iconst(types::I8, 0);
+            self.builder.ins().icmp(IntCC::Equal, equal, zero)
+        } else {
+            equal
+        };
+        self.define_result(destination, Some(result), Rep::Bool)
+    }
+
+    /// Resolve a pending shifted view under one built-in edge policy.
+    ///
+    /// The resolved view stays lazy: the bridge records the policy on the receiver's edge history,
+    /// so reads map coordinates through the same descriptor helpers the runner uses. A custom
+    /// policy is refused at capability time because it needs compiler-visible callbacks.
+    pub(in crate::lower) fn tensor_limes_builtin(
+        &mut self,
+        destination: Option<&MirPlace>,
+        policy: MirBuiltinEdgePolicy,
+        args: &[MirOperand],
+    ) -> Lowered<()> {
+        let ([receiver], Some(destination)) = (args, destination) else {
+            return Err(Decline::new("tensor edge resolution shape"));
+        };
+        let (handle, rep) = self.scalar(receiver)?;
+        if rep != Rep::Tensor {
+            return Err(Decline::new("tensor edge resolution receiver"));
+        }
+        let code = self
+            .builder
+            .ins()
+            .iconst(types::I64, tensor_edge_policy_code(policy));
+        let resolved = self
+            .call_runtime(&abi::device::TENSOR_LIMES_BUILTIN, &[handle, code])?
+            .ok_or_else(|| Decline::new("tensor edge resolution result"))?;
+        self.define_result(destination, Some(resolved), Rep::Tensor)
+    }
+
+    /// Lower unary floating tensor square/cube root through the arithmetic bridge.
+    pub(in crate::lower) fn tensor_math(
+        &mut self,
+        destination: Option<&MirPlace>,
+        function: MirMathFunction,
+        call: &MirRuntimeCall,
+        args: &[MirOperand],
+    ) -> Lowered<()> {
+        let op = match function {
+            MirMathFunction::Sqrt => 9,
+            MirMathFunction::Cbrt => 10,
+            _ => {
+                return Err(crate::lower::decline_not_yet!(
+                    "tensor_math_function",
+                    "tensor math function"
+                ));
+            }
+        };
+        let [operand] = args else {
+            return Err(Decline::new("tensor math arity"));
+        };
+        let Some(destination) = destination else {
+            return Err(Decline::new("tensor math without destination"));
+        };
+        let kind = self.tensor_result_kind(call)?;
+        let (tag, bits) = self.tensor_lift_cell(operand, false)?;
+        let zero_tag = self.builder.ins().iconst(types::I32, 0);
+        let zero_bits = self.builder.ins().iconst(types::I64, 0);
+        let op = self.builder.ins().iconst(types::I64, op);
+        let kind = self.builder.ins().iconst(types::I64, kind);
+        let handle = self
+            .call_runtime(
+                &abi::device::TENSOR_ARITHMETIC,
+                &[op, tag, bits, zero_tag, zero_bits, kind],
+            )?
+            .ok_or_else(|| Decline::new("tensor math result"))?;
+        self.define_result(destination, Some(handle), Rep::Tensor)
+    }
+
+    /// Lower elementwise tensor absolute value through `TENSOR_MAP`.
+    pub(in crate::lower) fn tensor_absolute(
+        &mut self,
+        destination: Option<&MirPlace>,
+        call: &MirRuntimeCall,
+        args: &[MirOperand],
+    ) -> Lowered<()> {
+        let ([operand], Some(destination)) = (args, destination) else {
+            return Err(Decline::new("tensor absolute arity"));
+        };
+        let (handle, rep) = self.scalar(operand)?;
+        if rep != Rep::Tensor {
+            return Err(Decline::new("tensor absolute receiver"));
+        }
+        let kind = self.tensor_result_kind(call)?;
+        let operation = self.builder.ins().iconst(types::I64, 0);
+        let kind = self.builder.ins().iconst(types::I64, kind);
+        let result = self
+            .call_runtime(&abi::device::TENSOR_MAP, &[handle, operation, kind])?
+            .ok_or_else(|| Decline::new("tensor absolute result"))?;
+        self.define_result(destination, Some(result), Rep::Tensor)
+    }
+
+    /// Apply one elementwise lift operator over a tensor and a tensor or
+    /// broadcast scalar through the tensor ABI. Operands cross as tagged
+    /// cells: a tensor carries its handle, a scalar its numeric carrier.
+    pub(in crate::lower) fn tensor_lift(
+        &mut self,
+        destination: Option<&MirPlace>,
+        op: MirLiftOp,
+        call: &MirRuntimeCall,
+        args: &[MirOperand],
+    ) -> Lowered<()> {
+        let (left, right) = match args {
+            [left, right] => (left, right),
+            [operand] if matches!(op, MirLiftOp::Neg | MirLiftOp::Not) => (operand, operand),
+            _ => return Err(Decline::new("tensor lift arity")),
+        };
+        let Some(destination) = destination else {
+            return Err(Decline::new("tensor lift without destination"));
+        };
+        let kind = self.tensor_result_kind(call)?;
+        // WHY: mask logic is the one lift family whose scalar peers are boolean, so
+        // its cells admit the boolean carrier beside the numeric ones.
+        let logic = matches!(op, MirLiftOp::Not | MirLiftOp::And | MirLiftOp::Or);
+        let op_code = tensor_lift_op_code(op).ok_or_else(|| {
+            crate::lower::decline_not_yet!("tensor_lift_operator", "tensor lift operator")
+        })?;
+        let symbol = tensor_lift_symbol(&call.intrinsic, op_code);
+        let op = self.builder.ins().iconst(types::I64, op_code);
+        let kind = self.builder.ins().iconst(types::I64, kind);
+        let (left_tag, left_bits) = self.tensor_lift_cell(left, logic)?;
+        let (right_tag, right_bits) = self.tensor_lift_cell(right, logic)?;
+        let handle = self
+            .call_runtime(
+                symbol,
+                &[op, left_tag, left_bits, right_tag, right_bits, kind],
+            )?
+            .ok_or_else(|| Decline::new("tensor lift result"))?;
+        self.define_result(destination, Some(handle), Rep::Tensor)
+    }
+
+    /// Select tensor lanes by a boolean mask through the tensor ABI: the mask is a
+    /// tensor handle, each branch a tensor of the mask's shape or a broadcast scalar
+    /// cell, and both branches cross before the runtime reads every lane, so neither
+    /// side is skipped. The result keeps the mask's shape under the call's element kind.
+    pub(in crate::lower) fn tensor_select(
+        &mut self,
+        destination: Option<&MirPlace>,
+        call: &MirRuntimeCall,
+        args: &[MirOperand],
+    ) -> Lowered<()> {
+        let [mask, then_value, else_value] = args else {
+            return Err(Decline::new("tensor select arity"));
+        };
+        let Some(destination) = destination else {
+            return Err(Decline::new("tensor select without destination"));
+        };
+        let kind = self.tensor_result_kind(call)?;
+        let (mask_value, mask_rep) = self.scalar(mask)?;
+        if mask_rep != Rep::Tensor {
+            return Err(Decline::new("tensor select mask"));
+        }
+        let mask_tag = self
+            .builder
+            .ins()
+            .iconst(types::I32, Self::element_tag(mask_rep)?);
+        let mask_bits = self.element_bits_unpinned(mask_value, mask_rep);
+        let (then_tag, then_bits) = self.tensor_lift_cell(then_value, true)?;
+        let (else_tag, else_bits) = self.tensor_lift_cell(else_value, true)?;
+        let kind = self.builder.ins().iconst(types::I64, kind);
+        let handle = self
+            .call_runtime(
+                &abi::device::TENSOR_SELECT,
+                &[
+                    mask_tag, mask_bits, then_tag, then_bits, else_tag, else_bits, kind,
+                ],
+            )?
+            .ok_or_else(|| Decline::new("tensor select result"))?;
+        self.define_result(destination, Some(handle), Rep::Tensor)
+    }
+
+    /// One lift operand's tagged cell: a tensor carries its handle, a numeric
+    /// scalar its carrier; anything else declines by name. Mask logic also
+    /// admits the boolean scalar carrier, its only non-numeric peer.
+    fn tensor_lift_cell(&mut self, operand: &MirOperand, logic: bool) -> Lowered<(Value, Value)> {
+        let (value, rep) = self.scalar(operand)?;
+        match rep {
+            Rep::Tensor | Rep::Int | Rep::Float => {}
+            Rep::Bool if logic => {}
+            _ => {
+                return Err(crate::lower::decline_not_yet!(
+                    "tensor_lift_operand",
+                    "tensor lift operand"
+                ));
+            }
+        }
+        let tag = self
+            .builder
+            .ins()
+            .iconst(types::I32, Self::element_tag(rep)?);
+        let bits = self.element_bits_unpinned(value, rep);
+        Ok((tag, bits))
+    }
+
+    /// The dense element kind code of a tensor call's result type, or a named
+    /// decline for a non-tensor result or a non-dense element.
+    fn tensor_result_kind(&self, call: &MirRuntimeCall) -> Lowered<i64> {
+        let Type::Tensor(element, _) = self.state.input.types.get(call.return_ty.semantic_id())
+        else {
+            return Err(Decline::new("tensor result type"));
+        };
+        tensor_kind_code(self.state.input.types, *element).ok_or_else(|| {
+            crate::lower::decline_not_yet!("tensor_result_element", "tensor result element")
+        })
+    }
+
+    /// The checked store kind code of a tensor call's result element: the declared
+    /// width each finished cell is stored under, not the collapsed cell carrier.
+    fn tensor_result_store_kind(&self, call: &MirRuntimeCall) -> Lowered<i64> {
+        let Type::Tensor(element, _) = self.state.input.types.get(call.return_ty.semantic_id())
+        else {
+            return Err(Decline::new("tensor result type"));
+        };
+        tensor_store_kind_code(self.state.input.types, *element).ok_or_else(|| {
+            crate::lower::decline_not_yet!("tensor_result_element", "tensor result element")
+        })
+    }
+}
+
+/// Bridge operation code for a row-level tensor operation and its argument count.
+pub(super) fn tensor_row_op_code(op: MirCollectionOp, arg_count: usize) -> Option<i64> {
+    match op {
+        MirCollectionOp::TensorSoftmax if arg_count == 1 => Some(0),
+        MirCollectionOp::TensorCausalMaskedSoftmax if arg_count == 1 => Some(1),
+        MirCollectionOp::TensorRmsNorm if arg_count == 4 => Some(2),
+        MirCollectionOp::TensorLayerNorm if (3..=5).contains(&arg_count) => Some(3),
+        MirCollectionOp::TensorCruxEntropia if arg_count == 2 => Some(4),
+        MirCollectionOp::TensorNorm if arg_count == 1 => Some(5),
+        MirCollectionOp::TensorGather if arg_count == 2 => Some(6),
+        MirCollectionOp::TensorRope if arg_count == 4 => Some(7),
+        MirCollectionOp::TensorRopeHalf if arg_count == 4 => Some(8),
+        MirCollectionOp::TensorSumAxis if arg_count == 2 => Some(9),
+        _ => None,
+    }
+}
+
+/// Bridge operation code for unary tensor math and activation calls.
+pub(super) fn tensor_unary_op_code(op: MirCollectionOp) -> Option<i64> {
+    match op {
+        MirCollectionOp::TensorMath(function) => Some(match function {
+            MirMathFunction::Abs => 0,
+            MirMathFunction::Sqrt => 1,
+            MirMathFunction::Cbrt => 2,
+            MirMathFunction::Exp => 3,
+            MirMathFunction::Ln => 4,
+            MirMathFunction::Log10 => 5,
+            MirMathFunction::Sin => 6,
+            MirMathFunction::Cos => 7,
+            MirMathFunction::Tan => 8,
+            MirMathFunction::Asin => 9,
+            MirMathFunction::Acos => 10,
+            MirMathFunction::Atan => 11,
+            MirMathFunction::Sinh => 12,
+            MirMathFunction::Cosh => 13,
+            MirMathFunction::Tanh => 14,
+            MirMathFunction::Asinh => 15,
+            MirMathFunction::Acosh => 16,
+            MirMathFunction::Atanh => 17,
+            MirMathFunction::Exp2 => 18,
+            MirMathFunction::Log2 => 19,
+            MirMathFunction::Expm1 => 20,
+            MirMathFunction::Log1p => 21,
+        }),
+        MirCollectionOp::TensorRelu => Some(100),
+        MirCollectionOp::TensorGelu => Some(101),
+        _ => None,
+    }
+}
+
+/// Bridge operation code for binary tensor math (`atan2` / `hypot`).
+pub(super) fn tensor_binary_op_code(function: MirBinaryMathFunction) -> i64 {
+    match function {
+        MirBinaryMathFunction::Atan2 => 0,
+        MirBinaryMathFunction::Hypot => 1,
+    }
+}
+
+/// Bridge policy code for built-in shifted-view edge resolution.
+pub(super) fn tensor_edge_policy_code(policy: MirBuiltinEdgePolicy) -> i64 {
+    match policy {
+        MirBuiltinEdgePolicy::Clamp => 0,
+        MirBuiltinEdgePolicy::Reflect => 1,
+        MirBuiltinEdgePolicy::Wrap => 2,
+    }
+}
+
+/// Bridge operation code for elementwise tensor lift operators.
+pub(super) fn tensor_lift_op_code(op: MirLiftOp) -> Option<i64> {
+    match op {
+        MirLiftOp::Add => Some(0),
+        MirLiftOp::Sub => Some(1),
+        MirLiftOp::Mul => Some(2),
+        MirLiftOp::Div => Some(3),
+        MirLiftOp::Mod => Some(4),
+        MirLiftOp::Neg => Some(5),
+        MirLiftOp::TrueDiv => Some(6),
+        MirLiftOp::Max => Some(7),
+        MirLiftOp::Min => Some(8),
+        MirLiftOp::Eq => Some(11),
+        MirLiftOp::NotEq => Some(12),
+        MirLiftOp::Lt => Some(13),
+        MirLiftOp::Gt => Some(14),
+        MirLiftOp::LtEq => Some(15),
+        MirLiftOp::GtEq => Some(16),
+        MirLiftOp::Not => Some(17),
+        MirLiftOp::And => Some(18),
+        MirLiftOp::Or => Some(19),
+        MirLiftOp::Coalesce => Some(20),
+        _ => None,
+    }
+}
+
+/// Select the tensor lift runtime symbol. Only legacy arithmetic methods preserve
+/// unrounded intermediates; other collection operations retain the lifted width policy.
+pub(super) fn tensor_lift_symbol(
+    intrinsic: &radix_mir::MirIntrinsic,
+    op_code: i64,
+) -> &'static RuntimeSymbol {
+    if matches!(
+        intrinsic,
+        radix_mir::MirIntrinsic::Collection(
+            MirCollectionOp::TensorAdd
+                | MirCollectionOp::TensorSub
+                | MirCollectionOp::TensorMul
+                | MirCollectionOp::TensorDiv
+                | MirCollectionOp::TensorNeg
+        )
+    ) {
+        &abi::device::TENSOR_METHOD
+    } else if op_code <= 2 {
+        &abi::device::TENSOR_LIFT
+    } else {
+        &abi::device::TENSOR_ARITHMETIC
+    }
+}
+
+#[cfg(test)]
+#[path = "tensor_ops_test.rs"]
+mod tensor_ops_test;

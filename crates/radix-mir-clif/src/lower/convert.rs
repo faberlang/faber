@@ -1947,7 +1947,7 @@ impl FunctionLower<'_, '_> {
             (Some(operand), None) => Some(self.scalar(operand)?),
             _ => None,
         };
-        let kind = self.from_flat_kind(element)?;
+        let kind = self.tensor_from_flat_kind(element)?;
         let (list, rep) = self.scalar(argument)?;
         if rep != Rep::List {
             return Err(Decline::new("tensor from flat source"));

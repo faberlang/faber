@@ -1,0 +1,425 @@
+//! Aggregate construction lowering for lists, tuples, intervals, maps, sets, and records.
+
+use crate::abi;
+use crate::lower::{
+    Decline, FunctionLower, InstBuilder, Lowered, MirAggregate, MirAggregateFields,
+    MirAggregateItem, MirAggregateKind, MirNamedOperand, MirPlace, MirType, Primitive, Rep, Type,
+    Value, rep_of, resolve, trap_text, types,
+};
+
+impl FunctionLower<'_, '_> {
+    /// Preserve item order; spread requires lists, destination a whole slot.
+    pub(in crate::lower) fn construct_array(
+        &mut self,
+        destination: &MirPlace,
+        aggregate: &MirAggregate,
+    ) -> Lowered<()> {
+        // EDGE: a list literal in a `value` slot (a leaf opener such as `[port ↦ value]`) is
+        // typed `value` itself. Its items are already `value`; the built list is boxed as one.
+        let open_literal = matches!(
+            resolve(self.state.input.types, aggregate.ty.semantic_id()),
+            Type::Primitive(Primitive::Valor)
+        );
+        let element = if open_literal {
+            aggregate.ty
+        } else {
+            self.element_type(aggregate.ty)?
+        };
+        let element_rep = rep_of(self.state.input.types, element)?;
+        let MirAggregateFields::Ordered(items) = &aggregate.fields else {
+            return Err(Decline::new("list fields"));
+        };
+        if aggregate.kind == MirAggregateKind::Matrix {
+            self.matrix_construct_cells(aggregate.ty, items)?;
+        }
+        let list = self
+            .call_runtime(&abi::LIST_NEW, &[])?
+            .ok_or_else(|| Decline::new("list new result"))?;
+        for item in items {
+            match item {
+                MirAggregateItem::Operand(operand) => {
+                    let (value, rep) = self.element_operand(operand, element)?;
+                    let tag = self.cell_tag_value(element_rep, element)?;
+                    let bits = self.element_bits(value, rep);
+                    self.call_runtime(&abi::LIST_PUSH, &[list, tag, bits])?;
+                }
+                MirAggregateItem::Spread(operand) => {
+                    let (source, rep) = self.scalar(operand)?;
+                    if rep != Rep::List {
+                        return Err(Decline::new("spread of a non-list"));
+                    }
+                    self.call_runtime(&abi::LIST_EXTEND, &[list, source])?;
+                }
+            }
+        }
+        let (variable, slot_rep) = self.place_slot(destination)?;
+        if open_literal {
+            if slot_rep != Rep::Opt {
+                return Err(Decline::new("open list destination representation"));
+            }
+            let tag = self.builder.ins().iconst(types::I32, abi::TAG_LIST);
+            let boxed = self
+                .call_runtime(&abi::DYN_BOX, &[tag, list])?
+                .ok_or_else(|| Decline::new("open list box result"))?;
+            self.builder.def_var(variable, boxed);
+            return Ok(());
+        }
+        if slot_rep != Rep::List {
+            return Err(Decline::new("list destination representation"));
+        }
+        self.builder.def_var(variable, list);
+        Ok(())
+    }
+
+    /// Require exact heterogeneous arity; tuple spreads decline.
+    pub(in crate::lower) fn construct_tuple(
+        &mut self,
+        destination: &MirPlace,
+        aggregate: &MirAggregate,
+    ) -> Lowered<()> {
+        let Type::Tuple(elements) = resolve(self.state.input.types, aggregate.ty.semantic_id())
+        else {
+            return Err(crate::lower::decline_not_yet!("tuple_type", "tuple type"));
+        };
+        let elements = elements.clone();
+        let MirAggregateFields::Ordered(items) = &aggregate.fields else {
+            return Err(Decline::new("tuple fields"));
+        };
+        if items.len() != elements.len() {
+            return Err(Decline::new("tuple arity"));
+        }
+        let list = self
+            .call_runtime(&abi::LIST_NEW, &[])?
+            .ok_or_else(|| Decline::new("list new result"))?;
+        for (item, element) in items.iter().zip(elements) {
+            let MirAggregateItem::Operand(operand) = item else {
+                return Err(crate::lower::decline_not_yet!(
+                    "tuple_spread",
+                    "tuple spread"
+                ));
+            };
+            let element_ty = MirType::semantic(element);
+            let (value, rep) = self.element_operand(operand, element_ty)?;
+            let tag = self.cell_tag_value(rep, element_ty)?;
+            let bits = self.element_bits(value, rep);
+            self.call_runtime(&abi::LIST_PUSH, &[list, tag, bits])?;
+        }
+        let (variable, slot_rep) = self.place_slot(destination)?;
+        if slot_rep != Rep::Tuple {
+            return Err(Decline::new("tuple destination representation"));
+        }
+        self.define_slot(variable, list);
+        Ok(())
+    }
+
+    /// Integer `[start, end, inclusive]`; reversed bounds trap.
+    pub(in crate::lower) fn construct_interval(
+        &mut self,
+        destination: &MirPlace,
+        aggregate: &MirAggregate,
+    ) -> Lowered<()> {
+        let MirAggregateKind::Interval { inclusive } = aggregate.kind else {
+            return Err(Decline::new("interval kind"));
+        };
+        let MirAggregateFields::Ordered(items) = &aggregate.fields else {
+            return Err(Decline::new("interval fields"));
+        };
+        let (start, end, step) = match items.as_slice() {
+            [
+                MirAggregateItem::Operand(start),
+                MirAggregateItem::Operand(end),
+            ] => (start, end, None),
+            [
+                MirAggregateItem::Operand(start),
+                MirAggregateItem::Operand(end),
+                MirAggregateItem::Operand(step),
+            ] => (start, end, Some(step)),
+            _ => return Err(Decline::new("interval fields")),
+        };
+        let (start, start_rep) = self.scalar(start)?;
+        let (end, end_rep) = self.scalar(end)?;
+        if start_rep != Rep::Int || end_rep != Rep::Int {
+            return Err(Decline::new("interval bound representation"));
+        }
+        let stride = self.interval_stride(start, end, step)?;
+        let list = self
+            .call_runtime(&abi::LIST_NEW, &[])?
+            .ok_or_else(|| Decline::new("list new result"))?;
+        let flag = self.builder.ins().iconst(types::I64, i64::from(inclusive));
+        for (rep, bits) in [(Rep::Int, start), (Rep::Int, end), (Rep::Bool, flag)] {
+            let tag = self
+                .builder
+                .ins()
+                .iconst(types::I32, Self::element_tag(rep)?);
+            self.call_runtime(&abi::LIST_PUSH, &[list, tag, bits])?;
+        }
+        if let Some(stride) = stride {
+            let tag = self.builder.ins().iconst(types::I32, abi::TAG_INT);
+            self.call_runtime(&abi::LIST_PUSH, &[list, tag, stride])?;
+        }
+        let (variable, slot_rep) = self.place_slot(destination)?;
+        if slot_rep != Rep::Tuple {
+            return Err(Decline::new("interval destination representation"));
+        }
+        self.builder.def_var(variable, list);
+        Ok(())
+    }
+
+    fn interval_stride(
+        &mut self,
+        start: Value,
+        end: Value,
+        step: Option<&crate::lower::MirOperand>,
+    ) -> Lowered<Option<Value>> {
+        if let Some(step) = step {
+            let (step, step_rep) = self.scalar(step)?;
+            if step_rep != Rep::Int {
+                return Err(Decline::new("interval step representation"));
+            }
+            let zero = self.builder.ins().iconst(types::I64, 0);
+            let invalid =
+                self.builder
+                    .ins()
+                    .icmp(crate::lower::IntCC::SignedLessThanOrEqual, step, zero);
+            self.trap_if(invalid, trap_text::INTERVAL_STEP)?;
+            return Ok(Some(step));
+        }
+        let reversed = self
+            .builder
+            .ins()
+            .icmp(crate::lower::IntCC::SignedGreaterThan, start, end);
+        self.trap_if(reversed, trap_text::INTERVAL_BOUNDS_MONOTONIC)?;
+        Ok(None)
+    }
+
+    /// Build maps/sets/open objects; set values are dummy zeros.
+    pub(in crate::lower) fn construct_map(
+        &mut self,
+        destination: &MirPlace,
+        aggregate: &MirAggregate,
+    ) -> Lowered<()> {
+        let is_set = aggregate.kind == MirAggregateKind::Set;
+        let dynamic = matches!(
+            resolve(self.state.input.types, aggregate.ty.semantic_id()),
+            Type::Primitive(Primitive::Json | Primitive::Valor)
+        );
+        // Ledgers share the tagged map carrier, but retain ordered equality/display at runtime.
+        let kind = map_runtime_kind(
+            resolve(self.state.input.types, aggregate.ty.semantic_id()),
+            is_set,
+        );
+        let flag = self.builder.ins().iconst(types::I32, kind);
+        let map = self
+            .call_runtime(&abi::MAP_NEW, &[flag])?
+            .ok_or_else(|| Decline::new("map new result"))?;
+        if is_set {
+            self.populate_set_entries(map, aggregate)?;
+        } else {
+            self.populate_map_entries(map, aggregate, dynamic)?;
+        }
+        self.define_map_destination(destination, map, is_set, dynamic)
+    }
+
+    fn populate_set_entries(&mut self, map: Value, aggregate: &MirAggregate) -> Lowered<()> {
+        let Type::Set(element) = resolve(self.state.input.types, aggregate.ty.semantic_id()) else {
+            return Err(crate::lower::decline_not_yet!("set_type", "set type"));
+        };
+        let element = MirType::semantic(*element);
+        let MirAggregateFields::Ordered(items) = &aggregate.fields else {
+            return Err(Decline::new("set fields"));
+        };
+        for item in items {
+            let MirAggregateItem::Operand(operand) = item else {
+                return Err(crate::lower::decline_not_yet!("set_spread", "set spread"));
+            };
+            let (value, rep) = self.element_operand(operand, element)?;
+            let tag = self.cell_tag_value(rep, element)?;
+            let bits = self.element_bits(value, rep);
+            let zero_tag = self.builder.ins().iconst(types::I32, 0);
+            let zero = self.builder.ins().iconst(types::I64, 0);
+            self.call_runtime(&abi::MAP_SET, &[map, tag, bits, zero_tag, zero])?;
+        }
+        Ok(())
+    }
+
+    fn populate_map_entries(
+        &mut self,
+        map: Value,
+        aggregate: &MirAggregate,
+        dynamic: bool,
+    ) -> Lowered<()> {
+        let (key_ty, value_ty) = if dynamic {
+            (
+                MirType::semantic(self.state.input.types.primitive(Primitive::Textus)),
+                aggregate.ty,
+            )
+        } else {
+            self.map_types(aggregate.ty)?
+        };
+        let MirAggregateFields::Keyed(entries) = &aggregate.fields else {
+            return Err(Decline::new("map fields"));
+        };
+        for entry in entries {
+            let (key, key_rep) = self.element_operand(&entry.key, key_ty)?;
+            let (value, value_rep) = self.element_operand(&entry.value, value_ty)?;
+            let key_tag = self.cell_tag_value(key_rep, key_ty)?;
+            let key = self.element_bits(key, key_rep);
+            let value_tag = self.cell_tag_value(value_rep, value_ty)?;
+            let value = self.element_bits(value, value_rep);
+            self.call_runtime(&abi::MAP_SET, &[map, key_tag, key, value_tag, value])?;
+        }
+        Ok(())
+    }
+
+    fn define_map_destination(
+        &mut self,
+        destination: &MirPlace,
+        map: Value,
+        is_set: bool,
+        dynamic: bool,
+    ) -> Lowered<()> {
+        let (variable, slot_rep) = self.place_slot(destination)?;
+        if dynamic && slot_rep == Rep::Opt && !is_set {
+            let boxed = self.wrap_some(map, Rep::Map)?;
+            self.builder.def_var(variable, boxed);
+            return Ok(());
+        }
+        let expected_rep = if is_set { Rep::Set } else { Rep::Map };
+        if slot_rep != expected_rep {
+            return Err(Decline::new("map destination representation"));
+        }
+        self.builder.def_var(variable, map);
+        Ok(())
+    }
+
+    /// Use sorted-name layout; every field needs a value.
+    pub(in crate::lower) fn construct_anonymous(
+        &mut self,
+        destination: &MirPlace,
+        aggregate: &MirAggregate,
+    ) -> Lowered<()> {
+        let MirAggregateFields::Named(supplied) = &aggregate.fields else {
+            return Err(Decline::new("record fields"));
+        };
+        let fields = self
+            .anonymous_fields(aggregate.ty)
+            .ok_or_else(|| Decline::new("record type"))?;
+        let name = self.text_literal(b"")?;
+        let variant_flag = self.builder.ins().iconst(types::I32, 0);
+        let record = self
+            .call_runtime(&abi::RECORD_NEW, &[name, variant_flag])?
+            .ok_or_else(|| Decline::new("record new result"))?;
+        for item in supplied {
+            let field = self.state.input.interner.resolve(item.name);
+            let (position, (_, field_ty)) = fields
+                .iter()
+                .enumerate()
+                .find(|(_, (name, _))| name == field)
+                .ok_or_else(|| Decline::new("record field missing from type"))?;
+            let field_ty = MirType::semantic(*field_ty);
+            let (value, rep) = self.element_operand(&item.value, field_ty)?;
+            let position = self.builder.ins().iconst(
+                types::I64,
+                i64::try_from(position).map_err(|_| Decline::new("field index"))?,
+            );
+            let text = self.text_literal(field.as_bytes())?;
+            let tag = self.cell_tag_value(rep, field_ty)?;
+            let bits = self.element_bits(value, rep);
+            self.call_runtime(&abi::RECORD_SET, &[record, position, text, tag, bits])?;
+        }
+        let (variable, slot_rep) = self.place_slot(destination)?;
+        if slot_rep != Rep::Record {
+            return Err(Decline::new("record destination representation"));
+        }
+        self.builder.def_var(variable, record);
+        Ok(())
+    }
+
+    /// Use metadata field order; omitted optionals become none.
+    pub(in crate::lower) fn construct_struct(
+        &mut self,
+        destination: &MirPlace,
+        aggregate: &MirAggregate,
+    ) -> Lowered<()> {
+        if aggregate.kind == MirAggregateKind::Record {
+            return self.construct_anonymous(destination, aggregate);
+        }
+        let (def, variant) = match aggregate.kind {
+            MirAggregateKind::Struct(def) => (def, false),
+            MirAggregateKind::EnumVariant(def) => (def, true),
+            _ => return Err(Decline::new("struct kind")),
+        };
+        let supplied: &[MirNamedOperand] = match &aggregate.fields {
+            MirAggregateFields::Named(supplied) => supplied,
+            MirAggregateFields::Ordered(items) if items.is_empty() => &[],
+            _ => return Err(Decline::new("struct fields")),
+        };
+        let meta = self.state.input.structs;
+        let order = match meta.order.get(&def) {
+            Some(order) => order.clone(),
+            None if variant => Vec::new(),
+            None => return Err(Decline::new("unknown genus")),
+        };
+        let name = meta
+            .names
+            .get(&def)
+            .cloned()
+            .unwrap_or_else(|| format!("def{}", def.0));
+        let name = self.text_literal(name.as_bytes())?;
+        let variant_flag = self.builder.ins().iconst(types::I32, i64::from(variant));
+        let record = self
+            .call_runtime(&abi::RECORD_NEW, &[name, variant_flag])?
+            .ok_or_else(|| Decline::new("record new result"))?;
+        for (position, field) in order.iter().enumerate() {
+            let field_ty = if variant {
+                self.variant_slot_for_type(aggregate.ty, def, *field)?.1
+            } else {
+                self.field_slot(aggregate.ty, *field)?.1
+            };
+            let (value, rep) = self.struct_field_value(supplied, *field, field_ty, variant)?;
+            let position = self.builder.ins().iconst(
+                types::I64,
+                i64::try_from(position).map_err(|_| Decline::new("field index"))?,
+            );
+            let text = self.state.input.interner.resolve(*field).to_owned();
+            let text = self.text_literal(text.as_bytes())?;
+            let tag = self.cell_tag_value(rep, field_ty)?;
+            let bits = self.element_bits(value, rep);
+            self.call_runtime(&abi::RECORD_SET, &[record, position, text, tag, bits])?;
+        }
+        let (variable, slot_rep) = self.place_slot(destination)?;
+        if slot_rep != Rep::Record {
+            return Err(Decline::new("genus destination representation"));
+        }
+        self.builder.def_var(variable, record);
+        Ok(())
+    }
+
+    fn struct_field_value(
+        &mut self,
+        supplied: &[MirNamedOperand],
+        field: radix_lexer::Symbol,
+        field_ty: MirType,
+        variant: bool,
+    ) -> Lowered<(Value, Rep)> {
+        match supplied.iter().find(|item| item.name == field) {
+            Some(_) if variant && rep_of(self.state.input.types, field_ty)? == Rep::Unit => {
+                Ok((self.builder.ins().iconst(types::I64, 0), Rep::Unit))
+            }
+            Some(item) => self.element_operand(&item.value, field_ty),
+            None if rep_of(self.state.input.types, field_ty)? == Rep::Opt => {
+                Ok((self.builder.ins().iconst(types::I64, 0), Rep::Opt))
+            }
+            None => Err(Decline::new("genus field without a value")),
+        }
+    }
+}
+
+/// Runtime map-kind tag distinguishing ledgers, sets, and ordinary maps.
+pub(super) fn map_runtime_kind(ty: &Type, is_set: bool) -> i64 {
+    if matches!(ty, Type::Ledger(..)) {
+        abi::MAP_KIND_LEDGER
+    } else {
+        i64::from(is_set)
+    }
+}

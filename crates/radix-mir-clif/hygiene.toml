@@ -4,8 +4,8 @@ exclude_path_suffixes = []
 
 [budgets]
 unwrap = 0
-# WHY: minted at #970 baseline, minus 8 transferred to radix-kir-clif (#2744); ratchet down only.
-expect = 82
+# WHY: minted at #970 baseline, minus 8 transferred to radix-kir-clif (#2744) and 7 removed in lower/collections (#5124); ratchet down only.
+expect = 75
 panic = 0
 # WHY: minted at #970 baseline; ratchet down only.
 unreachable = 1
