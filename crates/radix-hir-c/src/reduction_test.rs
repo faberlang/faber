@@ -1011,6 +1011,30 @@ fn implied_lockstep_reductions() {
 }
 
 #[test]
+fn implied_lockstep_reductions_exclusive_source() {
+    let source = "main {\n print reduce via sum exclusive 3 and exclusive 3 let i and j { return i + j }\n print reduce via sum exclusive 0 and exclusive 0 let i and j { return i + j }\n print reduce via all exclusive 0 and exclusive 0 let i and j { return i ≺ j }\n}";
+    use radix_codegen_shared::Codegen;
+    use radix_module::driver::{AnalyzeRequest, Config, Session, analyze_source};
+    let session = Session::new(
+        Config::default()
+            .with_dev_locale_root()
+            .with_target(radix_module::codegen::Target::HirFaber),
+    );
+    let analyzed = analyze_source(
+        &session,
+        "lockstep-exclusive.fab",
+        source,
+        AnalyzeRequest::default(),
+    )
+    .unwrap();
+    let code = crate::CCodegen::new(&analyzed.hir, &analyzed.interner)
+        .generate(&analyzed.hir, &analyzed.types, &analyzed.interner)
+        .unwrap()
+        .code;
+    assert_eq!(crate::test_support::run_c_code(&code), "6\n0\nverum\n");
+}
+
+#[test]
 fn implied_lockstep_reduction_bounds_and_steps_evaluate_once() {
     use radix_codegen_shared::Codegen;
     use radix_hir::{HirExpressionKind as E, HirStatementKind as S};
