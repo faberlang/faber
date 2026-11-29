@@ -205,6 +205,11 @@ floor = "floor"
 ceil = "ceil"
 trunc = "trunc"
 half_even = "half_even"
+# Tensor method policy words.
+interleaved = "interleaved"
+half = "half"
+full = "full"
+causal = "causal"
 
 [types]
 # Built-in fault unions resolve through the implicit prelude; the family

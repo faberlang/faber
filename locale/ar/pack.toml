@@ -191,6 +191,11 @@ floor = "تقريب_لأسفل"
 ceil = "تقريب_لأعلى"
 trunc = "اقتطع"
 half_even = "نصف_زوجي"
+# Tensor method policy words.
+interleaved = "interleaved"
+half = "half"
+full = "full"
+causal = "causal"
 
 # Prefix-scan mode words use the shared source spelling in every reader pack.
 scan = "scan"

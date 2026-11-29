@@ -213,6 +213,9 @@ pub enum KeywordOwner {
     /// `code` / `floor` / `ceil` / `trunc` / `half_even`).
     ConversionPolicy,
 
+    /// Policy word in a tensor method generic argument.
+    TensorMethodPolicy,
+
     /// Head of a reduce expression (`reducta via Op ex source …`; `reducta`, and
     /// `via` as the mandatory operator introducer).
     ReductionHead,
@@ -448,6 +451,7 @@ const DECLARATION_MARKER: &[KeywordOwner] = &[KeywordOwner::DeclarationMarker];
 const REDUCTION_HEAD: &[KeywordOwner] = &[KeywordOwner::ReductionHead];
 const REDUCTION_OPERATOR: &[KeywordOwner] = &[KeywordOwner::ReductionOperator];
 const CONVERSION_POLICY: &[KeywordOwner] = &[KeywordOwner::ConversionPolicy];
+const TENSOR_METHOD_POLICY: &[KeywordOwner] = &[KeywordOwner::TensorMethodPolicy];
 const COALESCE_EACH: &[KeywordOwner] = &[KeywordOwner::CoalesceEach];
 const REDUCTION_SCAN_GROUP: &[KeywordOwner] =
     &[KeywordOwner::ReductionGroup, KeywordOwner::ScanGroup];
@@ -1164,6 +1168,31 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
         text: "half_even",
         token_kind: None,
         scope: KeywordScope::Contextual(CONVERSION_POLICY),
+        category: KeywordKind::Misc,
+    },
+    // Tokenless tensor method policy words remain ordinary identifiers.
+    KeywordSpec {
+        text: "interleaved",
+        token_kind: None,
+        scope: KeywordScope::Contextual(TENSOR_METHOD_POLICY),
+        category: KeywordKind::Misc,
+    },
+    KeywordSpec {
+        text: "half",
+        token_kind: None,
+        scope: KeywordScope::Contextual(TENSOR_METHOD_POLICY),
+        category: KeywordKind::Misc,
+    },
+    KeywordSpec {
+        text: "full",
+        token_kind: None,
+        scope: KeywordScope::Contextual(TENSOR_METHOD_POLICY),
+        category: KeywordKind::Misc,
+    },
+    KeywordSpec {
+        text: "causal",
+        token_kind: None,
+        scope: KeywordScope::Contextual(TENSOR_METHOD_POLICY),
         category: KeywordKind::Misc,
     },
     // `singula` right after `vel` makes the coalesce element-wise (ruling
@@ -1982,6 +2011,7 @@ fn keyword_owner_is_identifier_like(owner: KeywordOwner) -> bool {
         | KeywordOwner::RouteExpression
         | KeywordOwner::ConversionHint
         | KeywordOwner::ConversionPolicy
+        | KeywordOwner::TensorMethodPolicy
         | KeywordOwner::ReductionHead
         | KeywordOwner::ReductionOperator
         | KeywordOwner::ReductionGroup

@@ -191,6 +191,11 @@ floor = "नीचे_पूर्णांक"
 ceil = "ऊपर_पूर्णांक"
 trunc = "काटो"
 half_even = "अर्ध_सम"
+# Tensor method policy words.
+interleaved = "interleaved"
+half = "half"
+full = "full"
+causal = "causal"
 
 # Prefix-scan mode words use the shared source spelling in every reader pack.
 scan = "scan"

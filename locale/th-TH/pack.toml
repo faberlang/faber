@@ -191,6 +191,11 @@ floor = "ปัดลง"
 ceil = "ปัดขึ้น"
 trunc = "ตัดทิ้ง"
 half_even = "ปัดครึ่งเป็นคู่"
+# Tensor method policy words.
+interleaved = "interleaved"
+half = "half"
+full = "full"
+causal = "causal"
 
 # Prefix-scan mode words use the shared source spelling in every reader pack.
 scan = "scan"

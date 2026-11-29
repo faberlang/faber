@@ -166,6 +166,29 @@ fn conversion_policy_words_are_tokenless_contextual_rows_with_policy_owner() {
 }
 
 #[test]
+fn tensor_method_policy_words_are_tokenless_contextual_identifiers() {
+    for text in ["interleaved", "half", "full", "causal"] {
+        let spec = lookup_keyword_spec(text).expect(text);
+        assert!(spec.token_kind.is_none(), "{text}");
+        assert_eq!(
+            spec.scope,
+            KeywordScope::Contextual(&[KeywordOwner::TensorMethodPolicy]),
+            "{text}"
+        );
+        let result = crate::lex(text);
+        assert!(result.success(), "{text}");
+        assert!(
+            matches!(result.tokens[0].kind, crate::TokenKind::Ident(_)),
+            "{text}"
+        );
+    }
+    assert_ne!(
+        lookup_keyword_spec("floor").unwrap().scope,
+        KeywordScope::Contextual(&[KeywordOwner::TensorMethodPolicy])
+    );
+}
+
+#[test]
 fn carried_reduction_words_are_tokenless_and_contextual() {
     let rows: &[(&str, KeywordOwner)] = &[
         ("cum", KeywordOwner::PairingSeparator),

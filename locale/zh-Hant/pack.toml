@@ -191,6 +191,11 @@ floor = "向下取整"
 ceil = "向上取整"
 trunc = "截斷"
 half_even = "半數取偶"
+# Tensor method policy words.
+interleaved = "interleaved"
+half = "half"
+full = "full"
+causal = "causal"
 
 # Prefix-scan mode words use the shared source spelling in every reader pack.
 scan = "scan"

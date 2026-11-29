@@ -191,6 +191,11 @@ floor = "làm_tròn_xuống"
 ceil = "làm_tròn_lên"
 trunc = "cắt_bỏ"
 half_even = "nửa_chẵn"
+# Tensor method policy words.
+interleaved = "interleaved"
+half = "half"
+full = "full"
+causal = "causal"
 
 # Prefix-scan mode words use the shared source spelling in every reader pack.
 scan = "scan"
