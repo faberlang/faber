@@ -4202,3 +4202,51 @@ fn retired_fragment_help_names_localized_kernel_and_function() {
         assert!(rendered.message.contains("fragment"), "{locale}: {}", rendered.message);
     }
 }
+
+#[test]
+fn retired_extrema_templates_render_both_glyphs_in_all_installed_packs() {
+    for locale in ["en", "la", "ar", "hi", "vi", "th-TH", "zh-Hans", "zh-Hant"] {
+        let pack = owned_pack(locale);
+        assert_issue_template(&pack, "PARSE030", "extrema_glyph_retired");
+        for (glyph, replacement) in [("⤒", "⊔"), ("⤓", "⊓")] {
+            let diagnostic = diagnostic_with_code(
+                "PARSE030",
+                vec![
+                    diagnostic_arg("issue", "extrema_glyph_retired"),
+                    diagnostic_arg("glyph", glyph),
+                    diagnostic_arg("replacement", replacement),
+                ],
+            );
+            let rendered = pack
+                .render_diagnostic_text(&diagnostic)
+                .expect("template renders")
+                .expect("issue exists");
+            assert!(rendered.message.contains(glyph), "{locale}: missing glyph");
+            assert!(rendered.message.contains(replacement), "{locale}: missing replacement");
+        }
+    }
+}
+
+#[test]
+fn extrema_glyph_tokens_are_invariant_across_installed_reader_packs() {
+    for locale in ["en", "la", "ar", "hi", "vi", "th-TH", "zh-Hans", "zh-Hant"] {
+        let result = lex_with_locale_pack("⊔ ⊓ ⤒ ⤓", &installed_pack(locale));
+        assert!(result.errors.is_empty(), "{locale}: {:?}", result.errors);
+        let kinds: Vec<_> = result
+            .tokens
+            .iter()
+            .map(|token| token.kind.clone())
+            .collect();
+        assert_eq!(
+            kinds,
+            vec![
+                TokenKind::Maximum,
+                TokenKind::Minimum,
+                TokenKind::MaximumRetired,
+                TokenKind::MinimumRetired,
+                TokenKind::Eof
+            ],
+            "{locale}"
+        );
+    }
+}
