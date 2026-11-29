@@ -2313,7 +2313,11 @@ impl Resolver {
     /// prelude union whose variant shares a spelling with a user union never makes the user's
     /// bare use ambiguous — the same promise the import precedence makes for imports. If any
     /// user-local candidate exists, builtin-local and imported candidates do not contribute to
-    /// ambiguity. Otherwise builtin-local candidates outrank imported ones. Under the
+    /// ambiguity. Otherwise imported candidates outrank builtin-local ones: one import
+    /// defines the spelling as a single identity and two imports sharing it are ambiguous
+    /// among themselves, with builtin-local (prelude) parents excluded from that count, so
+    /// a prelude family never rebinds an imported spelling. Builtin-local candidates are
+    /// considered only when no import defines the spelling. Under the
     /// once-per-variant registration invariant, each candidate represents one defining union:
     /// zero is a miss, one is a single identity, and more than one is ambiguity.
     ///
@@ -2324,6 +2328,8 @@ impl Resolver {
     pub fn lookup_variant_bare(&self, name: LexSymbol) -> BareVariantLookup {
         let mut user_variant: Option<DefId> = None;
         let mut user_unions = 0usize;
+        let mut imported_variant: Option<DefId> = None;
+        let mut imported_unions = 0usize;
         let mut local_variant: Option<DefId> = None;
         let mut local_unions = 0usize;
         let mut single: Option<DefId> = None;
@@ -2345,6 +2351,9 @@ impl Resolver {
                         user_unions += 1;
                         user_variant = Some(variant_def_id);
                     }
+                } else {
+                    imported_unions += 1;
+                    imported_variant = Some(variant_def_id);
                 }
             }
         }
@@ -2357,6 +2366,17 @@ impl Resolver {
                 Some(def_id) if user_unions == 1 => BareVariantLookup::Single(def_id),
                 _ => BareVariantLookup::Ambiguous {
                     defining_unions: user_unions,
+                },
+            };
+        }
+        // Prefer imported declarations before builtin-local candidates; a prelude
+        // registration with a coincidentally matching variant must not rebind a spelling an
+        // import already defines, and only imports contribute to that ambiguity.
+        if imported_unions > 0 {
+            return match imported_variant {
+                Some(def_id) if imported_unions == 1 => BareVariantLookup::Single(def_id),
+                _ => BareVariantLookup::Ambiguous {
+                    defining_unions: imported_unions,
                 },
             };
         }

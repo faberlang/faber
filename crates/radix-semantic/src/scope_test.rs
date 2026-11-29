@@ -361,6 +361,115 @@ fn bare_variant_lookup_prefers_user_parents_over_builtin_ones() {
     );
 }
 
+/// Producer-shaped interface exporting one enum with the given variant names.
+fn imported_enum_interface(
+    enum_name: &str,
+    variants: &[&str],
+) -> crate::file_interface::FileInterface {
+    use crate::file_interface::{
+        FileExport, FileExportKind, FileInterface, InterfaceEnumVariant, InterfaceNominalExport,
+    };
+
+    let mut interface = FileInterface::new();
+    interface.insert(FileExport {
+        name: enum_name.to_owned(),
+        kind: FileExportKind::Enum(InterfaceNominalExport {
+            name: enum_name.to_owned(),
+            params: Vec::new(),
+            methods: Vec::new(),
+            shared_fields: Vec::new(),
+            radix_contract: None,
+            variants: variants
+                .iter()
+                .map(|variant| InterfaceEnumVariant {
+                    name: (*variant).to_owned(),
+                    fields: Vec::new(),
+                })
+                .collect(),
+        }),
+    });
+    interface
+}
+
+#[test]
+fn bare_variant_lookup_prefers_imported_parents_over_builtin_ones() {
+    use crate::TypeTable;
+    use std::collections::BTreeMap;
+
+    let mut resolver = Resolver::new();
+    let mut interner = radix_lexer::Interner::new();
+    let mut types = TypeTable::new();
+    let x_name = interner.intern("X");
+
+    // The prelude registers its fault families before any import installs, so
+    // the builtin spelling exists first.
+    let builtin_union = resolver.fresh_builtin_def_id();
+    let builtin_x = resolver
+        .define_variant(builtin_union, x_name, Span::default())
+        .expect("builtin union registers X");
+    assert_eq!(
+        resolver.lookup_variant_bare(x_name),
+        super::BareVariantLookup::Single(builtin_x)
+    );
+
+    resolver
+        .set_file_interfaces_from_snapshots(
+            &BTreeMap::from([("math".to_owned(), imported_enum_interface("Kind", &["X"]))]),
+            &mut interner,
+            &mut types,
+        )
+        .expect("enum interface installs");
+
+    // An imported enum sharing the spelling rebinds the bare name to the
+    // import; the prelude parent must not shadow it.
+    let imported_x = resolver
+        .variant_parents_all()
+        .into_iter()
+        .find_map(|(variant_def_id, _parent_def_id)| {
+            let symbol = resolver.get_symbol(variant_def_id)?;
+            (symbol.name == x_name && variant_def_id != builtin_x).then_some(variant_def_id)
+        })
+        .expect("the import installs a second X variant");
+    assert_eq!(
+        resolver.lookup_variant_bare(x_name),
+        super::BareVariantLookup::Single(imported_x)
+    );
+}
+
+#[test]
+fn bare_variant_lookup_two_imports_ambiguous_ignoring_builtin_ones() {
+    use crate::TypeTable;
+    use std::collections::BTreeMap;
+
+    let mut resolver = Resolver::new();
+    let mut interner = radix_lexer::Interner::new();
+    let mut types = TypeTable::new();
+    let x_name = interner.intern("X");
+
+    let builtin_union = resolver.fresh_builtin_def_id();
+    resolver
+        .define_variant(builtin_union, x_name, Span::default())
+        .expect("builtin union registers X");
+
+    resolver
+        .set_file_interfaces_from_snapshots(
+            &BTreeMap::from([
+                ("left".to_owned(), imported_enum_interface("Left", &["X"])),
+                ("right".to_owned(), imported_enum_interface("Right", &["X"])),
+            ]),
+            &mut interner,
+            &mut types,
+        )
+        .expect("enum interfaces install");
+
+    // Two imports sharing the spelling are ambiguous among themselves; the
+    // prelude parent sharing the spelling is excluded from the count.
+    assert_eq!(
+        resolver.lookup_variant_bare(x_name),
+        super::BareVariantLookup::Ambiguous { defining_unions: 2 }
+    );
+}
+
 /// Producer-shaped interface whose exported enum carries one well-formed
 /// variant and one whose payload field names a nominal the consumer cannot
 /// resolve. The second variant's row stays in the enum's table but is flagged
