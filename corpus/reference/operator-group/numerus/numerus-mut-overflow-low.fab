@@ -1,0 +1,26 @@
++++ toml
+term = "numerus"
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "functio_decl", "param_list", "parameter", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "block_stmt", "incipit_stmt", "assignment", "expression", "literal", "redde_stmt", "nota_stmt", "call_expr", "call_suffix", "argument_list"]
+category = "arithmetic"
+summary = "A low out-of-range value through a mutable local still traps at the narrow store."
+syntax = "value ← input"
+related = ["numerus", "wrapping"]
+locale = "en"
+no_expected = "traps-by-design"
+
+[case.expect]
+exit = 70
+stderr_contains = "-129 does not fit in `i8` (declaration of `total`)"
+
++++ faber
+fn narrow(int input) → i8 {
+    mut int value ← 0
+    value ← input
+    let i8 total ← value
+    return total
+}
+
+main {
+    print narrow(-129)
+}
