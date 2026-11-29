@@ -134,6 +134,33 @@ fn math_prefix_receiver_is_parenthesized_before_postfix_method() {
 }
 
 #[test]
+fn authored_transpose_glyph_formats_with_one_space_and_parenthesizes_compound_receivers() {
+    let mut ctx = Ctx::new();
+    let a = ctx.path("a");
+    let b = ctx.path("b");
+    let receiver = sum(a, b);
+    let transpose = HirExpression {
+        id: HirId(2),
+        ..ctx.method(receiver, "transpose")
+    };
+    assert_eq!(
+        ctx.render_with_glyph_ids(&transpose, &[HirId(2)]),
+        "(a + b) ⊺"
+    );
+
+    let atomic_receiver = ctx.path("a");
+    let atomic = HirExpression {
+        id: HirId(3),
+        ..ctx.method(atomic_receiver, "transpose")
+    };
+    assert_eq!(ctx.render_with_glyph_ids(&atomic, &[HirId(3)]), "a ⊺");
+
+    let ordinary_receiver = ctx.path("a");
+    let ordinary = ctx.method(ordinary_receiver, "transpose");
+    assert_eq!(ctx.render(&ordinary), "a.transpose()");
+}
+
+#[test]
 fn receiver_of_field_access_is_parenthesized() {
     let mut ctx = Ctx::new();
     let x = ctx.path("x");
