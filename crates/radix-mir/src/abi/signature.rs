@@ -391,9 +391,7 @@ fn maybe_append_runtime_extent(
 ///
 /// Returns its node and alias-resolved source local, or `None` if no such call exists. This does
 /// not itself prove lane form, parameter membership, or absence of projections on the source.
-pub(crate) fn grid_reduce_node(
-    function: &MirFunction,
-) -> Option<(&crate::MirFilumReduceOp, MirLocalId)> {
+pub fn grid_reduce_node(function: &MirFunction) -> Option<(&crate::MirFilumReduceOp, MirLocalId)> {
     function
         .blocks
         .iter()
@@ -540,7 +538,7 @@ fn grid_reduce_capture_tensors(
 ///
 /// Returns its node and alias-resolved source local, or `None` if no such call exists. Parameter
 /// membership and source shape are checked by the signature constructor, not this query.
-pub(crate) fn scan_node(function: &MirFunction) -> Option<(&MirScanOp, MirLocalId)> {
+pub fn scan_node(function: &MirFunction) -> Option<(&MirScanOp, MirLocalId)> {
     function
         .blocks
         .iter()
@@ -567,7 +565,7 @@ pub(crate) fn scan_node(function: &MirFunction) -> Option<(&MirScanOp, MirLocalI
 /// Count and boolean scans require an existing `u32` summary carrier; other operations use the
 /// result element. Missing/non-scalar layouts return errors. An unsupported scalar byte-width
 /// query currently falls back to four bytes; extrema packing adds the layout's `seen` state.
-pub(crate) fn scan_partial_layout(
+pub fn scan_partial_layout(
     scan: &MirScanOp,
     validation: &MirValidationContext<'_>,
 ) -> Result<crate::abi::kernel_vocabulary::GridReducePartialLayout, MirAbiError> {
@@ -702,7 +700,7 @@ fn scan_partial_type(
 /// Grouped sum uses the grouped result element; grouped count requires an existing `u32`; other
 /// forms use the term type. Rank above 255 or a missing count carrier returns an error. Missing,
 /// non-scalar, or unsupported-width carrier layouts currently fall back to a four-byte value.
-pub(crate) fn grid_reduce_partial_layout(
+pub fn grid_reduce_partial_layout(
     thread: &crate::MirFilumReduceOp,
     validation: &MirValidationContext<'_>,
 ) -> Result<crate::abi::kernel_vocabulary::GridReducePartialLayout, MirAbiError> {
@@ -1346,7 +1344,7 @@ fn append_scan_capture_extents(
 /// Uses caller-supplied tensor bindings so the subchain header matches whole-function extent
 /// metadata. Literal dimensions add nothing. Missing `u32` returns an error; earlier appended
 /// channels remain on error. The caller must avoid duplicating existing channels.
-pub(crate) fn append_gather_axis_extent_resources(
+pub fn append_gather_axis_extent_resources(
     signature: &mut MirKernelSignature,
     table_dims: &[crate::tensor_type::Dim],
     ids_dims: &[crate::tensor_type::Dim],
@@ -1363,7 +1361,7 @@ pub(crate) fn append_gather_axis_extent_resources(
 /// Literal axes add nothing. The caller supplies valid dimensions and an existing tensor binding;
 /// this helper does not verify that binding or deduplicate channels. Missing `u32` returns an
 /// error after any preceding mutations. Axis ordinals not representable as `u32` are skipped.
-pub(crate) fn append_tensor_axis_extent_resources(
+pub fn append_tensor_axis_extent_resources(
     signature: &mut MirKernelSignature,
     dims: &[crate::tensor_type::Dim],
     tensor_binding: u32,
@@ -1674,7 +1672,7 @@ fn collect_matmul_runtime_reads(
 /// The subchain caller must already have assigned those operand bindings. Literal axes need no
 /// channel. Missing `u32` returns an error without rolling back earlier appends; existing channels
 /// are not deduplicated. Whole-function synthesis collects the same axes through statement reads.
-pub(crate) fn append_matmul_runtime_extent_resources(
+pub fn append_matmul_runtime_extent_resources(
     signature: &mut MirKernelSignature,
     left_dims: &[crate::tensor_type::Dim],
     right_dims: &[crate::tensor_type::Dim],
@@ -4341,8 +4339,7 @@ fn body_has_tensor_elementwise(function: &MirFunction) -> bool {
 ///
 /// Presence of an optional scalar comes from the reduction's source extent, so a
 /// body with no grid-reduction node has nothing to derive it from.
-pub(crate) const ERR_OPTIONAL_RESULT_OUTSIDE_GRID_REDUCE: &str =
-    "mir_optional_result_outside_grid_reduce";
+pub const ERR_OPTIONAL_RESULT_OUTSIDE_GRID_REDUCE: &str = "mir_optional_result_outside_grid_reduce";
 
 /// Require an optional kernel return to belong to a whole-grid reduction.
 ///

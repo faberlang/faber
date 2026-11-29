@@ -20,13 +20,14 @@ use std::fmt;
 /// # Panics
 /// Panics if an argument's formatting implementation returns `fmt::Error`. Allocation
 /// failures follow the allocator's normal failure policy; no recoverable error is exposed.
-pub(crate) fn append_args(out: &mut String, args: fmt::Arguments<'_>) {
+pub fn append_args(out: &mut String, args: fmt::Arguments<'_>) {
     out.push_str(&fmt::format(args));
 }
 
 /// Append formatted text to a `String` (the `write!` replacement).
 /// Formatting arguments use Rust's normal `format_args!` rules. Panics propagate from
 /// `append_args`; no `fmt::Result` is produced for callers to discard.
+#[macro_export]
 macro_rules! push_fmt {
     ($out:expr, $($arg:tt)*) => {
         $crate::text::append_args(&mut $out, format_args!($($arg)*))
@@ -38,6 +39,7 @@ macro_rules! push_fmt {
 /// formatting panic propagates before that newline is appended.
 /// Call sites must use a stable output place: `$out` occurs in both the formatting append
 /// and the newline append, so an effectful expression would be evaluated twice.
+#[macro_export]
 macro_rules! push_line {
     ($out:expr, $($arg:tt)*) => {{
         $crate::text::append_args(&mut $out, format_args!($($arg)*));
@@ -46,6 +48,6 @@ macro_rules! push_line {
 }
 
 /// Crate-local access to the formatted append macro.
-pub(crate) use push_fmt;
+pub use push_fmt;
 /// Crate-local access to the formatted line append macro.
-pub(crate) use push_line;
+pub use push_line;

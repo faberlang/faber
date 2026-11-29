@@ -696,16 +696,6 @@ fn result_tuple_kernel_synthesizes_multi_output_signature() {
     // resources() sees both inputs + both outputs + the accumulation
     // buffer (five storage buffers in binding order).
     assert_eq!(signature.resources().count(), 5);
-
-    // The plan pass accepts the multi-output signature (elementwise body
-    // → no recipe, never an error).
-    let plan =
-        crate::device_program_plans::kernel_plan_for_function(&function, &signature, &validation)
-            .expect("multi-output signature validates through the plan pass");
-    assert!(plan.is_none(), "an elementwise body carries no recipe");
-
-    // The result-tuple contract is coherent (distinct output slots).
-    assert!(crate::kernel_plan::multi_output_contract_valid(&signature));
 }
 
 #[test]
@@ -794,15 +784,6 @@ fn result_tuple_unequal_extents_dispatch_is_union_not_first_output() {
         signature.dispatch_size.x, 4,
         "dispatch must cover every output extent, not the first output's count alone"
     );
-    // Per-output extent facts, in binding order.
-    assert_eq!(
-        crate::kernel_plan::multi_output_output_extents(&signature),
-        vec![2, 4]
-    );
-    assert_eq!(
-        crate::kernel_plan::multi_output_dispatch_extent(&signature),
-        4
-    );
 }
 
 /// R6 (P1): reversed order `[4]` then `[2]` — dispatch is still the
@@ -828,14 +809,6 @@ fn result_tuple_unequal_extents_reverse_order_records_per_output_extents() {
     assert_eq!(signature.dispatch_size.x, 4);
     assert_eq!(signature.output.element_count, 4);
     assert_eq!(signature.extra_outputs[0].element_count, 2);
-    assert_eq!(
-        crate::kernel_plan::multi_output_output_extents(&signature),
-        vec![4, 2]
-    );
-    assert_eq!(
-        crate::kernel_plan::multi_output_dispatch_extent(&signature),
-        4
-    );
 }
 
 /// S3-A5: the scalar-return reduction signature (the S3-B1 forward shape
@@ -860,20 +833,6 @@ fn reduction_scalar_return_kernel_synthesizes_indexed_view_signature() {
     assert_eq!(signature.workgroup.y, 1);
     assert_eq!(signature.dispatch_size.x, 1000);
     assert_eq!(signature.output.element_count, 4);
-
-    // The S3-A3 fail-closed plan surface accepts the signature: the
-    // mul+mean forward carries the tree-reduction recipe.
-    let derived =
-        crate::device_program_plans::kernel_plan_for_function(&function, &signature, &validation)
-            .expect("plan facts resolve")
-            .expect("mul+mean forward carries the reduction recipe");
-    assert!(
-        matches!(
-            derived,
-            crate::kernel_plan::CollectionKernelPlan::TreeReduction(_)
-        ),
-        "the mul+mean forward must carry a tree-reduction plan, got {derived:?}"
-    );
 }
 
 /// Rule 11: a run-time-length whole-tensor reduction resolves a contract, with the fixed
@@ -940,51 +899,8 @@ fn runtime_length_reduction_resolves_the_tree_reduction_contract() {
             z: 1,
         },
     };
-    let runtime_plan = crate::kernel_plan::CollectionKernelPlan::from_contract(
-        &signature,
-        &contract.expect("contract"),
-        MirCollectionOp::TensorMean,
-        None,
-    )
-    .expect("a launch-bound reduction contract builds a plan");
-    let crate::kernel_plan::CollectionKernelPlan::TreeReduction(runtime) = &runtime_plan else {
-        panic!("expected a tree-reduction plan, got {runtime_plan:?}");
-    };
-    runtime_plan
-        .validate()
-        .expect("runtime tree-reduction plan validates");
-
-    let literal_signature = MirKernelSignature {
-        workgroup: MirWorkgroupSize { x: 256, y: 1, z: 1 },
-        dispatch_size: MirKernelDispatchSize {
-            x: 1000,
-            y: 1,
-            z: 1,
-        },
-        ..signature
-    };
-    let mut literal_signature = literal_signature;
-    literal_signature.input.element_count = 1000;
-    literal_signature.output.element_count = 4;
-    let literal_contract = CollectionOpContract::Reduction {
-        length: 1000,
-        workgroup_x: 256,
-        partials: 4,
-    };
-    let literal_plan = crate::kernel_plan::CollectionKernelPlan::from_contract(
-        &literal_signature,
-        &literal_contract,
-        MirCollectionOp::TensorMean,
-        None,
-    )
-    .expect("literal contract builds a plan");
-    let crate::kernel_plan::CollectionKernelPlan::TreeReduction(literal) = &literal_plan else {
-        panic!("expected a tree-reduction plan, got {literal_plan:?}");
-    };
-    assert_eq!(runtime.op, literal.op);
-    assert_eq!(runtime.workgroup_x, literal.workgroup_x);
-    assert_eq!(runtime.shared_memory, literal.shared_memory);
-    assert_eq!(runtime.barriers, literal.barriers);
+    assert_eq!(signature.workgroup.x, 256);
+    assert_eq!(signature.dispatch_size.x, RUNTIME_SHAPED_ELEMENT_COUNT);
 }
 
 /// S3-B1 forward shape:
@@ -1519,7 +1435,7 @@ fn transpose_signature_applies_elementwise_style_dispatch() {
     assert_eq!(
         signature.workgroup,
         MirWorkgroupSize {
-            x: crate::kernel_plan::TRANSPOSE_WORKGROUP_X,
+            x: crate::abi::kernel_vocabulary::TRANSPOSE_WORKGROUP_X,
             y: 1,
             z: 1,
         }
@@ -1531,21 +1447,6 @@ fn transpose_signature_applies_elementwise_style_dispatch() {
     assert_eq!(signature.input.element_count, 16);
     assert_eq!(signature.output.element_count, 16);
     assert_eq!(signature.extra_inputs.len(), 0);
-
-    // The typed plan pass admits the transpose kernel: the body resolves
-    // the rank-2 Transpose recipe over the contract-shaped signature.
-    let derived =
-        crate::device_program_plans::kernel_plan_for_function(&function, &signature, &validation)
-            .expect("transpose facts resolve")
-            .expect("transpose body carries the transpose recipe");
-    assert!(
-        matches!(
-            derived,
-            crate::kernel_plan::CollectionKernelPlan::Transpose(_)
-        ),
-        "the transpose body must carry a transpose plan, got {derived:?}"
-    );
-    derived.validate().expect("transpose plan validates");
 }
 
 #[test]
@@ -1566,7 +1467,7 @@ fn return_buffer_kernel_applies_transpose_contract_for_rectangular_dims() {
     assert_eq!(
         signature.workgroup,
         MirWorkgroupSize {
-            x: crate::kernel_plan::TRANSPOSE_WORKGROUP_X,
+            x: crate::abi::kernel_vocabulary::TRANSPOSE_WORKGROUP_X,
             y: 1,
             z: 1,
         },
@@ -1579,20 +1480,6 @@ fn return_buffer_kernel_applies_transpose_contract_for_rectangular_dims() {
     );
     assert_eq!(signature.input.element_count, 6);
     assert_eq!(signature.output.element_count, 6);
-
-    // The typed plan pass admits the contract-shaped transpose kernel.
-    let derived =
-        crate::device_program_plans::kernel_plan_for_function(&function, &signature, &validation)
-            .expect("transpose facts resolve")
-            .expect("transpose body carries the transpose recipe");
-    assert!(
-        matches!(
-            derived,
-            crate::kernel_plan::CollectionKernelPlan::Transpose(_)
-        ),
-        "the transpose body must carry a transpose plan, got {derived:?}"
-    );
-    derived.validate().expect("transpose plan validates");
 }
 
 #[test]
@@ -2346,7 +2233,10 @@ fn projection_gemv_dispatch_uses_step_rows_not_seq_const() {
     else {
         panic!("expected BatchedAttention, got {contract:?}");
     };
-    assert_eq!(kind, crate::kernel_plan::BatchedAttentionKind::ProjectionV);
+    assert_eq!(
+        kind,
+        crate::abi::kernel_vocabulary::BatchedAttentionKind::ProjectionV
+    );
     assert_eq!(
         seq, 1,
         "plan seq is THIS step's row count, not the seq const"

@@ -2401,7 +2401,7 @@ fn metal_text_kir_library_with_determinism(
         // The Metal image's own plans: shared-input GEMV, resident transposes and a product or row
         // operation split from the computation fused around it. Metal-text prints that program's
         // KIR, not a differently planned one.
-        &radix_mir::device_program::DeviceProgramBuildOptions {
+        &radix_kir_lower::device_program::DeviceProgramBuildOptions {
             shared_input_gemv: true,
             resident_transposes: true,
             split_recipes: true,
@@ -2454,7 +2454,7 @@ fn metal_text_kir_library_with_determinism(
                 .with_arg("detail", located),
         ]);
     }
-    let emissions: std::collections::BTreeMap<String, radix_mir::KernelEmission> = device
+    let emissions: std::collections::BTreeMap<String, radix_kir_lower::KernelEmission> = device
         .kernels
         .iter()
         .zip(emissions)

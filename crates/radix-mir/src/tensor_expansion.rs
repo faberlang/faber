@@ -252,7 +252,7 @@ impl TensorExpansion {
 ///
 /// # Panics
 /// Panics for invalid type/index IDs when checking a recognized witness, as `for_call` does.
-pub(crate) fn fold_expansion_witnesses(
+pub fn fold_expansion_witnesses(
     function: &MirFunction,
     validation: &MirValidationContext<'_>,
 ) -> Result<MirFunction, ShapeFoldError> {

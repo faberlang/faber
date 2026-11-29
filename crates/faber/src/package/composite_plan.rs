@@ -3,7 +3,7 @@
 //! Joins an analyzed package with caller-supplied model identity, backend requirements, device
 //! program, artifact packets, host-call facts, and repository revisions. Package naming comes from
 //! `radix::program::artifact_plan::plan_package`; device construction and semantic validation
-//! remain in `radix_mir::device_program` and `radix_mir::device_semantics`. This module does not
+//! remain in `radix_kir_lower::device_program` and `radix_kir_lower::device_semantics`. This module does not
 //! lower MIR, select a physical device, materialize artifacts, or execute a plan.
 //!
 //! `assemble_composite_plan` reads package source files for FNV-1a hashes, derives prepared regions
@@ -37,18 +37,18 @@ use std::path::Path;
 
 use radix::module::codegen::Target;
 use radix::module::diagnostics::Diagnostic;
+use radix_kir_lower::device_program::{
+    BufferIdentity, BufferLifetime, BufferRole, BufferVersion, DeviceProgram,
+    DeviceProgramLifetime, KernelUnit, LaunchId, LaunchUnit, ObservationCadence, PreparedRegion,
+    RegistryBuffer, RegistryVersion, ResultBuffer,
+};
+use radix_kir_lower::device_semantics::DeviceSemantics;
+use radix_kir_lower::kernel_plan::CollectionKernelPlan;
 use radix_mir::MirType;
 use radix_mir::abi::{
     MirKernelDispatchSize, MirKernelResourceAccess, MirKernelWorkgroupCount, MirWorkgroupSize,
     ReducedProjection,
 };
-use radix_mir::device_program::{
-    BufferIdentity, BufferLifetime, BufferRole, BufferVersion, DeviceProgram,
-    DeviceProgramLifetime, KernelUnit, LaunchId, LaunchUnit, ObservationCadence, PreparedRegion,
-    RegistryBuffer, RegistryVersion, ResultBuffer,
-};
-use radix_mir::device_semantics::DeviceSemantics;
-use radix_mir::kernel_plan::CollectionKernelPlan;
 use radix_mir::layout::MirTensorStorageLayout;
 use radix_mir_fmir::{DeviceTargetId, FmirDeviceArtifact, FmirDeviceBackend};
 use serde::Serialize;
@@ -1101,8 +1101,8 @@ struct LaunchPlanDocument {
     workgroup_count: WorkgroupCountDocument,
 }
 
-impl From<&radix_mir::device_program::KernelLaunchPlan> for LaunchPlanDocument {
-    fn from(launch: &radix_mir::device_program::KernelLaunchPlan) -> Self {
+impl From<&radix_kir_lower::device_program::KernelLaunchPlan> for LaunchPlanDocument {
+    fn from(launch: &radix_kir_lower::device_program::KernelLaunchPlan) -> Self {
         Self {
             workgroup: WorkgroupDocument::from(&launch.workgroup),
             dispatch_size: DispatchDocument::from(&launch.dispatch_size),
@@ -1174,8 +1174,8 @@ struct ResourceDocument {
     access: &'static str,
 }
 
-impl From<&radix_mir::device_program::DeviceResource> for ResourceDocument {
-    fn from(resource: &radix_mir::device_program::DeviceResource) -> Self {
+impl From<&radix_kir_lower::device_program::DeviceResource> for ResourceDocument {
+    fn from(resource: &radix_kir_lower::device_program::DeviceResource) -> Self {
         Self {
             buffer: BufferIdentityDocument::from(&resource.buffer),
             version: BufferVersionDocument::from(&resource.version),
@@ -1192,8 +1192,8 @@ struct BindingDocument {
     binding: u32,
 }
 
-impl From<&radix_mir::device_program::Binding> for BindingDocument {
-    fn from(binding: &radix_mir::device_program::Binding) -> Self {
+impl From<&radix_kir_lower::device_program::Binding> for BindingDocument {
+    fn from(binding: &radix_kir_lower::device_program::Binding) -> Self {
         Self {
             group: binding.group,
             binding: binding.binding,

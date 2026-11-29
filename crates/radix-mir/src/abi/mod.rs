@@ -35,7 +35,7 @@ mod error;
 pub mod kernel_vocabulary;
 mod lane_index;
 mod launch;
-pub(crate) mod recipe_shape;
+pub mod recipe_shape;
 mod reflection;
 mod resource;
 mod result;
@@ -72,7 +72,7 @@ pub use result::*;
 /// Kernel form recognition and parameter-copy alias analysis; owned by `signature.rs`.
 pub use signature::{ParameterAliases, grid_reduce_helper_tensors};
 /// Signature assembly details shared within MIR, not additional public entry recognition APIs.
-pub(crate) use signature::{
+pub use signature::{
     append_gather_axis_extent_resources, append_matmul_runtime_extent_resources,
     append_tensor_axis_extent_resources, grid_reduce_node, grid_reduce_partial_layout, scan_node,
     scan_partial_layout,

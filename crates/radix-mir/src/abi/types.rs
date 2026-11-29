@@ -451,7 +451,7 @@ pub const MAX_STORAGE_BUFFERS_PER_KERNEL: StorageBufferLimitRecord = DEFAULT_STO
 ///
 /// This helper does not test the count. Default/Metal records use the legacy message;
 /// custom records also carry the `mir_kernel_storage_buffer_limit` issue and detail.
-pub(crate) fn storage_buffer_limit_error(
+pub fn storage_buffer_limit_error(
     buffer_count: usize,
     limit: StorageBufferLimitRecord,
 ) -> crate::abi::MirAbiError {

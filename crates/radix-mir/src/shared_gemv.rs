@@ -217,7 +217,7 @@ pub fn shared_input_gemv_plan(
 /// are taken from the declared parameter types, never from emitted shader text.
 /// `allow_host_owned_tensor_entry` is the caller's entry policy, applied to every
 /// parameter as in the other kernel-signature forms.
-pub(crate) fn signature(
+pub fn signature(
     function: &MirFunction,
     validation: &MirValidationContext<'_>,
     interner: Option<&Interner>,

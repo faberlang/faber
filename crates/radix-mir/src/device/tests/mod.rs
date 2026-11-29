@@ -8,7 +8,6 @@ use handroll::FxHashMap;
 use radix_lexer::Span;
 use radix_types::{IndexExpr, NumericWidth, Primitive, Type, TypeTable};
 
-mod companion;
 mod entry_roles;
 mod fold_artifact;
 mod genus_param;

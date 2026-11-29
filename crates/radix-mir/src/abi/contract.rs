@@ -60,7 +60,7 @@ pub(crate) fn combined_builtin_dependencies(
 ///
 /// Includes unreachable blocks but not callee bodies or terminators. An empty list means no such
 /// statement was present, not that the function has no builtin parameters.
-pub(crate) fn called_builtins_for_function(function: &MirFunction) -> Vec<MirKernelBuiltin> {
+pub fn called_builtins_for_function(function: &MirFunction) -> Vec<MirKernelBuiltin> {
     let mut builtins = Vec::new();
     for block in &function.blocks {
         for statement in &block.statements {
@@ -1477,7 +1477,7 @@ fn packed_rank2_matmul_operands(
 /// Multiplying logical outputs by 8 lets a 64-lane flat launch describe eight logical outputs per
 /// workgroup. The buffer's logical span stays unpadded. `BatchedAttentionPlan` carries the matching
 /// outputs-per-workgroup fact; actual kernel implementation remains a consumer responsibility.
-pub(crate) const PROJECTION_GEMV_DISPATCH_LANES: u64 = 8;
+pub const PROJECTION_GEMV_DISPATCH_LANES: u64 = 8;
 
 /// Resolve an attention step from explicit trailing constants and a typed local destination.
 ///

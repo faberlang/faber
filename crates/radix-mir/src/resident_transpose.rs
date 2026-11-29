@@ -89,7 +89,7 @@ pub fn resident_transposes(
 /// The structural part of [`resident_transposes`], without the rank-2 type checks. Planning
 /// helpers that hold no type arenas use it on a decomposition slice, where a transpose call that
 /// shares a slice with its product was admitted by the full test.
-pub(crate) fn structural_resident_transposes(function: &MirFunction) -> Vec<ResidentTranspose> {
+pub fn structural_resident_transposes(function: &MirFunction) -> Vec<ResidentTranspose> {
     resident_transposes_by(function, |_| true)
 }
 

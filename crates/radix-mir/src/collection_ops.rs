@@ -22,7 +22,7 @@ use crate::{
 ///
 /// `None` means another statement/intrinsic kind; arguments and destinations are
 /// deliberately not checked, so `Some` does not prove a valid intrinsic signature.
-pub(crate) fn statement_collection_op(statement: &MirStatement) -> Option<MirCollectionOp> {
+pub fn statement_collection_op(statement: &MirStatement) -> Option<MirCollectionOp> {
     let MirStatementKind::RuntimeCall {
         call:
             MirRuntimeCall {
@@ -56,7 +56,7 @@ pub(crate) fn statement_collection_op(statement: &MirStatement) -> Option<MirCol
 /// use, not necessarily first syntactic use. Repeated uses carry no multiplicity,
 /// operands, or dependency edges in this result. An empty vector means no operations
 /// survive this filter, not that the function is effect-free or device-safe.
-pub(crate) fn collection_ops_with_read_context(
+pub fn collection_ops_with_read_context(
     function: &MirFunction,
     read_context: &MirFunction,
 ) -> Vec<MirCollectionOp> {
@@ -91,6 +91,6 @@ pub(crate) fn collection_ops_with_read_context(
 ///
 /// Appropriate for an intact body; a decomposition slice needs
 /// `collection_ops_with_read_context` to avoid dropping cross-slice results.
-pub(crate) fn collection_ops_for_function(function: &MirFunction) -> Vec<MirCollectionOp> {
+pub fn collection_ops_for_function(function: &MirFunction) -> Vec<MirCollectionOp> {
     collection_ops_with_read_context(function, function)
 }

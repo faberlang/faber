@@ -25,8 +25,8 @@ use crate::mir::{
     BufferHost, MirCollectionOp, MirIntrinsic, MirRuntimeCall, MirStatementKind, RunSourceError, run_source,
 };
 use crate::semantic::{self, PassConfig};
-use radix_mir::device_program_plans::transformer_shape_signature;
-use radix_mir::kernel_plan::CollectionKernelPlan;
+use radix_kir_lower::device_program_plans::transformer_shape_signature;
+use radix_kir_lower::kernel_plan::CollectionKernelPlan;
 use radix_types::Type;
 
 /// The same frontend but expecting the HIR→AIR construction site to admit the
@@ -294,17 +294,17 @@ fn gather_fixture_resolves_gather_recipe() {
     };
     assert_eq!(
         gather.table_rows,
-        radix_mir::kernel_plan::PlanDim::Literal(4),
+        radix_kir_lower::kernel_plan::PlanDim::Literal(4),
         "table rows V come from the operand dims"
     );
     assert_eq!(
         gather.table_cols,
-        radix_mir::kernel_plan::PlanDim::Literal(3),
+        radix_kir_lower::kernel_plan::PlanDim::Literal(3),
         "table cols D come from the operand dims"
     );
     assert_eq!(
         gather.id_count,
-        radix_mir::kernel_plan::PlanDim::Literal(4),
+        radix_kir_lower::kernel_plan::PlanDim::Literal(4),
         "id count T comes from the return-type dims"
     );
     plan.validate().expect("the resolved plan validates");

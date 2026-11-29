@@ -146,13 +146,13 @@ mod kernel_tier_test;
 mod lane_form_test;
 
 // Representation and structural helpers retain their ownership in `radix-mir`.
-pub use radix_kir_lower::{artifact_completeness, boundary_abi, host_partition};
+pub use radix_kir_lower::{artifact_completeness, boundary_abi, device_semantics, host_partition};
 /// Core representation, reflection vocabulary, and structural modules owned by `radix-mir`.
 pub use radix_mir::{
     DisplayTokensId, KernelModule, MirAtomicOp, MirCollectionOp, MirColorTargetFormat, MirDepthCompareFunction,
     MirDepthStencilState, MirDisplayTokens, MirGraphicsPipelineReflection, MirInputStepMode, MirPrimitiveTopology,
-    MirStencilFaceState, MirStencilOp, abi, ai_workbench_stage5, capability, control, device, device_semantics, dump,
-    generic, inference_blocker_matrix, layout, names, nodes, rank2_reduction_readiness, tensor_operation_floor,
+    MirStencilFaceState, MirStencilOp, abi, ai_workbench_stage5, capability, control, device, dump, generic,
+    inference_blocker_matrix, layout, names, nodes, rank2_reduction_readiness, tensor_operation_floor,
     tensor_operation_parity, tensor_placement, tensor_runtime_abi, tensor_systems_target, ty, validate, visit,
 };
 

@@ -12,9 +12,9 @@ use crate::codegen::Target;
 use crate::driver::{AnalyzedModule, Config, Session};
 use crate::mir::{KernelLowering, MirLoweringOptions, lower_analyzed_unit};
 use crate::program::analyze_prepared_program_name;
+use radix_kir_lower::device_program::{BufferId, DeviceProgram, DeviceProgramLifetime, build_device_program};
+use radix_kir_lower::device_semantics::DeviceSemantics;
 use radix_mir::device::MirCompanionMap;
-use radix_mir::device_program::{BufferId, DeviceProgram, DeviceProgramLifetime, build_device_program};
-use radix_mir::device_semantics::DeviceSemantics;
 use radix_mir::dump::dump_program;
 use std::collections::BTreeSet;
 

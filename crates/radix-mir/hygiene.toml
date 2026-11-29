@@ -5,16 +5,9 @@ exclude_path_suffixes = [
 
 [budgets]
 unwrap = 0
-    # WHY: three infallible invariants in device_semantics.rs (consumer in
-    # the component's indegree map) and device_program/constructor.rs
-    # (selected function ids and registered resource buffers); converting the
-    # constructor sites needs a new variant on the public
-    # DeviceProgramBuildError.
-expect = 3
-    # WHY: MirCompanionMap::insert and the build_subchain_function tuple-type
-    # guard (reached from the public KernelDecomposition::subchain_function)
-    # are documented `# Panics` entry points.
-panic = 2
+expect = 0
+    # WHY: MirCompanionMap::insert is a documented `# Panics` entry point.
+panic = 1
 unreachable = 0
 todo = 0
 unimplemented = 0

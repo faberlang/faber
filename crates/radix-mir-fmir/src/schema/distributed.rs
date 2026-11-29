@@ -29,6 +29,12 @@
 
 use serde::{Deserialize, Serialize};
 
+use radix_kir_lower::device_program::{
+    Binding, BufferId, BufferIdentity, BufferLifetime, BufferRole, BufferVersion, DeviceProgram,
+    DeviceProgramLifetime, DeviceResource, KernelLaunchPlan, KernelUnit, LaunchId, LaunchUnit,
+    ObservationCadence, ResultBuffer,
+};
+use radix_kir_lower::device_semantics::SemanticValueId;
 use radix_kir_lower::distributed::{
     BarrierId, BarrierOperation, CollectiveId, CollectiveKind, CollectiveOperation,
     DeclaredPlacement, DeviceProgramPartition, DistributedExecutionGraph, DistributedExecutionPlan,
@@ -36,17 +42,7 @@ use radix_kir_lower::distributed::{
     PlacementConstraint, PlacementContract, PlacementFact, PlacementObjective, PlanVersion,
     ResultRef, TransferDirection, TransferId, TransferOperation, TransportPath,
 };
-use radix_mir::abi::{
-    MirKernelDispatchSize, MirKernelResourceAccess, MirKernelWorkgroupCount, MirWorkgroupSize,
-};
-use radix_mir::abi::{PackedStorageLayout, ReducedProjection};
-use radix_mir::device_program::{
-    Binding, BufferId, BufferIdentity, BufferLifetime, BufferRole, BufferVersion, DeviceProgram,
-    DeviceProgramLifetime, DeviceResource, KernelLaunchPlan, KernelUnit, LaunchId, LaunchUnit,
-    ObservationCadence, ResultBuffer,
-};
-use radix_mir::device_semantics::SemanticValueId;
-use radix_mir::kernel_plan::{
+use radix_kir_lower::kernel_plan::{
     AxisReductionPlan, BarrierPhase, BarrierPoint, BatchedAttentionKind, BatchedAttentionPlan,
     CausalMaskedSoftmaxPlan, CollectionKernelPlan, GatherPlan, GroupedMatMulPlan,
     LayerNormalizationPlan, MatMulPlan, MatMulSharedMemory, OobPaddingPolicy, PlanDim, PlanEpsilon,
@@ -54,6 +50,10 @@ use radix_mir::kernel_plan::{
     RowSoftmaxBatch, RowSoftmaxMask, RowSoftmaxPlan, SharedMemoryLayout, SsmConv1dPlan,
     SsmScanPlan, TransposePlan,
 };
+use radix_mir::abi::{
+    MirKernelDispatchSize, MirKernelResourceAccess, MirKernelWorkgroupCount, MirWorkgroupSize,
+};
+use radix_mir::abi::{PackedStorageLayout, ReducedProjection};
 use radix_mir::layout::MirTensorStorageLayout;
 use radix_mir::{MirFunctionId, MirScalarLayout, MirType};
 use radix_types::TypeId;
@@ -730,7 +730,7 @@ fn wire_kernel_plan(plan: &WireCollectionKernelPlan) -> CollectionKernelPlan {
             workgroup: plan.workgroup,
             blocks_cap: plan.blocks_cap,
             group_count: plan.group_count,
-            partial_layout: radix_mir::kernel_plan::GridReducePartialLayout {
+            partial_layout: radix_kir_lower::kernel_plan::GridReducePartialLayout {
                 value_bytes: plan.partial_value_bytes,
                 coordinates: plan.partial_coordinates,
                 seen: plan.partial_seen,
@@ -744,7 +744,7 @@ fn wire_kernel_plan(plan: &WireCollectionKernelPlan) -> CollectionKernelPlan {
 /// Rebuild literal rank-two matmul facts; absent batch axes mean one batch on each side.
 fn wire_tiled_matmul_plan(plan: &super::wire::WireMatMulPlan) -> CollectionKernelPlan {
     CollectionKernelPlan::TiledMatMul(MatMulPlan {
-        dims: radix_mir::MatMulDims::Literal {
+        dims: radix_kir_lower::MatMulDims::Literal {
             m: plan.m,
             k: plan.k,
             n: plan.n,
@@ -777,7 +777,7 @@ fn wire_batched_tiled_matmul_plan(
     plan: &super::wire::WireBatchedMatMulPlan,
 ) -> CollectionKernelPlan {
     CollectionKernelPlan::TiledMatMul(MatMulPlan {
-        dims: radix_mir::MatMulDims::Literal {
+        dims: radix_kir_lower::MatMulDims::Literal {
             m: plan.m,
             k: plan.k,
             n: plan.n,
@@ -937,7 +937,7 @@ fn wire_grid_reduce_plan(plan: &super::wire::WireGridReducePlan) -> CollectionKe
         group_shape: plan.group_shape.clone(),
         workgroup: plan.workgroup,
         partials_cap: plan.partials_cap,
-        partial_layout: radix_mir::kernel_plan::GridReducePartialLayout {
+        partial_layout: radix_kir_lower::kernel_plan::GridReducePartialLayout {
             value_bytes: plan.partial_value_bytes,
             coordinates: plan.partial_coordinates,
             seen: plan.partial_seen,
@@ -966,8 +966,8 @@ fn wire_packed_layout(layout: WirePackedStorageLayout) -> PackedStorageLayout {
 /// recognition by inspecting an emitted kernel body.
 fn wire_library_operation(
     kernel: &WireKernelUnit,
-) -> radix_mir::device_plan_compiler::LibraryOperation {
-    use radix_mir::device_plan_compiler::LibraryOperation;
+) -> radix_kir_lower::device_plan_compiler::LibraryOperation {
+    use radix_kir_lower::device_plan_compiler::LibraryOperation;
     if !matches!(kernel.plan, WireCollectionKernelPlan::Elementwise) {
         return LibraryOperation::Generated;
     }

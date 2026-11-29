@@ -3,20 +3,20 @@
 //! This module is currently compiled only for tests by `package::mod`; it has
 //! no production device-run caller. It supplies the attention, feed-forward,
 //! and logits shapes used by `packed_projection_test.rs`, then delegates plan
-//! selection to `radix_mir::kernel_plan::admit_quantized_matmul`.
+//! selection to `radix_kir_lower::kernel_plan::admit_quantized_matmul`.
 //!
 //! Inputs are element counts and an already decoded storage-layout enum.
 //! Selection preserves those counts but does not validate buffer lengths or
 //! packed-block alignment. It constructs a plan only: no tensors are loaded,
 //! expanded, dispatched, or checked against a device's capabilities here. The
 //! caller still owns plan validation and resource/target admission; returning a
-//! plan establishes neither. `radix_mir::kernel_plan` owns the plan invariants.
+//! plan establishes neither. `radix_kir_lower::kernel_plan` owns the plan invariants.
 
-use radix_mir::MirScalarLayout;
-use radix_mir::abi::PackedStorageLayout;
-use radix_mir::kernel_plan::{
+use radix_kir_lower::kernel_plan::{
     CollectionKernelPlan, MatMulShapes, QuantizedMatMulPlan, admit_quantized_matmul,
 };
+use radix_mir::MirScalarLayout;
+use radix_mir::abi::PackedStorageLayout;
 
 /// Matrix extents for one named projection: `(m × k) · (k × n) -> (m × n)`.
 ///

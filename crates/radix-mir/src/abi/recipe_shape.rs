@@ -380,7 +380,7 @@ impl PlanEpsilon {
 
 /// The cross-entropy recipe's epsilon: the literal `1e-7` the runner applies before the
 /// probability logarithm. The recipe has no dynamic-epsilon form.
-pub(crate) fn crux_entropia_epsilon() -> f64 {
+pub fn crux_entropia_epsilon() -> f64 {
     1e-7
 }
 
@@ -440,7 +440,7 @@ impl<'a> RowCall<'a> {
 
 /// The precision a row operation computes in, from its receiver's element type: `f64` for an
 /// `f64` tensor, `f32` for every other element.
-pub(crate) fn row_precision(
+pub fn row_precision(
     function: &MirFunction,
     validation: &MirValidationContext<'_>,
     receiver: &MirOperand,
@@ -460,7 +460,7 @@ pub(crate) fn row_precision(
 /// A literal must be finite and positive after rounding; `allow_zero` also admits a literal
 /// zero (layer normalization). A literal that rounds to zero (underflow) or past the finite range
 /// is refused, as is a nonliteral operand that is not a scalar local.
-pub(crate) fn row_epsilon(
+pub fn row_epsilon(
     function: &MirFunction,
     validation: &MirValidationContext<'_>,
     receiver: &MirOperand,
@@ -530,7 +530,7 @@ pub fn layer_norm_const_facts(
 ///
 /// Literal pairs must be equal. Any affine extent is accepted against a runtime width for
 /// launch-time reconciliation; a runtime peer against a literal width is refused.
-pub(crate) fn affine_extent_agrees(affine: Dim, norm: Dim) -> bool {
+pub fn affine_extent_agrees(affine: Dim, norm: Dim) -> bool {
     match (affine, norm) {
         (Dim::Literal(affine), Dim::Literal(norm)) => affine == norm,
         (Dim::Literal(_) | Dim::Runtime, Dim::Runtime) => true,

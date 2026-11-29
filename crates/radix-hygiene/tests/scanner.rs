@@ -567,8 +567,8 @@ fn diagnostic_text_assertion_allowlisted(root: &Path, path: &Path) -> bool {
         // carries `message` only. Missing field: a stable issue per plan
         // rejection (no kernel plan, binding maximum, conflicting recipes,
         // scalar layout, window exceeded, control flow).
-        || rel == "crates/radix-mir/src/device_program_plans_test.rs"
-        || rel == "crates/radix-mir/src/kernel_decomposition_test.rs"
+        || rel == "crates/radix-kir-lower/src/device_program_plans_test.rs"
+        || rel == "crates/radix-kir-lower/src/kernel_decomposition_test.rs"
         // HostError `Display` contract: `{code}: {message}` rendering, pinned
         // in its own file; every other HostError test asserts code and args.
         || rel == "crates/radix-device-core/src/error_display_test.rs"

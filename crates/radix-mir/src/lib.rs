@@ -42,34 +42,29 @@ pub mod abi;
 pub mod ai_workbench_stage5;
 pub mod capability;
 pub mod class_param;
-mod collection_ops;
+/// Collection-op statement classification shared with `radix-kir-lower`.
+pub mod collection_ops;
 pub mod collection_recipe_ops;
 pub mod control;
 pub mod cost_analysis;
 pub mod device;
 pub mod device_copy_into;
-pub mod device_plan_compiler;
-pub mod device_plan_ingress;
-pub mod device_program;
-pub mod device_program_plans;
-pub mod device_semantics;
 pub mod display_tokens;
 pub mod dump;
-pub mod elementwise_plan;
 /// The exact float summation law shared by the interpreter and native backends.
 mod float_sum;
 pub mod generator_frame;
 pub mod generic;
 pub mod gradient;
 pub mod inference_blocker_matrix;
-pub mod kernel_decomposition;
 pub mod kernel_module;
-pub mod kernel_plan;
-mod kernel_shift_view;
+/// Device lowering of `shift` views, shared with `radix-kir-lower`.
+pub mod kernel_shift_view;
 pub mod lane_op;
 pub mod layout;
 pub mod literal_indexed_access;
-mod local_ty;
+/// Params-then-locals type lookup shared with `radix-kir-lower`.
+pub mod local_ty;
 pub mod names;
 pub mod nodes;
 pub mod placement;
@@ -81,7 +76,6 @@ pub mod shader_contract;
 pub mod shape_fold_error;
 /// Shared-input GEMV admission and launch facts.
 pub mod shared_gemv;
-pub mod static_shape_fold;
 pub mod store_trap;
 pub use float_sum::ExactF64Sum;
 pub mod struct_layout;
@@ -92,8 +86,10 @@ pub mod tensor_operation_parity;
 pub mod tensor_placement;
 pub mod tensor_runtime_abi;
 pub mod tensor_systems_target;
-mod tensor_type;
-mod text;
+/// Tensor type inspection helpers shared with `radix-kir-lower`.
+pub mod tensor_type;
+/// Infallible text appending helper shared with `radix-kir-lower`.
+pub mod text;
 pub mod ty;
 pub mod validate;
 pub mod vector_expand;
@@ -104,7 +100,8 @@ pub mod wrapping_store;
 mod control_test;
 #[cfg(test)]
 mod device_copy_into_test;
-mod figura;
+/// Index-literal resolution helpers shared with `radix-kir-lower`.
+pub mod figura;
 #[cfg(test)]
 mod function_index_test;
 #[cfg(test)]
@@ -118,11 +115,9 @@ mod layout_packed_test;
 #[cfg(test)]
 mod layout_test;
 #[cfg(test)]
-mod packed_negative_matrix_test;
-#[cfg(test)]
 mod param_mode_test;
 /// Shared statement/value read analysis for device-program lowering.
-mod read_analysis;
+pub mod read_analysis;
 // Private helpers: figura (index-literal resolution), text (infallible text
 // appending), local_ty (params-then-locals type lookup), collection_ops
 // (collection-op statement classification), kernel_shift_view (device
@@ -195,32 +190,8 @@ pub use device::{
     device_entry_roles_from_hir, device_roles_from_hir, first_surviving_fragment_call,
     reject_nucleum_fragment_survivors, surviving_nucleum_fragments,
 };
-// Device-program model: buffers, lifetimes, launches, observation cadence.
-pub use device_program::{
-    Binding, BufferId, BufferIdentity, BufferLifetime, BufferRegistry, BufferRole, BufferVersion,
-    DataFlowPair, DeviceProgram, DeviceProgramError, DeviceProgramLifetime, DeviceResource,
-    KernelEmission, KernelLaunchPlan, KernelUnit, LaunchId, LaunchUnit, ObservationCadence,
-    RegistryBuffer, RegistryVersion, ResultBuffer,
-};
-// Launch descriptors and executor-plan mapping for device programs.
-pub use device_program_plans::{
-    BackendRequirement, BindDescriptor, BindLayout, DECODE_GEMV_SELECTION_ENABLED,
-    DECODE_GEMV_UNIFORM, ExecutorPlanExtension, KernelLaunchDescriptor, LaunchBufferSlot,
-    LibraryBind, LibrarySelection, LogicalSignature, OffsetBinding, PACKED_BLOCK_BYTES_UNIFORM,
-    PACKED_BLOCK_ELEMENTS_UNIFORM, PACKED_BYTES_UNIFORM, PACKED_LAYOUT_GGML_TYPE_ID_UNIFORM,
-    PlanMappingError, PlanProvenance, QUANTIZED_GEMM_ENTRY, QUANTIZED_GEMV_ENTRY, RecipeKind,
-    UniformBinding, UniformType, WorkspaceBinding, carried_plan_agrees, executor_plan_extension,
-    kernel_plan_for_function, launch_descriptors, plan_for_collection_op,
-    subchain_signature_for_emission,
-};
 // Human-readable dump entry point.
 pub use dump::dump_program;
-// Target-neutral elementwise expression planning.
-pub use elementwise_plan::{
-    ConcreteTensorShape, ElementwiseBarrierError, ElementwiseExpr, ElementwiseInput, ElementwiseOp,
-    ElementwiseOutput, ElementwisePlan, IndexMapping, NumericalPolicy, ReassociationPolicy,
-    SourceSpanFact, plan_elementwise,
-};
 // Generic instantiation and shape-constant substitution helpers.
 pub use generic::{
     MirGenericBindings, bind_generic_type_witness, fold_shape_size_constant,
@@ -233,23 +204,6 @@ pub use names::{kernel_entry_name, unique_kernel_entry_name};
 pub use inference_blocker_matrix::{
     InferenceBlockerKind, InferenceBlockerRow, InferenceBlockerStatus, InferenceNonClaim,
     InferenceNonClaimKind, inference_blocker_rows, inference_non_claims,
-};
-// Fusion-group decomposition of multi-recipe kernel bodies.
-pub use kernel_decomposition::{
-    KernelDecomposition, KernelSubchain, decompose_kernel_function,
-    decompose_kernel_function_matching, decompose_kernel_function_split,
-    decompose_kernel_function_with_limit, decompose_kernel_function_with_options,
-};
-// Collection kernel plans: matmul, reduction, quantized, transpose recipes.
-pub use kernel_plan::{
-    BarrierPhase, BarrierPoint, CollectionKernelPlan, GroupedMatMulPlan, MatMulClass, MatMulDims,
-    MatMulPlan, MatMulShapes, OobPaddingPolicy, PackedAdmissionError, PackedDequantError,
-    PackedDequantKind, PackedDequantResolution, PlanValidationError, QuantizedGatherPlan,
-    QuantizedMatMulPlan, ROW_REDUCTION_WORKGROUP_X, ReduceOp, ReductionPlan, RowReductionFacts,
-    SIMDGROUP_MATMUL_MAX_N, SharedMemoryLayout, SimdgroupMatMulFacts, SsmConv1dPlan, SsmScanPlan,
-    TRANSPOSE_WORKGROUP_X, TransposePlan, admit_quantized_gather, admit_quantized_matmul,
-    causal_softmax_row_reduction_admission, layernorm_row_reduction_admission,
-    matmul_class_for_extents, rmsnorm_row_reduction_admission, simdgroup_matmul_admission,
 };
 // Target-neutral physical layout facts and the layout table.
 pub use layout::{
@@ -292,12 +246,6 @@ pub use shader_contract::{
     stage_io_role_from_code, varying_interpolation_from_code,
     varying_reflection_from_shader_contract, vertex_entry_from_shader_contract,
     vertex_format_from_code, vertex_input_reflection_from_shader_contract,
-};
-// Static-shape folding and device-materialization admission.
-pub use static_shape_fold::{
-    FoldedShapeFact, ShapeFactSource, ShapeFoldError, ShapeFoldKind, ShapeFoldOutcome,
-    ShapeFoldReport, ShapeFoldedAdmission, admit_device_shape_materialization, fold_static_shapes,
-    fold_validated_device_program,
 };
 // Genus kernel-parameter struct layout resolution.
 pub use struct_layout::{

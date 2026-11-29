@@ -35,7 +35,7 @@ use radix_types::MirMathFunction;
 /// The set is grounded in the emitters' elementwise arms and the reverse-AD
 /// op surface the companion materializer consumes (elementwise
 /// mul/div/fill): every member is a uniform pointwise transform.
-pub(crate) fn is_elementwise_collection_op(op: MirCollectionOp) -> bool {
+pub fn is_elementwise_collection_op(op: MirCollectionOp) -> bool {
     matches!(
         op,
         MirCollectionOp::TensorAdd
@@ -137,7 +137,7 @@ pub fn is_transformer_recipe_op(op: MirCollectionOp) -> bool {
 /// Transformer recipes ([`is_transformer_recipe_op`]) have no contract
 /// variant and resolve through `CollectionKernelPlan::from_transformer_op`,
 /// so this predicate is [`is_recipe_op`] minus those.
-pub(super) fn is_contract_recipe_op(op: MirCollectionOp) -> bool {
+pub fn is_contract_recipe_op(op: MirCollectionOp) -> bool {
     is_recipe_op(op) && !is_transformer_recipe_op(op)
 }
 

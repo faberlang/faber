@@ -153,7 +153,7 @@ impl FmirExecutorPlanSection {
     /// The wire projection substitutes `u32::MAX` for an unrepresentable index. Empty selections
     /// remain empty. The result still uses static records, not runtime binding facts.
     #[must_use]
-    pub fn from_executor_plan(plan: &radix_mir::ExecutorPlanExtension) -> Self {
+    pub fn from_executor_plan(plan: &radix_kir_lower::ExecutorPlanExtension) -> Self {
         Self {
             v: EXECUTOR_PLAN_SECTION_VERSION,
             plans: plan
@@ -212,7 +212,7 @@ impl FmirExecutorPlanSectionV2 {
     /// not proof that a source, allocation, or view is valid.
     #[must_use]
     pub fn from_executor_plan(
-        plan: &radix_mir::device_program_plans::ExecutorPlanExtensionV2,
+        plan: &radix_kir_lower::device_program_plans::ExecutorPlanExtensionV2,
     ) -> Self {
         let v = if plan
             .launch_bindings

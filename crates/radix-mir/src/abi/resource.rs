@@ -425,7 +425,7 @@ impl MirKernelBufferBindingKind {
 }
 
 /// Bind group assigned by ordinary signature synthesis; binding numbers vary within this group.
-pub(crate) const DEFAULT_KERNEL_RESOURCE_GROUP: u32 = 0;
+pub const DEFAULT_KERNEL_RESOURCE_GROUP: u32 = 0;
 
 /// Local invocation dimensions of one workgroup, in lanes per axis.
 ///
@@ -516,7 +516,7 @@ pub fn collection_op_workgroup_count(
 ///
 /// Uses the shared statement classifier so dispatch counting and contract resolution recognize the
 /// same operations. Does not inspect terminators or descend into callees.
-pub(crate) fn kernel_has_collection_op(
+pub fn kernel_has_collection_op(
     function: &MirFunction,
     mut predicate: impl FnMut(MirCollectionOp) -> bool,
 ) -> bool {
@@ -542,7 +542,7 @@ fn effective_ceil_dimension(dispatch: u64, workgroup: u32) -> u64 {
 }
 
 /// Strict signature-grid division, returning a workgroup-size error for a zero local dimension.
-pub(crate) fn ceil_div_dimension(dispatch: u64, workgroup: u32) -> Result<u64, MirAbiError> {
+pub fn ceil_div_dimension(dispatch: u64, workgroup: u32) -> Result<u64, MirAbiError> {
     if workgroup == 0 {
         return Err(MirAbiError::new(ERR_KERNEL_WORKGROUP_NONZERO));
     }
@@ -562,7 +562,7 @@ pub(crate) fn ceil_div_dimension(dispatch: u64, workgroup: u32) -> Result<u64, M
 /// Callers must have admitted the resource already: this conversion is not a substitute for view
 /// storage/locus, dimension, role/access, or binding-uniqueness checks. Source provenance and ABI
 /// slots are preserved; reduced-index projection metadata is not part of the reflection record.
-pub(crate) fn reflect_kernel_resource(
+pub fn reflect_kernel_resource(
     resource: &MirKernelResource,
     validation: &MirValidationContext<'_>,
 ) -> Result<MirKernelResourceReflection, MirAbiError> {
@@ -671,7 +671,7 @@ pub(crate) fn reflect_kernel_resource(
 ///
 /// Rejects the runtime-shaped sentinel before multiplication: a launch-time extent is not an
 /// allocation size. Zero concrete counts/widths are not rejected here; their admission is upstream.
-pub(crate) fn kernel_buffer_byte_len(
+pub fn kernel_buffer_byte_len(
     element_byte_width: u16,
     element_count: u64,
 ) -> Result<u64, MirAbiError> {
@@ -833,7 +833,7 @@ fn tensor_shape_dims(shape: IndexId, validation: &MirValidationContext<'_>) -> O
 /// Reflect a builtin parameter's scalar layout and axis without allocating a buffer binding.
 /// Layout lookup failures propagate as ABI errors; nonscalar layouts are refused. This does not
 /// enforce the builtin's semantic input type, which signature construction must have checked.
-pub(crate) fn reflect_kernel_builtin_input(
+pub fn reflect_kernel_builtin_input(
     input: &MirKernelBuiltinInput,
     validation: &MirValidationContext<'_>,
 ) -> Result<MirKernelBuiltinInputReflection, MirAbiError> {
@@ -857,7 +857,7 @@ pub(crate) fn reflect_kernel_builtin_input(
 /// Require semantic type equality in the supplied type table, ignoring physical layout IDs.
 /// Returns the shared input/output mismatch error; element counts must be checked separately.
 /// The type table may memoize the comparison, but no semantic types or layout facts are changed.
-pub(crate) fn require_same_element_type(
+pub fn require_same_element_type(
     input: MirType,
     output: MirType,
     validation: &MirValidationContext<'_>,
@@ -873,7 +873,7 @@ pub(crate) fn require_same_element_type(
 }
 
 /// Recognize only a direct primitive void result; this test does not walk aliases.
-pub(crate) fn is_vacuum(ty: MirType, validation: &MirValidationContext<'_>) -> bool {
+pub fn is_vacuum(ty: MirType, validation: &MirValidationContext<'_>) -> bool {
     matches!(
         validation.types.get(ty.semantic_id()),
         Type::Primitive(Primitive::Vacuum)
@@ -883,7 +883,7 @@ pub(crate) fn is_vacuum(ty: MirType, validation: &MirValidationContext<'_>) -> b
 /// Count direct, nonempty tuple results for the multi-output resource ABI.
 /// Returns `None` for other returns, including empty tuples and aliases of tuple types; element
 /// admission is separate from recognizing this outer result shape.
-pub(crate) fn result_tuple_count(
+pub fn result_tuple_count(
     function: &MirFunction,
     validation: &MirValidationContext<'_>,
 ) -> Option<usize> {
@@ -895,7 +895,7 @@ pub(crate) fn result_tuple_count(
 
 /// Require an exact scalar `U32` layout for an invocation index; no integer coercion is attempted.
 /// Propagates missing layout facts or returns the kernel-index-type error for another layout.
-pub(crate) fn require_u32_index(
+pub fn require_u32_index(
     ty: MirType,
     validation: &MirValidationContext<'_>,
 ) -> Result<(), MirAbiError> {
@@ -914,7 +914,7 @@ pub(crate) fn require_u32_index(
 /// Returns `Ok(None)` for a non-struct semantic type, including an alias not already normalized.
 /// Struct-layout refusal becomes an ABI error naming the resolver's reason; success carries the
 /// resolved size, alignment, and fields rather than a scalar interpretation.
-pub(crate) fn genus_param_layout(
+pub fn genus_param_layout(
     ty: MirType,
     validation: &MirValidationContext<'_>,
 ) -> Result<Option<crate::MirStructLayout>, MirAbiError> {
@@ -932,7 +932,7 @@ pub(crate) fn genus_param_layout(
 }
 
 /// Resolve the packed uniform layout of a flattened class parameter's live uniform fields.
-pub(crate) fn genus_uniform_layout(
+pub fn genus_uniform_layout(
     ty: MirType,
     uniform_fields: &[Symbol],
     validation: &MirValidationContext<'_>,
@@ -947,7 +947,7 @@ pub(crate) fn genus_uniform_layout(
 /// or signed byte lanes succeed. Signed bytes are allowed for packed registers even though they
 /// are not ordinary scalar buffer elements. Missing layouts and unsupported vectors return errors;
 /// matrices are left for the caller's matrix gate rather than rejected by this recognizer.
-pub(crate) fn vector_param_layout(
+pub fn vector_param_layout(
     ty: MirType,
     validation: &MirValidationContext<'_>,
 ) -> Result<Option<crate::MirDeviceVectorLayout>, MirAbiError> {
@@ -979,7 +979,7 @@ pub(crate) fn vector_param_layout(
 ///
 /// Vector parameters use their separate recognizer, so standalone vector/matrix layouts and other
 /// unsupported layout families are errors here. Alias traversal applies to tensor element lookup.
-pub(crate) fn buffer_element_type(
+pub fn buffer_element_type(
     ty: MirType,
     validation: &MirValidationContext<'_>,
     allow_host_owned_tensor_entry: bool,
@@ -1023,7 +1023,7 @@ pub(crate) fn buffer_element_type(
 /// Require an admitted tensor device view rather than the scalar-or-view buffer ABI.
 /// Uses the same explicit host-owned-entry opt-in as `buffer_element_type`. Returns layout,
 /// view-admission, or missing tensor-element errors instead of guessing a cell type.
-pub(crate) fn device_view_element_type(
+pub fn device_view_element_type(
     ty: MirType,
     validation: &MirValidationContext<'_>,
     allow_host_owned_tensor_entry: bool,
@@ -1053,7 +1053,7 @@ pub(crate) fn device_view_element_type(
 /// Vector width legality is assumed from layout construction, not rechecked here. The view's
 /// dimension product and target-specific support are separate obligations. Failures return named
 /// sparse/element refusals or ABI errors for storage, rank, contiguity, and record size.
-pub(crate) fn require_kernel_device_view(
+pub fn require_kernel_device_view(
     view: crate::MirDeviceViewLayout,
     validation: &MirValidationContext<'_>,
     allow_host_owned_tensor_entry: bool,
@@ -1134,7 +1134,7 @@ pub(crate) fn require_kernel_device_view(
 /// callers must check storage, locus, contiguity, and element type separately. In particular, this
 /// scalar-layout test alone does not distinguish the unsized `float` default from explicit
 /// `f64`; `buffer_element_type` must make that semantic check.
-pub(crate) fn buffer_element_count(
+pub fn buffer_element_count(
     ty: MirType,
     validation: &MirValidationContext<'_>,
 ) -> Result<u64, MirAbiError> {
@@ -1195,7 +1195,7 @@ pub fn reject_kernel_matrix_abi(
 
 /// Test for a resolved direct matrix layout; missing/invalid layout facts yield `false`.
 /// Deliberately not a general layout-validity predicate or recursive aggregate walk.
-pub(crate) fn layout_is_device_matrix(ty: MirType, validation: &MirValidationContext<'_>) -> bool {
+pub fn layout_is_device_matrix(ty: MirType, validation: &MirValidationContext<'_>) -> bool {
     matches!(
         validation
             .layouts
@@ -1258,7 +1258,7 @@ impl MirKernelResource {
 
 /// Opt into zero-cell literal tensor counts for read sources of whole-grid reductions only.
 /// Nonliteral dimensions still use the runtime-shaped marker; all other count failures propagate.
-pub(crate) fn device_view_element_count_allow_empty_or_runtime(
+pub fn device_view_element_count_allow_empty_or_runtime(
     ty: MirType,
     validation: &MirValidationContext<'_>,
 ) -> Result<u64, MirAbiError> {
@@ -1305,7 +1305,7 @@ fn device_view_element_count_allow_empty(
 /// time. Zero dimensions, overflow, marker collisions, and non-tensor errors still propagate;
 /// they are not runtime shapes and must not become allocatable sentinel counts. Nonliteral
 /// expressions are not evaluated: the caller must arrange valid launch-time shape facts.
-pub(crate) fn device_view_element_count_or_runtime(
+pub fn device_view_element_count_or_runtime(
     ty: MirType,
     validation: &MirValidationContext<'_>,
 ) -> Result<u64, MirAbiError> {
@@ -1320,7 +1320,7 @@ pub(crate) fn device_view_element_count_or_runtime(
 /// and a complete literal product equal to the runtime-shaped marker are refusals. Known
 /// zero/overflow failures take precedence even if another dimension is runtime. Other top-level
 /// index expressions return the nonliteral refusal without attempting to determine rank.
-pub(crate) fn device_view_element_count_from_shape(
+pub fn device_view_element_count_from_shape(
     shape: IndexId,
     validation: &MirValidationContext<'_>,
 ) -> Result<u64, MirAbiError> {
@@ -1348,10 +1348,7 @@ pub(crate) fn device_view_element_count_from_shape(
 
 /// Follow aliases to return a tensor's semantic element type, or `None` for other types.
 /// The result carries no explicit layout ID; its layout must be resolved in the same context.
-pub(crate) fn tensor_element_type(
-    ty: MirType,
-    validation: &MirValidationContext<'_>,
-) -> Option<MirType> {
+pub fn tensor_element_type(ty: MirType, validation: &MirValidationContext<'_>) -> Option<MirType> {
     match validation.types.get(ty.semantic_id()) {
         Type::Tensor(element, _) => Some(MirType::semantic(*element)),
         Type::Alias(_, target) => tensor_element_type(MirType::semantic(*target), validation),
@@ -1362,7 +1359,7 @@ pub(crate) fn tensor_element_type(
 /// Resolve bytes per admitted scalar buffer cell, with booleans encoded as one byte.
 /// Unsupported kernel scalar layouts and non-byte-sized scalar widths return ABI errors; this
 /// helper does not provide a general scalar layout size or struct/vector cell size.
-pub(crate) fn kernel_element_byte_width(layout: MirScalarLayout) -> Result<u16, MirAbiError> {
+pub fn kernel_element_byte_width(layout: MirScalarLayout) -> Result<u16, MirAbiError> {
     if !crate::tensor_type::is_kernel_element_layout(layout) {
         return Err(MirAbiError::new(format!(
             "kernel scalar layout {}",

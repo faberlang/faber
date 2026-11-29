@@ -209,7 +209,7 @@ fn statements(function: &MirFunction) -> impl Iterator<Item = &MirStatement> {
 /// policy, an unbounded shift, a non-parameter base or non-constant offsets,
 /// a use other than an element read or extent, or a view read at an index
 /// not proven in range of the view.
-pub(crate) fn resolve_kernel_shift_views(
+pub fn resolve_kernel_shift_views(
     function: &MirFunction,
     validation: &MirValidationContext<'_>,
 ) -> Result<Option<MirFunction>, ShapeFoldError> {

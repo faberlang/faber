@@ -18,7 +18,7 @@ use crate::{
 ///
 /// `local` is function-scoped, not a vector index. `None` means no matching declaration;
 /// duplicate IDs are not diagnosed, and the returned semantic/layout handles are unchanged.
-pub(crate) fn local_ty(function: &MirFunction, local: MirLocalId) -> Option<MirType> {
+pub fn local_ty(function: &MirFunction, local: MirLocalId) -> Option<MirType> {
     function
         .params
         .iter()
@@ -38,7 +38,7 @@ pub(crate) fn local_ty(function: &MirFunction, local: MirLocalId) -> Option<MirT
 /// Projections are ignored, so a local's indexed/field operand still yields the whole local's
 /// type. Temps, value IDs, constants, and undeclared locals yield `None`. This deliberately
 /// narrow query serves analyses that track source-local storage rather than computed results.
-pub(crate) fn operand_local_ty(function: &MirFunction, operand: &MirOperand) -> Option<MirType> {
+pub fn operand_local_ty(function: &MirFunction, operand: &MirOperand) -> Option<MirType> {
     let local = crate::read_analysis::operand_local(operand)?;
     local_ty(function, local)
 }
@@ -53,7 +53,7 @@ pub(crate) fn operand_local_ty(function: &MirFunction, operand: &MirOperand) -> 
 /// Kernel plan mapping needs this broader lookup for computed expressions such as a transpose,
 /// whose result can be a `Value` rather than a source local. Constant typing and projection
 /// resolution instead live in `crate::ty` and validation.
-pub(crate) fn operand_ty(function: &MirFunction, operand: &MirOperand) -> Option<MirType> {
+pub fn operand_ty(function: &MirFunction, operand: &MirOperand) -> Option<MirType> {
     match operand {
         MirOperand::Place(place) => match place.base {
             crate::MirPlaceBase::Local(local) => local_ty(function, local),

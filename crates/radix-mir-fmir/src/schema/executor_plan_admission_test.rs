@@ -105,40 +105,40 @@ fn v2_runtime_sources_and_views_round_trip() {
 
 #[test]
 fn producer_v2_facts_project_to_the_fmir_mirror() {
-    let producer = radix_mir::device_program_plans::ExecutorPlanExtensionV2 {
-        abi_version: radix_mir::device_program_plans::EXECUTOR_PLAN_RUNTIME_BIND_ABI_VERSION,
+    let producer = radix_kir_lower::device_program_plans::ExecutorPlanExtensionV2 {
+        abi_version: radix_kir_lower::device_program_plans::EXECUTOR_PLAN_RUNTIME_BIND_ABI_VERSION,
         selections: Vec::new(),
-        allocations: vec![radix_mir::device_program_plans::AllocationFact {
-            buffer: radix_mir::BufferIdentity {
-                id: radix_mir::BufferId(7),
+        allocations: vec![radix_kir_lower::device_program_plans::AllocationFact {
+            buffer: radix_kir_lower::BufferIdentity {
+                id: radix_kir_lower::BufferId(7),
                 name: "cache_k".to_owned(),
-                role: radix_mir::BufferRole::InOut,
+                role: radix_kir_lower::BufferRole::InOut,
                 storage: radix_mir::MirTensorStorageLayout::DeviceHandle,
-                lifetime: radix_mir::BufferLifetime::PerProgram,
+                lifetime: radix_kir_lower::BufferLifetime::PerProgram,
             },
-            dtype: radix_mir::UniformType::F32,
+            dtype: radix_kir_lower::UniformType::F32,
             capacity_bytes: 4096,
-            lifetime: radix_mir::BufferLifetime::PerProgram,
-            initialization: radix_mir::device_semantics::InitializationPolicy::ZeroFill,
+            lifetime: radix_kir_lower::BufferLifetime::PerProgram,
+            initialization: radix_kir_lower::device_semantics::InitializationPolicy::ZeroFill,
         }],
-        views: vec![radix_mir::device_program_plans::ViewFact {
-            allocation: radix_mir::BufferId(7),
+        views: vec![radix_kir_lower::device_program_plans::ViewFact {
+            allocation: radix_kir_lower::BufferId(7),
             logical_dims: vec![2, 4],
             strides: vec![4, 1],
             static_base: 0,
             maximum_span: 32,
         }],
-        launch_bindings: vec![radix_mir::device_program_plans::LaunchBinding::new(
+        launch_bindings: vec![radix_kir_lower::device_program_plans::LaunchBinding::new(
             0,
-            radix_mir::BufferId(7),
-            radix_mir::Binding {
+            radix_kir_lower::BufferId(7),
+            radix_kir_lower::Binding {
                 group: 0,
                 binding: 3,
             },
             0,
             32,
-            radix_mir::device_program_plans::ExecutorPlanSource::runtime(
-                radix_mir::device_program_plans::RuntimeSource::Position,
+            radix_kir_lower::device_program_plans::ExecutorPlanSource::runtime(
+                radix_kir_lower::device_program_plans::RuntimeSource::Position,
             ),
         )],
     };
@@ -1855,7 +1855,7 @@ fn wire_reconstruction_preserves_legacy_elementwise_library_selection() {
     };
     let program =
         crate::schema::wire_program_to_program(&wire).expect("fixture wire program reconstructs");
-    let extension = radix_mir::device_program_plans::executor_plan_extension(&program);
+    let extension = radix_kir_lower::device_program_plans::executor_plan_extension(&program);
     assert_eq!(extension.selections.len(), cases.len());
     for ((entry, expected), selection) in cases.iter().zip(extension.selections.iter()) {
         assert_eq!(

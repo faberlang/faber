@@ -198,16 +198,16 @@ fn k(tensor<f32, [_, _]> src, mut tensor<f32, [_, _]> dst) → void {
 main {}
 ";
 
-fn device_program(source: &str) -> (radix_mir::device_program::DeviceProgram, radix_mir::MirKernelSignature) {
+fn device_program(source: &str) -> (radix_kir_lower::device_program::DeviceProgram, radix_mir::MirKernelSignature) {
     let unit = analyze(source);
     let lowered =
         lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default()).expect("device lowering validates");
-    let (program, _semantics, _steps) = radix_mir::device_program::build_device_program(
+    let (program, _semantics, _steps) = radix_kir_lower::device_program::build_device_program(
         &lowered.validated,
         &lowered.interner,
         &radix_mir::device::MirCompanionMap::default(),
         None,
-        radix_mir::device_program::DeviceProgramLifetime::SingleRun,
+        radix_kir_lower::device_program::DeviceProgramLifetime::SingleRun,
         0,
         &lowered.device_function_metadata,
     )
@@ -223,7 +223,7 @@ fn device_program(source: &str) -> (radix_mir::device_program::DeviceProgram, ra
 
 #[test]
 fn the_plan_names_the_reduced_tensor_not_the_first_read_buffer() {
-    use radix_mir::CollectionKernelPlan;
+    use radix_kir_lower::CollectionKernelPlan;
     let (program, _) = device_program(SECOND_SOURCE);
     assert_eq!(program.kernels.len(), 1);
     let CollectionKernelPlan::GridReduce {
@@ -244,7 +244,7 @@ fn the_plan_names_the_reduced_tensor_not_the_first_read_buffer() {
 
 #[test]
 fn a_loop_kernel_still_plans_a_lane_grid() {
-    use radix_mir::CollectionKernelPlan;
+    use radix_kir_lower::CollectionKernelPlan;
     let (program, _) = device_program(LOOP_KERNEL);
     assert_eq!(
         program.kernels[0].plan,
@@ -254,7 +254,7 @@ fn a_loop_kernel_still_plans_a_lane_grid() {
 
 #[test]
 fn a_nested_reduce_plans_one_cooperative_workgroup_per_outer_coordinate() {
-    use radix_mir::CollectionKernelPlan;
+    use radix_kir_lower::CollectionKernelPlan;
     let (program, _) = device_program(NESTED_LOOP_SOURCE);
     assert_eq!(program.kernels.len(), 1);
     // The outer loop keeps the lane domain (the loop's own tensor), and the
@@ -265,7 +265,7 @@ fn a_nested_reduce_plans_one_cooperative_workgroup_per_outer_coordinate() {
         CollectionKernelPlan::LaneGrid {
             source_resource: 0,
             rank: 2,
-            nested_workgroup: Some(radix_mir::kernel_plan::GRID_REDUCE_WORKGROUP),
+            nested_workgroup: Some(radix_kir_lower::kernel_plan::GRID_REDUCE_WORKGROUP),
         }
     );
     let launch = &program.kernels[0].launch;

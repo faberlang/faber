@@ -49,7 +49,7 @@ pub struct ShapeFoldError {
 
 impl ShapeFoldError {
     /// Pair a category with owned detail; diagnostic presentation remains the caller's job.
-    pub(crate) fn new(kind: ShapeFoldKind, message: impl Into<String>) -> Self {
+    pub fn new(kind: ShapeFoldKind, message: impl Into<String>) -> Self {
         Self {
             kind,
             message: message.into(),

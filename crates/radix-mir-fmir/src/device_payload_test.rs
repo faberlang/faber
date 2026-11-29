@@ -263,21 +263,21 @@ fn executor_plan_section_version_skew_fails_closed_before_field_admission() {
     ));
 }
 
-fn static_executor_plan() -> radix_mir::ExecutorPlanExtension {
-    radix_mir::ExecutorPlanExtension {
+fn static_executor_plan() -> radix_kir_lower::ExecutorPlanExtension {
+    radix_kir_lower::ExecutorPlanExtension {
         abi_version: 1,
-        selections: vec![radix_mir::LibrarySelection {
+        selections: vec![radix_kir_lower::LibrarySelection {
             kernel_index: 0,
             library_entry: Some("addita".to_owned()),
-            logical_signature: radix_mir::LogicalSignature {
+            logical_signature: radix_kir_lower::LogicalSignature {
                 operation: "addita".to_owned(),
                 inputs: vec!["x".to_owned()],
                 outputs: vec!["y".to_owned()],
             },
-            bind: radix_mir::BindDescriptor {
+            bind: radix_kir_lower::BindDescriptor {
                 dims: vec![4],
                 strides: vec![1],
-                layout: radix_mir::BindLayout::Flat,
+                layout: radix_kir_lower::BindLayout::Flat,
                 grid: radix_mir::MirKernelWorkgroupCount { x: 1, y: 1, z: 1 },
             },
             binds: Vec::new(),
@@ -285,7 +285,7 @@ fn static_executor_plan() -> radix_mir::ExecutorPlanExtension {
             offsets: Vec::new(),
             workspace: None,
             backend_requirements: Vec::new(),
-            provenance: radix_mir::PlanProvenance {
+            provenance: radix_kir_lower::PlanProvenance {
                 pass: "device-program-plan".to_owned(),
                 revision: 1,
                 source_nodes: vec![0],
@@ -294,8 +294,8 @@ fn static_executor_plan() -> radix_mir::ExecutorPlanExtension {
     }
 }
 
-fn runtime_executor_plan_v2() -> radix_mir::device_program_plans::ExecutorPlanExtensionV2 {
-    use radix_mir::device_program_plans::{
+fn runtime_executor_plan_v2() -> radix_kir_lower::device_program_plans::ExecutorPlanExtensionV2 {
+    use radix_kir_lower::device_program_plans::{
         AllocationFact, EXECUTOR_PLAN_RUNTIME_BIND_ABI_VERSION, ExecutorPlanExtensionV2,
         ExecutorPlanSource, LaunchBinding, RuntimeSource, ViewFact,
     };
@@ -303,20 +303,20 @@ fn runtime_executor_plan_v2() -> radix_mir::device_program_plans::ExecutorPlanEx
         abi_version: EXECUTOR_PLAN_RUNTIME_BIND_ABI_VERSION,
         selections: static_executor_plan().selections,
         allocations: vec![AllocationFact {
-            buffer: radix_mir::BufferIdentity {
-                id: radix_mir::BufferId(7),
+            buffer: radix_kir_lower::BufferIdentity {
+                id: radix_kir_lower::BufferId(7),
                 name: "cache_k".to_owned(),
-                role: radix_mir::BufferRole::InOut,
+                role: radix_kir_lower::BufferRole::InOut,
                 storage: radix_mir::MirTensorStorageLayout::DeviceHandle,
-                lifetime: radix_mir::BufferLifetime::PerProgram,
+                lifetime: radix_kir_lower::BufferLifetime::PerProgram,
             },
-            dtype: radix_mir::UniformType::F32,
+            dtype: radix_kir_lower::UniformType::F32,
             capacity_bytes: 4096,
-            lifetime: radix_mir::BufferLifetime::PerProgram,
-            initialization: radix_mir::device_semantics::InitializationPolicy::ZeroFill,
+            lifetime: radix_kir_lower::BufferLifetime::PerProgram,
+            initialization: radix_kir_lower::device_semantics::InitializationPolicy::ZeroFill,
         }],
         views: vec![ViewFact {
-            allocation: radix_mir::BufferId(7),
+            allocation: radix_kir_lower::BufferId(7),
             logical_dims: vec![4],
             strides: vec![1],
             static_base: 0,
@@ -324,8 +324,8 @@ fn runtime_executor_plan_v2() -> radix_mir::device_program_plans::ExecutorPlanEx
         }],
         launch_bindings: vec![LaunchBinding::new(
             0,
-            radix_mir::BufferId(7),
-            radix_mir::Binding {
+            radix_kir_lower::BufferId(7),
+            radix_kir_lower::Binding {
                 group: 0,
                 binding: 3,
             },
@@ -376,8 +376,8 @@ fn producer_runtime_bindings_admit_and_decode_at_v2() {
 fn producer_static_v2_plan_stays_on_legacy_version() {
     let mut plan = runtime_executor_plan_v2();
     plan.launch_bindings[0].runtime_source =
-        radix_mir::device_program_plans::ExecutorPlanSource::constant(
-            radix_mir::UniformType::U32,
+        radix_kir_lower::device_program_plans::ExecutorPlanSource::constant(
+            radix_kir_lower::UniformType::U32,
             7,
         );
     let produced = FmirExecutorPlanSectionV2::from_executor_plan(&plan);

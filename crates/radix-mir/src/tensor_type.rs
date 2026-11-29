@@ -21,7 +21,7 @@ use radix_types::{IndexExpr, Type};
 /// Nonliteral tuple entries are deliberately coarse: `Runtime` is not proof that a runtime
 /// binding exists or that inference succeeded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Dim {
+pub enum Dim {
     /// Literal extent, including zero; positivity is checked separately when counting.
     Literal(u64),
     /// Any nonliteral tuple entry, including symbolic, inferred, or runtime-bound indices.
@@ -34,7 +34,7 @@ impl Dim {
     ///
     /// This accessor does not enforce positivity or any recipe's extent floor.
     #[must_use]
-    pub(crate) const fn literal(self) -> Option<u64> {
+    pub const fn literal(self) -> Option<u64> {
         match self {
             Self::Literal(value) => Some(value),
             Self::Runtime => None,
@@ -45,14 +45,14 @@ impl Dim {
 /// The stable message a caller gets when a shape has a run-time extent where a
 /// literal one is required. The ABI count reader matches on it to keep the
 /// lane-form runtime-shaped marker.
-pub(crate) const NON_LITERAL_DIM_MESSAGE: &str = "kernel collection op requires literal dimensions";
+pub const NON_LITERAL_DIM_MESSAGE: &str = "kernel collection op requires literal dimensions";
 /// Refusal for a zero extent where an actual kernel buffer count is required.
-pub(crate) const ZERO_LITERAL_DIM_MESSAGE: &str =
+pub const ZERO_LITERAL_DIM_MESSAGE: &str =
     "kernel tensor shape requires positive literal dimensions";
 /// Refusal when the literal factors cannot be multiplied within `u64`.
-pub(crate) const DIM_PRODUCT_OVERFLOW_MESSAGE: &str = "kernel tensor shape element count overflows";
+pub const DIM_PRODUCT_OVERFLOW_MESSAGE: &str = "kernel tensor shape element count overflows";
 /// Refusal when a literal product collides with the reserved run-time-shaped marker.
-pub(crate) const DIM_PRODUCT_RUNTIME_MARKER_COLLISION_MESSAGE: &str =
+pub const DIM_PRODUCT_RUNTIME_MARKER_COLLISION_MESSAGE: &str =
     "kernel tensor shape element count collides with the runtime-shaped marker";
 
 /// Read axis-ordered extents of a direct tensor type without evaluating index expressions.
@@ -70,7 +70,7 @@ pub(crate) const DIM_PRODUCT_RUNTIME_MARKER_COLLISION_MESSAGE: &str =
 ///
 /// # Panics
 /// Panics when a type or referenced index ID is outside the supplied validation arenas.
-pub(crate) fn tensor_dims(
+pub fn tensor_dims(
     ty: MirType,
     validation: &MirValidationContext<'_>,
 ) -> Result<Vec<Dim>, &'static str> {
@@ -101,7 +101,7 @@ pub(crate) fn tensor_dims(
 ///
 /// # Panics
 /// Panics under the same invalid-arena-ID conditions as `tensor_dims`.
-pub(crate) fn tensor_literal_dims(
+pub fn tensor_literal_dims(
     ty: MirType,
     validation: &MirValidationContext<'_>,
 ) -> Result<Vec<u64>, &'static str> {
@@ -125,7 +125,7 @@ pub(crate) fn tensor_literal_dims(
 /// Runtime entries are remembered but do not stop scanning: a later zero or overflowing literal
 /// product takes precedence. Otherwise any runtime entry yields `NON_LITERAL_DIM_MESSAGE` rather
 /// than a partial product.
-pub(crate) fn dims_product_checked(dims: &[Dim]) -> Result<u64, &'static str> {
+pub fn dims_product_checked(dims: &[Dim]) -> Result<u64, &'static str> {
     let mut product: u64 = 1;
     let mut has_runtime_dim = false;
     // A runtime extent does not hide a known invalid literal extent. Scan all known factors
@@ -155,7 +155,7 @@ pub(crate) fn dims_product_checked(dims: &[Dim]) -> Result<u64, &'static str> {
 /// Checked element count for a shape whose zero literal extents are permitted. A zero axis makes
 /// the whole literal tensor empty; otherwise the ordinary runtime, overflow, and marker checks
 /// apply. An empty axis list has product one.
-pub(crate) fn dims_product_allow_empty(dims: &[Dim]) -> Result<u64, &'static str> {
+pub fn dims_product_allow_empty(dims: &[Dim]) -> Result<u64, &'static str> {
     if dims.iter().any(|dim| matches!(dim, Dim::Literal(0))) {
         return Ok(0);
     }
@@ -166,7 +166,7 @@ pub(crate) fn dims_product_allow_empty(dims: &[Dim]) -> Result<u64, &'static str
 /// This is not a per-target capability check; consumers may impose narrower restrictions.
 /// Booleans keep their one-bit value layout but use a canonical byte per device-buffer cell.
 /// Returning true neither computes a byte stride nor allocates storage.
-pub(crate) fn is_kernel_element_layout(layout: MirScalarLayout) -> bool {
+pub fn is_kernel_element_layout(layout: MirScalarLayout) -> bool {
     matches!(
         layout,
         MirScalarLayout::Bool
@@ -188,7 +188,7 @@ pub(crate) fn is_kernel_element_layout(layout: MirScalarLayout) -> bool {
 /// Explicit `f64` uses the same eight-byte cell representation as the shared scalar ABI. This is
 /// target-neutral transport admission; selected backends still enforce their own native-width
 /// capability and must refuse rather than narrow or emulate unsupported `f64`.
-pub(crate) fn is_kernel_device_view_element_layout(layout: MirScalarLayout) -> bool {
+pub fn is_kernel_device_view_element_layout(layout: MirScalarLayout) -> bool {
     is_kernel_element_layout(layout)
 }
 
@@ -200,7 +200,7 @@ pub(crate) fn is_kernel_device_view_element_layout(layout: MirScalarLayout) -> b
 ///
 /// # Panics
 /// Panics for type IDs outside the validation arena. Followed alias chains must terminate.
-pub(crate) fn is_default_float_type(ty: MirType, validation: &MirValidationContext<'_>) -> bool {
+pub fn is_default_float_type(ty: MirType, validation: &MirValidationContext<'_>) -> bool {
     let mut semantic = ty.semantic_id();
     loop {
         match validation.types.get(semantic) {

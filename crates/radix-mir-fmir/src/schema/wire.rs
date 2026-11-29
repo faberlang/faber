@@ -1,7 +1,7 @@
 //! Wire form of the complete device program carried by an FMIR image.
 //!
 //! This module owns the serialized shapes only: plain serde data types that
-//! mirror `radix_mir::device_program::DeviceProgram` (the single-writer
+//! mirror `radix_kir_lower::device_program::DeviceProgram` (the single-writer
 //! schema authority) field-for-field, plus one fail-closed admission guard
 //! for carried sub-window projections. The wire carries the complete
 //! program — kernel declarations with their typed plans, the ordered launch

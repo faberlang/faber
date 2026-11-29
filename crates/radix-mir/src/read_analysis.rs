@@ -36,7 +36,7 @@ use handroll::FxHashSet;
 /// Deduplicated local reads from all stored statements and terminators, under this module's
 /// local-collection policy. Unreachable blocks count; destination indexes read locals, but the
 /// destination base is a write. Empty means no covered local read, not necessarily no effect.
-pub(crate) fn function_read_locals(function: &MirFunction) -> FxHashSet<MirLocalId> {
+pub fn function_read_locals(function: &MirFunction) -> FxHashSet<MirLocalId> {
     let mut read = FxHashSet::default();
     for block in &function.blocks {
         for statement in &block.statements {
@@ -50,7 +50,7 @@ pub(crate) fn function_read_locals(function: &MirFunction) -> FxHashSet<MirLocal
 /// The locals a statement reads: operand and value reads, plus the locals
 /// named by the statement destination's `Index`/`ProvenIndex` operands. The destination base
 /// is a write. Results retain duplicates; coverage follows the module's local-collection policy.
-pub(crate) fn statement_read_locals(statement: &MirStatement) -> Vec<MirLocalId> {
+pub fn statement_read_locals(statement: &MirStatement) -> Vec<MirLocalId> {
     let mut read = Vec::new();
     match &statement.kind {
         MirStatementKind::Assign { place, value } => {
@@ -84,7 +84,7 @@ pub(crate) fn statement_read_locals(statement: &MirStatement) -> Vec<MirLocalId>
 
 /// Covered locals read by a terminator, including `Index`/`ProvenIndex` operands of both
 /// `TryCall` destinations. Call-target operands are not collected; duplicates are retained.
-pub(crate) fn terminator_read_locals(terminator: &MirTerminatorKind) -> Vec<MirLocalId> {
+pub fn terminator_read_locals(terminator: &MirTerminatorKind) -> Vec<MirLocalId> {
     let mut read = Vec::new();
     match terminator {
         MirTerminatorKind::Return(Some(operand)) | MirTerminatorKind::ReturnError(operand) => {
@@ -119,12 +119,12 @@ pub(crate) fn terminator_read_locals(terminator: &MirTerminatorKind) -> Vec<MirL
 /// Whether a statement reads the given local in any operand or value
 /// position, including destination indexes but excluding the destination base. Uses the
 /// local-collection policy, so call targets and optional-chain links are not inspected.
-pub(crate) fn statement_reads_local(statement: &MirStatement, local: MirLocalId) -> bool {
+pub fn statement_reads_local(statement: &MirStatement, local: MirLocalId) -> bool {
     statement_read_locals(statement).contains(&local)
 }
 
 /// Whether a terminator reads the given local.
-pub(crate) fn terminator_reads_local(terminator: &MirTerminatorKind, local: MirLocalId) -> bool {
+pub fn terminator_reads_local(terminator: &MirTerminatorKind, local: MirLocalId) -> bool {
     terminator_read_locals(terminator).contains(&local)
 }
 
@@ -132,7 +132,7 @@ pub(crate) fn terminator_reads_local(terminator: &MirTerminatorKind, local: MirL
 /// whole-function read set. Projections do not distinguish disjoint storage regions. Returning
 /// true for a temp or parameter is deliberately conservative: an output-buffer parameter may
 /// carry an externally visible write even if this function never reads it.
-pub(crate) fn place_is_read(function: &MirFunction, place: &MirPlace) -> bool {
+pub fn place_is_read(function: &MirFunction, place: &MirPlace) -> bool {
     let MirPlaceBase::Local(local) = place.base else {
         return true;
     };
@@ -144,7 +144,7 @@ pub(crate) fn place_is_read(function: &MirFunction, place: &MirPlace) -> bool {
 
 /// Base local of a place operand, even when projected; `None` for every non-place operand or
 /// a temp-based place. This names one base, not locals read by its index projections.
-pub(crate) fn operand_local(operand: &MirOperand) -> Option<MirLocalId> {
+pub fn operand_local(operand: &MirOperand) -> Option<MirLocalId> {
     let MirOperand::Place(place) = operand else {
         return None;
     };
@@ -157,14 +157,14 @@ pub(crate) fn operand_local(operand: &MirOperand) -> Option<MirLocalId> {
 /// Base local of a statement's destination, including projected destinations.
 /// `None` means no destination or a temp-based one; it does not mean the statement has no
 /// effects. Callers needing whole-slot writes must reject projections separately.
-pub(crate) fn statement_destination(statement: &MirStatement) -> Option<MirLocalId> {
+pub fn statement_destination(statement: &MirStatement) -> Option<MirLocalId> {
     statement_destination_place(statement).and_then(place_local_base)
 }
 
 /// Borrow a statement's destination without filtering projections or local/temp bases.
 /// `None` means a call discards its result. This does not enumerate in-place argument effects,
 /// and projection barriers remain the caller's responsibility.
-pub(crate) fn statement_destination_place(statement: &MirStatement) -> Option<&MirPlace> {
+pub fn statement_destination_place(statement: &MirStatement) -> Option<&MirPlace> {
     match &statement.kind {
         MirStatementKind::Assign { place, .. }
         | MirStatementKind::Construct {
@@ -177,7 +177,7 @@ pub(crate) fn statement_destination_place(statement: &MirStatement) -> Option<&M
 
 /// Clone the base of an unprojected place; `None` for a field, element, or other projection.
 /// Whole-slot enumeration uses this stricter test rather than conflating a cell with its base.
-pub(crate) fn place_slot_base(place: &MirPlace) -> Option<MirPlaceBase> {
+pub fn place_slot_base(place: &MirPlace) -> Option<MirPlaceBase> {
     if !place.projections.is_empty() {
         return None;
     }
@@ -187,7 +187,7 @@ pub(crate) fn place_slot_base(place: &MirPlace) -> Option<MirPlaceBase> {
 /// The base slot an operand reads, when it reads one — a bare temp or a
 /// place base, projected or not (the base is read either way, matching
 /// `operand_local`).
-pub(crate) fn operand_slot(operand: &MirOperand) -> Option<MirPlaceBase> {
+pub fn operand_slot(operand: &MirOperand) -> Option<MirPlaceBase> {
     match operand {
         MirOperand::Temp(temp) => Some(MirPlaceBase::Temp(*temp)),
         MirOperand::Place(place) => Some(place.base.clone()),
@@ -200,7 +200,7 @@ pub(crate) fn operand_slot(operand: &MirOperand) -> Option<MirPlaceBase> {
 /// Slot-level mirror of `statement_read_locals`, with the same exclusion
 /// policy: the `TensorFill` shape-receiver first operand is not a live value
 /// read.
-pub(crate) fn statement_read_slots(statement: &MirStatement) -> Vec<MirPlaceBase> {
+pub fn statement_read_slots(statement: &MirStatement) -> Vec<MirPlaceBase> {
     let mut read = Vec::new();
     match &statement.kind {
         MirStatementKind::Assign { place, value } => {
@@ -234,7 +234,7 @@ pub(crate) fn statement_read_slots(statement: &MirStatement) -> Vec<MirPlaceBase
 
 /// The base slots a terminator reads (locals and temps), including the
 /// `Index`/`ProvenIndex` operands of a `TryCall` destination and error place.
-pub(crate) fn terminator_read_slots(terminator: &MirTerminatorKind) -> Vec<MirPlaceBase> {
+pub fn terminator_read_slots(terminator: &MirTerminatorKind) -> Vec<MirPlaceBase> {
     let mut read = Vec::new();
     match terminator {
         MirTerminatorKind::Return(Some(operand)) | MirTerminatorKind::ReturnError(operand) => {
@@ -268,7 +268,7 @@ pub(crate) fn terminator_read_slots(terminator: &MirTerminatorKind) -> Vec<MirPl
 
 /// Base local of a place, ignoring projections; `None` for a temp base.
 /// This does not establish that the place denotes the entire local's value.
-pub(crate) fn place_local_base(place: &MirPlace) -> Option<MirLocalId> {
+pub fn place_local_base(place: &MirPlace) -> Option<MirLocalId> {
     match place.base {
         MirPlaceBase::Local(local) => Some(local),
         MirPlaceBase::Temp(_) => None,
@@ -278,7 +278,7 @@ pub(crate) fn place_local_base(place: &MirPlace) -> Option<MirLocalId> {
 /// Base local of a normal or alternate-exit return operand, including projected places.
 /// `None` for other terminators, absent normal returns, and nonlocal operands. The decomposition
 /// caller must enforce any stronger whole-local output restriction.
-pub(crate) fn terminator_return_local(terminator: &MirTerminatorKind) -> Option<MirLocalId> {
+pub fn terminator_return_local(terminator: &MirTerminatorKind) -> Option<MirLocalId> {
     match terminator {
         MirTerminatorKind::Return(Some(operand)) | MirTerminatorKind::ReturnError(operand) => {
             operand_local(operand)
@@ -515,7 +515,7 @@ fn aggregate_read_slots(aggregate: &MirAggregate, out: &mut Vec<MirPlaceBase>) {
 /// Whether a statement is the lowered pure forward copy `Local(l) ←
 /// Temp(t)` of the given temp — the only reader `temp_forward_local`
 /// traces.
-pub(crate) fn is_pure_temp_forward(statement: &MirStatement, temp: MirTempId) -> bool {
+pub fn is_pure_temp_forward(statement: &MirStatement, temp: MirTempId) -> bool {
     let MirStatementKind::Assign { place, value } = &statement.kind else {
         return false;
     };
@@ -528,7 +528,7 @@ pub(crate) fn is_pure_temp_forward(statement: &MirStatement, temp: MirTempId) ->
 /// Find the target local of exactly one bare `Local <- Temp` assignment in the whole function.
 /// `None` means zero or multiple matching assignments, even if multiple copies target the same
 /// local. Other reads and writes do not affect this result, and adjacency/order is not checked.
-pub(crate) fn temp_forward_local(function: &MirFunction, temp: MirTempId) -> Option<MirLocalId> {
+pub fn temp_forward_local(function: &MirFunction, temp: MirTempId) -> Option<MirLocalId> {
     let mut found: Option<MirLocalId> = None;
     for block in &function.blocks {
         for statement in &block.statements {
@@ -561,7 +561,7 @@ pub(crate) fn temp_forward_local(function: &MirFunction, temp: MirTempId) -> Opt
 /// callers tracing the copied value must check `temp_forward_local` separately. Unlike local/slot
 /// collectors, this predicate counts callees, optional-chain links, and fill receivers, but not
 /// operands embedded in conversion recovery/default metadata.
-pub(crate) fn temp_directly_read(function: &MirFunction, temp: MirTempId) -> bool {
+pub fn temp_directly_read(function: &MirFunction, temp: MirTempId) -> bool {
     for block in &function.blocks {
         for statement in &block.statements {
             if is_pure_temp_forward(statement, temp) {

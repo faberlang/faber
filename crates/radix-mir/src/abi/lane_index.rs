@@ -51,7 +51,7 @@ mod counter;
 /// `Dim` holds an index-arena ID from the proof's validation context, not a runtime extent value.
 /// Equality is structural except for the explicit folding and row-major simplification below.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum Sym {
+pub enum Sym {
     /// The recognized lane parameter, before any local definition overrides it.
     Lane,
     /// Signed integer used for literals and folded arithmetic/product factors.
@@ -488,11 +488,7 @@ impl<'a> LaneIndexProof<'a> {
     ///
     /// The ID must already be alias-resolved. Non-parameters and unsupported types return `None`;
     /// dimensions retain index-arena identity rather than resolving actual call-time shapes.
-    pub(crate) fn tensor_field_dims(
-        &self,
-        local: MirLocalId,
-        field: Option<Symbol>,
-    ) -> Option<Vec<Sym>> {
+    pub fn tensor_field_dims(&self, local: MirLocalId, field: Option<Symbol>) -> Option<Vec<Sym>> {
         let ty = crate::class_param::resource_tensor_type(
             Some(local),
             field,
@@ -613,7 +609,7 @@ impl<'a> LaneIndexProof<'a> {
     /// coordinate lies in `[0, extent)` of its axis. A view resolver uses them in place of
     /// recovering the coordinates from the flat index by division.
     #[must_use]
-    pub(crate) fn proven_coordinates(
+    pub fn proven_coordinates(
         &self,
         tensor: MirLocalId,
         index: &MirOperand,
@@ -631,7 +627,7 @@ impl<'a> LaneIndexProof<'a> {
     /// Each result pairs a coordinate with its recombination extent operand; axis zero uses
     /// `None` because no leading stride multiplies it. Returns `None` for rank below two or any
     /// expression that does not match the exact row-major add/multiply shape and extent order.
-    pub(crate) fn coordinates(
+    pub fn coordinates(
         &self,
         index: &MirOperand,
         dims: &[Sym],
@@ -735,7 +731,7 @@ impl<'a> LaneIndexProof<'a> {
     /// vector-element tensor may then have a constant `VectorLane` or one run-time vector `Index`;
     /// those projections do not change which tensor coordinate is bounds-checked. `None` for other
     /// places.
-    pub(crate) fn addressed_tensor_target<'p>(
+    pub fn addressed_tensor_target<'p>(
         &self,
         place: &'p MirPlace,
     ) -> Option<(MirLocalId, Option<Symbol>, &'p MirOperand)> {

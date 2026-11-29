@@ -1310,7 +1310,7 @@ pub fn launch_geometry(
 /// Encode an element/thread coverage count on x, with unused y/z dimensions equal to one.
 ///
 /// Zero elements remain zero; this is coverage, not a conversion to workgroup count.
-pub(crate) fn dispatch_size_for_1d_elements(element_count: u64) -> MirKernelDispatchSize {
+pub fn dispatch_size_for_1d_elements(element_count: u64) -> MirKernelDispatchSize {
     MirKernelDispatchSize {
         x: element_count,
         y: 1,
@@ -1322,7 +1322,7 @@ pub(crate) fn dispatch_size_for_1d_elements(element_count: u64) -> MirKernelDisp
 ///
 /// Returns `mir_kernel_workgroup_nonzero` if any workgroup dimension is zero; zero dispatch
 /// dimensions otherwise yield zero groups. This helper does not apply matmul tile-grid semantics.
-pub(crate) fn workgroup_count_for_dispatch(
+pub fn workgroup_count_for_dispatch(
     dispatch_size: MirKernelDispatchSize,
     workgroup: MirWorkgroupSize,
 ) -> Result<MirKernelWorkgroupCount, MirAbiError> {

@@ -10,16 +10,16 @@ use super::*;
 use crate::package::PackageSpec;
 use radix::module::codegen::Target;
 use radix::module::diagnostics::{Diagnostic, DiagnosticArg};
-use radix_mir::abi::{
-    MirKernelDispatchSize, MirKernelResourceAccess, MirKernelWorkgroupCount, MirWorkgroupSize,
-};
-use radix_mir::device_program::{
+use radix_kir_lower::device_program::{
     Binding, BufferId, BufferIdentity, BufferLifetime, BufferRole, BufferVersion, DeviceProgram,
     DeviceProgramLifetime, DeviceResource, KernelLaunchPlan, KernelUnit, LaunchId, LaunchUnit,
     ObservationCadence, ResultBuffer,
 };
-use radix_mir::device_semantics::DeviceSemantics;
-use radix_mir::kernel_plan::CollectionKernelPlan;
+use radix_kir_lower::device_semantics::DeviceSemantics;
+use radix_kir_lower::kernel_plan::CollectionKernelPlan;
+use radix_mir::abi::{
+    MirKernelDispatchSize, MirKernelResourceAccess, MirKernelWorkgroupCount, MirWorkgroupSize,
+};
 use radix_mir::layout::MirTensorStorageLayout;
 use radix_mir::nodes::{MirFunctionId, MirType};
 use radix_mir_fmir::{
@@ -86,7 +86,7 @@ fn fixture_program() -> DeviceProgram {
     let kernel = KernelUnit {
         function: MirFunctionId(7),
         entry: "matmul".to_owned(),
-        library_operation: radix_mir::device_plan_compiler::LibraryOperation::Generated,
+        library_operation: radix_kir_lower::device_plan_compiler::LibraryOperation::Generated,
         plan: CollectionKernelPlan::Elementwise,
         resources: vec![
             DeviceResource {
@@ -530,7 +530,7 @@ fn rendered_document_is_deterministic_and_carries_identity_facts_only() {
 
 #[test]
 fn cross_entropy_plan_spelling_is_distinct_from_softmax() {
-    use radix_mir::kernel_plan::{CruxEntropiaPlan, PlanEpsilon, RowOpDims, RowSoftmaxPlan};
+    use radix_kir_lower::kernel_plan::{CruxEntropiaPlan, PlanEpsilon, RowOpDims, RowSoftmaxPlan};
 
     let dims = RowOpDims::Literal { rows: 2, width: 3 };
     let cross_entropy = CollectionKernelPlan::CruxEntropia(CruxEntropiaPlan {

@@ -118,7 +118,7 @@ fn device_section_builder(
             &lowered.companions,
             declared_steps,
             &lowered.device_function_metadata,
-            &radix_mir::device_program::DeviceProgramBuildOptions::default(),
+            &radix_kir_lower::device_program::DeviceProgramBuildOptions::default(),
             None,
         )
         .map_err(|mut diagnostics| {
@@ -136,7 +136,7 @@ fn device_section_builder(
     // A step override on a single-run program would otherwise be silently ignored, so
     // reject it even though program extraction itself succeeded.
     if prepared.device_steps.is_some()
-        && program.lifetime != radix_mir::device_program::DeviceProgramLifetime::RepeatingStep
+        && program.lifetime != radix_kir_lower::device_program::DeviceProgramLifetime::RepeatingStep
     {
         return Err(vec![crate::package_diagnostic_error(
             "faber.toml device.steps applies only to a training-loop package; this package's device program is not a RepeatingStep training program",
@@ -187,7 +187,7 @@ fn device_section_builder(
         feature = "device",
         any(feature = "mir-metal", feature = "kir-amdgcn", feature = "kir-ptx")
     ))]
-    let emissions: std::collections::BTreeMap<String, radix_mir::KernelEmission> = program
+    let emissions: std::collections::BTreeMap<String, radix_kir_lower::KernelEmission> = program
         .kernels
         .iter()
         .map(|kernel| kernel.entry.clone())
@@ -268,7 +268,7 @@ fn device_section_builder(
 fn resolve_device_inputs(
     prepared: &radix::program::mir::PreparedPackageMir<'_>,
     lowered: &radix::module::mir::LoweredMirUnit<'_>,
-    program: &radix_mir::device_program::DeviceProgram,
+    program: &radix_kir_lower::device_program::DeviceProgram,
     diagnostic_path: &Path,
 ) -> Result<std::collections::BTreeMap<String, Vec<f32>>, Vec<Diagnostic>> {
     let mut device_inputs = prepared.device_inputs.clone();
@@ -282,7 +282,7 @@ fn resolve_device_inputs(
         .filter(|resource| {
             matches!(
                 resource.buffer.role,
-                radix_mir::device_program::BufferRole::Output
+                radix_kir_lower::device_program::BufferRole::Output
             )
         })
         .map(|resource| resource.buffer.name.clone())
@@ -300,7 +300,7 @@ fn resolve_device_inputs(
         let has_anonymous_param = function.params.iter().any(|param| param.name.is_none());
         if has_anonymous_param {
             for program_name in kernel.resources.iter().filter(|resource| {
-                resource.buffer.role == radix_mir::device_program::BufferRole::Input
+                resource.buffer.role == radix_kir_lower::device_program::BufferRole::Input
             }) {
                 if program_name.version.element_count == 1
                     && !device_inputs.contains_key(&program_name.buffer.name)
@@ -321,11 +321,9 @@ fn resolve_device_inputs(
         {
             continue;
         }
-        for program_name in kernel
-            .resources
-            .iter()
-            .filter(|resource| resource.buffer.role == radix_mir::device_program::BufferRole::Input)
-        {
+        for program_name in kernel.resources.iter().filter(|resource| {
+            resource.buffer.role == radix_kir_lower::device_program::BufferRole::Input
+        }) {
             if has_anonymous_param && program_name.version.element_count == 1 {
                 continue;
             }
@@ -1455,7 +1453,7 @@ pub(crate) fn session_dispatcher(
     /// Failed layouts are omitted, leaving unsupported records to the dispatcher's refusal path;
     /// this cache is keyed by this unit's semantic types, not portable layout identities.
     fn record_layouts(
-        units: &[radix_mir::KernelUnit],
+        units: &[radix_kir_lower::KernelUnit],
         validation: &radix_mir::MirValidationContext<'_>,
     ) -> std::collections::HashMap<
         radix_types::TypeId,
@@ -1651,7 +1649,7 @@ on the CPU device",
         // it served. A kernel no recipe takes is refused by name (`refused_kernels`).
         #[cfg(all(feature = "device", feature = "mir-clif"))]
         {
-            let units: Vec<radix_mir::KernelUnit> =
+            let units: Vec<radix_kir_lower::KernelUnit> =
                 image.kernels.iter().map(|(_, unit)| unit.clone()).collect();
             let mut sink = super::device::ModuleSink::cpu(cpu.artifact());
             let mut kir_units = super::device::kir_session_units(
@@ -1745,7 +1743,7 @@ on the CPU device",
     let identity_sums = std::mem::take(&mut image.identity_sums);
     let emissions = std::mem::take(&mut image.emissions);
     let kir_owned = std::mem::take(&mut image.kir_owned);
-    let units: Vec<radix_mir::KernelUnit> =
+    let units: Vec<radix_kir_lower::KernelUnit> =
         image.kernels.into_iter().map(|(_, unit)| unit).collect();
     // Row kernels whose launch KIR owns: printed for the opened device's
     // target, one module per class (launch ownership, design unit 5). A row

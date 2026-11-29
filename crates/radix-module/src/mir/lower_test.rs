@@ -3052,12 +3052,12 @@ functio privata_helper(f32 value) → f32 {
     );
     let lowered =
         lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default()).expect("MIR lowering succeeds");
-    let (program, _semantics, _steps) = radix_mir::device_program::build_device_program(
+    let (program, _semantics, _steps) = radix_kir_lower::device_program::build_device_program(
         &lowered.validated,
         &lowered.interner,
         &radix_mir::device::MirCompanionMap::default(),
         None,
-        radix_mir::device_program::DeviceProgramLifetime::SingleRun,
+        radix_kir_lower::device_program::DeviceProgramLifetime::SingleRun,
         0,
         &lowered.device_function_metadata,
     )
