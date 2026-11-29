@@ -218,11 +218,17 @@ fn extrema_glyphs_and_legacy_redirects_resolve() {
     for glyph in ["⊔", "⊓"] {
         assert!(matches!(registry.lookup(glyph), Some(Lookup::Exact(_))));
     }
-    for glyph in ["⤒", "⤓"] {
-        assert!(matches!(
-            registry.lookup(glyph),
-            Some(Lookup::Legacy { .. })
-        ));
+    for (glyph, canonical_glyph) in [("⤒", "⊔"), ("⤓", "⊓")] {
+        let legacy = registry.lookup(glyph).expect("retired extrema resolves");
+        match legacy {
+            Lookup::Legacy {
+                query, canonical, ..
+            } => {
+                assert_eq!(query, glyph);
+                assert_eq!(canonical.term, canonical_glyph);
+            }
+            other => panic!("expected legacy redirect for {glyph}, got {other:?}"),
+        }
     }
 }
 
