@@ -552,3 +552,21 @@ fn lazy_cursor_corpus_cases_pass_on_c() {
         assert_eq!(run_c(source), expected, "{name}");
     }
 }
+
+#[test]
+fn direct_text_generator_call_prints_and_converts_quoted_elements() {
+    assert_eq!(
+        run_c(
+            "fn words() generator → string {\n    yield \"alpha\"\n    yield \"beta\"\n}\nmain {\n    print words()\n    let list<string> all ← words() ↦ list<string>\n    print all\n}"
+        ),
+        "[\"alpha\", \"beta\"]\n[\"alpha\", \"beta\"]\n",
+    );
+}
+
+#[test]
+fn direct_empty_generator_call_prints_an_empty_list() {
+    assert_eq!(
+        run_c("fn none() generator → int {}\nmain { print none() }"),
+        "[]\n",
+    );
+}
