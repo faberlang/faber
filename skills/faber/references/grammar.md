@@ -209,6 +209,9 @@ Parameter and field markers:
   `fn xor_fold<word W>(list<W> xs) → W`; other witnesses are `SEM011 word_param_type_arg_not_word`.
 - page type parameters take `page` (la `pagina`, witnesses `p1`..`p32` / `pages<size N>`):
   `fn zero_word<page P>(ref P buf) → w32`; other witnesses are `SEM011 page_param_type_arg_not_page`.
+  Word and page forms also resolve in type aliases, generic defaults and schema columns; their
+  counts must be 1–32. A visible module `const size` may supply a size argument in an alias,
+  including an imported generic alias (for example `type T = dt.LayerWeights<size D, size 4>`).
 - `at [j]` coordinates and `size N` value reads are widthless dimensions (`0 ‥ E`): beside a
   `signed I` / `unsigned U` value they adopt its type (`let I jj ← j % (2 * h)`), and an
   expression of only dimensions and constants stores into `I` / `U` through the checked store

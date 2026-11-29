@@ -56,6 +56,17 @@ stay launch-bound however many threads you add.
 | Call a small helper for every item in a hot loop | Inline only if measurements justify it; otherwise retain the abstraction. | A non-inlined call adds call overhead and can limit optimization, but inlining varies by compiler and backend. The helper and equivalent inlined arithmetic are paired in `corpus/reference/concept/performance-helper-hot-loop/performance-helper-hot-loop.fab`. |
 | Host-threaded iteration over tensor elements | Use a lane kernel when the work is numeric tensor work and device placement is appropriate. | Host threading still performs host-side element work; a kernel maps independent coordinates to device lanes. Device dispatch is not free, so keep small work on the host. Both host-thread and kernel forms, alongside sequential host, are in `corpus/reference/concept/performance-host-thread-kernel/performance-host-thread-kernel.fab`. |
 
+### Host lane list copies
+
+On the Rust target, a host `for from src at [i] thread lane let v` whose
+body is just `dst[i] ← v` can use the persistent worker pool for a scalar
+list copy. The compiler must prove the source and destination disjoint and
+checks that the destination is long enough before dispatch. Same-root or
+unproved aliases, short destinations, handled loops, and other bodies keep
+the sequential path; do not assume arbitrary lane arithmetic is parallel.
+Small copies may not amortize scheduling. See
+`corpus/behavior/thread-loop/host-list-copy/main.fab`.
+
 ### Index checks and the plain-slice lowering
 
 On the host, the direct element binder `for from xs let x` needs no source
