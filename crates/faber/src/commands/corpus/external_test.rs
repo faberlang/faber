@@ -185,7 +185,7 @@ fn external_timeout_pin_holds_for_a_loop_and_becomes_stale_when_it_finishes() {
         stdout: None,
         stderr: None,
         stdout_contains: None,
-        stderr_contains: None,
+        stderr_contains: Vec::new(),
         check_only: true,
     });
     assert_eq!(
@@ -212,7 +212,7 @@ fn known_exit_mismatch_pins_require_observed_exit_and_diagnostic() {
         stdout: Some(Fixture::text("before\n")),
         stderr: None,
         stdout_contains: None,
-        stderr_contains: Some("error: unhandled error".to_owned()),
+        stderr_contains: vec!["error: unhandled error".to_owned()],
         check_only: false,
     });
     assert_eq!(
@@ -245,7 +245,7 @@ fn sanitizer_stderr_never_holds_known_run_pin() {
         stdout: Some(Fixture::text("before\n")),
         stderr: None,
         stdout_contains: None,
-        stderr_contains: Some("error: unhandled error".to_owned()),
+        stderr_contains: vec!["error: unhandled error".to_owned()],
         check_only: false,
     });
     for marker in [
@@ -271,7 +271,7 @@ fn emit_and_build_modes_do_not_claim_to_judge_runtime_output() {
         stdout: Some(Fixture::text("right\n")),
         stderr: None,
         stdout_contains: None,
-        stderr_contains: None,
+        stderr_contains: Vec::new(),
         check_only: false,
     });
     for phase in ["emit", "build"] {
@@ -350,7 +350,7 @@ fn stale_build_pin_reports_the_run_phase_outcome() {
         stdout: Some(Fixture::text("right\n")),
         stderr: None,
         stdout_contains: None,
-        stderr_contains: None,
+        stderr_contains: Vec::new(),
         check_only: false,
     });
     assert_eq!(
@@ -381,7 +381,7 @@ fn stale_emit_pin_requires_a_matching_run_oracle() {
         stdout: Some(Fixture::text("right\n")),
         stderr: None,
         stdout_contains: None,
-        stderr_contains: None,
+        stderr_contains: Vec::new(),
         check_only: false,
     });
     assert_eq!(
@@ -407,7 +407,7 @@ fn run_output_compares_both_streams_under_the_section_whitespace_rule() {
         stdout: Some(Fixture::text("line\n")),
         stderr: Some(Fixture::text("warning\n")),
         stdout_contains: None,
-        stderr_contains: None,
+        stderr_contains: Vec::new(),
         check_only: false,
     });
 
@@ -439,7 +439,7 @@ fn nonzero_run_pins_use_target_stderr_fragment_not_runner_golden() {
         stdout: Some(Fixture::text("before\n")),
         stderr: Some(Fixture::text("error: runner trap\n")),
         stdout_contains: None,
-        stderr_contains: Some("decimal conversion out of range".to_owned()),
+        stderr_contains: vec!["decimal conversion out of range".to_owned()],
         check_only: false,
     });
 
@@ -738,7 +738,7 @@ esac
             stdout: None,
             stderr: None,
             stdout_contains: None,
-            stderr_contains: None,
+            stderr_contains: Vec::new(),
             check_only: true,
         });
         test_case.target.rejects = rejects;
@@ -840,7 +840,7 @@ fn c_check_only_library_cases_get_an_empty_corpus_entry() {
         stdout: None,
         stderr: None,
         stdout_contains: None,
-        stderr_contains: None,
+        stderr_contains: Vec::new(),
         check_only: true,
     });
     let c = r#"int main(void) {
@@ -1044,7 +1044,7 @@ fn ordinary_oracles_control_child_and_product_recipe_phases() {
                 stdout: None,
                 stderr: None,
                 stdout_contains: Some("right".to_owned()),
-                stderr_contains: None,
+                stderr_contains: Vec::new(),
                 check_only: false,
             });
             let mut recipe = external_recipe();
@@ -1167,7 +1167,7 @@ fn successful_api_emission_proceeds_to_the_runtime_oracle() {
         stdout: None,
         stderr: None,
         stdout_contains: Some("right".to_owned()),
-        stderr_contains: None,
+        stderr_contains: Vec::new(),
         check_only: false,
     });
     // Only emission uses the compiler here; the recipe isolates control flow from Go tools.
@@ -1229,7 +1229,7 @@ fn external_cpu_thread_sweep_emits_and_builds_each_count_without_run_argv_thread
         stdout: None,
         stderr: None,
         stdout_contains: Some("1".to_owned()),
-        stderr_contains: None,
+        stderr_contains: Vec::new(),
         check_only: false,
     });
     // The recipe flag, not the emit target's spelling, puts the sweep on the
@@ -1395,7 +1395,7 @@ fn external_package_thread_sweep_builds_once_per_count_without_run_argv_threads(
         stdout: None,
         stderr: None,
         stdout_contains: Some("1".to_owned()),
-        stderr_contains: None,
+        stderr_contains: Vec::new(),
         check_only: false,
     });
     let mut recipe = external_recipe();
@@ -1553,7 +1553,7 @@ fn external_case_runs_emitted_source_and_applies_stdout_normalization() {
         stdout: None,
         stderr: None,
         stdout_contains: Some("stable".to_owned()),
-        stderr_contains: None,
+        stderr_contains: Vec::new(),
         check_only: false,
     });
     let mut recipe = external_recipe();
@@ -1611,7 +1611,7 @@ fn release_recipe_passes_release_to_the_product_build() {
             stdout: None,
             stderr: None,
             stdout_contains: Some("right".to_owned()),
-            stderr_contains: None,
+            stderr_contains: Vec::new(),
             check_only: false,
         });
         let recipe: crate::commands::corpus::SuiteTarget = toml::from_str(&format!(
@@ -1747,7 +1747,7 @@ fn source_policy_external_child_and_library_detour_forward_home() {
         stdout: None,
         stderr: None,
         stdout_contains: None,
-        stderr_contains: None,
+        stderr_contains: Vec::new(),
         check_only: true,
     });
     let mut recipe = external_recipe();
@@ -1892,7 +1892,7 @@ fn sibling_importing_c_corpus_case_routes_through_package_build() {
         stdout: Some(Fixture::text("6\n7\n")),
         stderr: None,
         stdout_contains: None,
-        stderr_contains: None,
+        stderr_contains: Vec::new(),
         check_only: false,
     });
     let mut recipe = external_recipe();

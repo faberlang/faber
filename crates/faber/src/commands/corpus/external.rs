@@ -2072,8 +2072,8 @@ pub(super) fn judge_run_output(case: &Case, output: &Output) -> (&'static str, O
     }
     if expected
         .stderr_contains
-        .as_ref()
-        .is_some_and(|fragment| !String::from_utf8_lossy(&output.stderr).contains(fragment))
+        .iter()
+        .any(|fragment| !String::from_utf8_lossy(&output.stderr).contains(fragment))
     {
         return ("fail", Some("stderr diagnostic mismatch".to_owned()));
     }

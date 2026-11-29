@@ -355,8 +355,10 @@ struct RawExpected {
     exit_nonzero: Option<bool>,
     /// Fragment that must appear somewhere in stdout.
     stdout_contains: Option<String>,
-    /// Fragment that must appear somewhere in stderr.
-    stderr_contains: Option<String>,
+    /// Fragment(s) that must appear somewhere in stderr: a single string pins one fragment, a
+    /// list pins each independently (a code assertion beside the refusal detail it requires).
+    #[serde(default, deserialize_with = "stderr_fragments")]
+    stderr_contains: Vec<String>,
     /// SHA-256 oracles for named output files, relative to the lane's fresh output directory.
     /// Each path must be passed as an argument using `{file:<path>}`.
     files: Option<Vec<FileOracle>>,
@@ -375,6 +377,28 @@ struct FileOracle {
     sha256: String,
 }
 
+/// Read a stderr-fragment pin written as one string or as a list. A list keeps a case's
+/// diagnostic-code fragment beside the refusal detail it also requires, so adding the detail
+/// cannot silently replace the code assertion.
+fn stderr_fragments<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum OneOrMany {
+        One(String),
+        Many(Vec<String>),
+    }
+    match OneOrMany::deserialize(deserializer)? {
+        OneOrMany::One(fragment) => Ok(vec![fragment]),
+        OneOrMany::Many(fragments) if fragments.is_empty() => Err(serde::de::Error::custom(
+            "stderr_contains must not be an empty list",
+        )),
+        OneOrMany::Many(fragments) => Ok(fragments),
+    }
+}
+
 /// The case-owned output oracle, with `exit = 0` and `exit_nonzero = false` defaulted.
 /// `None`-valued fields are not "not yet computed" — they mean this run is
 /// not compared on that axis at all.
@@ -390,8 +414,8 @@ struct Expected {
     stderr: Option<Fixture>,
     /// Fragment stdout must contain (used where a full golden is too brittle).
     stdout_contains: Option<String>,
-    /// Fragment stderr must contain.
-    stderr_contains: Option<String>,
+    /// Fragments stderr must each contain; empty leaves stderr unchecked.
+    stderr_contains: Vec<String>,
     /// Permit an exit-only execution pass when no output oracle is supplied. Normal run judging
     /// still compares other output assertions. On the runner lane this also permits the no-entry
     /// fallback: a passing pin is then judged only by check/lower success, ignoring output oracles.
@@ -1838,7 +1862,7 @@ fn resolve_case(
             item.stdout.is_none()
                 && item.stderr.is_none()
                 && item.stdout_contains.is_none()
-                && item.stderr_contains.is_none()
+                && item.stderr_contains.is_empty()
                 && file_oracles.is_empty()
                 && !item.check_only
         })
@@ -2508,8 +2532,8 @@ fn judge_output_expectations(
         Some("stdout diagnostic mismatch".to_owned())
     } else if expected
         .stderr_contains
-        .as_ref()
-        .is_some_and(|fragment| !String::from_utf8_lossy(&output.stderr).contains(fragment))
+        .iter()
+        .any(|fragment| !String::from_utf8_lossy(&output.stderr).contains(fragment))
     {
         Some("stderr diagnostic mismatch".to_owned())
     } else {
@@ -2633,11 +2657,11 @@ fn judge_reject_diagnostics(
     let judged =
         judge_reject_diagnostic_tokens(&case.target.reject_tokens, succeeded, diagnostics)?;
     if judged.0 == "refused"
-        && let Some(fragment) = case
-            .expect
-            .as_ref()
-            .and_then(|expected| expected.stderr_contains.as_deref())
-        && !stderr.contains(fragment)
+        && let Some(expected) = case.expect.as_ref()
+        && let Some(fragment) = expected
+            .stderr_contains
+            .iter()
+            .find(|fragment| !stderr.contains(fragment.as_str()))
     {
         return Some((
             "fail",
@@ -2818,16 +2842,23 @@ fn judge_compile_reject_expectation(case: &Case, diagnostics: &str) -> Option<Ve
     if !expected.exit_nonzero {
         return None;
     }
-    let fragment = expected.stderr_contains.as_deref()?;
-    diagnostics.contains(fragment).then(|| {
-        (
-            "pass",
-            Some(format!(
-                "compile-time rejection matched the case oracle: {fragment}"
-            )),
-            None,
-        )
-    })
+    if expected.stderr_contains.is_empty() {
+        return None;
+    }
+    expected
+        .stderr_contains
+        .iter()
+        .all(|fragment| diagnostics.contains(fragment.as_str()))
+        .then(|| {
+            (
+                "pass",
+                Some(format!(
+                    "compile-time rejection matched the case oracle: {}",
+                    expected.stderr_contains.join(", ")
+                )),
+                None,
+            )
+        })
 }
 
 /// Judge a case-owned diagnostic oracle, otherwise compare the ordinary output oracle.

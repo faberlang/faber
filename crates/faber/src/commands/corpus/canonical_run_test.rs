@@ -61,7 +61,7 @@ fn case(dir: &Path) -> Case {
             stdout: Some(Fixture::text("false\ntrue\n")),
             stderr: None,
             stdout_contains: None,
-            stderr_contains: None,
+            stderr_contains: Vec::new(),
             check_only: false,
         }),
         target: crate::commands::corpus::TargetExpectation {

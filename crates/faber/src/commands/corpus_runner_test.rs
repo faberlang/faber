@@ -54,7 +54,7 @@ fn expected_exit_case(exit: i32, exit_nonzero: bool) -> Case {
         stdout: None,
         stderr: None,
         stdout_contains: None,
-        stderr_contains: None,
+        stderr_contains: Vec::new(),
         check_only: false,
     });
     case
@@ -81,7 +81,7 @@ fn corpus_known_stderr_mismatch_pin_requires_the_missing_warning_output() {
         stdout: None,
         stderr: Some(Fixture::text("skipped: forty\n")),
         stdout_contains: None,
-        stderr_contains: None,
+        stderr_contains: Vec::new(),
         check_only: false,
     });
     let no_warning = Output {
@@ -101,6 +101,47 @@ fn corpus_known_stderr_mismatch_pin_requires_the_missing_warning_output() {
     };
     assert_eq!(
         judge_case_output(&pinned, None, &warning_present),
+        ("pass", None, None)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn corpus_stderr_contains_list_requires_every_fragment() {
+    let mut pinned = case(&[]);
+    pinned.target.outcome = Outcome::Rejects;
+    pinned.target.phase = Some("run".to_owned());
+    pinned.expect = Some(Expected {
+        exit: 0,
+        exit_nonzero: false,
+        stdout: None,
+        stderr: None,
+        stdout_contains: None,
+        stderr_contains: vec![
+            "E_DEVICE_UNSUPPORTED".to_owned(),
+            "collection op TensorFlatten has no kernel plan".to_owned(),
+        ],
+        check_only: false,
+    });
+    let output = |stderr: &str| Output {
+        status: ExitStatus::from_raw(0),
+        stdout: Vec::new(),
+        stderr: stderr.as_bytes().to_vec(),
+    };
+    assert_eq!(
+        judge_case_output(
+            &pinned,
+            None,
+            &output("collection op TensorFlatten has no kernel plan\n")
+        ),
+        ("fail", Some("stderr diagnostic mismatch".to_owned()), None)
+    );
+    assert_eq!(
+        judge_case_output(
+            &pinned,
+            None,
+            &output("E_DEVICE_UNSUPPORTED\ncollection op TensorFlatten has no kernel plan\n"),
+        ),
         ("pass", None, None)
     );
 }
@@ -164,7 +205,7 @@ fn runner_cpu_thread_sweep_passes_device_and_each_count_and_names_divergence() {
         stdout: Some(Fixture::text("1\n")),
         stderr: None,
         stdout_contains: None,
-        stderr_contains: None,
+        stderr_contains: Vec::new(),
         check_only: false,
     });
 
@@ -414,7 +455,7 @@ fn library_case(check_only: bool, _outcome: Outcome, _fragment: Option<&str>) ->
         stdout: None,
         stderr: None,
         stdout_contains: None,
-        stderr_contains: None,
+        stderr_contains: Vec::new(),
         check_only,
     });
     library.dir = std::env::temp_dir();
@@ -1136,7 +1177,7 @@ fn a_header_reject_oracle_also_pins_an_optional_rendered_stderr_reason() {
         stdout: None,
         stderr: None,
         stdout_contains: None,
-        stderr_contains: Some("independence: outer_local_mutation".to_owned()),
+        stderr_contains: vec!["independence: outer_local_mutation".to_owned()],
         check_only: true,
     });
     let output = |stderr: &str| std::process::Output {
@@ -1248,7 +1289,7 @@ fn a_compile_time_rejection_matching_the_case_oracle_passes() {
         stdout: None,
         stderr: None,
         stdout_contains: None,
-        stderr_contains: Some("itera_lockstep_length_mismatch".to_owned()),
+        stderr_contains: vec!["itera_lockstep_length_mismatch".to_owned()],
         check_only: false,
     });
     let diagnostics = "error[SEM010:itera_lockstep_length_mismatch] analysis /p/main.fab\nmessage: lockstep sources have different lengths\n";
@@ -1375,7 +1416,7 @@ fn section_goldens_are_judged_under_the_section_whitespace_rule() {
         stdout: Some(Fixture::text("total 42  \n\n")),
         stderr: Some(Fixture::text("\nwarn")),
         stdout_contains: None,
-        stderr_contains: None,
+        stderr_contains: Vec::new(),
         check_only: false,
     });
     let run = |stdout: &str, stderr: &str| {
@@ -1411,7 +1452,7 @@ fn a_missing_section_is_not_compared_whatever_the_program_prints() {
         stdout: None,
         stderr: Some(Fixture::text("")),
         stdout_contains: None,
-        stderr_contains: None,
+        stderr_contains: Vec::new(),
         check_only: false,
     });
     let output = |stdout: &str, stderr: &str| std::process::Output {
@@ -1448,7 +1489,7 @@ fn an_empty_text_section_expects_an_exactly_empty_stream_on_both_streams() {
         stdout: Some(Fixture::text("")),
         stderr: Some(Fixture::text("")),
         stdout_contains: None,
-        stderr_contains: None,
+        stderr_contains: Vec::new(),
         check_only: false,
     });
     let output = |stdout: &str, stderr: &str| std::process::Output {

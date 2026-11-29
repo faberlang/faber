@@ -251,7 +251,7 @@ fn a_compile_time_rejection_matching_the_case_oracle_passes() {
         stdout: None,
         stderr: None,
         stdout_contains: None,
-        stderr_contains: Some("lockstep sources have different lengths".to_owned()),
+        stderr_contains: vec!["lockstep sources have different lengths".to_owned()],
         check_only: false,
     });
     // The fragment is on the message line, not the error line the row summarizes.
@@ -322,7 +322,7 @@ fn running_case(dir: &Path) -> Case {
         stdout: Some(Fixture::text("hello\n")),
         stderr: None,
         stdout_contains: None,
-        stderr_contains: None,
+        stderr_contains: Vec::new(),
         check_only: false,
     });
     case
