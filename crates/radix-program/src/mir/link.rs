@@ -3150,6 +3150,11 @@ impl ShadowedAliasRewriter<'_> {
         ) {
             return None;
         }
+        if matches!(symbol.kind, radix_module::semantic::SymbolKind::Local)
+            && self.method_resolves_on_receiver_type(receiver, method, arg_count)
+        {
+            return None;
+        }
         let name = self.interner.resolve(symbol.name).to_owned();
         let import_def = self.imports.get(&name).copied()?;
         let import_receiver = HirExpression {
@@ -3167,7 +3172,7 @@ impl ShadowedAliasRewriter<'_> {
         )
     }
 
-    /// Protect synthetic local receivers with a recognized intrinsic or local struct method.
+    /// Protect local receivers with a recognized intrinsic or local struct method.
     ///
     /// Peels one alias layer, checks the intrinsic registry with the argument count, then checks a
     /// struct or applied-struct owner in `genus_methods`. Missing types and other shapes return

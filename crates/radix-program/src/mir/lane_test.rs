@@ -925,6 +925,78 @@ fn shadowed_alias_shadowing_receiver_rewrites_when_local_name_is_in_imports() {
     );
 }
 
+#[test]
+fn shadowed_alias_resolver_local_genuine_method_stays_instance_call() {
+    use radix_module::semantic::{Symbol as SemanticSymbol, SymbolKind};
+
+    let mut interner = Interner::default();
+    let mut resolver = Resolver::new();
+    let mut types = TypeTable::new();
+    let unit_path = PathBuf::from("<resolver-local-test>.fab");
+    let local_name = interner.intern("tools");
+    let module_name = interner.intern("other");
+    let method = interner.intern("run");
+    let missing_method = interner.intern("stop");
+    let owner = DefId(123);
+    let ty = types.intern(Type::Struct(owner));
+    let local = resolver.fresh_def_id();
+    let module = resolver.fresh_def_id();
+    for (def_id, name, kind) in [
+        (local, local_name, SymbolKind::Local),
+        (module, module_name, SymbolKind::Module),
+    ] {
+        resolver
+            .define(SemanticSymbol {
+                def_id,
+                name,
+                kind,
+                ty: Some(ty),
+                mutable: false,
+                span: Default::default(),
+            })
+            .unwrap();
+    }
+    let import_def = DefId(500);
+    let target = DefId(2_000_000_000);
+    let imports = HashMap::from([
+        ("tools".to_owned(), import_def),
+        ("other".to_owned(), import_def),
+    ]);
+    let targets = HashMap::from([
+        ((unit_path.clone(), import_def, "run".to_owned()), target),
+        ((unit_path.clone(), import_def, "stop".to_owned()), target),
+    ]);
+    let methods = HashSet::from([(owner, method)]);
+    let local_names = HashMap::new();
+    let mut diagnostics = Vec::new();
+    let rewriter = super::link::ShadowedAliasRewriter {
+        unit_path: &unit_path,
+        resolver: &resolver,
+        interner: &interner,
+        targets: &targets,
+        imports: &imports,
+        local_names: &local_names,
+        types: &types,
+        genus_methods: &methods,
+        diagnostics: &mut diagnostics,
+    };
+    let receiver = |def| HirExpression {
+        id: HirId(0),
+        kind: HirExpressionKind::Path(def),
+        ty: Some(ty),
+        span: Default::default(),
+    };
+    assert_eq!(rewriter.import_target(&receiver(local), method, 0), None);
+    assert_eq!(
+        rewriter.import_target(&receiver(local), missing_method, 0),
+        Some(target)
+    );
+    assert_eq!(
+        rewriter.import_target(&receiver(module), method, 0),
+        Some(target)
+    );
+}
+
 /// The `h1b.gelu()` false-positive exclusion: a synthetic local def whose
 /// name does NOT appear in the unit's imports is NOT rewritten — even when
 /// the method name matches an imported module's export (`nn` exports `gelu`).
