@@ -60,6 +60,15 @@ impl super::FaberCodegen<'_> {
             {
                 12
             }
+            // Extrema are method twins semantically but print at the additive tier.
+            HirExpressionKind::MethodCall(_, name, type_args, args, _)
+                if self.glyph_ids.contains(&expr.id)
+                    && type_args.is_empty()
+                    && args.len() == 1
+                    && matches!(self.interner.resolve(*name), "maximus" | "minimus") =>
+            {
+                10
+            }
             HirExpressionKind::Assign(_, _) | HirExpressionKind::ConversioAssign { .. } => 1,
             // `⇇` sits between assignment and the ternary level: the target
             // and value are complete ternaries (parser locks it just above

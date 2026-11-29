@@ -213,3 +213,44 @@ fn math_atom_glyph_requires_authored_marker() {
     assert_eq!(ctx.render_with_glyph_ids(&literal, &[HirId(1)]), "π");
     assert_ne!(ctx.render(&literal), "π");
 }
+
+#[test]
+fn extrema_glyph_precedence_and_explicit_method() {
+    let mut ctx = Ctx::new();
+    let a = ctx.path("a");
+    let b = ctx.path("b");
+    let c = ctx.path("c");
+    let max = ctx.interner.intern("maximus");
+    let make = |id, lhs: HirExpression, rhs: HirExpression| HirExpression {
+        id: HirId(id),
+        kind: HirExpressionKind::MethodCall(
+            Box::new(lhs),
+            max,
+            Vec::new(),
+            vec![HirCallArg {
+                name: None,
+                spread: false,
+                marker: None,
+                span: rhs.span,
+                expr: rhs,
+            }],
+            None,
+        ),
+        ty: None,
+        span: Span::new(0, 0),
+    };
+    let right = make(3, b.clone(), c.clone());
+    let tree = make(2, a.clone(), right);
+    assert_eq!(
+        ctx.render_with_glyph_ids(&tree, &[HirId(2), HirId(3)]),
+        "a ⊔ (b ⊔ c)"
+    );
+    let left = make(3, a.clone(), b.clone());
+    let tree = make(2, left, c);
+    assert_eq!(
+        ctx.render_with_glyph_ids(&tree, &[HirId(2), HirId(3)]),
+        "a ⊔ b ⊔ c"
+    );
+    let explicit = make(2, a, b);
+    assert_eq!(ctx.render(&explicit), "a.maximus(b)");
+}

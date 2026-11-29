@@ -448,6 +448,20 @@ impl super::FaberCodegen<'_> {
                 }
             }
             HirExpressionKind::MethodCall(receiver, name, type_args, args, _)
+                if self.glyph_ids.contains(&expr.id)
+                    && type_args.is_empty()
+                    && args.len() == 1
+                    && matches!(self.interner.resolve(*name), "maximus" | "minimus") =>
+            {
+                self.write_expr_prec(receiver, 9, names, surface, writer);
+                writer.write(if self.interner.resolve(*name) == "maximus" {
+                    " ⊔ "
+                } else {
+                    " ⊓ "
+                });
+                self.write_expr_prec(&args[0].expr, 10, names, surface, writer);
+            }
+            HirExpressionKind::MethodCall(receiver, name, type_args, args, _)
                 if type_args.is_empty()
                     && args.is_empty()
                     && self.glyph_ids.contains(&expr.id)

@@ -188,3 +188,41 @@ fn math_atom_rounds_into_a_decimal_slot_where_a_long_literal_cannot() {
     let written = first_issue("functio f() → d64 {\n    redde 3.14159265358979323846264338328\n}");
     assert_eq!(written.as_deref(), Some("decimal_literal_out_of_range"));
 }
+
+#[test]
+fn extrema_glyph_witness_distinguishes_explicit_method() {
+    for (source, expected, witnessed) in [
+        (
+            "functio f(f32 x, f32 y) → f32 { redde x ⊔ y }",
+            "maximus",
+            true,
+        ),
+        (
+            "functio f(f32 x, f32 y) → f32 { redde x ⊓ y }",
+            "minimus",
+            true,
+        ),
+        (
+            "functio f(f32 x, f32 y) → f32 { redde x.maximus(y) }",
+            "maximus",
+            false,
+        ),
+        (
+            "functio f(tensor<f32, [2]> x, tensor<f32, [2]> y) → tensor<f32, [2]> { redde x ⊓ y }",
+            "minimus",
+            true,
+        ),
+    ] {
+        let fixture = analyze_ok_la(source);
+        let expr = returned_expr(&fixture);
+        let HirExpressionKind::MethodCall(_, name, _, args, _) = &expr.kind else {
+            panic!("expected method twin: {:?}", expr.kind);
+        };
+        assert_eq!(fixture.interner.resolve(*name), expected);
+        assert_eq!(args.len(), 1);
+        assert_eq!(
+            fixture.result.presentation.glyph_ids.contains(&expr.id),
+            witnessed
+        );
+    }
+}

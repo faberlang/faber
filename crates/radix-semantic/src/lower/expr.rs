@@ -167,6 +167,12 @@ pub fn lower_expr(lowerer: &mut Lowerer, expr: &Expr) -> HirExpression {
             if bin.op == radix_syntax::BinOp::CoalesceEach {
                 lowerer.presentation.coalesce_each_ids.push(id);
             }
+            if matches!(
+                bin.op,
+                radix_syntax::BinOp::Maximum | radix_syntax::BinOp::Minimum
+            ) {
+                lowerer.presentation.glyph_ids.push(id);
+            }
             lowerer.lower_binarius(bin)
         }
         ExprKind::Unary(unary) => lowerer.lower_unarius(unary, id),

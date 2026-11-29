@@ -154,3 +154,45 @@ fn source_float_param_round_trips_through_faber_emitter_in_both_locales() {
         FloatParamLocale { english: false },
     );
 }
+
+fn extrema_emit(source: &str, from: &FloatParamLocale, to: &FloatParamLocale) -> String {
+    let mut parsed = parse_source(source, from);
+    assert!(parsed.success(), "parse: {:?}", parsed.errors);
+    let program = parsed.program.take().unwrap();
+    let mut interner = parsed.interner;
+    let mut config = PassConfig::base();
+    if from.english {
+        config.locale_pack = Some(
+            radix_semantic::locale::LocalePack::from_toml_path(
+                radix_semantic::locale::workspace_locale_pack_path("en"),
+            )
+            .unwrap(),
+        );
+    }
+    let analysis = radix_semantic::analyze(&program, &config, &mut interner);
+    assert!(analysis.success(), "analysis: {:?}", analysis.diagnostics);
+    FaberCodegen::new(&analysis.types, &interner)
+        .generate(analysis.hir.as_ref().unwrap(), &analysis.presentation, to)
+        .unwrap()
+        .code
+}
+
+#[test]
+fn extrema_glyph_roundtrip_and_conversion() {
+    let la = FloatParamLocale { english: false };
+    let en = FloatParamLocale { english: true };
+    let input = "functio clamp(f32 x, f32 lo, f32 hi) → f32 { redde x ⊔ lo ⊓ hi }";
+    let latin = extrema_emit(input, &la, &la);
+    assert!(latin.contains("x ⊔ lo ⊓ hi"), "{latin}");
+    assert_eq!(latin, extrema_emit(&latin, &la, &la));
+    let english = extrema_emit(input, &la, &en);
+    assert!(english.contains("x ⊔ lo ⊓ hi"), "{english}");
+    assert_eq!(english, extrema_emit(&english, &en, &en));
+    let back = extrema_emit(&english, &en, &la);
+    assert_eq!(latin, back);
+
+    let grouped = "functio f(f32 a, f32 b, f32 c) → f32 { redde a ⊓ (b ⊔ c) * 2.0 }";
+    let formatted = extrema_emit(grouped, &la, &la);
+    assert!(formatted.contains("a ⊓ (b ⊔ c) * 2.0"), "{formatted}");
+    assert_eq!(formatted, extrema_emit(&formatted, &la, &la));
+}
