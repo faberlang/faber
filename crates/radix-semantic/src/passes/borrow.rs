@@ -1606,7 +1606,7 @@ impl<'a> BorrowChecker<'a> {
     /// writable argument (`mut`, `own`) must not overlap another argument's
     /// tracked storage places. Root identities, field paths, recorded field
     /// storage, ordinary aliases, record arguments, and known view origins
-    /// contribute to the comparison via `same_root_places_overlap`: sibling
+    /// contribute to the comparison via `same_root_structurally_overlaps`: sibling
     /// fields of one record are disjoint unless backed by overlapping storage,
     /// while the same field, a prefix path, a whole record beside one of its
     /// fields, or a divergence through record-typed fields overlap. Read-only

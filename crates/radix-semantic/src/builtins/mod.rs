@@ -113,8 +113,8 @@ pub fn register_frame_types_if_needed(
 ///
 /// Supply syntax, resolver, type table, interner, and existing items from the same analysis,
 /// after registration and source type lowering but before typechecking. `locale_pack` must
-/// agree with the registration scan. The gate order is `forma`, `erratum`, `trapped`, then
-/// frame types; leaves preserve existing items and prevent duplicate definition IDs. Frame
+/// agree with the registration scan. The gate order is `forma`, `erratum`, `trapped`, `faults`,
+/// then frame types; leaves preserve existing items and prevent duplicate definition IDs. Frame
 /// leaves use `status` before `scrinium` so the lifecycle enum precedes its envelope.
 ///
 /// Missing registration rows silently skip the affected items. Appended items use synthetic

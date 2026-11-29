@@ -373,12 +373,12 @@ pub struct ImportedFileInterface {
     /// Device (`@ nucleum`) contracts of exported functions, keyed like
     /// `exports`. Persisted by resolver snapshots with compiled-body policy.
     device_contracts: FxHashMap<LexSymbol, InterfaceDeviceContract>,
-    /// Ordinary-callable eligibility assertions, keyed by the same consumer surfaces as exports.
-    /// Kept separate from device roles: an eligible helper is not thereby a kernel or fragment.
     /// Exported functions flagged `field_walk_template`, with optional imported HIR body.
     field_walk_templates: FxHashMap<LexSymbol, Option<ImportedFieldWalkTemplate>>,
     /// Exported functions assigned to `RadixLane::Air`.
     air_callables: FxHashSet<LexSymbol>,
+    /// Ordinary-callable eligibility assertions, keyed by the same consumer surfaces as exports.
+    /// Kept separate from device roles: an eligible helper is not thereby a kernel or fragment.
     eligibility_contracts: FxHashMap<LexSymbol, InterfaceEligibilityContract>,
     /// Precomputed `comparable` typus-parameter flags for exported generic functions.
     comparable_functions: FxHashMap<LexSymbol, Vec<bool>>,
