@@ -1,0 +1,65 @@
+//! Companion unit tests for operator routing, unary dispatch, coalesce, and list operator labels.
+
+use super::list_operator_spelling;
+use crate::passes::typecheck::test_support::{assert_accepts_la, assert_rejects_with_issue_la};
+use radix_hir::HirBinOp;
+
+#[test]
+fn list_operator_spelling_covers_every_collection_operator() {
+    let expected = [
+        (HirBinOp::Add, "+"),
+        (HirBinOp::Sub, "-"),
+        (HirBinOp::Mul, "*"),
+        (HirBinOp::Div, "/"),
+        (HirBinOp::Mod, "%"),
+        (HirBinOp::TrueDiv, "÷"),
+        (HirBinOp::Hadamard, "⊙"),
+        (HirBinOp::HadamardDiv, "⊘"),
+        (HirBinOp::Lt, "≺"),
+        (HirBinOp::Gt, "≻"),
+        (HirBinOp::LtEq, "≤"),
+        (HirBinOp::GtEq, "≥"),
+        (HirBinOp::ApproxEq, "≅"),
+        (HirBinOp::ApproxNotEq, "≇"),
+        (HirBinOp::And, "and"),
+        (HirBinOp::Or, "or"),
+    ];
+    for (op, spelling) in expected {
+        assert_eq!(list_operator_spelling(op), spelling);
+    }
+}
+
+#[test]
+fn unary_negation_accepts_i64_min_literal_and_rejects_non_numeric() {
+    assert_accepts_la("incipit { sit i64 x ← -9223372036854775808 }");
+    assert_rejects_with_issue_la(
+        "incipit { sit _ x ← -\"salve\" }",
+        "numeric_operand_required",
+    );
+}
+
+#[test]
+fn unary_not_and_bit_not_enforce_operand_categories() {
+    assert_accepts_la("incipit { sit bivalens b ← non verum }");
+    assert_rejects_with_issue_la("incipit { sit _ b ← non 1 }", "boolean_operand_required");
+    assert_accepts_la("incipit { sit i32 n ← 1\n sit _ m ← ¬n }");
+    assert_rejects_with_issue_la("incipit { sit _ m ← ¬1.5 }", "integer_operand_required");
+}
+
+#[test]
+fn binary_text_concatenation_rejects_mixed_non_text_operand() {
+    assert_accepts_la("incipit { sit textus s ← \"a\" + \"b\" }");
+    assert_rejects_with_issue_la(
+        "incipit { sit _ s ← \"a\" + 1 }",
+        "string_operands_required",
+    );
+}
+
+#[test]
+fn coalesce_checks_optional_fallback_type_contract() {
+    assert_accepts_la("functio pick(numerus ∪ nihil x) → numerus { redde x vel 0 }");
+    assert_rejects_with_issue_la(
+        "functio pick(numerus ∪ nihil x) → numerus { redde x vel \"bad\" }",
+        "coalesce_fallback_type_mismatch",
+    );
+}

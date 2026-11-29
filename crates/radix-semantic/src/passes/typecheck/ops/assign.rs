@@ -1,0 +1,347 @@
+//! Assignment (`←`), conversion assignment (`↤`), and postfix update (`↑`/`↓`) checking.
+//!
+//! `expr.rs` delegates `Assign` and `ConversionAssign` here; `stmt.rs` delegates postfix
+//! increment/decrement. Place validation lives in `access.rs`, store policy in `store.rs`,
+//! and conversion routing in `convert.rs`.
+//!
+//! Checking invalidates target flow facts, validates lvalues, updates binding-level
+//! shifted-view and namespace-alias facts on ordinary assignment, and verifies that
+//! conversion assignment destinations contain no unresolved monomorphic inference holes.
+//! Invalid source appends diagnostics without rolling back partial metadata updates.
+
+use super::{
+    ASSIGNMENT_TYPE_MISMATCH, ISSUE_CONVERSION_ASSIGN_INFERENCE_HOLE_DESTINATION,
+    ISSUE_CONVERSION_ASSIGN_ROUTE_UNSUPPORTED, POSTFIX_INC_DEC_NUMBER_OPERAND,
+};
+use crate::passes::typecheck::TypeChecker;
+use crate::passes::typecheck::intrinsics::ISSUE_TENSOR_EDGE_VIEW_REQUIRES_RESOLUTION;
+use crate::passes::typecheck::store::StoreSite;
+use crate::{Primitive, SemanticErrorKind, Type, TypeId};
+use handroll::FxHashSet;
+use radix_hir::{HirConversioTarget, HirExpression, HirExpressionKind};
+use radix_lexer::{Span, Symbol};
+
+impl TypeChecker<'_> {
+    /// Check the writable place and integer category for postfix `↑`/`↓`.
+    ///
+    /// Both directions use the same check; `_op` is intentionally unused. Invalidates
+    /// the target's flow facts and annotates it through `check_lvalue`. This does not
+    /// calculate an updated value or prove absence of runtime overflow, and has no
+    /// return type because it checks a statement. Write-once local legality is left
+    /// to definite assignment rather than established by this check.
+    ///
+    /// # Errors
+    ///
+    /// Non-integers and decimal widths append an operand diagnostic at `span`;
+    /// lvalue errors may also be recorded. Diagnostics do not undo target annotations
+    /// or restore invalidated facts.
+    pub fn check_inc_dec(
+        &mut self,
+        _op: radix_hir::HirIncDecOp,
+        target: &mut HirExpression,
+        span: Span,
+    ) {
+        self.invalidate_assignment_target(target);
+        let target_ty = self.check_lvalue(target);
+        if !self.is_integer(target_ty) {
+            self.invalid_operand_types(POSTFIX_INC_DEC_NUMBER_OPERAND, span);
+        }
+        let (_, payload) = self
+            .types
+            .peel_access_marker(self.resolve_inferred_type(target_ty));
+        if matches!(
+            self.types.get(payload),
+            Type::SizedNumeric(Primitive::Numerus, width) if width.is_decimal()
+        ) {
+            self.invalid_operand_types(POSTFIX_INC_DEC_NUMBER_OPERAND, span);
+        }
+    }
+
+    /// Check `target ← value` using the receiving place's type as store context.
+    ///
+    /// The resolved HIR operands and checker facts must describe the same analysis.
+    /// Place validation belongs to `check_lvalue`; range and acquisition checks use
+    /// `check_store_expr`. The ordinary path restores a saved bare-binding flow fact
+    /// while checking the value, then records the store-index proof and invalidates
+    /// the target again. Only binding type refinements are reinstated: invalidated range
+    /// and field facts are not restored. A shader path accepts an `f32` three-vector
+    /// into a bare-path four-vector target without normal carrier unification.
+    ///
+    /// Tracks unresolved shifted tensor views on bare bindings, clears stale view
+    /// facts for other values, and rejects storing unresolved views into projections.
+    /// A bare binding also gains or loses namespace-alias status according to whether
+    /// its source is a direct namespace path. Own-view destinations check acquisition
+    /// of the right-hand side. These metadata updates follow the ordinary store path;
+    /// invalid-target, copy-refusal, and shader early returns do not perform them.
+    /// This checks a store but does not execute one or enforce write-once local legality.
+    ///
+    /// # Errors
+    ///
+    /// Returns the destination type even after many store/type diagnostics, including
+    /// lvalue diagnostics that retain a place type. A target typed as `error_type` or
+    /// an unresolved projected edge view returns `error_type`. The value is still
+    /// checked when the target has the error type or copy acquisition is refused.
+    /// A failed check can leave inference and assignment metadata changed.
+    pub fn check_assign(
+        &mut self,
+        target: &mut HirExpression,
+        value: &mut HirExpression,
+    ) -> TypeId {
+        // The value is evaluated before the store takes effect, so a flow
+        // fact on the target still holds for the value expression. Save it,
+        // type the lvalue from the declared cell, re-arm the fact for the
+        // value check, and drop it again once the store is checked.
+        let saved_target_fact = match &target.kind {
+            HirExpressionKind::Path(def_id) => {
+                self.lookup_binding(*def_id).map(|info| (*def_id, info))
+            }
+            _ => None,
+        };
+        self.invalidate_assignment_target(target);
+        let target_ty = self.check_lvalue(target);
+        if target_ty == self.error_type {
+            self.check_expr(value);
+            return self.error_type;
+        }
+        if self.reject_copy_into_value(value) {
+            self.check_expr(value);
+            return target_ty;
+        }
+        let site = self.assignment_store_site(target);
+        if let Some((def_id, info)) = saved_target_fact {
+            self.reinstate_flow_fact(def_id, info);
+        }
+        let value_ty = self.check_store_expr(value, target_ty, site);
+        self.reject_explicit_named_store(value, value_ty, Some(target_ty));
+        // The store happens after its right-hand side: prove an indexed target
+        // against the facts that survive it.
+        self.record_store_index_proof(target);
+        self.invalidate_assignment_target(target);
+        if !self.update_assigned_edge_view_facts(target, value) {
+            return self.error_type;
+        }
+        self.unify_carrier_assign(value_ty, target_ty, value.span, ASSIGNMENT_TYPE_MISMATCH);
+        self.update_assigned_namespace_alias(target, value);
+        if self.types.is_own_view(target_ty) {
+            self.check_own_bind_rhs(value);
+        }
+        target_ty
+    }
+
+    /// Track unresolved shifted tensor views on bare bindings and reject projected targets.
+    fn update_assigned_edge_view_facts(
+        &mut self,
+        target: &HirExpression,
+        value: &HirExpression,
+    ) -> bool {
+        let unresolved_edge_view = self
+            .tensor_edge_policies
+            .shifted_expressions
+            .contains(&value.id);
+        let edge_view_context = self
+            .tensor_edge_policies
+            .shifted_view_expressions
+            .get(&value.id)
+            .copied();
+        if unresolved_edge_view {
+            let HirExpressionKind::Path(binding) = &target.kind else {
+                self.invalid_operand_types(ISSUE_TENSOR_EDGE_VIEW_REQUIRES_RESOLUTION, value.span);
+                return false;
+            };
+            self.tensor_edge_policies.shifted_bindings.insert(*binding);
+            if let Some(context) = edge_view_context {
+                self.tensor_edge_policies
+                    .shifted_view_bindings
+                    .insert(*binding, context);
+            }
+            return true;
+        }
+        if let HirExpressionKind::Path(binding) = &target.kind {
+            self.tensor_edge_policies.shifted_bindings.remove(binding);
+            self.tensor_edge_policies
+                .shifted_view_bindings
+                .remove(binding);
+        }
+        true
+    }
+
+    /// Update whether a bare assigned binding aliases a namespace binding.
+    fn update_assigned_namespace_alias(&mut self, target: &HirExpression, value: &HirExpression) {
+        let HirExpressionKind::Path(binding) = &target.kind else {
+            return;
+        };
+        if self.lookup_binding(*binding).is_none() {
+            return;
+        }
+        let namespace_alias = matches!(
+            &value.kind,
+            HirExpressionKind::Path(source) if self.is_namespace_binding(*source)
+        );
+        if namespace_alias {
+            self.namespace_aliases.insert(*binding);
+        } else {
+            self.namespace_aliases.remove(binding);
+        }
+    }
+
+    /// Build assignment diagnostic context from the receiving place.
+    ///
+    /// Bare bindings contribute their name and optional inferred-type source;
+    /// fields contribute their field name. Missing metadata and other projections
+    /// leave those details absent rather than inventing a source or display name.
+    fn assignment_store_site(&self, target: &HirExpression) -> StoreSite {
+        let site = StoreSite::new(radix_hir::HirStoreKind::Assignment);
+        match &target.kind {
+            HirExpressionKind::Path(def_id) => {
+                let site = site.inferred_from(self.inferred_slot_sources.get(def_id).copied());
+                match self.binding_names.get(def_id) {
+                    Some(name) => site.named(*name),
+                    None => site,
+                }
+            }
+            HirExpressionKind::Field(_, name) => site.named(*name),
+            _ => site,
+        }
+    }
+
+    /// Check conversion-directed assignment (`target ↤ source`) against a place type.
+    ///
+    /// Validate the place and invalidate its flow facts before checking the source.
+    /// The destination must have no hole detected by `destination_type_has_inference_hole`;
+    /// it is not inferred from the source. Delegate conversion admission to `check_conversion`
+    /// using that destination. `params` are conversion-policy symbols from this
+    /// analysis's interner; an empty slice supplies no policy arguments. `recovery`
+    /// is an inline conversion-failure fallback, or `None` when absent, and is passed
+    /// through to the conversion checker. Unlike `check_assign`, this path neither
+    /// reinstates a saved binding refinement for the source nor records a post-source
+    /// store-index proof or updates shifted-view/namespace-alias binding metadata.
+    ///
+    /// # Errors
+    ///
+    /// Returns `error_type` for a target with the error type, a detected destination
+    /// hole, or an otherwise successful enum (`Ordo`) conversion route, since assignment
+    /// HIR cannot carry that route. Other lvalue/conversion diagnostics can accompany
+    /// the returned destination type. Invalid-target/copy-refusal paths still check the
+    /// source but do not visit recovery here. Registered conversion-function routes
+    /// are not rejected by this local gate, but the local `route` is not retained on
+    /// assignment HIR; a destination type alone does not certify a preserved route.
+    pub fn check_conversion_assign(
+        &mut self,
+        target: &mut HirExpression,
+        source: &mut HirExpression,
+        recovery: Option<&mut HirExpression>,
+        params: &[Symbol],
+        span: Span,
+    ) -> TypeId {
+        self.invalidate_assignment_target(target);
+        let target_ty = self.check_lvalue(target);
+        if target_ty == self.error_type {
+            self.check_expr(source);
+            return self.error_type;
+        }
+        if self.reject_copy_into_value(source) {
+            self.check_expr(source);
+            return target_ty;
+        }
+        // The destination type must resolve before conversion checking: an
+        // inference-hole destination (e.g. `sit xs ← []`) cannot name a
+        // conversion target.
+        let target_resolved = self.resolve_inferred_type(target_ty);
+        if self.destination_type_has_inference_hole(target_resolved) {
+            self.error_issue(
+                SemanticErrorKind::TypeMismatch,
+                ISSUE_CONVERSION_ASSIGN_INFERENCE_HOLE_DESTINATION,
+                target.span,
+            );
+            self.check_expr(source);
+            return self.error_type;
+        }
+        let mut conversion_target = HirConversioTarget::Type(target_ty);
+        let mut route = None;
+        let result_ty = self.check_conversion(
+            source,
+            &mut conversion_target,
+            params,
+            recovery,
+            &mut route,
+            span,
+        );
+        // `↤` carries no conversion row to its backends yet: an `ordo` row
+        // fails closed here instead of reaching emission unrouted. Write
+        // `target ← source ↦ T` instead.
+        // This route gate does not reject registered conversion functions.
+        if matches!(route, Some(radix_hir::HirConversioRoute::Ordo { .. }))
+            && result_ty != self.error_type
+        {
+            self.invalid_conversion(ISSUE_CONVERSION_ASSIGN_ROUTE_UNSUPPORTED, span);
+            return self.error_type;
+        }
+        target_ty
+    }
+
+    /// Probe conversion destinations for unresolved monomorphic type variables.
+    ///
+    /// Walks the explicitly handled containers, references, aliases, tuples, unions,
+    /// and applied type arguments with a visited set. It does not inspect size/index
+    /// arguments, union inference holes, marker holes, or unlisted type variants;
+    /// queue/stack elements and function signatures are among the unvisited edges.
+    /// Thus `false` is this probe's result, not proof that every kind of inference
+    /// state in an arbitrary type graph is resolved.
+    fn destination_type_has_inference_hole(&self, ty: TypeId) -> bool {
+        let mut seen = FxHashSet::default();
+        self.destination_type_has_inference_hole_inner(ty, &mut seen)
+    }
+
+    /// Walk supported type edges once per resolved `TypeId` to avoid revisiting cycles.
+    ///
+    /// `seen` belongs to one destination probe. Revisiting an ID contributes no new
+    /// hole; only an encountered `Type::Infer` returns `true` directly.
+    fn destination_type_has_inference_hole_inner(
+        &self,
+        ty: TypeId,
+        seen: &mut FxHashSet<TypeId>,
+    ) -> bool {
+        let resolved = self.resolve_inferred_type(ty);
+        if !seen.insert(resolved) {
+            return false;
+        }
+        match self.types.get(resolved) {
+            Type::Infer(_) => true,
+            Type::Array(inner)
+            | Type::BoundedArray { element: inner, .. }
+            | Type::RangedArray { element: inner, .. }
+            | Type::Set(inner)
+            | Type::Tensor(inner, _)
+            | Type::Sparsa(inner, _)
+            | Type::Matrix(inner, _)
+            | Type::Vector(inner, _)
+            | Type::Atomic(inner)
+            | Type::Complex(inner)
+            | Type::Intervallum(inner, _)
+            | Type::Option(inner) => self.destination_type_has_inference_hole_inner(*inner, seen),
+            Type::Map(key, value) | Type::Ledger(key, value) => {
+                self.destination_type_has_inference_hole_inner(*key, seen)
+                    || self.destination_type_has_inference_hole_inner(*value, seen)
+            }
+            Type::Ref(_, inner) | Type::Alias(_, inner) => {
+                self.destination_type_has_inference_hole_inner(*inner, seen)
+            }
+            Type::Union(types) => types
+                .iter()
+                .any(|member| self.destination_type_has_inference_hole_inner(*member, seen)),
+            Type::Tuple(types) => types
+                .iter()
+                .any(|member| self.destination_type_has_inference_hole_inner(*member, seen)),
+            Type::Applied(base, args) => {
+                self.destination_type_has_inference_hole_inner(*base, seen)
+                    || args.iter().any(|arg| match arg {
+                        radix_types::AppliedArg::Type(id) => {
+                            self.destination_type_has_inference_hole_inner(*id, seen)
+                        }
+                        radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Via(_) => false,
+                    })
+            }
+            _ => false,
+        }
+    }
+}

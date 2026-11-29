@@ -1,0 +1,144 @@
+//! Companion unit tests for scalar numeric shape helpers and numeric operator admission.
+
+use super::{
+    IntFamily, NumericShape, either_policy, family_mismatch_issue, float_f64_shape,
+    numeric_bin_shapes_conflict, u64_signed_width_pair,
+};
+use crate::passes::typecheck::ops::{
+    MODULAR_WORD_FAMILY_MISMATCH, NUMERIC_ARITHMETIC_OPERANDS_IDENTICAL,
+    POLICY_FLOAT_FAMILY_MISMATCH, SATURATING_WORD_FAMILY_MISMATCH,
+};
+use crate::passes::typecheck::test_support::{assert_accepts_la, assert_rejects_with_issue_la};
+use crate::{NumericWidth, Primitive};
+use radix_lexer::Symbol;
+use radix_types::FloatPolicy;
+
+fn shape(prim: Primitive, width: Option<NumericWidth>, family: IntFamily) -> NumericShape {
+    NumericShape {
+        prim,
+        width,
+        family,
+    }
+}
+
+#[test]
+fn numeric_bin_shapes_conflict_detects_family_and_policy_width_mismatches() {
+    let plain_i32 = shape(
+        Primitive::Numerus,
+        Some(NumericWidth::I32),
+        IntFamily::Plain,
+    );
+    let plain_i64 = shape(
+        Primitive::Numerus,
+        Some(NumericWidth::I64),
+        IntFamily::Plain,
+    );
+    let mod_u32 = shape(
+        Primitive::Numerus,
+        Some(NumericWidth::U32),
+        IntFamily::Modular,
+    );
+    let trap_f32 = shape(
+        Primitive::Fractus,
+        Some(NumericWidth::F32),
+        IntFamily::Policy(FloatPolicy::Trapping),
+    );
+    let trap_f64 = shape(
+        Primitive::Fractus,
+        Some(NumericWidth::F64),
+        IntFamily::Policy(FloatPolicy::Trapping),
+    );
+
+    assert!(!numeric_bin_shapes_conflict(
+        Some(plain_i32),
+        Some(plain_i64)
+    ));
+    assert!(numeric_bin_shapes_conflict(Some(plain_i32), Some(mod_u32)));
+    assert!(numeric_bin_shapes_conflict(Some(trap_f32), Some(trap_f64)));
+    assert!(!numeric_bin_shapes_conflict(Some(trap_f32), Some(trap_f32)));
+    assert!(!numeric_bin_shapes_conflict(None, Some(mod_u32)));
+}
+
+#[test]
+fn family_mismatch_issue_preserves_diagnostic_precedence() {
+    let float_param = shape(Primitive::Fractus, None, IntFamily::FloatParam(Symbol(1)));
+    let policy = shape(
+        Primitive::Fractus,
+        Some(NumericWidth::F32),
+        IntFamily::Policy(FloatPolicy::Trapping),
+    );
+    let saturating = shape(
+        Primitive::Numerus,
+        Some(NumericWidth::U16),
+        IntFamily::Saturating,
+    );
+    let modular = shape(
+        Primitive::Numerus,
+        Some(NumericWidth::U16),
+        IntFamily::Modular,
+    );
+    let plain = shape(
+        Primitive::Numerus,
+        Some(NumericWidth::U16),
+        IntFamily::Plain,
+    );
+
+    assert_eq!(
+        family_mismatch_issue(Some(float_param), Some(policy)),
+        NUMERIC_ARITHMETIC_OPERANDS_IDENTICAL
+    );
+    assert_eq!(
+        family_mismatch_issue(Some(policy), Some(saturating)),
+        POLICY_FLOAT_FAMILY_MISMATCH
+    );
+    assert_eq!(
+        family_mismatch_issue(Some(saturating), Some(modular)),
+        SATURATING_WORD_FAMILY_MISMATCH
+    );
+    assert_eq!(
+        family_mismatch_issue(Some(modular), Some(plain)),
+        MODULAR_WORD_FAMILY_MISMATCH
+    );
+}
+
+#[test]
+fn width_and_policy_predicates_classify_pairs_symmetrically() {
+    assert!(u64_signed_width_pair(NumericWidth::U64, NumericWidth::I32));
+    assert!(u64_signed_width_pair(NumericWidth::I64, NumericWidth::U64));
+    assert!(!u64_signed_width_pair(NumericWidth::U64, NumericWidth::U32));
+    assert!(!u64_signed_width_pair(NumericWidth::I32, NumericWidth::I64));
+
+    let f32_plain = shape(
+        Primitive::Fractus,
+        Some(NumericWidth::F32),
+        IntFamily::Plain,
+    );
+    let f64_plain = shape(
+        Primitive::Fractus,
+        Some(NumericWidth::F64),
+        IntFamily::Plain,
+    );
+    let f32_policy = shape(
+        Primitive::Fractus,
+        Some(NumericWidth::F32),
+        IntFamily::Policy(FloatPolicy::Trapping),
+    );
+    assert!(float_f64_shape(f32_plain, f64_plain));
+    assert!(float_f64_shape(f64_plain, f32_plain));
+    assert!(!float_f64_shape(f32_plain, f32_policy));
+    assert!(either_policy(f32_plain, f32_policy));
+    assert!(!either_policy(f32_plain, f64_plain));
+}
+
+#[test]
+fn scalar_arithmetic_and_common_type_reject_incompatible_families() {
+    assert_accepts_la("functio f(f32 a, f64 b) → f64 { redde a + b }");
+    assert_rejects_with_issue_la(
+        "functio f(i32 a, f32 b) → f32 { redde a + b }",
+        "numeric_family_crossing_requires_conversio",
+    );
+    assert_rejects_with_issue_la(
+        "functio f(bivalens c) → numerus { redde c ✓ 1 ✗ \"x\" }",
+        "common_type_mismatch",
+    );
+}

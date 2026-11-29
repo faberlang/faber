@@ -1,0 +1,209 @@
+//! Range and collection membership (`∈`/`∉`) operator resolution and admission.
+//!
+//! `expr.rs` intercepts membership binary operators and delegates them to `check_membership`
+//! before calling `check_binary`. This module resolves whether the right operand is an
+//! `intervallum` (rewriting to `InRange`/`NotInRange`) or a collection (rewriting to
+//! `Between`/`NotBetween`), probes for unresolved element/key types before unification, and
+//! widens lossless narrower integer members to match the collection's element/key slot.
+
+use super::{
+    MEMBERSHIP_OPERAND_TYPE_MISMATCH, MEMBERSHIP_OPERAND_UNRESOLVED, MEMBERSHIP_OVER_TEXT,
+    MEMBERSHIP_REQUIRES_COLLECTION,
+};
+use crate::passes::typecheck::TypeChecker;
+use crate::{NumericWidth, Primitive, SemanticErrorKind, Type, TypeId};
+use radix_hir::{HirBinOp, HirExpression};
+use radix_lexer::Span;
+
+impl TypeChecker<'_> {
+    /// Resolve `∈`/`∉` from the right operand's static carrier.
+    ///
+    /// The caller supplies a membership operator and mutable resolved-HIR operands.
+    /// Both operands are checked first. An `intervallum` selects `InRange`/`NotInRange`
+    /// and uses range admission; other carriers select `Between`/`NotBetween` and use
+    /// `check_membership_rhs`. Negation is preserved even when rechecking a node whose
+    /// operator was already resolved. This prevents lowering from having to guess
+    /// whether membership means range or collection containment.
+    /// Always returns `bivalens`, including after operand diagnostics. The four
+    /// membership variants are the caller's precondition, not checked here: another
+    /// operator would also be overwritten as non-negated membership.
+    ///
+    /// # Errors
+    ///
+    /// Range-bound or collection/key incompatibility is reported through diagnostics,
+    /// not the result type. The operator remains rewritten even after a rejection.
+    pub(in crate::passes::typecheck) fn check_membership(
+        &mut self,
+        op: &mut HirBinOp,
+        lhs: &mut HirExpression,
+        rhs: &mut HirExpression,
+    ) -> TypeId {
+        let negated = matches!(*op, HirBinOp::NotBetween | HirBinOp::NotInRange);
+        let lhs_ty = self.check_expr(lhs);
+        let rhs_ty = self.check_expr(rhs);
+        if let Some(bound) = self.intervallum_bound_type(rhs_ty) {
+            *op = if negated {
+                HirBinOp::NotInRange
+            } else {
+                HirBinOp::InRange
+            };
+            self.check_range_membership_operand(lhs_ty, bound, lhs.span);
+        } else {
+            *op = if negated {
+                HirBinOp::NotBetween
+            } else {
+                HirBinOp::Between
+            };
+            self.check_membership_rhs(lhs, rhs_ty, lhs.span, rhs.span);
+        }
+        self.bool_type()
+    }
+
+    /// Validate collection membership against a known element or key type.
+    ///
+    /// IDs and spans belong to this analysis. After resolving aliases/substitutions
+    /// and peeling an access marker, lists (including bounded/ranged forms), sets,
+    /// maps, and ledgers are admitted. Maps and ledgers test keys, not values. The
+    /// left type is assignment-unified with that element/key and diagnosed at the
+    /// left span on mismatch.
+    ///
+    /// Probe the right carrier or its immediate element/key before unification so a
+    /// left operand cannot supply the missing type of an empty collection. Inference,
+    /// union, and marker holes are diagnosed as unresolved; an outer error type also
+    /// counts as unresolved, but an error element/key is left to earlier diagnostics.
+    /// This probe is not a recursive search for holes in nested types.
+    ///
+    /// A checked integer member narrower than an integer element/key is retyped to the
+    /// slot before unification (`widen_narrow_integer_member`), so the member HIR leaves
+    /// this analysis at the collection's carrier.
+    ///
+    /// # Errors
+    ///
+    /// Text carriers (bounded or not) use `membership_over_text`; other unsupported
+    /// carriers use `membership_requires_collection`. Unresolved probed types use
+    /// `membership_operand_unresolved`. Right-side rejections append a `TypeMismatch`
+    /// issue at `rhs_span` with the original right type as `found`; element/key
+    /// unification diagnoses at `lhs_span`. No success flag is returned; apart from the
+    /// narrowed-integer widening, no source expression is rewritten by this helper.
+    pub(in crate::passes::typecheck) fn check_membership_rhs(
+        &mut self,
+        lhs: &mut HirExpression,
+        rhs_ty: TypeId,
+        lhs_span: Span,
+        rhs_span: Span,
+    ) {
+        let lhs_ty = lhs.ty.unwrap_or(self.error_type);
+        let (_, payload) = self
+            .types
+            .peel_access_marker(self.resolve_inferred_type(rhs_ty));
+        let payload = self.resolve_inferred_type(payload);
+        let shape = self.types.get(payload).clone();
+        let probed = match &shape {
+            Type::Array(elem)
+            | Type::Set(elem)
+            | Type::BoundedArray { element: elem, .. }
+            | Type::RangedArray { element: elem, .. } => Some(*elem),
+            Type::Map(key, _) | Type::Ledger(key, _) => Some(*key),
+            _ => None,
+        };
+        let unresolved = match probed {
+            // The unresolved probe must precede unification: the candidate element
+            // must not infer the collection's missing element/key type from membership.
+            Some(probed) => self.is_unresolved_membership_type(probed, false),
+            None => self.is_unresolved_membership_type(payload, true),
+        };
+        if unresolved {
+            self.reject_membership_operand(MEMBERSHIP_OPERAND_UNRESOLVED, rhs_ty, rhs_span);
+            return;
+        }
+        match shape {
+            Type::Array(elem)
+            | Type::Set(elem)
+            | Type::BoundedArray { element: elem, .. }
+            | Type::RangedArray { element: elem, .. } => {
+                let lhs_ty = self.widen_narrow_integer_member(lhs, lhs_ty, elem);
+                self.unify_assign_issue(lhs_ty, elem, lhs_span, MEMBERSHIP_OPERAND_TYPE_MISMATCH);
+            }
+            Type::Map(key, _) | Type::Ledger(key, _) => {
+                let lhs_ty = self.widen_narrow_integer_member(lhs, lhs_ty, key);
+                self.unify_assign_issue(lhs_ty, key, lhs_span, MEMBERSHIP_OPERAND_TYPE_MISMATCH);
+            }
+            Type::Primitive(Primitive::Textus | Primitive::Ascii)
+            | Type::BoundedTextus { .. }
+            | Type::BoundedAscii { .. } => {
+                // Text containment uses a method, not collection membership.
+                self.reject_membership_operand(MEMBERSHIP_OVER_TEXT, rhs_ty, rhs_span);
+            }
+            _ => self.reject_membership_operand(MEMBERSHIP_REQUIRES_COLLECTION, rhs_ty, rhs_span),
+        }
+    }
+
+    /// Retype a narrowed integer member to the collection's integer element or key slot.
+    ///
+    /// The range rule types integer expressions such as `seed % 400009` at their smallest
+    /// width, while a collection's membership call is built at the element carrier, so a
+    /// plain same-family integer member narrower than an integer slot is retyped to the
+    /// slot when the widening is lossless. Assignment already admits that pair, and the
+    /// member HIR then carries the slot type, so lowering and every backend read the
+    /// carrier the collection stores. Float and decimal slots, policy-family members,
+    /// and non-lossless crossings keep the authored type and are diagnosed by the
+    /// unification below. Sets the member's checked type to the slot and returns the
+    /// type to unify: the slot when retyped, otherwise the supplied `lhs_ty`.
+    fn widen_narrow_integer_member(
+        &mut self,
+        lhs: &mut HirExpression,
+        lhs_ty: TypeId,
+        slot: TypeId,
+    ) -> TypeId {
+        let member = self
+            .types
+            .peel_access_marker(self.resolve_inferred_type(lhs_ty))
+            .1;
+        let slot_resolved = self
+            .types
+            .peel_access_marker(self.resolve_inferred_type(slot))
+            .1;
+        let (Some(member_shape), Some(slot_shape)) = (
+            self.numeric_shape(member),
+            self.numeric_shape(slot_resolved),
+        ) else {
+            return lhs_ty;
+        };
+        let (Some(mw), Some(sw)) = (member_shape.width, slot_shape.width) else {
+            return lhs_ty;
+        };
+        if member_shape.prim != Primitive::Numerus
+            || slot_shape.prim != Primitive::Numerus
+            || member_shape.family != slot_shape.family
+            || mw == sw
+            || !NumericWidth::is_widening_assignable(mw, sw)
+        {
+            return lhs_ty;
+        }
+        lhs.ty = Some(slot);
+        slot
+    }
+
+    /// Report a rejected membership right operand with its type as `found`.
+    fn reject_membership_operand(&mut self, issue: &'static str, rhs_ty: TypeId, span: Span) {
+        let found = self.format_type_for_diagnostic(rhs_ty);
+        self.error_issue_with_args(
+            SemanticErrorKind::TypeMismatch,
+            issue,
+            span,
+            &[("found", found)],
+        );
+    }
+
+    /// Whether a membership right operand (or its element or key type) is an
+    /// unresolved inference state rather than a type. `error_counts` adds the
+    /// error type, which only the right operand itself reports.
+    fn is_unresolved_membership_type(&self, ty: TypeId, error_counts: bool) -> bool {
+        let resolved = self.resolve_inferred_type(ty);
+        match self.types.get(resolved) {
+            Type::Infer(_) | Type::InferUnion(_) | Type::MarkerHole { .. } => true,
+            Type::Error => error_counts,
+            _ => false,
+        }
+    }
+}
