@@ -717,6 +717,41 @@ fn range_reductions_refuse_nonrange_lockstep() {
             && arg.value == "reduction outside the C range-sum subset")
     );
 
+    let mut mixed_hir = analyzed.hir.clone();
+    let S::Expr(range_print) = &mixed_hir.entry.as_ref().unwrap().statements[2].kind else {
+        panic!("range reduction")
+    };
+    let E::Scribe(_, range_args) = &range_print.kind else {
+        panic!("scribe")
+    };
+    let E::Reduction { source, .. } = &range_args[0].kind else {
+        panic!("reduction")
+    };
+    let range_source = (**source).clone();
+    let S::Expr(list_print) = &mut mixed_hir.entry.as_mut().unwrap().statements[1].kind else {
+        panic!("list reduction")
+    };
+    let E::Scribe(_, list_args) = &mut list_print.kind else {
+        panic!("scribe")
+    };
+    let E::Reduction {
+        binding, lockstep, ..
+    } = &mut list_args[0].kind
+    else {
+        panic!("reduction")
+    };
+    lockstep.push(HirReductionLockstep {
+        source: range_source,
+        binding: binding.unwrap(),
+    });
+    let err = crate::CCodegen::new(&mixed_hir, &analyzed.interner)
+        .generate(&mixed_hir, &analyzed.types, &analyzed.interner)
+        .expect_err("range companion on a non-range primary remains refused");
+    assert!(
+        err.args.iter().any(|arg| arg.name == "construct"
+            && arg.value == "reduction outside the C range-sum subset")
+    );
+
     let mut range_hir = analyzed.hir.clone();
     let S::Expr(list_print) = &range_hir.entry.as_ref().unwrap().statements[1].kind else {
         panic!("list reduction")
