@@ -2837,6 +2837,17 @@ pub mod device {
         params: &[I64, I64],
         ret: Some(I64),
     };
+    /// Embedder-only resolution of a pending shifted view under one custom edge policy:
+    /// (handle, remap code pointer, transform code pointer or zero) -> handle. Each code pointer
+    /// is the address of the policy callback's function-value shim, which takes the run arena, one
+    /// unused environment word, the policy receiver and the callback arguments. The bridge keeps
+    /// the pointers with the resolved view, bypasses both callbacks for an in-bounds read, and
+    /// reports a policy-coordinate failure with the interpreter's diagnostic identity.
+    pub const TENSOR_LIMES_CUSTOM: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_limes_custom",
+        params: &[I64, Ptr, Ptr],
+        ret: Some(I64),
+    };
     /// Embedder-only zero-copy transpose of the last two axes: (handle) -> handle.
     pub const TENSOR_TRANSPOSE: RuntimeSymbol = RuntimeSymbol {
         name: "__faber_clif_v1_tensor_transpose",
@@ -3311,6 +3322,7 @@ pub mod device {
             TENSOR_EXPAND.name,
             TENSOR_SHIFT.name,
             TENSOR_LIMES_BUILTIN.name,
+            TENSOR_LIMES_CUSTOM.name,
             TENSOR_TRANSPOSE.name,
             TENSOR_MATERIALIZE.name,
             TENSOR_SLICE_ND.name,
