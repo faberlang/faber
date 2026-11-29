@@ -492,5 +492,6 @@ with `l_` unconditionally. The prefixes identify binding kind rather than
 Faber syntax or a source-name collision; consult target-specific naming rules
 for non-binding identifiers.
 - `references/compiler-source-presentation.md` — charters, roadsigns and rationale comments
+- `references/whitepaper.md` — living LaTeX whitepaper thesis, structure, peer comparisons, and reproducible empirical receipts
 
 Read only the reference the task needs, then inspect the live paths.
