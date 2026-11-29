@@ -244,8 +244,9 @@ impl super::FaberCodegen<'_> {
     /// module binding per source binding. Private imports omit an explicit `sit` when the binding
     /// equals the parser's path-derived default, while public imports retain it as the named
     /// re-export surface. The caller handles annotations; each emitted declaration
-    /// ends with a newline. Target-native imports are rejected upstream by
-    /// `radix-semantic::passes::import_target`.
+    /// ends with a newline. A target-native import writes its retained target word after
+    /// `importa` and before the path (`importa_sugar` arm 2); compiling targets
+    /// refuse mismatches upstream via `radix-semantic::passes::import_target`.
     fn write_import_item(
         &self,
         import: &HirImport,
@@ -255,8 +256,15 @@ impl super::FaberCodegen<'_> {
         let write_head = |writer: &mut CodeWriter| {
             writer.write(surface.keyword(TokenKind::Importa));
             writer.write(" ");
-            writer.write(surface.keyword(TokenKind::Ex));
-            writer.write(" ");
+            if let Some(target) = import.target {
+                // Target-native form: the target word replaces `ex` and precedes the path
+                // (`importa <target> "<path>" …`).
+                writer.write(&self.symbol_to_string(target));
+                writer.write(" ");
+            } else {
+                writer.write(surface.keyword(TokenKind::Ex));
+                writer.write(" ");
+            }
             self.write_symbol_literal(import.path, writer);
             if import.visibility == radix_syntax::Visibility::Publica {
                 writer.write(" ");

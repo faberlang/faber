@@ -802,15 +802,23 @@ impl TypeChecker<'_> {
     /// checks to admit unchecked member use. A conflicting build target appends
     /// the import-target diagnostic without undoing those entries.
     /// Common checking and FHIR analysis defer target binding; without an
-    /// interner, the mismatch check is also skipped. No imported module is loaded
+    /// interner, the mismatch check is also skipped. Authored-form emission
+    /// (`HirFhir`, `HirFaber`) keeps the import's target word, so the mismatch
+    /// check is skipped there too. No imported module is loaded
     /// or executed here; `import_target.rs` owns target-spelling comparison.
     fn collect_target_import(&mut self, import: &radix_hir::HirImport, span: radix_lexer::Span) {
         for import_item in &import.items {
             self.import_receivers.insert(import_item.def_id);
             self.trusted_imports.insert(import_item.def_id);
         }
-        // Neither common checking nor artifact production selects a build target.
-        if !self.check_backend || self.target == radix_target::Target::HirFhir {
+        // Neither common checking nor artifact production selects a build target, and
+        // authored-form emission keeps the import's target word instead of binding it.
+        if !self.check_backend
+            || matches!(
+                self.target,
+                radix_target::Target::HirFhir | radix_target::Target::HirFaber
+            )
+        {
             return;
         }
         let Some(interner) = self.interner else {

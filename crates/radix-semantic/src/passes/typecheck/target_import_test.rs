@@ -112,3 +112,10 @@ fn the_runner_is_refused_by_name() {
         .map(|arg| arg.value.as_str());
     assert_eq!(build, Some("interpreter"));
 }
+
+#[test]
+fn authored_form_emission_targets_keep_the_target_native_import() {
+    for build in [Target::HirFhir, Target::HirFaber] {
+        test_support::assert_accepts_for_target_la(CALL_AND_MEMBER, build);
+    }
+}

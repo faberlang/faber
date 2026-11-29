@@ -67,6 +67,8 @@ pub fn mismatch(
 /// empty result means no import imposed a conflicting binding, including when
 /// the module has no imports. All mismatches are collected without mutation,
 /// module loading, or deciding whether the caller should stop compilation.
+/// Callers performing authored-form emission (`HirFhir`, `HirFaber`) skip
+/// this check and retain the authored import, target word included.
 ///
 /// # Panics
 ///

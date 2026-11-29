@@ -151,3 +151,66 @@ fn public_import_round_trip_preserves_binding_and_private_elision() {
     };
     assert_eq!(parsed.interner.resolve(name.name), "text");
 }
+
+#[test]
+fn target_native_import_re_emits_the_target_word_before_the_path() {
+    let types = TypeTable::new();
+    let mut interner = Interner::new();
+    let target = interner.intern("go");
+    let path = interner.intern("math");
+    let name = interner.intern("m");
+    let def_id = DefId(USER_DEF_ID_BASE + 1);
+    let hir = HirModule {
+        items: vec![HirItem {
+            id: HirId(1),
+            def_id,
+            annotations: Vec::new(),
+            kind: HirItemKind::Import(HirImport {
+                path,
+                visibility: Visibility::Privata,
+                items: vec![HirImportItem {
+                    def_id,
+                    name,
+                    alias: None,
+                }],
+                selective: false,
+                target: Some(target),
+            }),
+            span: Span::default(),
+        }],
+        entry: None,
+        entry_annotations: Vec::new(),
+        entry_args_name: None,
+        entry_is_async: false,
+    };
+    let mut codegen = FaberCodegen::new(&types, &interner);
+    let output = codegen
+        .generate(&hir, &empty_presentation(), &EnSurface)
+        .expect("target-native import emits");
+
+    // Grammar `importa_sugar` arm 2: the target word sits after `importa`, before the
+    // path, and replaces `ex`.
+    assert!(
+        output.code.contains("import go \"math\" let m\n"),
+        "the target word precedes the path and no `from` remains: {}",
+        output.code
+    );
+
+    let parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(&output.code, &EnSurface));
+    assert!(
+        parsed.success(),
+        "emitted target-native import reparse: {:?}",
+        parsed.errors
+    );
+    let program = parsed.program.expect("parsed target-native import module");
+    let [stmt] = program.statements.as_slice() else {
+        panic!("expected one import declaration in output: {}", output.code);
+    };
+    let StmtKind::Import(import) = &stmt.kind else {
+        panic!("expected an import declaration: {}", output.code);
+    };
+    let ImportKind::Named { name, .. } = &import.kind else {
+        panic!("expected a named import: {}", output.code);
+    };
+    assert_eq!(parsed.interner.resolve(name.name), "m");
+}

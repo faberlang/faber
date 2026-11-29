@@ -286,7 +286,10 @@ pub fn qualify_for_target(
             .map(|error| Diagnostic::from_semantic_error(name, body, error))
             .collect());
     }
-    if target == Target::HirFhir {
+    // Authored-form emission keeps a target-native import's binding: the target word is
+    // part of the authored source re-emitted verbatim. Compiling targets still refuse a
+    // mismatching import below and keep the lockstep refusal after it.
+    if keeps_authored_form(target) {
         return Ok(());
     }
     let refusals = import_target::check(&unit.hir, &unit.interner, target);
@@ -295,9 +298,6 @@ pub fn qualify_for_target(
             .iter()
             .map(|error| Diagnostic::from_semantic_error(name, body, error))
             .collect());
-    }
-    if keeps_authored_form(target) {
-        return Ok(());
     }
     crate::semantic::passes::reduction_lockstep_desugar::desugar(&mut unit.hir, &mut unit.types, &mut unit.interner);
     if let Some(error) = qualify_lockstep::find(&unit.hir, target, &unit.types) {

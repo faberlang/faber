@@ -119,13 +119,25 @@ fn a_target_native_import_binds_the_build_not_the_artifact() {
     let mut python = loaded(&neutral);
     qualify_for_target(&mut python, &config(Target::HirPython), "qualify.fab", "").expect("python accepts");
 
-    // Any other build refuses it by name, at load, Faber re-emission included.
-    for build in [
-        Target::HirRust,
-        Target::HirFaber,
-        Target::HirTypeScript,
-        Target::MirStepper,
-    ] {
+    // Faber re-emission keeps the authored import: no build binds it and the
+    // retained target word survives qualification.
+    let mut faber = loaded(&neutral);
+    qualify_for_target(&mut faber, &config(Target::HirFaber), "qualify.fab", "")
+        .expect("faber keeps the authored import");
+    let word = faber
+        .hir
+        .items
+        .iter()
+        .filter_map(|item| match &item.kind {
+            radix_hir::HirItemKind::Import(import) => import.target,
+            _ => None,
+        })
+        .next()
+        .expect("the import keeps its target");
+    assert_eq!(faber.interner.resolve(word), "python");
+
+    // Any compiling build refuses it by name at load.
+    for build in [Target::HirRust, Target::HirTypeScript, Target::MirStepper] {
         let mut unit = loaded(&neutral);
         let refused = qualify_for_target(&mut unit, &config(build), "qualify.fab", "")
             .err()
@@ -140,7 +152,7 @@ fn a_target_native_import_binds_the_build_not_the_artifact() {
 
 #[test]
 fn direct_analysis_for_another_target_still_refuses_the_import() {
-    for build in [Target::HirRust, Target::HirFaber] {
+    for build in [Target::HirRust] {
         let diagnostics = analyze(build, PYTHON_IMPORT)
             .err()
             .expect("refused at analysis");
@@ -151,6 +163,11 @@ fn direct_analysis_for_another_target_still_refuses_the_import() {
             "{build}: {diagnostics:?}"
         );
     }
+}
+
+#[test]
+fn direct_analysis_for_faber_re_emission_keeps_the_import() {
+    analyze(Target::HirFaber, PYTHON_IMPORT).expect("faber re-emission keeps a target-native import");
 }
 
 #[test]
