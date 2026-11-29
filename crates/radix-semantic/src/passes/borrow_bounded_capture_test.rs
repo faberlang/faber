@@ -1146,3 +1146,39 @@ fn bounded_value_reference_exemplars_have_expected_semantics() {
         }
     }
 }
+
+#[test]
+fn bounded_field_construction_behavior_cases_have_expected_semantics() {
+    for (case, expected) in [
+        (
+            include_str!(
+                "../../../../corpus/behavior/bounded-acquisition/copy-field-store-independent/main.fab"
+            ),
+            None,
+        ),
+        (
+            include_str!(
+                "../../../../corpus/behavior/bounded-acquisition/named-field-construction-reject/main.fab"
+            ),
+            Some("bounded_buffer_named_place"),
+        ),
+    ] {
+        let source = case
+            .split_once("+++ faber\n")
+            .unwrap()
+            .1
+            .split("\n+++ ")
+            .next()
+            .unwrap();
+        let result = analyze(source);
+        let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
+        match expected {
+            None => assert!(errors.is_empty(), "{errors:?}"),
+            Some(expected) => {
+                assert_eq!(errors.len(), 1, "{errors:?}");
+                assert_eq!(issue(errors[0]), Some(expected));
+                assert_eq!(crate::semantic_spec(errors[0].kind).code, "SEM067");
+            }
+        }
+    }
+}
