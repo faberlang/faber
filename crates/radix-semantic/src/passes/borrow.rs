@@ -2522,6 +2522,112 @@ impl<'a> BorrowChecker<'a> {
         names
     }
 
+    /// Maximum field-path depth expanded while walking alias and provenance
+    /// edges in [`Self::storage_places`], preventing unbounded path growth on
+    /// cyclic alias graphs.
+    const MAX_STORAGE_PLACE_PATH_LEN: usize = 32;
+
+    /// Record a candidate storage place if its field path stays within the
+    /// expansion cap and it has not been visited yet.
+    fn enqueue_storage_place(
+        places: &mut FxHashSet<PlaceKey>,
+        pending: &mut Vec<PlaceKey>,
+        place: PlaceKey,
+    ) {
+        if place.1.len() <= Self::MAX_STORAGE_PLACE_PATH_LEN && places.insert(place.clone()) {
+            pending.push(place);
+        }
+    }
+
+    /// Walk outgoing `bind_alias_roots` edges from `(cur_root, cur_path)`,
+    /// prepending each alias base path ahead of `cur_path`.
+    fn expand_forward_alias_places(
+        &self,
+        cur_root: DefId,
+        cur_path: &[radix_lexer::Symbol],
+        places: &mut FxHashSet<PlaceKey>,
+        pending: &mut Vec<PlaceKey>,
+    ) {
+        let Some(roots) = self.bind_alias_roots.get(&cur_root) else {
+            return;
+        };
+        for (base_root, base_path) in roots {
+            let mut next_path = base_path.clone();
+            next_path.extend(cur_path.iter().copied());
+            Self::enqueue_storage_place(places, pending, (*base_root, next_path));
+        }
+    }
+
+    /// Walk incoming `bind_alias_roots` edges targeting `cur_root`, translating
+    /// any structurally overlapping path onto each aliasing holder.
+    fn expand_reverse_alias_places(
+        &self,
+        cur_root: DefId,
+        cur_path: &[radix_lexer::Symbol],
+        places: &mut FxHashSet<PlaceKey>,
+        pending: &mut Vec<PlaceKey>,
+    ) {
+        for (holder, roots) in &self.bind_alias_roots {
+            for (base_root, base_path) in roots {
+                if *base_root != cur_root
+                    || !self.same_root_structurally_overlaps(cur_root, cur_path, base_path)
+                {
+                    continue;
+                }
+                let holder_path = cur_path
+                    .strip_prefix(base_path.as_slice())
+                    .map_or_else(Vec::new, <[radix_lexer::Symbol]>::to_vec);
+                Self::enqueue_storage_place(places, pending, (*holder, holder_path));
+            }
+        }
+    }
+
+    /// Append `suffix` onto every known provenance target and enqueue each
+    /// resulting place within the path-length cap.
+    fn expand_known_field_targets(
+        targets: &[PlaceKey],
+        suffix: &[radix_lexer::Symbol],
+        places: &mut FxHashSet<PlaceKey>,
+        pending: &mut Vec<PlaceKey>,
+    ) {
+        for (target_root, target_path) in targets {
+            let mut next_path = target_path.clone();
+            next_path.extend(suffix.iter().copied());
+            Self::enqueue_storage_place(places, pending, (*target_root, next_path));
+        }
+    }
+
+    /// Walk recorded `field_storage` provenance rows for `cur_root`, expanding
+    /// both deeper projections under a recorded field and enclosing record
+    /// places whose fields point to known storage targets.
+    fn expand_field_storage_places(
+        &self,
+        cur_root: DefId,
+        cur_path: &[radix_lexer::Symbol],
+        places: &mut FxHashSet<PlaceKey>,
+        pending: &mut Vec<PlaceKey>,
+    ) {
+        let Some(rows) = self.field_storage.get(&cur_root) else {
+            return;
+        };
+        for (row_path, prov) in rows {
+            if let Some(suffix) = cur_path.strip_prefix(row_path.as_slice()) {
+                match prov {
+                    FieldProvenance::Known(targets) => {
+                        Self::expand_known_field_targets(targets, suffix, places, pending);
+                    }
+                    FieldProvenance::Unknown => {
+                        Self::enqueue_storage_place(places, pending, (cur_root, Vec::new()));
+                    }
+                }
+            } else if row_path.starts_with(cur_path)
+                && let FieldProvenance::Known(targets) = prov
+            {
+                Self::expand_known_field_targets(targets, &[], places, pending);
+            }
+        }
+    }
+
     /// The storage places that overlap `place`, walking `bind_alias_roots`
     /// forward and backward (preserving field paths) and `field_storage`
     /// forward (so record fields and local bindings of record fields resolve to
@@ -2531,73 +2637,9 @@ impl<'a> BorrowChecker<'a> {
         let mut pending = vec![place.clone()];
         places.insert(place.clone());
         while let Some((cur_root, cur_path)) = pending.pop() {
-            if let Some(roots) = self.bind_alias_roots.get(&cur_root) {
-                for (base_root, base_path) in roots {
-                    let mut next_path = base_path.clone();
-                    next_path.extend(cur_path.iter().copied());
-                    if next_path.len() <= 32 {
-                        let next = (*base_root, next_path);
-                        if places.insert(next.clone()) {
-                            pending.push(next);
-                        }
-                    }
-                }
-            }
-            for (holder, roots) in &self.bind_alias_roots {
-                for (base_root, base_path) in roots {
-                    if *base_root == cur_root
-                        && self.same_root_structurally_overlaps(cur_root, &cur_path, base_path)
-                    {
-                        let holder_path = cur_path
-                            .strip_prefix(base_path.as_slice())
-                            .map_or_else(Vec::new, <[radix_lexer::Symbol]>::to_vec);
-                        if holder_path.len() <= 32 {
-                            let next = (*holder, holder_path);
-                            if places.insert(next.clone()) {
-                                pending.push(next);
-                            }
-                        }
-                    }
-                }
-            }
-            if let Some(rows) = self.field_storage.get(&cur_root) {
-                for (row_path, prov) in rows {
-                    if cur_path.starts_with(row_path.as_slice()) {
-                        let suffix = &cur_path[row_path.len()..];
-                        match prov {
-                            FieldProvenance::Known(targets) => {
-                                for (target_root, target_path) in targets {
-                                    let mut next_path = target_path.clone();
-                                    next_path.extend(suffix.iter().copied());
-                                    if next_path.len() <= 32 {
-                                        let next = (*target_root, next_path);
-                                        if places.insert(next.clone()) {
-                                            pending.push(next);
-                                        }
-                                    }
-                                }
-                            }
-                            FieldProvenance::Unknown => {
-                                let whole = (cur_root, Vec::new());
-                                if places.insert(whole.clone()) {
-                                    pending.push(whole);
-                                }
-                            }
-                        }
-                    } else if row_path.starts_with(cur_path.as_slice()) {
-                        match prov {
-                            FieldProvenance::Known(targets) => {
-                                for target in targets {
-                                    if target.1.len() <= 32 && places.insert(target.clone()) {
-                                        pending.push(target.clone());
-                                    }
-                                }
-                            }
-                            FieldProvenance::Unknown => {}
-                        }
-                    }
-                }
-            }
+            self.expand_forward_alias_places(cur_root, &cur_path, &mut places, &mut pending);
+            self.expand_reverse_alias_places(cur_root, &cur_path, &mut places, &mut pending);
+            self.expand_field_storage_places(cur_root, &cur_path, &mut places, &mut pending);
         }
         places
     }
@@ -4971,4 +5013,34 @@ fn closure_captures_tensor_view(
     };
     finder.visit_expr(body);
     finder.found
+}
+
+#[cfg(test)]
+pub(super) fn storage_places_for_test(
+    bind_alias_roots: FxHashMap<DefId, FxHashSet<PlaceKey>>,
+    field_storage: FxHashMap<DefId, Vec<(Vec<radix_lexer::Symbol>, Option<Vec<PlaceKey>>)>>,
+    query: &PlaceKey,
+) -> FxHashSet<PlaceKey> {
+    let resolver = Resolver::new();
+    let types = TypeTable::new();
+    let interner = Interner::new();
+    let mut checker = BorrowChecker::new(&resolver, &types, &interner, false, None);
+    checker.bind_alias_roots = bind_alias_roots;
+    checker.field_storage = field_storage
+        .into_iter()
+        .map(|(root, rows)| {
+            let converted = rows
+                .into_iter()
+                .map(|(path, known)| {
+                    let prov = match known {
+                        Some(targets) => FieldProvenance::Known(targets),
+                        None => FieldProvenance::Unknown,
+                    };
+                    (path, prov)
+                })
+                .collect();
+            (root, converted)
+        })
+        .collect();
+    checker.storage_places(query)
 }

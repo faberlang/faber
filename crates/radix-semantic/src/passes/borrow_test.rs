@@ -1826,3 +1826,120 @@ main {
         "conflict should name the borrowed place: {conflict:?}"
     );
 }
+
+#[test]
+fn storage_places_walks_forward_and_reverse_alias_chains() {
+    use handroll::{FxHashMap, FxHashSet};
+
+    let mut interner = Interner::new();
+    let f_a = interner.intern("a");
+    let f_b = interner.intern("b");
+    let f_c = interner.intern("c");
+
+    // `holder` aliases `(base, [a])`, and `leaf` aliases `(holder, [b])`.
+    let base = DefId(1);
+    let holder = DefId(2);
+    let leaf = DefId(3);
+
+    let mut bind_alias_roots = FxHashMap::default();
+    bind_alias_roots.insert(holder, FxHashSet::from_iter([(base, vec![f_a])]));
+    bind_alias_roots.insert(leaf, FxHashSet::from_iter([(holder, vec![f_b])]));
+
+    // Querying `(leaf, [c])` expands forward to `(holder, [b, c])` and `(base, [a, b, c])`.
+    let from_leaf = super::borrow::storage_places_for_test(
+        bind_alias_roots.clone(),
+        FxHashMap::default(),
+        &(leaf, vec![f_c]),
+    );
+    assert!(from_leaf.contains(&(leaf, vec![f_c])));
+    assert!(from_leaf.contains(&(holder, vec![f_b, f_c])));
+    assert!(from_leaf.contains(&(base, vec![f_a, f_b, f_c])));
+
+    // Querying `(base, [a, b, c])` expands backward to `(holder, [b, c])` and `(leaf, [c])`.
+    let from_base_deep = super::borrow::storage_places_for_test(
+        bind_alias_roots.clone(),
+        FxHashMap::default(),
+        &(base, vec![f_a, f_b, f_c]),
+    );
+    assert!(from_base_deep.contains(&(holder, vec![f_b, f_c])));
+    assert!(from_base_deep.contains(&(leaf, vec![f_c])));
+
+    // Querying whole `(base, [])` overlaps `(base, [a])` and maps reverse edge to `(holder, [])`.
+    let from_base_whole = super::borrow::storage_places_for_test(
+        bind_alias_roots,
+        FxHashMap::default(),
+        &(base, Vec::new()),
+    );
+    assert!(from_base_whole.contains(&(holder, Vec::new())));
+    assert!(from_base_whole.contains(&(leaf, Vec::new())));
+}
+
+#[test]
+fn storage_places_walks_field_provenance_known_and_unknown() {
+    use handroll::FxHashMap;
+
+    let mut interner = Interner::new();
+    let f_rec = interner.intern("rec");
+    let f_inner = interner.intern("inner");
+    let f_sub = interner.intern("sub");
+    let f_unk = interner.intern("unk");
+
+    let owner = DefId(10);
+    let target = DefId(11);
+
+    let mut field_storage = FxHashMap::default();
+    field_storage.insert(
+        owner,
+        vec![
+            (vec![f_rec], Some(vec![(target, vec![f_inner])])),
+            (vec![f_unk], None),
+        ],
+    );
+
+    // Deeper projection under known field preserves suffix onto target.
+    let from_field_sub = super::borrow::storage_places_for_test(
+        FxHashMap::default(),
+        field_storage.clone(),
+        &(owner, vec![f_rec, f_sub]),
+    );
+    assert!(from_field_sub.contains(&(target, vec![f_inner, f_sub])));
+
+    // Enclosing record includes known field targets directly.
+    let from_whole = super::borrow::storage_places_for_test(
+        FxHashMap::default(),
+        field_storage.clone(),
+        &(owner, Vec::new()),
+    );
+    assert!(from_whole.contains(&(target, vec![f_inner])));
+
+    // Unknown provenance widens back to whole owner root (which in turn sees known fields).
+    let from_unknown = super::borrow::storage_places_for_test(
+        FxHashMap::default(),
+        field_storage,
+        &(owner, vec![f_unk, f_sub]),
+    );
+    assert!(from_unknown.contains(&(owner, Vec::new())));
+    assert!(from_unknown.contains(&(target, vec![f_inner])));
+}
+
+#[test]
+fn storage_places_enforces_path_length_cap_on_cyclic_aliases() {
+    use handroll::{FxHashMap, FxHashSet};
+
+    let mut interner = Interner::new();
+    let step = interner.intern("next");
+    let cyclic = DefId(20);
+
+    // Self-referential alias `cyclic -> (cyclic, [next])` would grow forever without the cap.
+    let mut bind_alias_roots = FxHashMap::default();
+    bind_alias_roots.insert(cyclic, FxHashSet::from_iter([(cyclic, vec![step])]));
+
+    let places = super::borrow::storage_places_for_test(
+        bind_alias_roots,
+        FxHashMap::default(),
+        &(cyclic, Vec::new()),
+    );
+    assert!(places.contains(&(cyclic, vec![step; 32])));
+    assert!(!places.contains(&(cyclic, vec![step; 33])));
+    assert_eq!(places.len(), 33);
+}
