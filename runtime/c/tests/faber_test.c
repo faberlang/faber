@@ -392,7 +392,7 @@ int main(int argc, char **argv) {
             failures++;
         }
         translated = faber_regex_scan(&arena, "(x", "", &options, &error);
-        if (translated != NULL || error == NULL || strcmp(error, "unclosed group") != 0) {
+        if (translated != NULL || error == NULL || strcmp(error, "syntax: unclosed group") != 0) {
             fprintf(stderr, "FAIL regex unclosed group rejection\n");
             failures++;
         }
@@ -425,10 +425,10 @@ int main(int argc, char **argv) {
                       FABER_REGEX_CASE_INSENSITIVE | FABER_REGEX_MULTILINE);
             if ((flagged->options & FABER_REGEX_CASE_INSENSITIVE) == 0 ||
                 flagged->error != NULL || malformed_literal->error == NULL ||
-                strcmp(malformed_literal->error, "unclosed group") != 0 ||
+                strcmp(malformed_literal->error, "syntax: unclosed group") != 0 ||
                 strcmp(malformed_literal->pattern, "(") != 0 || malformed_literal->translated != NULL ||
                 literal->error != NULL || dynamic->error != NULL || invalid->error == NULL ||
-                strcmp(invalid->error, "unclosed group") != 0 || invalid->translated != NULL) {
+                strcmp(invalid->error, "syntax: unclosed group") != 0 || invalid->translated != NULL) {
                 fprintf(stderr, "FAIL regex deferred scanner error\n");
                 failures++;
             }
@@ -609,7 +609,7 @@ int main(int argc, char **argv) {
                 check_text("regex group after verbose-mode comment", verbose_capture, "a");
             }
         }
-        if (scoped_verbose_match == NULL || scoped_verbose_match->group_count != 3) {
+        if (scoped_verbose_match == NULL || scoped_verbose_match->group_count != 2) {
             fprintf(stderr, "FAIL regex scoped verbose comment capture slots\n");
             failures++;
         } else {
@@ -695,6 +695,124 @@ int main(int argc, char **argv) {
         check_text("regex split trailing empty", pieces->items[3], "");
         check_int("regex split empty pattern count", empty_pieces->len, 4);
         check_text("regex split first character", empty_pieces->items[1], "a");
+
+        /* Regression coverage for #4051: lazy empty-match, anchors, group repeat, Unicode names, syntax prefix. */
+        {
+            faber_regex *lazy_star = faber_regex_literal(&arena, "a*?", "");
+            faber_list_match *lazy_matches = faber_regex_find_all(&arena, lazy_star, "baaac");
+            faber_list_text *lazy_pieces = faber_regex_split(&arena, lazy_star, "baaac");
+            faber_text lazy_replaced = faber_regex_replace(&arena, lazy_star, "baaac", "-");
+            faber_regex *multi_A = faber_regex_literal(&arena, "(?m)\\Ab", "");
+            faber_regex *rep_grp = faber_regex_literal(&arena, "((a)|b)*", "");
+            faber_match *rep_match = faber_regex_find(&arena, rep_grp, "ab");
+            faber_regex *star_grp = faber_regex_literal(&arena, "(a*)*", "");
+            faber_match *star_match = faber_regex_find(&arena, star_grp, "b");
+            faber_regex *uni_name = faber_regex_literal(&arena, "(?P<\303\251>a)", "");
+            faber_match *uni_match = faber_regex_find(&arena, uni_name, "a");
+            faber_regex *bad_class = faber_regex_from_text(&arena, "\\d[");
+            faber_regex *scoped_p = faber_regex_literal(&arena, "(?P<x>(?i)a)b", "");
+            faber_regex *scoped_angle = faber_regex_literal(&arena, "(?<x>(?i)a)b", "");
+            check_int("regex lazy empty-match find_all count", lazy_matches->len, 6);
+            check_int("regex lazy empty-match split count", lazy_pieces->len, 7);
+            check_text("regex lazy empty-match replace", lazy_replaced, "-b-a-a-a-c-");
+            check_int("regex multiline \\A does not match after newline",
+                      faber_regex_matches(multi_A, "a\nb"), 0);
+            check_text("regex repeated group keeps last participating iteration",
+                       faber_match_group(&arena, rep_match, 2), "a");
+            check_text("regex star-of-star empty group participates",
+                       faber_match_group(&arena, star_match, 1), "");
+            check_text("regex unicode named group",
+                       faber_match_named(&arena, uni_name, uni_match, "\303\251"), "a");
+            check_int("regex P-named group scopes inline flags (match Ab)",
+                      faber_regex_matches(scoped_p, "Ab"), 1);
+            check_int("regex P-named group scopes inline flags (reject aB)",
+                      faber_regex_matches(scoped_p, "aB"), 0);
+            check_int("regex angle-named group scopes inline flags (match Ab)",
+                      faber_regex_matches(scoped_angle, "Ab"), 1);
+            check_int("regex angle-named group scopes inline flags (reject aB)",
+                      faber_regex_matches(scoped_angle, "aB"), 0);
+            {
+                faber_regex *ic_lit = faber_regex_literal(&arena, "(?i)\303\251", "");
+                faber_regex *ic_cls = faber_regex_literal(&arena, "(?i)[\303\251]", "");
+                faber_regex *ic_rng = faber_regex_literal(&arena, "(?i)[\303\200-\303\277]", "");
+                faber_regex *ic_neg = faber_regex_literal(&arena, "(?i)[^\303\251]", "");
+                faber_regex *ic_sigma = faber_regex_literal(&arena, "(?i)\317\203", "");
+                faber_regex *ic_long_s = faber_regex_literal(&arena, "(?i)[a-z]", "");
+                faber_regex *ic_sharp_s = faber_regex_literal(&arena, "(?i)\303\237", "");
+                check_int("regex icase unicode literal matches uppercase",
+                          faber_regex_matches(ic_lit, "\303\211"), 1);
+                check_int("regex icase unicode class matches uppercase",
+                          faber_regex_matches(ic_cls, "\303\211"), 1);
+                check_int("regex icase unicode range matches uppercase",
+                          faber_regex_matches(ic_rng, "\303\211"), 1);
+                check_int("regex icase negated unicode class excludes uppercase",
+                          faber_regex_matches(ic_neg, "\303\211"), 0);
+                check_int("regex icase sigma matches final sigma",
+                          faber_regex_matches(ic_sigma, "\317\202"), 1);
+                check_int("regex icase ascii range matches long s",
+                          faber_regex_matches(ic_long_s, "\305\277"), 1);
+                check_int("regex icase sharp-s does not full-fold to SS",
+                          faber_regex_matches(ic_sharp_s, "SS"), 0);
+                {
+                    faber_regex *ic_word = faber_regex_literal(&arena, "(?i)\\w", "");
+                    faber_regex *ic_nonword = faber_regex_literal(&arena, "(?i)\\W", "");
+                    faber_regex *re2_space = faber_regex_literal(&arena, "\\s", "");
+                    faber_regex *re2_nonspace = faber_regex_literal(&arena, "\\S", "");
+                    faber_regex *re2_space_cls = faber_regex_literal(&arena, "[\\s]", "");
+                    check_int("regex icase \\w matches Kelvin sign",
+                              faber_regex_matches(ic_word, "\342\204\252"), 1);
+                    check_int("regex icase \\w matches long s",
+                              faber_regex_matches(ic_word, "\305\277"), 1);
+                    check_int("regex icase \\W rejects Kelvin sign",
+                              faber_regex_matches(ic_nonword, "\342\204\252"), 0);
+                    check_int("regex \\s rejects vertical tab",
+                              faber_regex_matches(re2_space, "\v"), 0);
+                    check_int("regex \\S matches vertical tab",
+                              faber_regex_matches(re2_nonspace, "\v"), 1);
+                    check_int("regex [\\s] rejects vertical tab",
+                              faber_regex_matches(re2_space_cls, "\v"), 0);
+                    {
+                        faber_regex *vx_plain = faber_regex_literal(&arena, "(?x)[a b]", "");
+                        faber_regex *vx_esc = faber_regex_literal(&arena, "(?x)[a\\ b]", "");
+                        faber_regex *vx_cmt = faber_regex_literal(
+                            &arena, "(?x)[a # comment\n b]", "");
+                        faber_regex *vx_rng = faber_regex_literal(&arena, "(?x)[a - c]", "");
+                        faber_regex *vx_trail = faber_regex_literal(&arena, "(?x)[a - ]", "");
+                        check_int("regex verbose class matches a",
+                                  faber_regex_matches(vx_plain, "a"), 1);
+                        check_int("regex verbose class matches b",
+                                  faber_regex_matches(vx_plain, "b"), 1);
+                        check_int("regex verbose class excludes space",
+                                  faber_regex_matches(vx_plain, " "), 0);
+                        check_int("regex verbose class escaped space matches",
+                                  faber_regex_matches(vx_esc, " "), 1);
+                        check_int("regex verbose class comment skips to b",
+                                  faber_regex_matches(vx_cmt, "b"), 1);
+                        check_int("regex verbose class comment excludes #",
+                                  faber_regex_matches(vx_cmt, "#"), 0);
+                        check_int("regex verbose class comment excludes space",
+                                  faber_regex_matches(vx_cmt, " "), 0);
+                        check_int("regex verbose class range matches b",
+                                  faber_regex_matches(vx_rng, "b"), 1);
+                        check_int("regex verbose class range excludes space",
+                                  faber_regex_matches(vx_rng, " "), 0);
+                        check_int("regex verbose class range excludes hyphen",
+                                  faber_regex_matches(vx_rng, "-"), 0);
+                        check_int("regex verbose class trailing dash matches a",
+                                  faber_regex_matches(vx_trail, "a"), 1);
+                        check_int("regex verbose class trailing dash matches -",
+                                  faber_regex_matches(vx_trail, "-"), 1);
+                        check_int("regex verbose class trailing dash excludes space",
+                                  faber_regex_matches(vx_trail, " "), 0);
+                    }
+                }
+            }
+            if (bad_class->error == NULL || strncmp(bad_class->error, "syntax:", 7) != 0) {
+                fprintf(stderr, "FAIL regex unclosed class syntax prefix: %s\n",
+                        bad_class->error == NULL ? "no error" : bad_class->error);
+                failures++;
+            }
+        }
     }
 
     /* Lists of genus store pointers and keep the pointed-to objects aliased. */
