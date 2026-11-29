@@ -241,3 +241,66 @@ fn rust_is_an_emitted_host_target_for_thread_selection() {
     assert!(super::emitted_host_target(Target::HirGo));
     assert!(!super::emitted_host_target(Target::HirFaber));
 }
+
+#[cfg(feature = "hir-rust")]
+#[test]
+fn rust_host_worker_package_emit_input_preserves_fixed_and_default_policy() {
+    use radix::module::driver::{HostWorkerCount, WarnPolicy};
+
+    let dir = test_temp_dir("rust-worker-package-emit");
+    fs::create_dir_all(dir.join("src")).expect("src");
+    fs::write(
+        dir.join("faber.toml"),
+        "[package]\nname = \"lanes\"\nversion = \"0.1.0\"\n[library]\nprovider = \"lanes\"\n[paths]\nsource = \"src\"\n[build]\nkind = \"lib\"\ntargets = [\"rust\"]\n",
+    ).expect("manifest");
+    fs::write(
+        dir.join("src/lib.fab"),
+        r#"+++
+locale = "la"
++++
+@ nucleum
+@ publica
+functio lane_host(varia tensor<f32, [4]> out, de tensor<f32, [4]> src) → vacuum {
+    itera ex src apud [i] filum lane sit value {
+        out[i] ← value
+    }
+}
+"#,
+    )
+    .expect("source");
+    let input = vec![dir.path().display().to_string()];
+    for (workers, expected, forbidden) in [
+        (
+            Some(HostWorkerCount::Fixed(
+                std::num::NonZeroU32::new(1).unwrap(),
+            )),
+            "= 1usize; let ",
+            "available_parallelism()",
+        ),
+        (None, "available_parallelism()", "= 1usize; let "),
+    ] {
+        let (result, _) = super::compile_package_input(
+            &input,
+            false,
+            Target::HirRust,
+            None,
+            None,
+            workers,
+            &WarnPolicy::default(),
+            super::KernelPolicy::default(),
+        );
+        let Some(radix::Output::Rust(output)) = result.output else {
+            panic!("expected Rust output: {:?}", result.diagnostics);
+        };
+        assert!(
+            output.code.contains(expected),
+            "missing policy: {}",
+            output.code
+        );
+        assert!(
+            !output.code.contains(forbidden),
+            "unexpected policy: {}",
+            output.code
+        );
+    }
+}
