@@ -1490,7 +1490,7 @@ functio k(f32 x) → f32 {
 fn kernel_calls_an_ordinary_helper_during_device_lowering() {
     let source = r"
 functio helper(f32 x) → f32 {
-    redde x
+    redde x + 1.0
 }
 
 @ nucleum
@@ -1498,18 +1498,72 @@ functio k(f32 x) → f32 {
     redde helper(x)
 }
 ";
-    let session = Session::new(Config::default().with_latin_locale());
+    let session = Session::new(
+        Config::default()
+            .with_latin_locale()
+            .with_device_mode(crate::driver::DeviceMode::Eligible),
+    );
     let analysis =
         driver::analyze_source(&session, "device.fab", source, AnalyzeRequest::default()).expect("analyze source");
     let roles = device_roles_from_hir(&analysis.hir);
-    let lowered = crate::mir::lower_analyzed_unit(analysis.application_view(), MirLoweringOptions::default())
-        .expect("legal ordinary helper call must lower inside the kernel");
+    let lowered = crate::mir::lower_analyzed_unit(
+        analysis.application_view(),
+        MirLoweringOptions {
+            kernel_lowering: crate::mir::KernelLowering::Device,
+            infer_kernel_helpers: true,
+            ..Default::default()
+        },
+    )
+    .expect("legal ordinary helper call must lower inside the kernel");
+    let functions = &lowered.validated.program().functions;
+    let helper = functions
+        .iter()
+        .find(|f| {
+            f.source.is_some()
+                && f.name
+                    .is_some_and(|n| lowered.interner.resolve(n) == "helper")
+        })
+        .expect("host helper");
+    let (fragment, _) = lowered
+        .device_function_metadata
+        .iter()
+        .find(|(_, m)| m.identity.parent == helper.id && m.origin == MirFunctionOrigin::InferredKernelHelper)
+        .expect("inferred helper");
+    let entry = functions
+        .iter()
+        .find(|f| f.name.is_some_and(|n| lowered.interner.resolve(n) == "k") && f.shader_stage.is_some())
+        .expect("kernel");
+    assert!(
+        entry
+            .blocks
+            .iter()
+            .flat_map(|b| &b.statements)
+            .any(|s| matches!(
+                &s.kind,
+                MirStatementKind::Assign {
+                    value: MirValue { kind: MirValueKind::Binary { op: MirBinOp::Add, .. }, .. },
+                    ..
+                }
+            ))
+    );
+    let calls_helper = |callee: &MirCallee| match callee {
+        MirCallee::Function(id) => *id == helper.id || id == fragment,
+        MirCallee::Definition { source, .. } => Some(*source) == helper.source,
+        MirCallee::Closure(_) | MirCallee::Value(_) => false,
+    };
+    assert!(entry.blocks.iter().all(|block| {
+        block
+            .statements
+            .iter()
+            .all(|s| !matches!(&s.kind, MirStatementKind::Call { callee, .. } if calls_helper(callee)))
+            && !matches!(&block.terminator.kind, MirTerminatorKind::TryCall { callee, .. } if calls_helper(callee))
+    }));
     assert!(
         crate::mir::fragment_composition::surviving_fragment_calls_with_metadata(
             &lowered.validated.program().functions,
             &[],
             &roles,
-            &crate::mir::MirDeviceFunctionMetadataMap::default(),
+            &lowered.device_function_metadata,
         )
         .is_empty(),
         "no fragment call may survive composition"

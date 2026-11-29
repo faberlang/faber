@@ -618,16 +618,11 @@ fn no_user_code_accepts_a_thread_id_builtin() {
             builtin.spelling(),
             host.diagnostics
         );
-        // Kernel and fragment bodies: the legality rule rejects it.
-        for header in ["@ nucleum\n@ publica", "@ nucleum fragment"] {
-            let source =
-                format!("{header}\nfunctio k(f32 x) → f32 {{\n    {local}\n    redde x\n}}\n");
-            assert!(
-                !analyze_source_la(&source).is_ok(),
-                "{} accepted under `{header}`",
-                builtin.spelling()
-            );
-        }
+        // Kernel bodies: check the semantic diagnostic and builtin identity.
+        let source = format!(
+            "@ nucleum\n@ publica\nfunctio k(f32 x) → f32 {{\n    {local}\n    redde x\n}}\n"
+        );
+        expect_kernel_error(&source, RAW_LANE_ID, &[("builtin", builtin.spelling())]);
     }
 }
 

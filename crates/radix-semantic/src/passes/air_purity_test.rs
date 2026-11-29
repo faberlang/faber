@@ -441,10 +441,10 @@ functio loss(numerus x) → numerus {
 }
 
 // ---------------------------------------------------------------------------
-// S3-A2 (council B3): a DIFFERENTIABLE device function (`@ nucleum`/`@ nucleum
-// fragment` + `@ radix backward`) is admitted to the AIR lane — its AIR form
+// S3-A2 (council B3): a DIFFERENTIABLE device function (`@ nucleum`
+// + `@ radix backward`) is admitted to the AIR lane — its AIR form
 // generates the backward companion while its kernel form is the device
-// forward. The purity gate still rejects plain kernels/fragments without a
+// forward. The purity gate still rejects plain kernels without a
 // backward annotation (no over-relaxation).
 // ---------------------------------------------------------------------------
 
@@ -486,24 +486,6 @@ fn rejects_plain_kernel_in_air_lane() {
     let errors = air_errors(
         r#"
 @ nucleum
-@ radix lane "air"
-functio forward(tf32[2, 2] x) → tf32[2, 2] {
-    redde x ⊙ x
-}
-"#,
-    );
-
-    expect_air_issue(&errors, "kernel_device_function");
-}
-
-#[test]
-fn rejects_plain_nucleum_fragment_in_air_lane() {
-    // `@ nucleum fragment` is a device helper; without a backward annotation
-    // it is outside the v1 AIR subset (the fragment branch of the same
-    // rejection).
-    let errors = air_errors(
-        r#"
-@ nucleum fragment
 @ radix lane "air"
 functio forward(tf32[2, 2] x) → tf32[2, 2] {
     redde x ⊙ x

@@ -2,7 +2,7 @@ use super::*;
 use crate::analyze::{AnalysisSeams, analyze_package};
 use crate::library::LibraryResolver;
 use crate::test_support::{accept_manifest, test_locale_pack};
-use radix_module::driver::Config;
+use radix_module::driver::{Config, DeviceMode};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -39,7 +39,6 @@ fn write_kernel_package(dir: &Path) {
         dir.join("main.fab"),
         r"
 @ public
-@ kernel fragment
 fn helper(f32 x) → f32 {
     return x
 }
@@ -58,30 +57,26 @@ fn k(f32 x) → f32 {
 fn analyzed_package_omits_fragments_from_target_symbols() {
     let dir = temp_root("symbols");
     write_kernel_package(&dir);
-    let program = analyze_package(&Config::default(), &dir.join("main.fab"), &test_seams())
-        .expect("analyze nucleum package");
+    let program = analyze_package(
+        &Config::default().with_device_mode(DeviceMode::Eligible),
+        &dir.join("main.fab"),
+        &test_seams(),
+    )
+    .expect("analyze nucleum package");
     let metadata = metadata_for_program(&program).expect("nucleum metadata");
     assert_eq!(
         metadata.dispatch_and_reflection_names(),
         vec!["k".to_owned()]
     );
-    assert_eq!(
-        metadata.omitted_target_symbol_names(),
-        vec!["helper".to_owned()]
-    );
+    assert!(metadata.omitted_target_symbol_names().is_empty());
+    let exports: Vec<_> = program
+        .nodes
+        .values()
+        .flat_map(|node| node.export_names.iter())
+        .collect();
+    assert!(exports.contains(&&"helper".to_owned()), "{exports:?}");
+    assert!(exports.contains(&&"k".to_owned()), "{exports:?}");
     let symbols = target_symbol_exports(&program);
     assert!(symbols.contains(&"k".to_owned()), "{symbols:?}");
-    assert!(!symbols.contains(&"helper".to_owned()), "{symbols:?}");
-}
-
-#[test]
-fn signature_only_fragment_package_fails_at_analyze() {
-    let dir = temp_root("sigonly");
-    fs::write(
-        dir.join("main.fab"),
-        "@ public\n@ kernel fragment\nfn helper(f32 x) → f32\n",
-    )
-    .expect("source");
-    let err = analyze_package(&Config::default(), &dir.join("main.fab"), &test_seams());
-    assert!(err.is_err(), "signature-only fragment must fail closed");
+    assert!(symbols.contains(&"helper".to_owned()), "{symbols:?}");
 }
