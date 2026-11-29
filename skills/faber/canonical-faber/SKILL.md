@@ -94,11 +94,9 @@ finding. The live tree always wins over this library.
    forms: `static` module constants and class
    members (`PARSE010 static_decl_retired` / `static_member_retired`), `var`
    and run-time `const T x ← e` (`PARSE010 var_retired` /
-   `runtime_const_retired`; write `mut` / `let`), a `const` binder
-   (`binder_fixum_retired`), `int<W>`/`float<W>` wrappers
-   (`PARSE040 numeric_wrapper_retired`), `?:` ternary
-   (`PARSE030`), `T ∪ null` (`PARSE040`), `T?`, and `norma:hal/*` (`PKG001`). Violations of
-   the parent skill's hard rules that still compile (banned or invented forms)
+   `runtime_const_retired`; write `mut` / `let`), `?:` ternary
+   (`PARSE030`), `T ∪ null` (`PARSE040`), `T?`, and the parent skill's other
+   mainstream-language priors. Violations of the parent skill's hard rules that still compile (banned or invented forms)
    stay in scope.
 3. **Mechanical pass.** Walk every entry in `references/patterns.md` against
    the target. Every entry is asserted at its stated severity.
@@ -498,19 +496,17 @@ The leftover class is correct, not missed:
 - **Write-back** — the index writes into a collection, or feeds arithmetic on a different carrier.
 - **Byte-list walks** — `for from o` over `list<b8>` now checks and binds `u8`, but the MIR runner rejects it (`unsupported MIR lowering: itera collection before iterator MIR lowering`); a byte-list helper keeps `for range` + `get(i) coalesce 0 ∷ u8`.
 
-Aligned collections are no longer keep-class: the lockstep walk
+Aligned collections use the lockstep walk
 `for from a and b let x and y` (`corpus/reference/keyword/itera/lockstep-n2.fab`,
-`lockstep-n3.fab`; equal lengths are required, and a mismatch is refused) is the spelling for
-parallel-list comparisons once marked with a `legacy-L2` comment.
-Flag a hand-indexed zip over two lists whose lengths are equal by contract.
+`lockstep-n3.fab`; equal lengths are required, and a mismatch is refused) for
+parallel-list comparisons. Flag a hand-indexed zip over two lists whose lengths are equal by contract.
 
 A record or class field walk names the field with one `at` binding:
 `for from obj at [name] let value` (`corpus/reference/keyword/itera/campi-record.fab`).
 Its steps are unrolled per immediate instance field at compile time. No field order is
 promised, so a review flags code that assumes one; sum, count, or match on the name instead.
 
-The cleanup finished when no *convert-class* sites remained, not when no
-`.length()` hits remained. Report a range-plus-`get` walk only when the index re-indexes that one
+Report a range-plus-`get` walk only when the index re-indexes that one
 same collection.
 
 ### 6. Charset membership is `contains` or `∈ [..]`, not an or-nest
@@ -754,9 +750,8 @@ fn pin_rank1<size N>(tensor.NumericBlock t, string name) → tensor<f32, [N]> �
 }
 ```
 
-An earlier boundary — a size-generic pin on a `⇥ DenseError` function is
-SEM016, so pin only concrete shapes — no longer holds: size-generic pins
-check today (`pin_rank1<size N>` above; probed). Duplicate
+`size`-generic pins check on a `⇥ DenseError` function
+(`pin_rank1<size N>` above; probed). Duplicate
 flat-walk implementations of an operation a sibling module already exposes as
 a carrier are the finding; the fix is the shared carrier plus (when a
 dimensional type is needed) the pin.

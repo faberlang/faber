@@ -39,8 +39,6 @@ Differences that matter when writing source:
   `zh-Hans` `缺失` value, `无` type).
 - Width markers (`i8`..`u64`, `f16 f32 f64 bf16`) and the unbounded integer
   `inf` are bare and locale-invariant in every pack; they are not pack rows.
-  The wrapped forms `int<i32>`, `int<32>` and the hole `int<_>` are
-  `PARSE040 numeric_wrapper_retired`.
 - The convert-hint word `via` (`x ↦ u32 via hex`) is an ordinary keyword row in
   each pack.
 
@@ -248,8 +246,7 @@ precedence matters, inspect these live owners:
 - `crates/radix-module/src/driver/mod.rs::resolve_peeled_lex_pack`
 - `crates/radix-module/src/program/compile.rs` (package-aware compile + locale-pack threading)
 
-This route check matters because an old design document
-may describe intended behavior that differs from the current caller.
+This route check matters: verify behavior in the current callers.
 
 ## Code Locale Is Not Diagnostics Locale
 

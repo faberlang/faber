@@ -13,9 +13,6 @@ null test is `x is none` and its negation is `x not is none`
 `PARSE001 est_non_spelling`). `T ∪ null` in type position is
 `PARSE040 null_value_in_type_position`; the value test spelled with the null
 word (`x is null`) is `PARSE040 est_value_literal_names_equality`.
-`nihil` is not an English
-null-value alias: an unbound bare `nihil` in value position is
-`PARSE030 retired_null_value_spelling`; write `null` (the null type is `none`).
 
 Fences: a `fab` fence is a complete unit that passes `faber check`; a `text` fence is a ✗/✓ pair, a schematic (`…`) or a fragment that needs surrounding declarations.
 
@@ -36,10 +33,8 @@ Entry shape: `id` heading, bold one-line claim, one metadata line
 | ---- | ---- | ---- |
 | type-first-decl | canon-violation | declarations are type-first `T name`, never `name: T` |
 | nullable-union | canon-violation | nullability is `T ∪ none`, never an invented suffix |
-| flat-norma-imports | canon-violation | `norma:*` imports are flat; `norma:hal/*` is retired |
-| legacy-annotations | canon-violation | posture annotations `@ future` / `@ cursor` (la `@ futura` / `@ cursor`) are rejected with `PARSE010 future_annotation_retired` / `cursor_annotation_retired`; write `async` / `generator` after the parameters |
+| flat-norma-imports | canon-violation | `norma:*` imports are flat English module names |
 | externa-subsidia-library-source | canon-violation | `@ externa` / `@ subsidia` are rejected (SEM018); library source uses native Faber, `ad` templates, or explicit `panic` deferral |
-| legacy-scena-target | canon-violation | new MIR package work uses `fmir-*`, not `scena` |
 | anonymous-object-literal | non-preferred | construction states its destination: `Type { field = expr }`, `_ { … }` or bare `{ field = expr }` for a typed cell; quoted-key `{ "k": v }` is JSON, not a record |
 | empty-collection-type | canon-violation | empty collections carry a declared type with `empty`; the untyped `let x ← empty` is rejected |
 | optional-slot-sponte | non-preferred | omittable slots use the optional marker, not `∪ none` |
@@ -82,8 +77,8 @@ Entry shape: `id` heading, bold one-line claim, one metadata line
 | switch-for-equality-dispatch | non-preferred | literal-equality dispatch chains use `switch`/`case`/`default` (la `elige`/`casu`/`ceterum`), not `if x ≡ k then return` ladders |
 | kernel-region-split | non-preferred | mixed host-policy/tensor-math functions split: the wrapper keeps policy and I/O; the math reuses existing `kernel` leaves or becomes a public `kernel` the wrapper calls (`@ public` before the head; a private kernel is a helper only kernels may call) |
 | field-over-trivial-getter | non-preferred | a stored class field is the public read (`m.loss`); do not wrap it as `fn loss() { return self.loss }` |
-| class-field-modifier | canon-violation | every class field carries `let` / `mut` / `const` (type-level constant, with `=`); a bare `T name` field is rejected (PARSE010); `static` is retired |
-| module-constant-const | canon-violation | a module constant is `const T X = e`; module-level `static` is retired and a module-level `←` binding is rejected (`let`/`mut`/`const ← …` alike) |
+| class-field-modifier | canon-violation | every class field carries `let` / `mut` / `const` (type-level constant, with `=`); a bare `T name` field is rejected (PARSE010); `static` is refused (`static_member_retired`) |
+| module-constant-const | canon-violation | a module constant is `const T X = e`; module-level `static` is refused (`PARSE010 static_decl_retired`) and a module-level `←` binding is rejected (`let`/`mut`/`const ← …` alike) |
 | true-division-glyph | non-preferred | `/` on integers is floor division; a real quotient is `÷`, never `/` into a float slot |
 
 ## type-first-decl
@@ -143,39 +138,21 @@ fn divide(int a, int b) → int ∪ none {
 
 ## flat-norma-imports
 
-**`norma:*` module paths are flat and use the English module names; the nested `norma:hal/*` shape and the old Latin module names are retired.**
+**`norma:*` module paths are flat and use the English module names.**
 
-canon-violation · Evidence: live `lib/norma/src/` module layout (`fs`, `text`, `json`, `console`, `process`, `time`, `math`, …); both retired shapes fail with `PKG001 unknown_library_module`
+canon-violation · Evidence: live `lib/norma/src/` module layout (`fs`, `text`, `json`, `console`, `process`, `time`, `math`, …); an unknown module name fails with `PKG001 unknown_library_module`
 
 ```text
-# ✗ rejected (PKG001): retired nested path
-import from "norma:hal/json"
-
-# ✗ rejected (PKG001): retired Latin module name
-import from "norma:solum" let fs
-
 # ✓ flat English norma module path
 import from "norma:json"
 import from "norma:fs"
 ```
-
-## legacy-annotations
-
-**Do not use `@ future` / `@ cursor` annotations (la `@ futura` / `@ cursor`): they are compiler errors, not style findings.** Write the callable posture after the parameter list: `async` / `generator` (or `async generator`).
-
-canon-violation · Evidence: `grammar/EBNF.md` legacy async surface; the parser reports `PARSE010 future_annotation_retired` or `cursor_annotation_retired`. Scope: every occurrence; there is no accepted compatibility form.
 
 ## externa-subsidia-library-source
 
 **`@ externa` and `@ subsidia` do not exist: the compiler rejects both (`SEM018 annotatio_unknown_contract`, verified in en and la). Norma source (and the sibling libraries) uses native Faber, a codegen template (`ad`), or an explicit `panic` deferral naming the undispatched route.**
 
 canon-violation · Evidence: the compiler rejects both annotations (`SEM018`); a deferral is an explicit `panic` naming the undispatched route. Scope: library source trees; a hit anywhere is stale grammar.
-
-## legacy-scena-target
-
-**New MIR package work targets `fmir-text` or `fmir`; hidden legacy `scena` is retired.**
-
-canon-violation · Evidence: `faber targets` lists the live target names. Scope: manifests and build configuration (`faber.toml`), not `.fab` bodies.
 
 ## anonymous-object-literal
 
@@ -303,7 +280,7 @@ main {
 }
 ```
 
-Recovery is the `⊥` default: `count ↤ "x" ⊥ 0` stores 0 when the conversion fails. The old `⇥ recovery` spelling is rejected (`PARSE030 recovery_uses_exit_arrow`; `⇥` is the function error channel and never takes a value). Outside `main`, an unhandled failable conversion is `SEM011 failable_conversio_requires_handler`, so write `let int total ↤ "7" ⊥ 0` or give the function a `⇥ string` channel.
+Recovery is the `⊥` default: `count ↤ "x" ⊥ 0` stores 0 when the conversion fails. Outside `main`, an unhandled failable conversion is `SEM011 failable_conversio_requires_handler`, so write `let int total ↤ "7" ⊥ 0` or give the function a `⇥ string` channel.
 
 `↤` binds at the same precedence as `←` and is right-associative: `a ↤ b ↤ "42"` is `a ↤ (b ↤ "42")` (EBNF `assignment`). In a right-associated chain, `⊥ default` attaches to the nearest `↤`, not the outer one (probe: `a ↤ b ↤ "x" ⊥ 7` leaves both `a` and `b` at 7).
 
@@ -646,7 +623,7 @@ non-preferred · Evidence: `corpus/reference/type/tensor/bracket-access.fab` (`m
 # ✗ fixed-length data represented as an unbounded collection
 mut list<f32> input ← [0.0, 0.0, 0.0, 0.0]
 
-# ✓ dimensional type carries the shape (the typed zero `Type {}`; the retired tensor receiver method — `t.create(…)` — is `SEM011 tensor_crea_retired`)
+# ✓ dimensional type carries the shape (the typed zero `Type {}`)
 mut tf32[4] input ← tf32[4] {}
 ```
 
@@ -663,14 +640,11 @@ main {
 
 ## numeric-type-sugar-by-context
 
-**Width markers are bare everywhere (`list<u8>`, `i32`, `f32`, `inf`); the wrapped `list<int<u8>>` / `int<i32>` forms (la `numerus<i32>`) are `PARSE040 numeric_wrapper_retired`, not a style choice. Collection sugar (`lf32`, `tf32[2, 3]`, `mf32[4, 4]`, `lu32`, `lb8`) only in numeric-primary modules, chosen per module rather than per repository, with one `# STYLE:` line at the top of the file.**
+**Width markers are bare everywhere (`list<u8>`, `i32`, `f32`, `inf`). Collection sugar (`lf32`, `tf32[2, 3]`, `mf32[4, 4]`, `lu32`, `lb8`) only in numeric-primary modules, chosen per module rather than per repository, with one `# STYLE:` line at the top of the file.**
 
-non-preferred · The raw-bits list spellings `lb8`, `lb16`, `lb32`, `lb64` mean `list<b8>`, `list<b16>`, `list<b32>`, `list<b64>`; no other collection prefix takes bits widths. Evidence: the policy is chosen per module, not per repository (long collection head for general Faber, sugar for numeric/tensor-primary modules; wrapped forms are retired and rejected by the compiler); exemplar `corpus/reference/type/tensor/index-width.fab` (`let list<u32> origin ← [r, c]`). The policy words keep their `<W>` argument (`trapping<u8>`, `wrapping<u8>`, `saturating<u8>`; la `exactus`, `modulus`, `saturatus`) — those are not retired wrappers.
+non-preferred · The raw-bits list spellings `lb8`, `lb16`, `lb32`, `lb64` mean `list<b8>`, `list<b16>`, `list<b32>`, `list<b64>`; no other collection prefix takes bits widths. Evidence: the policy is chosen per module, not per repository (long collection head for general Faber, sugar for numeric/tensor-primary modules); exemplar `corpus/reference/type/tensor/index-width.fab` (`let list<u32> origin ← [r, c]`). The policy words keep their `<W>` argument (`trapping<u8>`, `wrapping<u8>`, `saturating<u8>`; la `exactus`, `modulus`, `saturatus`).
 
 ```text
-# ✗ rejected (PARSE040 numeric_wrapper_retired): retired wrapped width
-mut list<int<u8>> out ← empty
-
 # ✓ bare width marker in general code
 mut list<u8> out ← empty
 
@@ -689,9 +663,9 @@ main {
 
 ## endian-conversion-not-manual-packing
 
-**Byte payloads are `list<b8>` (la `lista<b8>`) with typed endian conversion (`↦ u32 via be|le`), never hand-rolled shift-and-append packing. The reverse direction is native too: `x ↦ list<b8, size N> via le|be` for one number, `list<f32> ↦ list<b8> via le|be` or `tensor<E, shape> ↦ list<b8> via le|be` for a whole list or tensor (`corpus/reference/conversio/bits/bits-tensor-bytes.fab`), and `out.extend(part)` (la `extende`) joins byte lists (`corpus/reference/concept/extende/methodi-extende-octeti.fab`). The hint is a `via` clause; the type-argument spelling (`↦ ascii<4, hex>`) is rejected.**
+**Byte payloads are `list<b8>` (la `lista<b8>`) with typed endian conversion (`↦ u32 via be|le`), never hand-rolled shift-and-append packing. The reverse direction is native too: `x ↦ list<b8, size N> via le|be` for one number, `list<f32> ↦ list<b8> via le|be` or `tensor<E, shape> ↦ list<b8> via le|be` for a whole list or tensor (`corpus/reference/conversio/bits/bits-tensor-bytes.fab`), and `out.extend(part)` (la `extende`) joins byte lists (`corpus/reference/concept/extende/methodi-extende-octeti.fab`). The hint is a `via` clause.**
 
-non-preferred · Evidence: `corpus/reference/operator-group/conversion/octeti-endian.fab` (`|de ad be ef|[0 ‥ 4] ↦ u32 via be`; endian-omitted conversion is rejected, `SEM016 octeti_to_numerus_unspecified`); `grammar/EBNF.md` (The `via` clause: hints are `hex` `bin` `oct` `be` `le` `code`; the retired `Bits` hint reports `SEM016 conversio_via_bits_retired` and names the `bN` route; `PARSE030 conversio_hint_type_argument` for the retired type-argument form); the manual form (eight `(n ⇒ k) ↦ u8` appends assembling a little-endian u64 by hand) also needs a `⊥` handler outside `main`
+non-preferred · Evidence: `corpus/reference/operator-group/conversion/octeti-endian.fab` (`|de ad be ef|[0 ‥ 4] ↦ u32 via be`; endian-omitted conversion is rejected, `SEM016 octeti_to_numerus_unspecified`); `grammar/EBNF.md` (the `via` clause: hints are `hex` `bin` `oct` `be` `le` `code`); the manual form (eight `(n ⇒ k) ↦ u8` appends assembling a little-endian u64 by hand) also needs a `⊥` handler outside `main`
 
 ```text
 # ✗ manual little-endian assembly
@@ -701,9 +675,6 @@ fn header8(int n) → list<u8> {
     out.append((n ⇒ 8) ↦ u8 ⊥ 0)
     …
 }
-
-# ✗ rejected (PARSE030): retired type-argument hint
-let text ← 255 ↦ ascii<4, hex>
 
 # ✓ typed endian conversion over a byte window; hint is a `via` clause
 let u32 word ← window[0 ‥ 4] ↦ u32 via le
@@ -979,7 +950,7 @@ Live-surface notes from the exemplar: mixed forms share one positional sequence 
 
 **`catch` (la `cape`) attaches to the narrowest block that can actually recover — the failing branch, loop, or resource block — one handler per distinct recovery strategy. Wrapping an entire function body in a single `do { … } catch { … }` to reach one deep throw collapses distinct failures into one handler and pushes recovery far from the failure.**
 
-non-preferred · Evidence: EBNF `cape_clause?` attachment points — `do` blocks, every `if`/`elif`/`else` arm, `while`, `for`, `switch` (`grammar/EBNF.md` productions `arm`, `else_arm`, `dum_stmt`, `itera_stmt`, `elige_stmt`, `fac_stmt`; the `cura` resource block is retired and has no attachment point); `corpus/reference/keyword/cape/cape.fab`, `corpus/reference/keyword/cape/repro.fab` (arm-attached cape emits and rustc-compiles). Both shapes below check today; the whole-body form is a style finding, not a rejection.
+non-preferred · Evidence: EBNF `cape_clause?` attachment points — `do` blocks, every `if`/`elif`/`else` arm, `while`, `for`, `switch` (`grammar/EBNF.md` productions `arm`, `else_arm`, `dum_stmt`, `itera_stmt`, `elige_stmt`, `fac_stmt`); `corpus/reference/keyword/cape/cape.fab`, `corpus/reference/keyword/cape/repro.fab` (arm-attached cape emits and rustc-compiles). Both shapes below check today; the whole-body form is a style finding, not a rejection.
 
 ```text
 # ✗ one whole-body handler for three different failures; recovery knows nothing
@@ -1042,7 +1013,7 @@ Ordering facts from the grammar: on `do`-`while` (la `fac`-`dum`), `catch` binds
 
 **When the nullable value is a field place or a call result, bind it to a typed `let` first and guard the binding; never rebuild the value field by field, chain `!`, or add a post-guard `coalesce` sentinel.**
 
-non-preferred · Evidence: extends `null-guard-narrowed-use` (narrowing is binding-scoped: a field place such as `h.p` does not narrow, a `let` binding does); the green form `let FaceQuad ∪ none quad_result ← …`, `if quad_result is none then return null`, `let FaceQuad quad ← quad_result`. The rebuild shape this entry was written against (`SceneNode {name = result!.name, …}`) no longer appears in the library.
+non-preferred · Evidence: extends `null-guard-narrowed-use` (narrowing is binding-scoped: a field place such as `h.p` does not narrow, a `let` binding does); the green form `let FaceQuad ∪ none quad_result ← …`, `if quad_result is none then return null`, `let FaceQuad quad ← quad_result`.
 
 ```text
 # ✗ guard a field place, then rebuild through `!`
@@ -1065,7 +1036,7 @@ Pair with `type-holes-no-duplication`: the binding states its type once, on the 
 
 **Negation is unary minus — `-1`, `-89.0`, `-half_width` — never subtraction from zero (`0 - 1`, `0.0 - 89.0`, `0.0 - half_width`).**
 
-non-preferred · Evidence: EBNF `unary_expr ::= ('-' | '¬' | 'non') unary_expr` (`grammar/EBNF.md`); `corpus/reference/keyword/custodi/custodi.fab` (`return -1`), `corpus/reference/keyword/fractus/fractus-comparatio.fab` (`let float value ← -3.75`). Both spellings compile; this is style. The original offenders (`0.0 - 89.0`, `0.0 - half_width`) no longer appear in the library; treat any remaining hit as residue.
+non-preferred · Evidence: EBNF `unary_expr ::= ('-' | '¬' | 'non') unary_expr` (`grammar/EBNF.md`); `corpus/reference/keyword/custodi/custodi.fab` (`return -1`), `corpus/reference/keyword/fractus/fractus-comparatio.fab` (`let float value ← -3.75`). Both spellings compile; this is style.
 
 ```text
 # ✗ subtraction from zero
@@ -1348,7 +1319,7 @@ fn checked_scale(f32 x) → f32 ⇥ string {
 }
 ```
 
-The kernel-closure spelling (`(params) kernel ∴ expr`) that an earlier version of this entry taught is retired and now rejected at parse (no grammar production for it): closures take no modifier slot at all — a one-off region is a private `kernel` function called from a kernel, a closure inside a kernel needs no modifier, and host code uses `for … thread` (la `itera … filum`). Do not recommend it. For current host-loop versus kernel performance guidance and device/parallelism facts, see [`../../references/performance.md`](../../references/performance.md).
+Closures take no modifier slot at all (there is no grammar production for a modified closure): a one-off region is a private `kernel` function called from a kernel, a closure inside a kernel needs no modifier, and host code uses `for … thread` (la `itera … filum`). For current host-loop versus kernel performance guidance and device/parallelism facts, see [`../../references/performance.md`](../../references/performance.md).
 
 Decision tree for a conversion unit:
 
@@ -1454,9 +1425,9 @@ Note the preceding entries' `class` snippets elide fields for brevity; a real cl
 
 ## module-constant-const
 
-**A module constant is `const T NAME = e` (la `fixum`) — the `=` form is the compile-time fact. Module-level `static` / `generis` is retired, and a module-level `←` binding is rejected.**
+**A module constant is `const T NAME = e` (la `fixum`) — the `=` form is the compile-time fact. Module-level `static` is refused, and a module-level `←` binding is rejected.**
 
-canon-violation · Evidence: `static` is retired and `const T x = e` (la `fixum`) is a typed compile-time constant; `grammar/EBNF.md` `fixum_decl` (`'=' const_init`); the "Common wrong guesses" section of `../../SKILL.md`. Probed: `static int X = 3` is `PARSE010 static_decl_retired`; `let f32 TOL ← 0.5` at module level is `SEM062 top_level_binding` (the run-time `const f32 TOL ← 0.5` is `PARSE010 runtime_const_retired`); `const int X = 3` and `const f32 Y = 0.5` check clean. `static`/`generis` is retired in class bodies too (`static_member_retired`; the class-level constant is the member `const T X = e`).
+canon-violation · Evidence: `const T x = e` (la `fixum`) is a typed compile-time constant; `grammar/EBNF.md` `fixum_decl` (`'=' const_init`); the "Common wrong guesses" section of `../../SKILL.md`. Probed: `static int X = 3` is `PARSE010 static_decl_retired`; `let f32 TOL ← 0.5` at module level is `SEM062 top_level_binding` (the run-time `const f32 TOL ← 0.5` is `PARSE010 runtime_const_retired`); `const int X = 3` and `const f32 Y = 0.5` check clean. `static` in class bodies is `static_member_retired` (the class-level constant is the member `const T X = e`).
 
 ```text
 # ✗ rejected (PARSE010 static_decl_retired)

@@ -82,8 +82,7 @@ from the keyword's own directory.
 2. Open that `.fab` file; files sharing its `term` are further examples.
 3. If the term is user-facing, try `faber explain <term>` in the spelling of
    the code locale you are reading (`faber explain fn` in en).
-4. For legacy spellings, check `corpus/reference/legacy-redirects.toml`.
-5. For package-shaped proofs, search `corpus/product/`.
+4. For package-shaped proofs, search `corpus/product/`.
 
 Example lookup (the key is the Latin identity; `discerne` is `match` in en):
 
@@ -173,7 +172,6 @@ Narrow corpus work with `--domain`, `--category`, `--case` or `--filter`; the se
 
 ## Corpus sidecars
 
-- Legacy redirects: `corpus/reference/legacy-redirects.toml`
 - Excluded explain terms: `corpus/reference/excluded-terms.toml`
 - Variant-cell ledger (which variant cells a corpus exemplum teaches): `corpus/reference/variant-cells.toml`
 

@@ -43,7 +43,7 @@ Prefer:
 - `free` (la `liber`) / `pure` (la `purus`) postfix modifiers after `(...)` when a callable must not capture enclosing bindings (`free`) or must stay effect-free (`pure`): `fn add(f32 a, f32 b) free pure → f32`
 - the long type spellings (`list<f32>`, `tensor<f32, [2, 2]>`) in general code; the width sugar (`lf32`, `tf32[2, 2]`, bare `f32`) belongs in numeric and tensor code. Match the surrounding file
 - capacity facts with `size`: `list<T, size N>`, `queue<T, size N>`, `stack<T, size N>`, `string<size N>`, `ascii<size N>`, `vector<f32, size 4>` (a bare count there is `SEM008`; bracketed shapes, `vf32[4]` and `_` holes are unchanged; explicit generic call sizes too: `mk<int, size 4>(xs)`). `list<T, size N>` is at most N elements; `size lo ‥ hi` is a half-open length range (`size lo … hi` includes `hi`); growth past the maximum or removal below the minimum reports on `⇥`, and a minimum of one or more makes `first()` / `last()` non-optional. A short list literal takes its destination's capacity (also in class fields); an over-long literal is refused. Sized and ranged lists keep their size contract across import and export. A `ref` view over a sized buffer is read-only and freezes the buffer while the view is live: a write to the source is `SEM052 write_while_borrowed` and an `own` move of it is `SEM053 cannot_move_while_borrowed`, and the source is released after the view's last use
-- **Size values:** `size` is the exact naturals (including zero), unlike possibly-negative `int`. A type-usable run-time size is an initialized write-once witness, `let size N ← n` (la `sit magnitudo N ← n`), usable in tensor dimensions. Deferred `let size`, `mut size` and `ref size` are not witnesses. Static sizes are `const size N = 64` (la `fixum magnitudo N = 64`); a run-time `const size N ← n` is `PARSE010 runtime_const_retired`. The checked store rejects a negative lift; a bare value name is never an implicit lift. Reading a size as an ordinary value safely widens to read-only `int` (`N + 1`). See `corpus/reference/concept/size-law/size-law.fab`.
+- **Size values:** `size` is the exact naturals (including zero), unlike possibly-negative `int`. A type-usable run-time size is an initialized write-once witness, `let size N ← n` (la `sit magnitudo N ← n`), usable in tensor dimensions. Deferred `let size`, `mut size` and `ref size` are not witnesses. Static sizes are `const size N = 64` (la `fixum magnitudo N = 64`). The checked store rejects a negative lift; a bare value name is never an implicit lift. Reading a size as an ordinary value safely widens to read-only `int` (`N + 1`). See `corpus/reference/concept/size-law/size-law.fab`.
 - no `bytes` / `byte` type words (la `octeti` / `octetus`): use `list<b8>` / `list<b8, size N>`, `b8` for raw byte bits and `u8` for a numeric byte
 - a newline ends a bare `return`; a returned expression must begin on the `return` line
 - no mixing plain and numbered template holes: it stays legal but warns `WARN035 mixed_plain_numbered_template_holes`, and plain holes count from argument 0 independently of numbered ones; number every hole
@@ -57,9 +57,8 @@ Avoid:
 - mixing stylistic dialects in one file
 - sugaring every type with `tf32` / `lf32` outside numeric and tensor code
 - nullable or optional syntax that is not in `EBNF.md` (`T?`, prefix `if` (la `si`) on types, etc.); the null type is `T ∪ none` in en and `T ∪ nihil` in la, and the null value is `null` (la `nulla`)
-- wrapped numerics `int<i32>` / `float<f32>` (`PARSE040 numeric_wrapper_retired`; write `i32`, `f32`)
 - `static` anywhere: a module-level `static` is `PARSE010 static_decl_retired` and a class member `static` is `static_member_retired`; a type-level constant is a class member `const T X = e`
-- refused binding words: `var` (`PARSE010 var_retired`; write `mut`) and a run-time `const size N ← e` (`PARSE010 runtime_const_retired`); the type-usable run-time form is `let size N ← e` (la `sit magnitudo N ← e`).
+- refused binding words: `var` (`PARSE010 var_retired`; write `mut`) and the run-time use of `const` (`PARSE010 runtime_const_retired`; use `let`); the type-usable run-time form is `let size N ← e` (la `sit magnitudo N ← e`).
 - a posture annotation above a declaration; write `async` / `generator` after the parameters
 - anonymous `{ key = expr }` objects — use JSON `{ "key": constant }` or `Type { field = expr }`
 
@@ -99,7 +98,7 @@ immediate run.
 
 `faber test --only-in NAME` is the flag. Kernel tests take `--device cpu --threads N` (a CPU device session per case); `--device interpreter`, Metal and CUDA are not served by `faber test`.
 
-Tool failure statuses are 64 bad arguments, 65 source errors, 66 missing input, 69 unavailable support, 70 internal failure, 73 unwritable output, 78 bad configuration; failed tests and formatting drift return 1 and a program's own status passes through. Runner and Cranelift traps use their failure class, and Rust traps no longer use panic status 101.
+Tool failure statuses are 64 bad arguments, 65 source errors, 66 missing input, 69 unavailable support, 70 internal failure, 73 unwritable output, 78 bad configuration; failed tests and formatting drift return 1 and a program's own status passes through. Runner and Cranelift traps use their failure class, and Rust traps use their failure class rather than panic status 101.
 
 `fmir` and `fmir-text` are image outputs, not inputs to `faber run`; run the source package. Release binaries include the LLVM host runtime, so the LLVM route needs LLVM tools but not Cargo. A relative `--library-home` resolves against the working directory.
 
@@ -191,8 +190,7 @@ main {
 
 `↤` binds at the same precedence as `←` and is right-associative
 (`grammar/EBNF.md`, "Conversion-directed assignment"): `a ↤ b ↤ "42"` is
-`a ↤ (b ↤ "42")`. The failure default is `⊥ value` (`inline_default`), never
-`⇥` (`⇥ 0` is `PARSE030 recovery_uses_exit_arrow`: `⇥` names an error type).
+`a ↤ (b ↤ "42")`. The failure default is `⊥ value` (`inline_default`).
 In a right-associated chain the `⊥` attaches to the nearest `↤`: after
 `a ↤ b ↤ "x" ⊥ 5` both `a` and `b` are 5.
 
@@ -612,8 +610,8 @@ exercised by `lib/norma/exempla/error-conversio/` (`faber check` on the director
 `for exclusive rows` is the wrong construct when `rows` was re-derived from the
 extent of the bounded or shaped container that the body then indexes. This is
 a **LOST STATIC FACT**, not a style preference: the range form severs the loop
-from the thing it iterates. The stride math is no longer mechanically
-verifiable, and an out-of-bounds access stays writable when `get(...) coalesce …`
+from the thing it iterates. The stride math is mechanically
+unverifiable, and an out-of-bounds access stays writable when `get(...) coalesce …`
 turns a failed lookup into a fallback value.
 
 The anti-pattern has this shape (a hand-built extent plus stride indexing):
@@ -748,7 +746,7 @@ reminders, not a second EBNF.
 
 ### Kernel composition mode and manifest-bound graphics stages
 
-- **Mode:** `kernel` heads dispatchable entries and `fn` shared helpers; a fragment-mode kernel head is `PARSE018:nucleum_fragment_mode_retired`.
+- **Mode:** `kernel` heads dispatchable entries and `fn` shared helpers.
 - **Graphics stages:** They are not compiler built-ins and inject no stage names.
   A library declares `@ annotation { target = fn } class Vertex { }`,
   `@ annotation { target = fn } class Fragment { }`, and
