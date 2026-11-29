@@ -352,6 +352,115 @@ fn the_window_texts_name_the_bounds_and_the_length() {
 }
 
 #[test]
+fn detail_free_window_texts_keep_the_site_identity_only() {
+    use super::text::{LIST_WINDOW_OUT_OF_BOUNDS, TEXT_WINDOW_OUT_OF_BOUNDS};
+    assert_eq!(LIST_WINDOW_OUT_OF_BOUNDS, "list window out of bounds");
+    assert_eq!(TEXT_WINDOW_OUT_OF_BOUNDS, "text window out of bounds");
+}
+
+#[test]
+fn from_fault_parts_rebuilds_the_five_families_and_rejects_the_rest() {
+    use super::ConversionTrap;
+    for (family, variant, from, to, expected) in [
+        (
+            "ConversioFault",
+            "Failed",
+            "textus",
+            "numerus",
+            Trap::Conversion(ConversionTrap::failed("textus", "numerus")),
+        ),
+        (
+            "ConversioFault",
+            "OutOfRange",
+            "numerus",
+            "naturalis",
+            Trap::Conversion(ConversionTrap::out_of_range("numerus", "naturalis")),
+        ),
+        ("IndexFault", "NegativeIndex", "a", "b", Trap::NegativeIndex),
+        (
+            "IndexFault",
+            "ListIndexOutOfBounds",
+            "a",
+            "b",
+            Trap::ListIndexOutOfBounds,
+        ),
+        (
+            "IndexFault",
+            "BytesIndexOutOfBounds",
+            "a",
+            "b",
+            Trap::BytesIndexOutOfBounds,
+        ),
+        ("MapFault", "MissingKey", "a", "b", Trap::MapMissingKey),
+        (
+            "MapFault",
+            "PushAtCapacity",
+            "a",
+            "b",
+            Trap::BoundedCollectionPushAtCapacity,
+        ),
+        ("RangeFault", "RangeStep", "a", "b", Trap::RangeStep),
+        (
+            "RangeFault",
+            "IntervalClampEmpty",
+            "a",
+            "b",
+            Trap::IntervalClampEmpty,
+        ),
+        (
+            "ArithmeticaFault",
+            "Overflow",
+            "a",
+            "b",
+            Trap::NumerusOverflow,
+        ),
+        (
+            "ArithmeticaFault",
+            "ShiftCountTooLarge",
+            "a",
+            "b",
+            Trap::ShiftCountTooLarge,
+        ),
+        (
+            "ArithmeticaFault",
+            "NegativeShiftCount",
+            "a",
+            "b",
+            Trap::NegativeShiftCount,
+        ),
+    ] {
+        assert_eq!(
+            Trap::from_fault_parts(family, variant, from, to),
+            Some(expected),
+            "{family}.{variant}"
+        );
+    }
+    assert_eq!(
+        Trap::from_fault_parts("IoFault", "NotFound", "a", "b"),
+        None
+    );
+    assert_eq!(
+        Trap::from_fault_parts("UnknownFault", "Overflow", "a", "b"),
+        None
+    );
+    assert_eq!(
+        Trap::from_fault_parts("IndexFault", "ListWindowOutOfBounds", "a", "b"),
+        None
+    );
+}
+
+#[test]
+fn shift_count_and_overflow_have_distinct_codes() {
+    let shift = Trap::from_fault_parts("ArithmeticaFault", "ShiftCountTooLarge", "", "")
+        .expect("shift family member");
+    let overflow = Trap::from_fault_parts("ArithmeticaFault", "Overflow", "", "")
+        .expect("overflow family member");
+    assert_eq!(shift.fault_code(), Some("ERR036"));
+    assert_eq!(overflow.fault_code(), Some("ERR033"));
+    assert_ne!(shift.fault_code(), overflow.fault_code());
+}
+
+#[test]
 fn a_window_is_inside_only_when_it_fits_the_length() {
     use super::text::window_inside;
     assert_eq!(window_inside(0, 3, 3), Some((0, 3)));

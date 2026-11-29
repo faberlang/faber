@@ -2629,6 +2629,52 @@ fn keyed_text_sort_keeps_the_generic_ordering_path_stable() {
 }
 
 #[test]
+fn record_trap_line_uses_family_codes_and_detail_free_windows() {
+    let arena = crate::test_arena_ptr();
+    let text = |value: &str| text_new(arena, value.as_bytes());
+    let record = |name: &str| unsafe { __faber_clif_v1_record_new(arena, text(name), 1) };
+    for (name, expected) in [
+        (
+            "IndexFault.ListIndexOutOfBounds",
+            "error[ERR019]: array index out of bounds",
+        ),
+        (
+            "IndexFault.TextWindowOutOfBounds",
+            "error[ERR022]: text window out of bounds",
+        ),
+        ("MapFault.MissingKey", "error[ERR025]: map missing key"),
+        (
+            "ArithmeticaFault.ShiftCountTooLarge",
+            "error[ERR036]: integer overflow",
+        ),
+        (
+            "ArithmeticaFault.Overflow",
+            "error[ERR033]: integer overflow",
+        ),
+    ] {
+        let handle = record(name);
+        assert_eq!(record_trap_line(unsafe { &*handle }), expected, "{name}");
+    }
+
+    let handle = record("ConversioFault.Failed");
+    let (from, to) = (text("from"), text("to"));
+    unsafe {
+        __faber_clif_v1_record_set(arena, handle, 0, from, TAG_TEXT, text("textus") as i64);
+        __faber_clif_v1_record_set(arena, handle, 1, to, TAG_TEXT, text("numerus") as i64);
+    }
+    assert_eq!(
+        record_trap_line(unsafe { &*handle }),
+        "error[ERR016]: text to integer conversion failed"
+    );
+
+    let io = record("IoFault.NotFound");
+    assert_eq!(
+        record_trap_line(unsafe { &*io }),
+        "error: ERR001 IoFault.NotFound"
+    );
+}
+
+#[test]
 fn conversion_fault_text_uses_variant_and_site_names() {
     let arena = crate::test_arena_ptr();
     let from = text_new(arena, b"textus");

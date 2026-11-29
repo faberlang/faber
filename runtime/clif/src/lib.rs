@@ -81,6 +81,7 @@ use radix_runtime_contract::display_tokens::DisplayTokens;
 use radix_runtime_contract::trap::text::{self as trap_text, window_inside};
 use radix_runtime_contract::trap::{
     ABORT_LINE_PREFIX, Trap, TrapKind, abort_exit_status, exit_status, trap_line,
+    trap_line_with_code,
 };
 
 use crate::arena::{ArenaBuf, ArenaPointer, out_of_memory};
@@ -3563,7 +3564,52 @@ fn record_reason(record: &Record) -> String {
     }
 }
 
-/// Trap with a record value, the runner's `error: <display>` (D5).
+/// The `name` field of a record whose payload is a text, as bare text.
+fn record_text_field(record: &Record, name: &str) -> Option<String> {
+    record
+        .fields
+        .as_slice()
+        .iter()
+        .find_map(|(field, tag, bits)| {
+            if *tag != TAG_TEXT {
+                return None;
+            }
+            let field = text_str(unsafe { text_bytes(*field) });
+            (field == name)
+                .then(|| text_str(unsafe { text_bytes(*bits as *const u8) }).into_owned())
+        })
+}
+
+/// The trap line of a record value: a built-in fault family prints its coded
+/// line (`error[ERRnnn]: <text>`) through [`Trap::line`]. A window variant has
+/// no bounds in a record, so it carries the detail-free site text with the
+/// variant's code. `IoFault` and every name outside the five families keep
+/// the display path (`error: ERRnnn <display>`).
+fn record_trap_line(record: &Record) -> String {
+    let name = text_str(unsafe { text_bytes(record.name) });
+    let Some((family, variant)) = record.variant.then(|| name.split_once('.')).flatten() else {
+        return trap_line(&record_text(record));
+    };
+    let window = match (family, variant) {
+        ("IndexFault", "ListWindowOutOfBounds") => Some(trap_text::LIST_WINDOW_OUT_OF_BOUNDS),
+        ("IndexFault", "TextWindowOutOfBounds") => Some(trap_text::TEXT_WINDOW_OUT_OF_BOUNDS),
+        _ => None,
+    };
+    if let Some(text) = window {
+        let Some(code) = radix_runtime_contract::fault_codes::fault_code(family, variant) else {
+            return trap_line(&record_text(record));
+        };
+        return trap_line_with_code(code, text);
+    }
+    let from = record_text_field(record, "from").unwrap_or_default();
+    let to = record_text_field(record, "to").unwrap_or_default();
+    if let Some(trap) = Trap::from_fault_parts(family, variant, &from, &to) {
+        return trap.line();
+    }
+    trap_line(&record_reason(record))
+}
+
+/// Trap with a record value, the runner's coded `error[ERRnnn]: <display>`.
 ///
 /// A registered fault variant keeps its stable code so the trap exits with that fault's
 /// sysexits class instead of the program-logic class.
@@ -3578,9 +3624,10 @@ pub unsafe extern "C" fn __faber_clif_v1_trap_record(
 ) -> ! {
     flush();
     let record = unsafe { &*record };
-    let reason = record_reason(record);
+    let line = record_trap_line(record);
     let mut stderr = std::io::stderr();
-    let _ = writeln!(stderr, "{}", trap_line(&reason));
+    let _ = writeln!(stderr, "{line}");
+    let reason = record_reason(record);
     std::process::exit(abort_exit_status(&reason));
 }
 

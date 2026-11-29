@@ -315,6 +315,15 @@ pub mod text {
         }
     }
 
+    /// A list window that does not fit, named without its runtime bounds.
+    /// A fault record carries only the site identity, so its line uses this
+    /// detail-free text rather than inventing bounds it does not have.
+    pub const LIST_WINDOW_OUT_OF_BOUNDS: &str = "list window out of bounds";
+
+    /// A text window that does not fit, named without its runtime bounds.
+    /// Same rule as [`LIST_WINDOW_OUT_OF_BOUNDS`].
+    pub const TEXT_WINDOW_OUT_OF_BOUNDS: &str = "text window out of bounds";
+
     /// A list window `xs[lo‥hi]` that does not lie fully inside the list.
     /// The bounds are the half-open window as signed values (an inclusive end
     /// already advanced by one); `len` is the list length. The message keeps
@@ -804,6 +813,43 @@ impl Trap {
         match self.fault_code() {
             Some(code) => trap_line_with_code(code, &self.text()),
             None => format!("{}{}", self.prefix(), self.text()),
+        }
+    }
+
+    /// Reconstruct a failure from a declared fault family, variant, and the
+    /// conversion site's type names. The five built-in families are the
+    /// ruled set; `IoFault` and any unknown name are not built-in failures.
+    ///
+    /// The window variants are absent: a record carries no runtime bounds,
+    /// so its route renders the detail-free
+    /// [`text::LIST_WINDOW_OUT_OF_BOUNDS`] or
+    /// [`text::TEXT_WINDOW_OUT_OF_BOUNDS`] constant with the variant's code
+    /// instead of a trap that would fabricate them.
+    #[must_use]
+    pub fn from_fault_parts(family: &str, variant: &str, from: &str, to: &str) -> Option<Self> {
+        match (family, variant) {
+            ("ConversioFault", _) => {
+                ConversionTrap::from_fault_identity(family, variant, from, to).map(Self::Conversion)
+            }
+            ("IndexFault", "NegativeIndex") => Some(Self::NegativeIndex),
+            ("IndexFault", "ListIndexOutOfBounds") => Some(Self::ListIndexOutOfBounds),
+            ("IndexFault", "TextIndexOutOfBounds") => Some(Self::TextIndexOutOfBounds),
+            ("IndexFault", "BytesIndexOutOfBounds") => Some(Self::BytesIndexOutOfBounds),
+            ("IndexFault", "TensorStoreOutOfBounds") => Some(Self::TensorStoreOutOfBounds),
+            ("MapFault", "MissingKey") => Some(Self::MapMissingKey),
+            ("MapFault", "ChangedDuringIteration") => Some(Self::MapChangedDuringIteration),
+            ("MapFault", "PushAtCapacity") => Some(Self::BoundedCollectionPushAtCapacity),
+            ("RangeFault", "RangeStep") => Some(Self::RangeStep),
+            ("RangeFault", "IntervalStep") => Some(Self::IntervalStep),
+            ("RangeFault", "IntervalBoundsMonotonic") => Some(Self::IntervalBoundsMonotonic),
+            ("RangeFault", "IntervalClampEmpty") => Some(Self::IntervalClampEmpty),
+            ("ArithmeticaFault", "DivideByZero") => Some(Self::NumerusDivisionByZero),
+            ("ArithmeticaFault", "Overflow") => Some(Self::NumerusOverflow),
+            ("ArithmeticaFault", "ModulusDivideByZero") => Some(Self::ModulusDivisionByZero),
+            ("ArithmeticaFault", "NegativeShiftCount") => Some(Self::NegativeShiftCount),
+            ("ArithmeticaFault", "ShiftCountTooLarge") => Some(Self::ShiftCountTooLarge),
+            ("ArithmeticaFault", "NegativeExponent") => Some(Self::NegativeExponent),
+            _ => None,
         }
     }
 
