@@ -212,10 +212,10 @@ fn collect_folded_int_constants(hir: &HirModule) -> FxHashMap<DefId, i128> {
             let HirItemKind::Constant(konst) = &item.kind else {
                 return None;
             };
-            (konst.statica.is_some() && !konst.mutable)
-                .then(|| crate::passes::const_int_value(&konst.value))
-                .flatten()
-                .map(|value| (item.def_id, value))
+            if konst.statica.is_none() || konst.mutable {
+                return None;
+            }
+            crate::passes::const_int_value(&konst.value).map(|value| (item.def_id, value))
         })
         .collect()
 }
