@@ -46,6 +46,8 @@ mod declared_lower;
 mod matmul_lower;
 #[path = "scan_lower.rs"]
 mod scan_lower;
+#[path = "stripe.rs"]
+pub(super) mod stripe;
 #[path = "tensor_lower.rs"]
 mod tensor_lower;
 
@@ -605,6 +607,9 @@ struct KernelLowerer<'a, 'f> {
     /// read of a write target sees the call's own earlier writes (see
     /// [`Self::cell_address_read`]). A lane grid keeps the launch snapshot.
     reads_own_writes: bool,
+    /// Per-binding `(stride, offset)` when every write to the tensor lands inside
+    /// `[offset + lane * stride, offset + (lane + 1) * stride)`.
+    row_stripes: FxHashMap<usize, (i64, i64)>,
     /// Compiled internal term functions by their MIR id.
     term_refs: FxHashMap<radix_mir::MirFunctionId, TermRef>,
     /// The libm imports available to this function's body.
@@ -777,6 +782,11 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         for temp in &function.temps {
             declare(&mut builder, None, Some(SlotKey::Temp(temp.id)), temp.ty)?;
         }
+        let row_stripes = stripe::row_stripes(
+            function,
+            request.params.as_slice(),
+            &bulk_targets.values().map(|b| b.binding).collect(),
+        );
         Ok(Self {
             builder,
             pointer,
@@ -809,6 +819,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                     .params
                     .iter()
                     .any(|seed| matches!(seed, ParamSeed::Lane { .. })),
+            row_stripes,
             entry_kind,
             term_refs,
             libm,
@@ -4507,6 +4518,23 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             let scratch = self.binding_scratch_ptr(binding.binding);
             let none = self.builder.ins().icmp_imm_s(IntCC::Equal, scratch, 0);
             base = self.builder.ins().select(none, base, scratch);
+        } else if let Some(&(stride, offset)) = self.row_stripes.get(&binding.binding) {
+            let lane = self.builder.use_var(self.lane);
+            let stride_val = self.builder.ins().iconst(types::I64, stride);
+            let mut row_start = self.builder.ins().imul(lane, stride_val);
+            if offset != 0 {
+                let offset_val = self.builder.ins().iconst(types::I64, offset);
+                row_start = self.builder.ins().iadd(row_start, offset_val);
+            }
+            let rel = self.builder.ins().isub(index, row_start);
+            let in_stripe = self
+                .builder
+                .ins()
+                .icmp(IntCC::UnsignedLessThan, rel, stride_val);
+            let scratch = self.binding_scratch_ptr(binding.binding);
+            let none = self.builder.ins().icmp_imm_s(IntCC::Equal, scratch, 0);
+            let scratch_or_read = self.builder.ins().select(none, base, scratch);
+            base = self.builder.ins().select(in_stripe, scratch_or_read, base);
         }
         self.cell_address(base, binding.codec, index)
     }

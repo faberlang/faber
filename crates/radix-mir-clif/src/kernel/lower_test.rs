@@ -1088,3 +1088,663 @@ fn kernel_word_routes_preserve_floor_division_and_remainder() {
         }
     }
 }
+
+#[test]
+fn row_stripes_invalidates_loop_bounds_after_counter_modification() {
+    use handroll::FxHashSet;
+    use radix_mir::{
+        MirBinOp, MirBlock, MirBlockId, MirConstant, MirFunction, MirFunctionId, MirLocal,
+        MirLocalId, MirOperand, MirPlace, MirPlaceBase, MirProjection, MirStatement,
+        MirStatementKind, MirTempId, MirTerminator, MirTerminatorKind, MirType, MirValue,
+        MirValueId, MirValueKind,
+    };
+    use radix_types::{Primitive, Type, TypeTable};
+
+    let mut types = TypeTable::new();
+    let int_id = types.intern(Type::Primitive(Primitive::Numerus));
+    let bool_id = types.intern(Type::Primitive(Primitive::Bivalens));
+    let float_id = types.intern(Type::Primitive(Primitive::Fractus));
+    let int_ty = MirType::semantic(int_id);
+    let bool_ty = MirType::semantic(bool_id);
+    let float_ty = MirType::semantic(float_id);
+    let tensor_local = MirLocalId(0);
+    let lane_local = MirLocalId(1);
+    let counter_local = MirLocalId(2);
+    let dummy_temp = MirTempId(0);
+    let s = span();
+
+    let val = |id: u32, ty: MirType, kind: MirValueKind| MirValue {
+        id: MirValueId(id),
+        ty,
+        kind,
+        span: s,
+    };
+    let stmt = |kind: MirStatementKind| MirStatement { kind, span: s };
+    let term = |kind: MirTerminatorKind| MirTerminator { kind, span: s };
+
+    // bb0: counter = 0; goto bb1
+    let bb0 = MirBlock {
+        id: MirBlockId(0),
+        statements: vec![stmt(MirStatementKind::Assign {
+            place: MirPlace::local(counter_local),
+            value: val(
+                0,
+                int_ty,
+                MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(0))),
+            ),
+        })],
+        terminator: term(MirTerminatorKind::Goto(MirBlockId(1))),
+        span: s,
+    };
+    // bb1 (header): %1 = counter < 3; branch %1 bb2 bb4
+    let bb1 = MirBlock {
+        id: MirBlockId(1),
+        statements: vec![stmt(MirStatementKind::Assign {
+            place: MirPlace::temp(dummy_temp),
+            value: val(
+                1,
+                bool_ty,
+                MirValueKind::Binary {
+                    op: MirBinOp::Lt,
+                    lhs: MirOperand::Place(MirPlace::local(counter_local)),
+                    rhs: MirOperand::Constant(MirConstant::Int(3)),
+                },
+            ),
+        })],
+        terminator: term(MirTerminatorKind::Branch {
+            condition: MirOperand::Value(MirValueId(1)),
+            then_block: MirBlockId(2),
+            else_block: MirBlockId(4),
+        }),
+        span: s,
+    };
+    // bb2: counter = counter + 4; goto bb3
+    let bb2 = MirBlock {
+        id: MirBlockId(2),
+        statements: vec![stmt(MirStatementKind::Assign {
+            place: MirPlace::local(counter_local),
+            value: val(
+                2,
+                int_ty,
+                MirValueKind::Binary {
+                    op: MirBinOp::Add,
+                    lhs: MirOperand::Place(MirPlace::local(counter_local)),
+                    rhs: MirOperand::Constant(MirConstant::Int(4)),
+                },
+            ),
+        })],
+        terminator: term(MirTerminatorKind::Goto(MirBlockId(3))),
+        span: s,
+    };
+    // bb3 (successor after counter modification): tensor[lane * 4 + counter] = 1.0; goto bb1
+    let bb3 = MirBlock {
+        id: MirBlockId(3),
+        statements: vec![
+            stmt(MirStatementKind::Assign {
+                place: MirPlace::temp(dummy_temp),
+                value: val(
+                    3,
+                    int_ty,
+                    MirValueKind::Binary {
+                        op: MirBinOp::Mul,
+                        lhs: MirOperand::Place(MirPlace::local(lane_local)),
+                        rhs: MirOperand::Constant(MirConstant::Int(4)),
+                    },
+                ),
+            }),
+            stmt(MirStatementKind::Assign {
+                place: MirPlace::temp(dummy_temp),
+                value: val(
+                    4,
+                    int_ty,
+                    MirValueKind::Binary {
+                        op: MirBinOp::Add,
+                        lhs: MirOperand::Value(MirValueId(3)),
+                        rhs: MirOperand::Place(MirPlace::local(counter_local)),
+                    },
+                ),
+            }),
+            stmt(MirStatementKind::Assign {
+                place: MirPlace {
+                    base: MirPlaceBase::Local(tensor_local),
+                    projections: vec![MirProjection::Index(MirOperand::Value(MirValueId(4)))],
+                },
+                value: val(
+                    5,
+                    float_ty,
+                    MirValueKind::Operand(MirOperand::Constant(MirConstant::Float(1.0))),
+                ),
+            }),
+        ],
+        terminator: term(MirTerminatorKind::Goto(MirBlockId(1))),
+        span: s,
+    };
+    // bb4: return
+    let bb4 = MirBlock {
+        id: MirBlockId(4),
+        statements: Vec::new(),
+        terminator: term(MirTerminatorKind::Return(None)),
+        span: s,
+    };
+
+    let function = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: Vec::new(),
+        locals: vec![MirLocal {
+            id: counter_local,
+            name: None,
+            ty: int_ty,
+            mutable: true,
+            span: s,
+        }],
+        temps: Vec::new(),
+        blocks: vec![bb0, bb1, bb2, bb3, bb4],
+        return_ty: int_ty,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span: s,
+    };
+
+    let params = [
+        ParamSeed::Tensor {
+            local: tensor_local,
+            binding: 0,
+        },
+        ParamSeed::Lane { local: lane_local },
+    ];
+    let stripes = super::lower::stripe::row_stripes(&function, &params, &FxHashSet::default());
+    assert!(
+        stripes.is_empty(),
+        "loop bounds must not propagate past counter modification: {stripes:?}"
+    );
+}
+
+#[test]
+fn row_stripes_requires_loop_guard_to_dominate_body_blocks() {
+    use handroll::FxHashSet;
+    use radix_mir::{
+        MirBinOp, MirBlock, MirBlockId, MirConstant, MirFunction, MirFunctionId, MirLocal,
+        MirLocalId, MirOperand, MirPlace, MirPlaceBase, MirProjection, MirStatement,
+        MirStatementKind, MirTempId, MirTerminator, MirTerminatorKind, MirType, MirValue,
+        MirValueId, MirValueKind,
+    };
+    use radix_types::{Primitive, Type, TypeTable};
+
+    let mut types = TypeTable::new();
+    let int_id = types.intern(Type::Primitive(Primitive::Numerus));
+    let bool_id = types.intern(Type::Primitive(Primitive::Bivalens));
+    let float_id = types.intern(Type::Primitive(Primitive::Fractus));
+    let int_ty = MirType::semantic(int_id);
+    let bool_ty = MirType::semantic(bool_id);
+    let float_ty = MirType::semantic(float_id);
+    let tensor_local = MirLocalId(0);
+    let lane_local = MirLocalId(1);
+    let counter_local = MirLocalId(2);
+    let dummy_temp = MirTempId(0);
+    let s = span();
+
+    let val = |id: u32, ty: MirType, kind: MirValueKind| MirValue {
+        id: MirValueId(id),
+        ty,
+        kind,
+        span: s,
+    };
+    let stmt = |kind: MirStatementKind| MirStatement { kind, span: s };
+    let term = |kind: MirTerminatorKind| MirTerminator { kind, span: s };
+
+    // bb0: counter = 0; branch (lane < 1) bb1 bb3 (bb3 is reachable without passing the guard!)
+    let bb0 = MirBlock {
+        id: MirBlockId(0),
+        statements: vec![
+            stmt(MirStatementKind::Assign {
+                place: MirPlace::local(counter_local),
+                value: val(
+                    0,
+                    int_ty,
+                    MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(0))),
+                ),
+            }),
+            stmt(MirStatementKind::Assign {
+                place: MirPlace::temp(dummy_temp),
+                value: val(
+                    1,
+                    bool_ty,
+                    MirValueKind::Binary {
+                        op: MirBinOp::Lt,
+                        lhs: MirOperand::Place(MirPlace::local(lane_local)),
+                        rhs: MirOperand::Constant(MirConstant::Int(1)),
+                    },
+                ),
+            }),
+        ],
+        terminator: term(MirTerminatorKind::Branch {
+            condition: MirOperand::Value(MirValueId(1)),
+            then_block: MirBlockId(1),
+            else_block: MirBlockId(3),
+        }),
+        span: s,
+    };
+    // bb1 (header): %2 = counter < 3; branch %2 bb2 bb4
+    let bb1 = MirBlock {
+        id: MirBlockId(1),
+        statements: vec![stmt(MirStatementKind::Assign {
+            place: MirPlace::temp(dummy_temp),
+            value: val(
+                2,
+                bool_ty,
+                MirValueKind::Binary {
+                    op: MirBinOp::Lt,
+                    lhs: MirOperand::Place(MirPlace::local(counter_local)),
+                    rhs: MirOperand::Constant(MirConstant::Int(3)),
+                },
+            ),
+        })],
+        terminator: term(MirTerminatorKind::Branch {
+            condition: MirOperand::Value(MirValueId(2)),
+            then_block: MirBlockId(2),
+            else_block: MirBlockId(4),
+        }),
+        span: s,
+    };
+    // bb2 (then_block): goto bb3
+    let bb2 = MirBlock {
+        id: MirBlockId(2),
+        statements: Vec::new(),
+        terminator: term(MirTerminatorKind::Goto(MirBlockId(3))),
+        span: s,
+    };
+    // bb3 (not dominated by bb2): tensor[lane * 4 + counter] = 1.0; goto bb5
+    let bb3 = MirBlock {
+        id: MirBlockId(3),
+        statements: vec![
+            stmt(MirStatementKind::Assign {
+                place: MirPlace::temp(dummy_temp),
+                value: val(
+                    3,
+                    int_ty,
+                    MirValueKind::Binary {
+                        op: MirBinOp::Mul,
+                        lhs: MirOperand::Place(MirPlace::local(lane_local)),
+                        rhs: MirOperand::Constant(MirConstant::Int(4)),
+                    },
+                ),
+            }),
+            stmt(MirStatementKind::Assign {
+                place: MirPlace::temp(dummy_temp),
+                value: val(
+                    4,
+                    int_ty,
+                    MirValueKind::Binary {
+                        op: MirBinOp::Add,
+                        lhs: MirOperand::Value(MirValueId(3)),
+                        rhs: MirOperand::Place(MirPlace::local(counter_local)),
+                    },
+                ),
+            }),
+            stmt(MirStatementKind::Assign {
+                place: MirPlace {
+                    base: MirPlaceBase::Local(tensor_local),
+                    projections: vec![MirProjection::Index(MirOperand::Value(MirValueId(4)))],
+                },
+                value: val(
+                    5,
+                    float_ty,
+                    MirValueKind::Operand(MirOperand::Constant(MirConstant::Float(1.0))),
+                ),
+            }),
+        ],
+        terminator: term(MirTerminatorKind::Goto(MirBlockId(5))),
+        span: s,
+    };
+    // bb5: counter = counter + 1; goto bb1
+    let bb5 = MirBlock {
+        id: MirBlockId(5),
+        statements: vec![stmt(MirStatementKind::Assign {
+            place: MirPlace::local(counter_local),
+            value: val(
+                6,
+                int_ty,
+                MirValueKind::Binary {
+                    op: MirBinOp::Add,
+                    lhs: MirOperand::Place(MirPlace::local(counter_local)),
+                    rhs: MirOperand::Constant(MirConstant::Int(1)),
+                },
+            ),
+        })],
+        terminator: term(MirTerminatorKind::Goto(MirBlockId(1))),
+        span: s,
+    };
+    // bb4: return
+    let bb4 = MirBlock {
+        id: MirBlockId(4),
+        statements: Vec::new(),
+        terminator: term(MirTerminatorKind::Return(None)),
+        span: s,
+    };
+
+    let function = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: Vec::new(),
+        locals: vec![MirLocal {
+            id: counter_local,
+            name: None,
+            ty: int_ty,
+            mutable: true,
+            span: s,
+        }],
+        temps: Vec::new(),
+        blocks: vec![bb0, bb1, bb2, bb3, bb5, bb4],
+        return_ty: int_ty,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span: s,
+    };
+
+    let params = [
+        ParamSeed::Tensor {
+            local: tensor_local,
+            binding: 0,
+        },
+        ParamSeed::Lane { local: lane_local },
+    ];
+    let stripes = super::lower::stripe::row_stripes(&function, &params, &FxHashSet::default());
+    assert!(
+        stripes.is_empty(),
+        "loop bounds must not apply to blocks not dominated by the loop guard: {stripes:?}"
+    );
+}
+
+#[test]
+fn row_stripes_rejects_singly_assigned_local_capturing_mutable_counter() {
+    use handroll::FxHashSet;
+    use radix_mir::MirTempId;
+
+    let s = span();
+    let mut types = TypeTable::new();
+    let int_ty = MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::I64));
+    let bool_ty = MirType::semantic(types.primitive(Primitive::Bivalens));
+    let float_ty = MirType::semantic(types.sized_numeric(Primitive::Fractus, NumericWidth::F64));
+
+    let tensor_local = MirLocalId(0);
+    let lane_local = MirLocalId(1);
+    let counter_local = MirLocalId(2);
+    let captured_local = MirLocalId(3);
+    let dummy_temp = MirTempId(0);
+
+    let val = |id: u32, ty: MirType, kind: MirValueKind| MirValue {
+        id: MirValueId(id),
+        ty,
+        kind,
+        span: s,
+    };
+    let stmt = |kind: MirStatementKind| MirStatement { kind, span: s };
+    let term = |kind: MirTerminatorKind| MirTerminator { kind, span: s };
+
+    // bb0: counter = -4; captured = counter; counter = 0; goto bb1
+    let bb0 = MirBlock {
+        id: MirBlockId(0),
+        statements: vec![
+            stmt(MirStatementKind::Assign {
+                place: MirPlace::local(counter_local),
+                value: val(
+                    0,
+                    int_ty,
+                    MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(-4))),
+                ),
+            }),
+            stmt(MirStatementKind::Assign {
+                place: MirPlace::local(captured_local),
+                value: val(
+                    1,
+                    int_ty,
+                    MirValueKind::Operand(MirOperand::Place(MirPlace::local(counter_local))),
+                ),
+            }),
+            stmt(MirStatementKind::Assign {
+                place: MirPlace::local(counter_local),
+                value: val(
+                    2,
+                    int_ty,
+                    MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(0))),
+                ),
+            }),
+        ],
+        terminator: term(MirTerminatorKind::Goto(MirBlockId(1))),
+        span: s,
+    };
+    // bb1 (header): cond = counter < 4; branch cond ? bb2 : bb3
+    let bb1 = MirBlock {
+        id: MirBlockId(1),
+        statements: vec![stmt(MirStatementKind::Assign {
+            place: MirPlace::temp(dummy_temp),
+            value: val(
+                3,
+                bool_ty,
+                MirValueKind::Binary {
+                    op: MirBinOp::Lt,
+                    lhs: MirOperand::Place(MirPlace::local(counter_local)),
+                    rhs: MirOperand::Constant(MirConstant::Int(4)),
+                },
+            ),
+        })],
+        terminator: term(MirTerminatorKind::Branch {
+            condition: MirOperand::Value(MirValueId(3)),
+            then_block: MirBlockId(2),
+            else_block: MirBlockId(3),
+        }),
+        span: s,
+    };
+    // bb2 (body): tensor[lane * 4 + captured] = 1.0; counter = counter + 1; goto bb1
+    let bb2 = MirBlock {
+        id: MirBlockId(2),
+        statements: vec![
+            stmt(MirStatementKind::Assign {
+                place: MirPlace::temp(dummy_temp),
+                value: val(
+                    4,
+                    int_ty,
+                    MirValueKind::Binary {
+                        op: MirBinOp::Mul,
+                        lhs: MirOperand::Place(MirPlace::local(lane_local)),
+                        rhs: MirOperand::Constant(MirConstant::Int(4)),
+                    },
+                ),
+            }),
+            stmt(MirStatementKind::Assign {
+                place: MirPlace::temp(dummy_temp),
+                value: val(
+                    5,
+                    int_ty,
+                    MirValueKind::Binary {
+                        op: MirBinOp::Add,
+                        lhs: MirOperand::Value(MirValueId(4)),
+                        rhs: MirOperand::Place(MirPlace::local(captured_local)),
+                    },
+                ),
+            }),
+            stmt(MirStatementKind::Assign {
+                place: MirPlace {
+                    base: MirPlaceBase::Local(tensor_local),
+                    projections: vec![MirProjection::Index(MirOperand::Value(MirValueId(5)))],
+                },
+                value: val(
+                    6,
+                    float_ty,
+                    MirValueKind::Operand(MirOperand::Constant(MirConstant::Float(1.0))),
+                ),
+            }),
+            stmt(MirStatementKind::Assign {
+                place: MirPlace::local(counter_local),
+                value: val(
+                    7,
+                    int_ty,
+                    MirValueKind::Binary {
+                        op: MirBinOp::Add,
+                        lhs: MirOperand::Place(MirPlace::local(counter_local)),
+                        rhs: MirOperand::Constant(MirConstant::Int(1)),
+                    },
+                ),
+            }),
+        ],
+        terminator: term(MirTerminatorKind::Goto(MirBlockId(1))),
+        span: s,
+    };
+    // bb3: return
+    let bb3 = MirBlock {
+        id: MirBlockId(3),
+        statements: Vec::new(),
+        terminator: term(MirTerminatorKind::Return(None)),
+        span: s,
+    };
+
+    let function = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: Vec::new(),
+        locals: vec![
+            MirLocal {
+                id: counter_local,
+                name: None,
+                ty: int_ty,
+                mutable: true,
+                span: s,
+            },
+            MirLocal {
+                id: captured_local,
+                name: None,
+                ty: int_ty,
+                mutable: false,
+                span: s,
+            },
+        ],
+        temps: Vec::new(),
+        blocks: vec![bb0, bb1, bb2, bb3],
+        return_ty: int_ty,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span: s,
+    };
+
+    let params = [
+        ParamSeed::Tensor {
+            local: tensor_local,
+            binding: 0,
+        },
+        ParamSeed::Lane { local: lane_local },
+    ];
+    let stripes = super::lower::stripe::row_stripes(&function, &params, &FxHashSet::default());
+    assert!(
+        stripes.is_empty(),
+        "singly-assigned local capturing a mutable counter must not certify a stripe: {stripes:?}"
+    );
+}
+
+#[test]
+fn row_stripes_rejects_reassigned_lane_local() {
+    use handroll::FxHashSet;
+    use radix_mir::MirTempId;
+
+    let s = span();
+    let mut types = TypeTable::new();
+    let int_ty = MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::I64));
+    let float_ty = MirType::semantic(types.sized_numeric(Primitive::Fractus, NumericWidth::F64));
+
+    let tensor_local = MirLocalId(0);
+    let lane_local = MirLocalId(1);
+    let dummy_temp = MirTempId(0);
+
+    let val = |id: u32, ty: MirType, kind: MirValueKind| MirValue {
+        id: MirValueId(id),
+        ty,
+        kind,
+        span: s,
+    };
+    let stmt = |kind: MirStatementKind| MirStatement { kind, span: s };
+    let term = |kind: MirTerminatorKind| MirTerminator { kind, span: s };
+
+    // bb0: lane = 0; tensor[lane * 4] = 1.0; return
+    let bb0 = MirBlock {
+        id: MirBlockId(0),
+        statements: vec![
+            stmt(MirStatementKind::Assign {
+                place: MirPlace::local(lane_local),
+                value: val(
+                    0,
+                    int_ty,
+                    MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(0))),
+                ),
+            }),
+            stmt(MirStatementKind::Assign {
+                place: MirPlace::temp(dummy_temp),
+                value: val(
+                    1,
+                    int_ty,
+                    MirValueKind::Binary {
+                        op: MirBinOp::Mul,
+                        lhs: MirOperand::Place(MirPlace::local(lane_local)),
+                        rhs: MirOperand::Constant(MirConstant::Int(4)),
+                    },
+                ),
+            }),
+            stmt(MirStatementKind::Assign {
+                place: MirPlace {
+                    base: MirPlaceBase::Local(tensor_local),
+                    projections: vec![MirProjection::Index(MirOperand::Value(MirValueId(1)))],
+                },
+                value: val(
+                    2,
+                    float_ty,
+                    MirValueKind::Operand(MirOperand::Constant(MirConstant::Float(1.0))),
+                ),
+            }),
+        ],
+        terminator: term(MirTerminatorKind::Return(None)),
+        span: s,
+    };
+
+    let function = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: Vec::new(),
+        locals: vec![MirLocal {
+            id: lane_local,
+            name: None,
+            ty: int_ty,
+            mutable: true,
+            span: s,
+        }],
+        temps: Vec::new(),
+        blocks: vec![bb0],
+        return_ty: int_ty,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span: s,
+    };
+
+    let params = [
+        ParamSeed::Tensor {
+            local: tensor_local,
+            binding: 0,
+        },
+        ParamSeed::Lane { local: lane_local },
+    ];
+    let stripes = super::lower::stripe::row_stripes(&function, &params, &FxHashSet::default());
+    assert!(
+        stripes.is_empty(),
+        "reassigned lane local must not certify a stripe: {stripes:?}"
+    );
+}
