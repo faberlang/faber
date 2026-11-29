@@ -419,11 +419,11 @@ Before writing any loop, check whether a dedicated construct states the intent:
   equal — statically known mismatches are refused at check and unproven lengths
   are refused (fail-closed, never truncated to the shorter list). Patterns stay
   on the single-source form. Authority: `corpus/reference/keyword/itera/lockstep-n2.fab`,
-  `lockstep-n3.fab`, `lockstep-at-index.fab`, and
+  `lockstep-n3.fab`, `corpus/reference/keyword/apud/lockstep-at-index.fab`, and
   `lockstep-proven-length.fab`; declines in `lockstep-decline.fab`. Never keep
   aligned lists together with a hand-written counter — the lockstep series
   exists exactly for that index-free shape.
-- Lockstep reduction over N aligned sources → `reduce via sum from a with b let x with y { return x * y }`
+- Lockstep reduction over N aligned tensor or matrix sources → `reduce via sum from a with b let x with y { return x * y }`
   (la `reducta via summa ex a cum b sit x cum y { redde x * y }`). Same joining rule as a lockstep
   `for` head: every source is tight, `with` joins another source to the head, and every other
   operator after the last source — including boolean `and` (`reduce via all from flags and ready`) —
@@ -432,9 +432,18 @@ Before writing any loop, check whether a dedicated construct states the intent:
   source; sources need provably equal extents — the same equal-length proof as a lockstep
   `for` head, with a known mismatch refused at check and an unproven one refused too (never
   truncated). The optional shared `at [i]` names the one coordinate every source walks
-  (`corpus/reference/keyword/itera/lockstep-at-index.fab`). A comma clause, `per`, `thread`
-  and a joined written range are refused by name. Authority:
-  `corpus/reference/concept/reducta-lockstep-en/`, `reducta-lockstep-la/`.
+  (`corpus/reference/keyword/apud/lockstep-at-index.fab`). A comma clause, `per` and `thread`
+  are refused by name. Tensor/matrix heads desugar on compiling routes; remaining heads are
+  refused with `SEM008:reducta_lockstep_unsupported`, except on Haskell when all sources
+  are ranges, with a binding and body and no coordinates, grouping or `thread`.
+  Check-only tensor exemplar: `corpus/reference/concept/reducta-range-en/reducta-lockstep-check.fab`;
+  CLIF range refusal: `corpus/reference/reject/reducta/reducta-lockstep-unsupported.fab`.
+
+  ```fab
+  fn total(tensor<int, [4]> a, tensor<int, [4]> b) → int {
+      return reduce via sum from a with b let x with y { return x * y }
+  }
+  ```
 - **Nested range walk** — `for range a ‥ b, range c ‥ d let i, j` opens a loop inward at each comma; `i` is outermost and `j` innermost. The same comma rule applies when a range and a `from` clause are mixed. A range clause has one range source; joining ranges with `with` is refused. Aligned lists instead use lockstep `for from a with b let x with y`. Range walks visit the same product coordinates as the nested loops they spell, but the AST is clause-grouped. Reductions stay explicit (`reduce via sum` and its sibling operators) — the lockstep reduce head is the one carve-out: `with` joins another source to the head instead of opening a clause. Authority: `corpus/reference/keyword/itera/range-product-n2.fab`, `range-product-n3.fab`.
 - Sum/reduce over an axis → `reduce via sum from` (la `reducta via summa ex`).
   A body returns one term per element:
