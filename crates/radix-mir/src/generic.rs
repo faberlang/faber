@@ -1615,7 +1615,15 @@ fn instantiate_type_id<W: InstantiateWalk>(
                 index,
             )?;
             let capacity = types.substitute_index(capacity, shape_bindings, span)?;
-            let candidate = if matches!(types.get(element), Type::Bits(BitsWidth::B8)) {
+            let mut carrier_element = element;
+            let mut seen = FxHashSet::default();
+            while seen.insert(carrier_element) {
+                match types.get(carrier_element) {
+                    Type::Alias(_, inner) => carrier_element = inner,
+                    _ => break,
+                }
+            }
+            let candidate = if matches!(types.get(carrier_element), Type::Bits(BitsWidth::B8)) {
                 Type::BoundedOcteti { capacity }
             } else {
                 Type::BoundedArray { element, capacity }

@@ -194,6 +194,42 @@ fn generic_bounded_byte_list_instantiation_uses_byte_buffer_carrier() {
 }
 
 #[test]
+fn aliased_bounded_list_instantiation_selects_byte_carrier_only_for_b8() {
+    let mut types = TypeTable::new();
+    let capacity = types.intern_index(IndexExpr::Literal(3));
+    for width in [BitsWidth::B8, BitsWidth::B32] {
+        let bits = types.bits(width);
+        let alias = types.intern(Type::Alias(DefId(700), bits));
+        let nested = types.intern(Type::Alias(DefId(701), alias));
+        let list = types.bounded_array(nested, capacity);
+        let result = instantiate_generic_type_with_shapes(
+            &mut types,
+            MirType::semantic(list),
+            &MirGenericBindings::default(),
+            &MirShapeBindings::default(),
+            Span::default(),
+        )
+        .expect("aliased bounded list should instantiate");
+        match (width, types.get(result.semantic_id())) {
+            (BitsWidth::B8, Type::BoundedOcteti { capacity: actual }) => {
+                assert!(types.index_equals(*actual, capacity))
+            }
+            (
+                BitsWidth::B32,
+                Type::BoundedArray {
+                    element,
+                    capacity: actual,
+                },
+            ) => {
+                assert_eq!(*element, nested);
+                assert!(types.index_equals(*actual, capacity));
+            }
+            (_, other) => panic!("unexpected bounded list carrier: {other:?}"),
+        }
+    }
+}
+
+#[test]
 fn union_backtracking_binds_without_clone() {
     let mut types = TypeTable::new();
     let t = types.intern(Type::Param(Symbol(10)));
