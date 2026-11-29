@@ -631,7 +631,7 @@ fn lower_alias_pattern(
 ///
 /// JSON, regex, and forma payloads record `json_value_pattern`,
 /// `regex_literal_pattern`, and `forma_literal_pattern`, respectively. A
-/// `Literal::Float` NaN records `nan_pattern` because NaN cannot equal itself;
+/// `Literal::NaN` records `nan_pattern` because NaN cannot equal itself;
 /// `FloatText` is mapped without that guard. Mapping failures go through the
 /// lowerer's message-to-issue conversion. Every refusal returns `Literal(Nil)`
 /// so the enclosing arm can keep lowering; that placeholder must not be treated
@@ -652,7 +652,7 @@ pub fn lower_literal(lowerer: &mut Lowerer, lit: &Literal, span: Span) -> HirPat
             HirLiteral::Nil
         }
         // NaN never equals itself, so a NaN pattern could never match.
-        Literal::Float(value) if value.is_nan() => {
+        Literal::NaN => {
             lowerer.error("nan_pattern");
             HirLiteral::Nil
         }
@@ -687,6 +687,7 @@ pub fn lower_negated_literal(lowerer: &mut Lowerer, lit: &Literal, span: Span) -
         HirPattern::Literal(
             literal @ (HirLiteral::Int(_)
             | HirLiteral::BigInt(_)
+            | HirLiteral::Infinity
             | HirLiteral::Float(_)
             | HirLiteral::FloatText { .. }),
         ) => HirPattern::NegatedLiteral(literal),

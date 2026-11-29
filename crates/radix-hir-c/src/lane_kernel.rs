@@ -452,6 +452,8 @@ impl HirVisitor for LaneFacts<'_> {
             }
             E::Literal(
                 HirLiteral::Int(_)
+                | HirLiteral::Infinity
+                | HirLiteral::NaN
                 | HirLiteral::Float(_)
                 | HirLiteral::FloatText { .. }
                 | HirLiteral::Bool(_)
@@ -691,6 +693,8 @@ impl HirVisitor for ScalarHelperFacts<'_> {
             E::Path(_)
             | E::Literal(
                 HirLiteral::Int(_)
+                | HirLiteral::Infinity
+                | HirLiteral::NaN
                 | HirLiteral::Float(_)
                 | HirLiteral::FloatText { .. }
                 | HirLiteral::Bool(_)

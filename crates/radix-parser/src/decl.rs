@@ -343,7 +343,7 @@ impl Parser {
                     TokenKind::Ident(_)
                         | TokenKind::Integer(_)
                         | TokenKind::BigInteger(_)
-                        | TokenKind::Float(_)
+                        | TokenKind::Infinity
                         | TokenKind::FloatText { .. }
                         | TokenKind::String(_)
                         | TokenKind::AsciiString(_)
@@ -4368,7 +4368,7 @@ impl Parser {
                 | TokenKind::String(_)
                 | TokenKind::Integer(_)
                 | TokenKind::BigInteger(_)
-                | TokenKind::Float(_)
+                | TokenKind::Infinity
                 | TokenKind::FloatText { .. }
                 | TokenKind::MathAtom(_)
                 | TokenKind::Comma

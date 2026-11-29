@@ -914,7 +914,7 @@ impl TypeChecker<'_> {
                 }
                 self.big_integer_literal_type(digits, span, expected)
             }
-            HirLiteral::Float(_) => self
+            HirLiteral::Infinity | HirLiteral::NaN | HirLiteral::Float(_) => self
                 .expected_float_slot_type(expected)
                 .or_else(|| self.expected_float_slot_type(member))
                 .unwrap_or_else(|| self.float_type()),

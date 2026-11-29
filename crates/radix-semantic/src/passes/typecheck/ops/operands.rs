@@ -422,6 +422,8 @@ pub(in crate::passes::typecheck) fn is_numeric_literal(expr: &HirExpression) -> 
         HirExpressionKind::Literal(
             HirLiteral::Int(_)
             | HirLiteral::BigInt(_)
+            | HirLiteral::Infinity
+            | HirLiteral::NaN
             | HirLiteral::Float(_)
             | HirLiteral::FloatText { .. },
         ) => true,
@@ -438,10 +440,14 @@ pub(in crate::passes::typecheck) fn is_numeric_literal(expr: &HirExpression) -> 
 /// float element, not for general constant folding.
 pub(super) fn static_float_literal_value(expr: &HirExpression) -> Option<f64> {
     match &expr.kind {
+        HirExpressionKind::Literal(HirLiteral::Infinity) => Some(f64::INFINITY),
+        HirExpressionKind::Literal(HirLiteral::NaN) => Some(f64::NAN),
         HirExpressionKind::Literal(
             HirLiteral::Float(value) | HirLiteral::FloatText { value, .. },
         ) => Some(*value),
         HirExpressionKind::Unary(radix_hir::HirUnOp::Neg, inner) => match &inner.kind {
+            HirExpressionKind::Literal(HirLiteral::Infinity) => Some(f64::NEG_INFINITY),
+            HirExpressionKind::Literal(HirLiteral::NaN) => Some(f64::NAN),
             HirExpressionKind::Literal(
                 HirLiteral::Float(value) | HirLiteral::FloatText { value, .. },
             ) => Some(-*value),
@@ -474,10 +480,10 @@ fn is_decimal_text_literal(expr: &HirExpression) -> bool {
 
 /// Classify written numeric literals for peer/context propagation.
 ///
-/// Integers and big integers yield `Number`; binary floats and digit-preserving
-/// `FloatText` yield `Float`. Unary negation inherits its operand's family.
-/// `None` means another expression shape, even a constant-valued expression;
-/// decimal suitability is checked separately by `literal_joins_shape`.
+/// Integers and big integers yield `Number`; binary floats, widthless non-finite
+/// literals, and digit-preserving `FloatText` yield `Float`. Unary negation inherits
+/// its operand's family. `None` means another expression shape, even a constant-valued
+/// expression; decimal suitability is checked separately by `literal_joins_shape`.
 pub(in crate::passes::typecheck) fn numeric_literal_family(
     expr: &HirExpression,
 ) -> Option<Primitive> {
@@ -485,9 +491,12 @@ pub(in crate::passes::typecheck) fn numeric_literal_family(
         HirExpressionKind::Literal(HirLiteral::Int(_) | HirLiteral::BigInt(_)) => {
             Some(Primitive::Numerus)
         }
-        HirExpressionKind::Literal(HirLiteral::Float(_) | HirLiteral::FloatText { .. }) => {
-            Some(Primitive::Fractus)
-        }
+        HirExpressionKind::Literal(
+            HirLiteral::Infinity
+            | HirLiteral::NaN
+            | HirLiteral::Float(_)
+            | HirLiteral::FloatText { .. },
+        ) => Some(Primitive::Fractus),
         // A negated literal (`-1.0`) inherits the inner literal's family so
         // that peer-type propagation in arithmetic recognizes it.
         HirExpressionKind::Unary(radix_hir::HirUnOp::Neg, inner) => numeric_literal_family(inner),

@@ -601,9 +601,10 @@ fn token_to_source(token: &Token, interner: &Interner) -> String {
         TokenKind::Ident(sym) | TokenKind::Underscore(sym) => interner.resolve(*sym).to_owned(),
         TokenKind::Integer(value) => value.to_string(),
         TokenKind::BigInteger(text) => interner.resolve(*text).to_owned(),
+        TokenKind::Infinity => "∞".to_owned(),
         // Preserve the numeric spelling route used by float tokens; exact digit text is not
         // retained in this legacy template projection.
-        TokenKind::Float(value) | TokenKind::FloatText { value, .. } => value.to_string(),
+        TokenKind::FloatText { value, .. } => value.to_string(),
         TokenKind::Verum => "verum".to_owned(),
         TokenKind::Falsum => "falsum".to_owned(),
         TokenKind::Nihil => "nihil".to_owned(),

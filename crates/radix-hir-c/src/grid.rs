@@ -93,6 +93,8 @@ impl HirVisitor for TermFacts {
             }
             E::Literal(
                 HirLiteral::Int(_)
+                | HirLiteral::Infinity
+                | HirLiteral::NaN
                 | HirLiteral::Float(_)
                 | HirLiteral::FloatText { .. }
                 | HirLiteral::Bool(_),

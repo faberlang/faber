@@ -717,6 +717,8 @@ fn literal_pattern_value(
     let (kind, spelling) = match literal {
         HirLiteral::Int(value) => ("int", value.to_string()),
         HirLiteral::BigInt(digits) => ("int", digits.to_string()),
+        HirLiteral::Infinity => ("infinity", "∞".to_owned()),
+        HirLiteral::NaN => ("nan", "nan".to_owned()),
         HirLiteral::Float(value) => ("float", value.to_string()),
         HirLiteral::FloatText { text, .. } => ("float", names?.interner.resolve(*text).to_owned()),
         HirLiteral::String(symbol) => ("string", format!("{:?}", names?.interner.resolve(*symbol))),

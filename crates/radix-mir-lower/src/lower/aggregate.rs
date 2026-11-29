@@ -1372,6 +1372,12 @@ impl FunctionBuilder<'_> {
 fn is_numeric_literal(expr: &HirExpression) -> bool {
     matches!(
         expr.kind,
-        HirExpressionKind::Literal(HirLiteral::Int(_) | HirLiteral::Float(_) | HirLiteral::FloatText { .. })
+        HirExpressionKind::Literal(
+            HirLiteral::Int(_)
+                | HirLiteral::Infinity
+                | HirLiteral::NaN
+                | HirLiteral::Float(_)
+                | HirLiteral::FloatText { .. },
+        )
     )
 }

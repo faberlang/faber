@@ -637,6 +637,8 @@ pub(crate) fn file_scope_initializer(value: &Operand, expr: &HirExpression) -> b
                 HirLiteral::String(_)
                     | HirLiteral::Ascii(_)
                     | HirLiteral::Bool(_)
+                    | HirLiteral::Infinity
+                    | HirLiteral::NaN
                     | HirLiteral::Float(_)
                     | HirLiteral::FloatText { .. }
                     | HirLiteral::Nil

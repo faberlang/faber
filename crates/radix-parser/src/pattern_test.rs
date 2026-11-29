@@ -218,7 +218,7 @@ fn leading_minus_before_a_number_is_a_negated_literal_pattern() {
     ));
     assert!(matches!(
         &patterns[2],
-        Pattern::NegatedLiteral(radix_syntax::Literal::Float(value), _) if value.is_infinite() && *value > 0.0
+        Pattern::NegatedLiteral(radix_syntax::Literal::Infinity, _)
     ));
 }
 
@@ -236,7 +236,7 @@ fn non_number_in_pattern_position_is_a_nan_literal_not_a_binding() {
     let patterns = discerne_patterns(&result);
     assert!(matches!(
         &patterns[0],
-        Pattern::Literal(radix_syntax::Literal::Float(value), _) if value.is_nan()
+        Pattern::Literal(radix_syntax::Literal::NaN, _)
     ));
 }
 

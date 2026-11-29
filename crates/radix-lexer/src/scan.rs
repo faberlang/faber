@@ -431,7 +431,7 @@ impl<'a> Lexer<'a> {
             '⤒' => TokenKind::MaximumRetired,
             '⤓' => TokenKind::MinimumRetired,
 
-            '∞' => TokenKind::Float(f64::INFINITY),
+            '∞' => TokenKind::Infinity,
 
             // Postfix gradient selection (tensor-glyphs family).
             '∇' => TokenKind::Nabla,

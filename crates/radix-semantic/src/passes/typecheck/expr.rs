@@ -2770,7 +2770,7 @@ impl TypeChecker<'_> {
         };
         let infinity = HirExpression {
             id: self.fresh_hir_id(),
-            kind: HirExpressionKind::Literal(HirLiteral::Float(f64::INFINITY)),
+            kind: HirExpressionKind::Literal(HirLiteral::Infinity),
             ty: None,
             span,
         };

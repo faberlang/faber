@@ -1993,6 +1993,8 @@ fn transplant_literal(
         HirLiteral::Int(value) => HirLiteral::Int(*value),
         // Canonical integer digits are owned text, not an interner symbol.
         HirLiteral::BigInt(digits) => HirLiteral::BigInt(digits.clone()),
+        HirLiteral::Infinity => HirLiteral::Infinity,
+        HirLiteral::NaN => HirLiteral::NaN,
         // Plain floating payloads copy directly. The FloatText case must also re-intern its
         // decimal digits so lowering can derive the exact scaled carrier, not only an f64.
         HirLiteral::Float(value) => HirLiteral::Float(*value),

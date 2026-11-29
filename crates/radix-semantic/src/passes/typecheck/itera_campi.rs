@@ -388,6 +388,8 @@ fn literal_matches_type(
             lit,
             radix_hir::HirLiteral::Int(_)
                 | radix_hir::HirLiteral::BigInt(_)
+                | radix_hir::HirLiteral::Infinity
+                | radix_hir::HirLiteral::NaN
                 | radix_hir::HirLiteral::Float(_)
                 | radix_hir::HirLiteral::FloatText { .. }
         ),

@@ -3047,8 +3047,18 @@ pub enum HirLiteral {
     /// can hold. Self-contained so constant folding needs no interner.
     BigInt(Box<str>),
 
-    /// Floating value as the lexer's `f64` result; literals whose exact
-    /// decimal spelling matters lower as [`Self::FloatText`] instead.
+    /// Widthless infinity literal (`∞`); negated via unary `HirUnOp::Neg` for `-∞`.
+    /// Materializes into a concrete IEEE float infinity when claimed by a float context,
+    /// or acts as an unbounded bound in range contexts.
+    Infinity,
+
+    /// Widthless non-number literal (`nonnumerus` / `nan`).
+    /// Materializes into a concrete IEEE float NaN when claimed by a float context.
+    NaN,
+
+    /// Finite floating value produced by compiler folding or synthetic lowering;
+    /// authored decimal literals lower as [`Self::FloatText`], and authored `∞`
+    /// and `nan` lower as [`Self::Infinity`] and [`Self::NaN`].
     Float(f64),
 
     /// Decimal literal carrying exact digit text. `value` re-derives f64

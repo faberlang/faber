@@ -2950,6 +2950,7 @@ fn is_comparison(expr: &HirExpression) -> bool {
 /// This is not a finiteness test: any stored floating value unequal to zero satisfies it.
 fn is_nonzero_literal(expr: &HirExpression) -> bool {
     match &expr.kind {
+        HirExpressionKind::Literal(HirLiteral::Infinity | HirLiteral::NaN) => true,
         HirExpressionKind::Literal(
             HirLiteral::Float(value) | HirLiteral::FloatText { value, .. },
         ) => *value != 0.0,

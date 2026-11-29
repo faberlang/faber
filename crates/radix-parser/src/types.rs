@@ -158,7 +158,7 @@ impl Parser {
             let literal = if sign { self.peek_at(1) } else { self.peek() };
             let text = match &literal.kind {
                 TokenKind::Integer(n) => n.to_string(),
-                TokenKind::Float(f) => f.to_string(),
+                TokenKind::Infinity => "∞".to_owned(),
                 TokenKind::FloatText { text, .. } | TokenKind::BigInteger(text) => {
                     self.interner.resolve(*text).to_owned()
                 }
@@ -1120,7 +1120,7 @@ impl Parser {
         match &self.peek_at(at).kind {
             TokenKind::Integer(_) => Some(at + 1 - offset),
             TokenKind::FloatText { .. } => Some(at + 1 - offset),
-            TokenKind::Float(value) if value.is_infinite() => Some(at + 1 - offset),
+            TokenKind::Infinity => Some(at + 1 - offset),
             TokenKind::Ident(_) if !negative => {
                 let name_at = if self.keyword_ident_at(at) == Some(TokenKind::Magnitudo) {
                     if !matches!(self.peek_at(at + 1).kind, TokenKind::Ident(_)) {
@@ -1220,7 +1220,7 @@ impl Parser {
                     span: start.merge(self.previous_span()),
                 })
             }
-            TokenKind::Float(value) if value.is_infinite() => {
+            TokenKind::Infinity => {
                 self.advance();
                 Ok(RangeBoundExpr::Unbounded {
                     negative,

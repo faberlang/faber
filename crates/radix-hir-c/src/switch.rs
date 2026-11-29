@@ -385,6 +385,30 @@ impl Emitter<'_> {
                 "({name} == {})",
                 if *value { "(1)" } else { "(0)" }
             )),
+            (Value::Float, HirLiteral::Infinity) => {
+                let operand: Operand = self.float_literal(if negated {
+                    f64::NEG_INFINITY
+                } else {
+                    f64::INFINITY
+                });
+                Ok(format!("({name} == {})", operand.text))
+            }
+            (Value::Float, HirLiteral::NaN) => {
+                let operand: Operand = self.float_literal(f64::NAN);
+                Ok(format!("({name} == {})", operand.text))
+            }
+            (Value::Float32, HirLiteral::Infinity) => {
+                let operand: Operand = self.float_literal32(if negated {
+                    f32::NEG_INFINITY
+                } else {
+                    f32::INFINITY
+                });
+                Ok(format!("({name} == {})", operand.text))
+            }
+            (Value::Float32, HirLiteral::NaN) => {
+                let operand: Operand = self.float_literal32(f32::NAN);
+                Ok(format!("({name} == {})", operand.text))
+            }
             (Value::Float, HirLiteral::Float(value) | HirLiteral::FloatText { value, .. }) => {
                 let operand: Operand = self.float_literal(if negated { -value } else { *value });
                 Ok(format!("({name} == {})", operand.text))

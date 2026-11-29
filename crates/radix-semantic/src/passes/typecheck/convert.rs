@@ -308,10 +308,14 @@ fn static_integer_magnitude(source: &HirExpression) -> Option<i128> {
 /// Infinite and NaN literals reach the caller as values, not `None`.
 fn static_float_magnitude(source: &HirExpression) -> Option<f64> {
     match &source.kind {
+        HirExpressionKind::Literal(HirLiteral::Infinity) => Some(f64::INFINITY),
+        HirExpressionKind::Literal(HirLiteral::NaN) => Some(f64::NAN),
         HirExpressionKind::Literal(
             HirLiteral::Float(value) | HirLiteral::FloatText { value, .. },
         ) => Some(*value),
         HirExpressionKind::Unary(radix_hir::HirUnOp::Neg, inner) => match &inner.kind {
+            HirExpressionKind::Literal(HirLiteral::Infinity) => Some(f64::NEG_INFINITY),
+            HirExpressionKind::Literal(HirLiteral::NaN) => Some(f64::NAN),
             HirExpressionKind::Literal(
                 HirLiteral::Float(value) | HirLiteral::FloatText { value, .. },
             ) => Some(-*value),

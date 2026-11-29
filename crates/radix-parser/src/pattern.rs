@@ -317,7 +317,7 @@ impl Parser {
             let literal = match self.peek_at(1).kind {
                 TokenKind::Integer(n) => Literal::Int(n),
                 TokenKind::BigInteger(text) => Literal::BigInt(text),
-                TokenKind::Float(n) => Literal::Float(n),
+                TokenKind::Infinity => Literal::Infinity,
                 TokenKind::FloatText { value, text } => Literal::FloatText { value, text },
                 _ => return None,
             };
@@ -338,10 +338,10 @@ impl Parser {
                 self.advance();
                 Some(Pattern::Literal(Literal::BigInt(text), span))
             }
-            TokenKind::Float(n) => {
+            TokenKind::Infinity => {
                 let span = self.peek().span;
                 self.advance();
-                Some(Pattern::Literal(Literal::Float(n), span))
+                Some(Pattern::Literal(Literal::Infinity, span))
             }
             TokenKind::FloatText { value, text } => {
                 let span = self.peek().span;
@@ -374,7 +374,7 @@ impl Parser {
                 } else if self.is_nan_literal_claim() {
                     // NaN must stay a literal so lowering can diagnose its impossible equality
                     // match instead of introducing a catch-all binding with this spelling.
-                    Some(Literal::Float(f64::NAN))
+                    Some(Literal::NaN)
                 } else {
                     None
                 };

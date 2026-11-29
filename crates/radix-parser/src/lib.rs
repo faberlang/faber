@@ -1362,7 +1362,7 @@ impl Parser {
                 | TokenKind::Underscore(_)
                 | TokenKind::Integer(_)
                 | TokenKind::BigInteger(_)
-                | TokenKind::Float(_)
+                | TokenKind::Infinity
                 | TokenKind::FloatText { .. }
                 | TokenKind::MathAtom(_)
                 | TokenKind::String(_)

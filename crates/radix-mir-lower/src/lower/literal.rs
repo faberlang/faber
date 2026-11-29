@@ -80,6 +80,20 @@ impl FunctionBuilder<'_> {
                     None
                 }
             }
+            HirLiteral::Infinity => {
+                let operand = MirOperand::Constant(MirConstant::Float(f64::INFINITY));
+                match self.sized_fractus_literal_ty(ty) {
+                    Some(ty) => Some(self.assign_temp(MirValueKind::Operand(operand), ty, span)),
+                    None => Some(operand),
+                }
+            }
+            HirLiteral::NaN => {
+                let operand = MirOperand::Constant(MirConstant::Float(f64::NAN));
+                match self.sized_fractus_literal_ty(ty) {
+                    Some(ty) => Some(self.assign_temp(MirValueKind::Operand(operand), ty, span)),
+                    None => Some(operand),
+                }
+            }
             // Non-decimal text literals keep the historical float constant.
             HirLiteral::Float(value) | HirLiteral::FloatText { value, .. } => {
                 let operand = MirOperand::Constant(MirConstant::Float(*value));

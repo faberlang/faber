@@ -1085,15 +1085,12 @@ impl CliBuilder<'_> {
                 // back to the unsupported-expression channel instead of wrapping.
                 Err(_) => CliDefault::Expr(format!("{:?}", expr.kind)),
             },
-            ExprKind::Literal(Literal::Float(value) | Literal::FloatText { value, .. }) => {
-                CliDefault::Float(*value)
-            }
+            ExprKind::Literal(Literal::FloatText { value, .. }) => CliDefault::Float(*value),
             ExprKind::Literal(Literal::Bool(value)) => CliDefault::Bool(*value),
             ExprKind::Literal(Literal::Nil) => CliDefault::Nil,
             ExprKind::KeywordLiteral(keyword) => match &keyword.literal {
                 Literal::Bool(value) => CliDefault::Bool(*value),
                 Literal::Nil => CliDefault::Nil,
-                Literal::Float(value) => CliDefault::Float(*value),
                 other => CliDefault::Expr(format!("{other:?}")),
             },
             other => CliDefault::Expr(format!("{other:?}")),

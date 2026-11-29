@@ -908,8 +908,9 @@ pub struct FunctionProvenanceTableWire {
 /// type-only `HirConversioTarget` after retiring interval clamping on `↦`, and
 /// first-class complex floating-point types (`Type::Complex`, `cf32`/`cf64`), and
 /// the ordered reduction prelude with its distinct raw-element binding, and
-/// the presentation witness pinning each nonempty prelude's ordered `Local` statements.
-pub const SCHEMA_VERSION: u32 = 101;
+/// the presentation witness pinning each nonempty prelude's ordered `Local` statements, and
+/// dedicated widthless `HirLiteral::Infinity` and `HirLiteral::NaN` variants.
+pub const SCHEMA_VERSION: u32 = 102;
 
 /// Runtime boundary at which a retained shape equality must be enforced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

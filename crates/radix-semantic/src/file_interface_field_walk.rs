@@ -315,6 +315,8 @@ fn rewrite_template(
                 }
                 HirLiteral::Int(_)
                 | HirLiteral::BigInt(_)
+                | HirLiteral::Infinity
+                | HirLiteral::NaN
                 | HirLiteral::Float(_)
                 | HirLiteral::JsonValor(_)
                 | HirLiteral::Bool(_)

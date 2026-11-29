@@ -150,8 +150,8 @@ pub enum TokenKind {
     /// have no prefix. Later parsing and typechecking choose the numeric domain and
     /// its range. This is not an already allocated arbitrary-precision value.
     BigInteger(Symbol),
-    /// Floating value without a digit-text companion; the scanner uses this for the `∞` glyph.
-    Float(f64),
+    /// Mathematical infinity glyph `∞` (U+221E), widthless and type-independent.
+    Infinity,
     /// A math constant glyph (`π`), always this token and never a name.
     MathAtom(MathAtom),
     /// Decimal float carrying both an `f64` approximation and exact cleaned source text.

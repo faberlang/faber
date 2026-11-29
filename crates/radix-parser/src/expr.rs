@@ -1273,7 +1273,7 @@ impl Parser {
             kind,
             TokenKind::Integer(_)
                 | TokenKind::BigInteger(_)
-                | TokenKind::Float(_)
+                | TokenKind::Infinity
                 | TokenKind::FloatText { .. }
                 | TokenKind::MathAtom(_)
                 | TokenKind::LParen
@@ -1389,7 +1389,7 @@ impl Parser {
                 | TokenKind::Underscore(_)
                 | TokenKind::Integer(_)
                 | TokenKind::BigInteger(_)
-                | TokenKind::Float(_)
+                | TokenKind::Infinity
                 | TokenKind::FloatText { .. }
                 | TokenKind::MathAtom(_)
                 | TokenKind::String(_)
@@ -3263,9 +3263,9 @@ impl Parser {
                 self.advance();
                 ExprKind::Literal(Literal::BigInt(text))
             }
-            TokenKind::Float(n) => {
+            TokenKind::Infinity => {
                 self.advance();
-                ExprKind::Literal(Literal::Float(n))
+                ExprKind::Literal(Literal::Infinity)
             }
             TokenKind::FloatText { value, text } => {
                 self.advance();
@@ -3383,7 +3383,7 @@ impl Parser {
                     && self.peek().kind != TokenKind::LParen
                 {
                     ExprKind::KeywordLiteral(KeywordLiteralExpr {
-                        literal: Literal::Float(f64::NAN),
+                        literal: Literal::NaN,
                         ident,
                     })
                 // Locale-aware `vacua` claim: the empty-collection marker
@@ -4530,7 +4530,7 @@ impl Parser {
             TokenKind::Ident(_)
                 | TokenKind::Tag
                 | TokenKind::Integer(_)
-                | TokenKind::Float(_)
+                | TokenKind::Infinity
                 | TokenKind::FloatText { .. }
                 | TokenKind::MathAtom(_)
                 | TokenKind::String(_)
@@ -4793,11 +4793,6 @@ impl Parser {
                 Ok(JsonValue::Numerus(n))
             }
             TokenKind::BigInteger(_) => Err(self.json_unexpected_error("json_integer_overflow")),
-            TokenKind::Float(n) => {
-                let n = *n;
-                self.advance();
-                Ok(JsonValue::Fractus(n))
-            }
             TokenKind::FloatText { value, .. } => {
                 let n = *value;
                 self.advance();
@@ -4870,11 +4865,6 @@ impl Parser {
                 Ok(JsonValue::Numerus(-n))
             }
             TokenKind::BigInteger(_) => Err(self.json_unexpected_error("json_integer_underflow")),
-            TokenKind::Float(n) => {
-                let n = *n;
-                self.advance();
-                Ok(JsonValue::Fractus(-n))
-            }
             TokenKind::FloatText { value, .. } => {
                 let n = -*value;
                 self.advance();

@@ -466,7 +466,10 @@ impl<'a> LoweringContextMaps<'a> {
                     && matches!(
                         value.kind,
                         HirExpressionKind::Literal(
-                            radix_hir::HirLiteral::Float(_) | radix_hir::HirLiteral::FloatText { .. }
+                            radix_hir::HirLiteral::Infinity
+                                | radix_hir::HirLiteral::NaN
+                                | radix_hir::HirLiteral::Float(_)
+                                | radix_hir::HirLiteral::FloatText { .. },
                         )
                     ))
                 .then_some(item.def_id)

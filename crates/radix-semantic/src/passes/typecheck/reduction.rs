@@ -694,15 +694,18 @@ fn axis_extremum_identity(
     span: Span,
 ) -> Option<HirExpression> {
     if checker.is_float(element) {
-        let value = if op == HirReductionOp::Max {
-            f64::NEG_INFINITY
-        } else {
-            f64::INFINITY
-        };
-        return Some(checker.synthesized(
-            HirExpressionKind::Literal(radix_hir::HirLiteral::Float(value)),
+        let infinity = checker.synthesized(
+            HirExpressionKind::Literal(radix_hir::HirLiteral::Infinity),
             span,
-        ));
+        );
+        return Some(if op == HirReductionOp::Max {
+            checker.synthesized(
+                HirExpressionKind::Unary(radix_hir::HirUnOp::Neg, Box::new(infinity)),
+                span,
+            )
+        } else {
+            infinity
+        });
     }
     let width = radix_types::numeric_width::numerus_integer_width(checker.types, element)?;
     let (minimum, maximum) = width.integer_range()?;

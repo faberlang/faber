@@ -342,7 +342,10 @@ fn constant_step_is_not_positive(step: &HirExpression) -> bool {
         HirExpressionKind::Unary(HirUnOp::Neg, inner) => matches!(
             &inner.kind,
             HirExpressionKind::Literal(
-                HirLiteral::Int(_) | HirLiteral::Float(_) | HirLiteral::FloatText { .. }
+                HirLiteral::Int(_)
+                    | HirLiteral::Infinity
+                    | HirLiteral::Float(_)
+                    | HirLiteral::FloatText { .. }
             )
         ),
         _ => false,

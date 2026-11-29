@@ -54,7 +54,8 @@ pub(crate) fn literal_to_hir(
                 .map(|value| HirLiteral::BigInt(value.to_string().into_boxed_str()))
                 .ok_or("malformed integer literal")
         }
-        Literal::Float(value) => Ok(HirLiteral::Float(*value)),
+        Literal::Infinity => Ok(HirLiteral::Infinity),
+        Literal::NaN => Ok(HirLiteral::NaN),
         Literal::FloatText { value, text } => Ok(HirLiteral::FloatText {
             value: *value,
             text: *text,

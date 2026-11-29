@@ -187,16 +187,12 @@ fn keyword_lookup_uses_nfkc_normalized_identifier_text() {
 }
 
 #[test]
-fn infinity_glyph_lexes_as_an_infinite_float() {
+fn infinity_glyph_lexes_as_infinity_token() {
     let result = lex("∞ -∞");
     assert!(result.errors.is_empty(), "errors: {:?}", result.errors);
-    assert!(
-        matches!(result.tokens[0].kind, TokenKind::Float(value) if value.is_infinite() && value.is_sign_positive())
-    );
+    assert_eq!(result.tokens[0].kind, TokenKind::Infinity);
     assert_eq!(result.tokens[1].kind, TokenKind::Minus);
-    assert!(
-        matches!(result.tokens[2].kind, TokenKind::Float(value) if value.is_infinite() && value.is_sign_positive())
-    );
+    assert_eq!(result.tokens[2].kind, TokenKind::Infinity);
 }
 
 #[test]
@@ -1149,8 +1145,8 @@ fn rejects_float_overflow_to_infinity() {
         !result
             .tokens
             .iter()
-            .any(|t| matches!(t.kind, TokenKind::Float(n) if n.is_infinite())),
-        "must not emit Float(+Inf) for overflow literal"
+            .any(|t| matches!(t.kind, TokenKind::Infinity | TokenKind::FloatText { .. })),
+        "must not emit Infinity or FloatText for overflow literal"
     );
 }
 

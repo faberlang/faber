@@ -61,29 +61,65 @@ fn first_expr(result: &ParseResult) -> &ExprKind {
 }
 
 #[test]
-fn infinity_glyph_is_a_float_literal_in_the_primary_slot() {
+fn infinity_glyph_is_an_infinity_literal_in_the_primary_slot() {
     let positive = crate::test_support::parse_program_la("∞");
     assert!(positive.success(), "parse errors: {:?}", positive.errors);
-    assert!(
-        matches!(first_expr(&positive), ExprKind::Literal(radix_syntax::Literal::Float(value)) if value.is_infinite())
-    );
+    assert!(matches!(
+        first_expr(&positive),
+        ExprKind::Literal(radix_syntax::Literal::Infinity)
+    ));
 
     let negative = crate::test_support::parse_program_la("-∞");
     assert!(negative.success(), "parse errors: {:?}", negative.errors);
-    assert!(
-        matches!(first_expr(&negative), ExprKind::Unary(unary) if matches!(unary.op, radix_syntax::UnOp::Neg))
-    );
+    assert!(matches!(
+        first_expr(&negative),
+        ExprKind::Unary(unary)
+            if matches!(unary.op, radix_syntax::UnOp::Neg)
+                && matches!(
+                    unary.operand.kind,
+                    ExprKind::Literal(radix_syntax::Literal::Infinity)
+                )
+    ));
+}
+
+#[test]
+fn json_literal_rejects_infinity() {
+    let positive = crate::test_support::parse_program_la(r#"{ "x": ∞ }"#);
+    assert!(!positive.success(), "JSON must reject ∞");
+
+    let negative = crate::test_support::parse_program_la(r#"{ "x": -∞ }"#);
+    assert!(!negative.success(), "JSON must reject -∞");
 }
 
 #[test]
 fn non_number_and_english_nan_claim_only_literal_slots() {
     let latin = crate::test_support::parse_program_la("nonnumerus + 1.0");
     assert!(latin.success(), "parse errors: {:?}", latin.errors);
-    assert!(matches!(first_expr(&latin), ExprKind::Binary(_)));
+    assert!(matches!(
+        first_expr(&latin),
+        ExprKind::Binary(bin)
+            if matches!(
+                bin.lhs.kind,
+                ExprKind::KeywordLiteral(radix_syntax::KeywordLiteralExpr {
+                    literal: radix_syntax::Literal::NaN,
+                    ..
+                })
+            )
+    ));
 
     let english = parse(lex_with_locale_pack("nan + 1.0", &EnglishNanPack));
     assert!(english.success(), "parse errors: {:?}", english.errors);
-    assert!(matches!(first_expr(&english), ExprKind::Binary(_)));
+    assert!(matches!(
+        first_expr(&english),
+        ExprKind::Binary(bin)
+            if matches!(
+                bin.lhs.kind,
+                ExprKind::KeywordLiteral(radix_syntax::KeywordLiteralExpr {
+                    literal: radix_syntax::Literal::NaN,
+                    ..
+                })
+            )
+    ));
 
     // A call head stays an ordinary identifier rather than becoming a NaN
     // value. Member names are likewise parsed by the member-name slot.

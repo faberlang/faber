@@ -332,6 +332,8 @@ impl ScanState<'_> {
         match &expr.kind {
             HirExpressionKind::Literal(
                 HirLiteral::Int(_)
+                | HirLiteral::Infinity
+                | HirLiteral::NaN
                 | HirLiteral::Float(_)
                 | HirLiteral::FloatText { .. }
                 | HirLiteral::Ascii(_)

@@ -366,9 +366,10 @@ impl super::FaberCodegen<'_> {
             }
             TokenKind::Integer(value) => writer.write(&value.to_string()),
             TokenKind::BigInteger(text) => writer.write(self.interner.resolve(*text)),
+            TokenKind::Infinity => writer.write("∞"),
             // Raw float arguments use numeric formatting, unlike typed float fields; the
             // original FloatText payload is not consulted on this path.
-            TokenKind::Float(value) | TokenKind::FloatText { value, .. } => {
+            TokenKind::FloatText { value, .. } => {
                 writer.write(&value.to_string());
             }
             TokenKind::Ident(sym) | TokenKind::Underscore(sym) => {

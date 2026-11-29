@@ -4580,7 +4580,10 @@ impl BodyFacts<'_> {
         };
         match &expr.kind {
             HirExpressionKind::Literal(
-                radix_hir::HirLiteral::Float(_) | radix_hir::HirLiteral::FloatText { .. },
+                radix_hir::HirLiteral::Infinity
+                | radix_hir::HirLiteral::NaN
+                | radix_hir::HirLiteral::Float(_)
+                | radix_hir::HirLiteral::FloatText { .. },
             ) => true,
             HirExpressionKind::Unary(radix_hir::HirUnOp::Neg, inner) => untyped(inner),
             HirExpressionKind::Binary(_, lhs, rhs) => untyped(lhs) && untyped(rhs),

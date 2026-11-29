@@ -41,6 +41,34 @@ fn infinity_and_nan_literals_follow_contextual_float_width() {
         unit.types.get(tys[4]),
         Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32)
     ));
+
+    // Verify HIR preserves widthless Infinity and NaN literals rather than f64 payloads.
+    let hir = unit.result.hir.as_ref().expect("hir");
+    let entry = hir.entry.as_ref().expect("entry");
+    let inits: Vec<_> = entry
+        .statements
+        .iter()
+        .filter_map(|stmt| match &stmt.kind {
+            radix_hir::HirStatementKind::Local(local) => local.init.as_ref(),
+            _ => None,
+        })
+        .collect();
+    assert!(matches!(
+        inits[0].kind,
+        radix_hir::HirExpressionKind::Literal(radix_hir::HirLiteral::Infinity)
+    ));
+    assert!(matches!(
+        inits[3].kind,
+        radix_hir::HirExpressionKind::Literal(radix_hir::HirLiteral::NaN)
+    ));
+    assert!(matches!(
+        &inits[4].kind,
+        radix_hir::HirExpressionKind::Unary(radix_hir::HirUnOp::Neg, inner)
+            if matches!(
+                inner.kind,
+                radix_hir::HirExpressionKind::Literal(radix_hir::HirLiteral::Infinity)
+            )
+    ));
 }
 
 #[test]

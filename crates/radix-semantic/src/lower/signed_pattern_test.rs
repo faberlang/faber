@@ -37,7 +37,7 @@ fn match_accepts_negated_decimal_and_infinity_patterns() {
     ));
     assert!(matches!(
         patterns[2],
-        HirPattern::NegatedLiteral(HirLiteral::Float(value)) if value.is_infinite()
+        HirPattern::NegatedLiteral(HirLiteral::Infinity)
     ));
 }
 

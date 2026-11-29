@@ -661,6 +661,14 @@ impl Evaluator<'_> {
                 Some(Class::Int(..)) => Value::Int(i128::from(*v)),
                 _ => Value::Opaque,
             },
+            HirLiteral::Infinity => match class {
+                Some(Class::Float) => Value::Float(f64::INFINITY),
+                _ => Value::Opaque,
+            },
+            HirLiteral::NaN => match class {
+                Some(Class::Float) => Value::Float(f64::NAN),
+                _ => Value::Opaque,
+            },
             HirLiteral::Float(v) | HirLiteral::FloatText { value: v, .. } => match class {
                 Some(Class::Float) => Value::Float(*v),
                 _ => Value::Opaque,
@@ -944,7 +952,16 @@ impl Rewriter<'_> {
                 }
             }
             Value::Float(v) => {
-                if v.is_sign_negative() {
+                if v.is_nan() {
+                    literal(HirLiteral::NaN, original.id)
+                } else if v.is_infinite() {
+                    if v.is_sign_negative() {
+                        let inner = literal(HirLiteral::Infinity, self.fresh_id());
+                        negated(inner)
+                    } else {
+                        literal(HirLiteral::Infinity, original.id)
+                    }
+                } else if v.is_sign_negative() {
                     let inner = literal(HirLiteral::Float(-v), self.fresh_id());
                     negated(inner)
                 } else {
@@ -967,7 +984,9 @@ fn is_literal_form(expr: &HirExpression) -> bool {
         HirExpressionKind::Literal(_) => true,
         HirExpressionKind::Unary(HirUnOp::Neg, inner) => matches!(
             inner.kind,
-            HirExpressionKind::Literal(HirLiteral::Int(_) | HirLiteral::Float(_))
+            HirExpressionKind::Literal(
+                HirLiteral::Int(_) | HirLiteral::Infinity | HirLiteral::Float(_)
+            )
         ),
         _ => false,
     }

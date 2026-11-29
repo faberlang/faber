@@ -1945,8 +1945,10 @@ pub enum Literal {
     /// Integer literal beyond `u64`: cleaned digit text, decimal or
     /// `0x`/`0o`/`0b` prefixed, retained for exact parsing by semantic consumers.
     BigInt(Symbol),
-    /// Floating value stored only as the lexer's `f64` result.
-    Float(f64),
+    /// Widthless infinity glyph (`∞`); negated via unary syntax for `-∞`.
+    Infinity,
+    /// Widthless non-number literal (`nonnumerus` / `nan`).
+    NaN,
     /// A math constant glyph (`π`) with its thirty-digit decimal text in the
     /// interner; it lowers as a decimal literal, so each store rounds it once.
     MathAtom {

@@ -146,6 +146,14 @@ impl Emitter<'_> {
                     crate::expr::c_int64(value)
                 )
             }
+            L::Infinity => {
+                let number = self.float_literal(f64::INFINITY);
+                format!("faber_valor_fractus(faber_a, {})", number.text)
+            }
+            L::NaN => {
+                let number = self.float_literal(f64::NAN);
+                format!("faber_valor_fractus(faber_a, {})", number.text)
+            }
             L::Float(value) | L::FloatText { value, .. } => {
                 let number = self.float_literal(*value);
                 format!("faber_valor_fractus(faber_a, {})", number.text)

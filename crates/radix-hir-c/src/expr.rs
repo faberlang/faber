@@ -555,6 +555,8 @@ impl Emitter<'_> {
             HirLiteral::BigInt(digits) if as_inf => Ok(self.inf_decimal_literal(digits)),
             HirLiteral::Int(value) if as_decimal => Ok(self.decimal_int_literal(*value)),
             HirLiteral::FloatText { text, .. } if as_decimal => self.decimal_text_literal(*text),
+            HirLiteral::Infinity if as_float32 => Ok(self.float_literal32(f32::INFINITY)),
+            HirLiteral::NaN if as_float32 => Ok(self.float_literal32(f32::NAN)),
             // An `f32` literal is the front end's folded binary32
             // value; carry it as a `float` cell.
             HirLiteral::Float(value) | HirLiteral::FloatText { value, .. } if as_float32 =>
@@ -3270,6 +3272,8 @@ impl Emitter<'_> {
             )),
             // ruling: integers are capped at 64 bits (ruling 17)
             HirLiteral::BigInt(_) => Err(impossible("integer literal beyond u64")),
+            HirLiteral::Infinity => Ok(self.float_literal(f64::INFINITY)),
+            HirLiteral::NaN => Ok(self.float_literal(f64::NAN)),
             HirLiteral::Float(value) | HirLiteral::FloatText { value, .. } => {
                 Ok(self.float_literal(*value))
             }

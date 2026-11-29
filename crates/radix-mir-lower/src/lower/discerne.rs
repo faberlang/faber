@@ -1006,6 +1006,8 @@ impl FunctionBuilder<'_> {
                 };
                 Some(MirConstant::Int(carrier))
             }
+            HirLiteral::Infinity => Some(MirConstant::Float(f64::INFINITY)),
+            HirLiteral::NaN => Some(MirConstant::Float(f64::NAN)),
             HirLiteral::Float(value) | HirLiteral::FloatText { value, .. } => Some(MirConstant::Float(*value)),
             HirLiteral::String(symbol) => Some(MirConstant::String(*symbol)),
             HirLiteral::Ascii(symbol) => Some(MirConstant::Ascii(*symbol)),
