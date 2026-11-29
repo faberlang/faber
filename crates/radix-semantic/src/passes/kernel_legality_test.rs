@@ -321,6 +321,45 @@ functio k(f32 x) → f32 { redde twice(x) }
 }
 
 #[test]
+fn an_unrelated_host_effect_does_not_poison_a_verified_helper_chain() {
+    let mut config = PassConfig::for_target(Target::HirRust);
+    config.infer_kernel_helpers = true;
+    let fixture = analyze_source_with_config_la(
+        r"
+functio noisy(f32 x) → f32 { nota x redde x }
+functio twice(f32 x) → f32 { redde x * 2.0 }
+functio wrapper(f32 x) → f32 { redde twice(x) }
+functio host(f32 x) → f32 { redde noisy(x) }
+@ nucleum
+@ publica
+functio k(f32 x) → f32 { redde wrapper(x) }
+",
+        config,
+    );
+    assert!(fixture.success(), "{:?}", fixture.diagnostics);
+    let eligible = fixture.kernel_eligibility.eligible_helpers();
+    for (name, expected) in [
+        ("twice", true),
+        ("wrapper", true),
+        ("noisy", false),
+        ("host", false),
+    ] {
+        let item = fixture
+            .hir
+            .as_ref()
+            .unwrap()
+            .items
+            .iter()
+            .find(|item| {
+                matches!(&item.kind, HirItemKind::Function(function)
+                if fixture.interner.resolve(function.name) == name)
+            })
+            .expect("function in HIR");
+        assert_eq!(eligible.contains(&item.def_id), expected, "{name}");
+    }
+}
+
+#[test]
 fn a_helper_with_a_host_effect_remains_usable_on_the_host() {
     let mut config = PassConfig::for_target(Target::HirRust);
     config.infer_kernel_helpers = true;
