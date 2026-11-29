@@ -6361,6 +6361,14 @@ help = "Use the async return form in a `{fiet}` function to await a promise and 
 message = "{tacebit} requires an async context"
 help = "Use `{tacebit}` in an `async` or `async generator` function, or in `main async`"
 
+[diagnostics.SEM010.issues.readonly_mut_param_forbidden]
+message = "`{immutata}` callable cannot have a mutable parameter"
+help = "remove the mutable parameter marker or remove `{immutata}`"
+
+[diagnostics.SEM010.issues.readonly_mutation_forbidden]
+message = "`{immutata}` callable cannot mutate a parameter, receiver, or captured binding"
+help = "mutate a local binding instead or remove `{immutata}`"
+
 [diagnostics.SEM010.issues.pure_async_forbidden]
 message = "`{purus}` callable cannot be async or generator"
 help = "remove `{purus}` or remove async/generator posture and await/yield operations"

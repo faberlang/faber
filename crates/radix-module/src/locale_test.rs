@@ -346,6 +346,24 @@ fn installed_batch_modifier_rows_are_contextual_in_all_six_locales() {
     }
 }
 
+#[test]
+fn readonly_callable_diagnostic_rows_render_in_en_and_la() {
+    for locale in ["en", "la"] {
+        let pack = owned_pack(locale);
+        for issue in ["readonly_mut_param_forbidden", "readonly_mutation_forbidden"] {
+            assert_issue_template(&pack, "SEM010", issue);
+            let diagnostic = diagnostic_with_code("SEM010", vec![diagnostic_arg("issue", issue)]);
+            let rendered = pack
+                .render_diagnostic_text(&diagnostic)
+                .expect("render")
+                .expect("row");
+            let keyword = &pack.keywords["immutata"].canonical;
+            assert!(rendered.message.contains(keyword), "{locale}.{issue}");
+            assert!(rendered.help.expect("help").contains(keyword), "{locale}.{issue}");
+        }
+    }
+}
+
 /// `SEM010.nominal_ascription_not_provable` is emitted with `{found}`,
 /// `{expected}` and `{implet}`. A pack without its own row silently falls back
 /// to the base `SEM010` row (or to `la` through `inherits`), so the issue row

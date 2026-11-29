@@ -115,10 +115,12 @@
 # SEM011.issues.slice_view_size_required, SEM011.issues.slice_view_size_not_static,
 # SEM011.issues.slice_view_requires_byte_list, SEM011.issues.slice_view_target_unsupported
 # (message + help each); en/la carry them, translated packs budget the absent translation.
+# 2026-11-29: +4 each for readonly SEM010 parameter and mutation diagnostics
+# (message + help each); en/la carry them, translated packs budget them.
 [budget]
-ar = 1013
-hi = 1014
-"th-TH" = 1014
-vi = 1015
-"zh-Hans" = 1020
-"zh-Hant" = 1022
+ar = 1017
+hi = 1018
+"th-TH" = 1018
+vi = 1019
+"zh-Hans" = 1024
+"zh-Hant" = 1026

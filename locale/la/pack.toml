@@ -6777,6 +6777,14 @@ help = "clavem integram e sententia gregationis redde"
 message = "valores ASCII finiti uno caractere latiores ad textum convertendi sunt"
 help = "valorem per `↦ textus` converte antequam parametris textus tradatur"
 
+[diagnostics.SEM010.issues.readonly_mut_param_forbidden]
+message = "vocabile `{immutata}` parametrum mutabilem habere non potest"
+help = "notam parametri mutabilis aut `{immutata}` remove"
+
+[diagnostics.SEM010.issues.readonly_mutation_forbidden]
+message = "vocabile `{immutata}` parametrum, receptorem, aut ligamen captum mutare non potest"
+help = "ligamen locale muta aut `{immutata}` remove"
+
 [diagnostics.SEM010.issues.pure_async_forbidden]
 message = "vocabile `{purus}` asynchronum aut fluens esse non potest"
 help = "`{purus}` remove aut habitum asynchronum/fluentem et operationes expectationis remove"
