@@ -3430,3 +3430,111 @@ fn lockstep_accepts_one_coordinate_for_list_sources() {
     assert!(builder.errors.is_empty());
     assert!(builder.bindings.contains_key(&DefId(40)));
 }
+
+#[test]
+fn range_reduction_filter_return_does_not_lower_the_term() {
+    let mut types = TypeTable::new();
+    let integer = types.primitive(Primitive::Numerus);
+    let boolean = types.primitive(Primitive::Bivalens);
+    let interval = types.intervallum(integer);
+    for (implied_start, terminating, kind, end) in [
+        (true, true, HirRangeKind::Inclusive, -3i64),
+        (true, true, HirRangeKind::Exclusive, 0),
+        (true, false, HirRangeKind::Inclusive, 0),
+        (true, false, HirRangeKind::Exclusive, 3),
+        (false, true, HirRangeKind::Inclusive, -3),
+        (false, false, HirRangeKind::Exclusive, -3),
+    ] {
+        let source = HirExpression {
+            id: HirId(1),
+            kind: HirExpressionKind::Intervallum {
+                start: Box::new(int_literal(0, integer, HirId(2))),
+                end: Box::new(if end < 0 {
+                    neg_int_literal(end.unsigned_abs(), integer, HirId(3))
+                } else {
+                    int_literal(end.unsigned_abs(), integer, HirId(3))
+                }),
+                step: None,
+                kind,
+                implied_start,
+            },
+            ty: Some(interval),
+            span: Span::default(),
+        };
+        let filter = HirExpression {
+            id: HirId(4),
+            kind: if terminating {
+                HirExpressionKind::Block(HirBlock::simple(
+                    vec![HirStatement { id: HirId(5), kind: HirStatementKind::Redde(None), span: Span::default() }],
+                    None,
+                    Span::default(),
+                ))
+            } else {
+                HirExpressionKind::Literal(HirLiteral::Bool(true))
+            },
+            ty: Some(boolean),
+            span: Span::default(),
+        };
+        let body = HirBlock::simple(
+            vec![HirStatement {
+                id: HirId(6),
+                kind: HirStatementKind::Redde(Some(int_literal(7, integer, HirId(7)))),
+                span: Span::default(),
+            }],
+            None,
+            Span::default(),
+        );
+        let expr =
+            HirExpression { id: HirId(8), kind: HirExpressionKind::Vacua, ty: Some(integer), span: Span::default() };
+        let mut builder = FunctionBuilder::new(&types);
+        let entry = builder.fresh_block(Span::default());
+        builder.switch_to(entry);
+        builder
+            .lower_reduction_expr(
+                radix_hir::HirReductionOp::Sum,
+                &source,
+                &[],
+                &[],
+                None,
+                false,
+                Some(&(BINDER, ITEM)),
+                Some(&filter),
+                Some(&body),
+                None,
+                &expr,
+            )
+            .expect("range reduction lowers despite a terminating filter");
+        assert!(builder.errors.is_empty(), "{:?}", builder.errors);
+        assert_eq!(
+            builder.blocks.iter().any(|block| matches!(
+                block.terminator.as_ref().map(|t| &t.kind),
+                Some(MirTerminatorKind::Return(None))
+            )),
+            terminating
+        );
+        assert_eq!(
+            builder
+                .blocks
+                .iter()
+                .flat_map(|block| &block.statements)
+                .any(|stmt| {
+                    matches!(
+                        &stmt.kind,
+                        MirStatementKind::Assign {
+                            value: MirValue {
+                                kind: MirValueKind::Binary {
+                                    op: MirBinOp::Add,
+                                    rhs: MirOperand::Constant(MirConstant::Int(7)),
+                                    ..
+                                },
+                                ..
+                            },
+                            ..
+                        }
+                    )
+                }),
+            !terminating,
+            "only a reachable term is lowered"
+        );
+    }
+}
