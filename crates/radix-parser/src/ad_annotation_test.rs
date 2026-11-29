@@ -1,7 +1,7 @@
 //! Parser contract for the compiler-owned `@ ad '<route>'` handler annotation.
 
 use crate::{ParseResult, parse};
-use radix_lexer::{KeywordPack, TokenKind, lex_with_locale_pack};
+use radix_lexer::{KeywordPack, TokenKind, lex, lex_with_locale_pack};
 use radix_syntax::{AnnotationKind, StmtKind};
 
 struct EnPack;
@@ -59,10 +59,8 @@ impl KeywordPack for LaPack {
 
     fn keyword_latin_key(&self, text: &str) -> Option<&str> {
         match text {
-            // la spells the opener and the annotation with one word; the
-            // annotation's registry row is declared first, so it owns the
-            // surface→key reverse cache, and the opener claims through the
-            // shared token identity.
+            // la spells the opener and the annotation with one word; `ad`
+            // maps to the tokenless `responsum` registry row.
             "ad" => Some("responsum"),
             "functio" => Some("functio"),
             "publica" => Some("publica"),
@@ -228,8 +226,13 @@ fn answer_and_responsum_are_legal_plain_binding_names() {
     );
     assert!(en.success(), "en parse errors: {:?}", en.errors);
 
-    let la = parse_la(
-        "varia _ responsum ← 1\nresponsum ← responsum + 1\n@ ad 'x:y'\nfunctio f() { sit _ x ← responsum\nredde x }",
-    );
+    let source = "varia _ responsum ← 1\nresponsum ← responsum + 1\n@ ad 'x:y'\nfunctio f() { sit _ x ← responsum\nredde x }";
+    let la = parse_la(source);
     assert!(la.success(), "la parse errors: {:?}", la.errors);
+    let no_pack = parse(lex(source));
+    assert!(
+        no_pack.success(),
+        "no-pack parse errors: {:?}",
+        no_pack.errors
+    );
 }
