@@ -4869,13 +4869,12 @@ fn box_open_element(arena: *const Arena, tag: i32, bits: i64) -> (i32, i64) {
             // directly, not as an optional/open-data box. Map projection
             // reads these raw tags for both dynamically boxed and host-reply
             // maps; boxing only this producer made nested values unreadable.
-            let entries = map.entries.as_slice().to_vec();
             (
                 tag,
                 arena.put(Map {
                     set: map.set,
                     ledger: map.ledger,
-                    entries: ArenaBuf::from_slice(arena, &entries),
+                    entries: ArenaBuf::from_slice(arena, map.entries.as_slice()),
                     slots: ArenaBuf::new(),
                     index_mask: 0,
                     indexed_len: 0,
@@ -5062,12 +5061,7 @@ pub unsafe extern "C" fn __faber_clif_v1_dyn_list_convert(
         let Some(bits) = converted else {
             return std::ptr::null_mut();
         };
-        let item_tag = if target == TAG_FLOAT32 {
-            TAG_FLOAT32
-        } else {
-            target
-        };
-        items.push((item_tag, bits));
+        items.push((target, bits));
     }
     list_new_from(arena, &items)
 }
