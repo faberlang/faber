@@ -102,6 +102,10 @@ fn fault_codes_are_consecutive_except_retired() {
         present.insert(code_number(code));
     }
     let highest = *present.iter().max().expect("registry is not empty");
+    assert_eq!(
+        highest, 37,
+        "new fault code rows must update this assertion"
+    );
     for number in 1..=highest {
         assert!(
             present.contains(&number),
