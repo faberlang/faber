@@ -230,30 +230,21 @@ fn quoted_string_contents(source: &str) -> Vec<String> {
 }
 
 /// Detect `r"…"`, `br"…"`, `r#"…"#` and byte variants opened by `ch`.
-/// Returns the hashes consumed and the raw-string hash count.
+/// Returns the unconsumed opening quote and the raw-string hash count.
 fn raw_string_open(
     ch: char,
     chars: &mut std::iter::Peekable<std::str::Chars<'_>>,
 ) -> (usize, usize) {
-    let rest = if ch == 'b' {
-        matches!(chars.peek(), Some('r'))
-            .then(|| {
-                chars.next();
-                1
-            })
-            .unwrap_or(0)
-    } else {
-        0
-    };
+    if ch == 'b' && matches!(chars.peek(), Some('r')) {
+        chars.next();
+    }
     let mut hashes = 0usize;
-    let mut consumed = rest;
     while matches!(chars.peek(), Some('#')) {
         chars.next();
         hashes += 1;
-        consumed += 1;
     }
     if matches!(chars.peek(), Some('"')) {
-        (consumed + 1, hashes)
+        (1, hashes)
     } else {
         (0, 0)
     }
@@ -332,6 +323,13 @@ fn the_matcher_flags_a_planted_retired_literal() {
     let mut hits = retired_hits_in(planted_pair);
     hits.sort_unstable();
     assert_eq!(hits, vec!["logarithmus", "radix_cubica"]);
+
+    let raw_planted = r##"let key = r#"absolutum"#;"##;
+    assert_eq!(
+        retired_hits_in(raw_planted),
+        vec!["absolutum"],
+        "hash-delimited raw strings must be scanned from their first character"
+    );
 
     let renamed = r#"fn f() { let _ = x.sqrt() + x.cbrt() + "absolutum_key"; }"#;
     assert!(
