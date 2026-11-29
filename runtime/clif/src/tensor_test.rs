@@ -485,6 +485,7 @@ fn typed_cells_decode_independent_bytes_in_both_orders_and_keep_cross_kind_bits(
         unsafe { __faber_clif_v1_tensor_create(arena, TAG_INT, 0, shape_list(arena, &[1]), 4) };
     unsafe { __faber_clif_v1_tensor_copy_into(arena, narrow, wide) };
     assert_eq!(unsafe { host(arena) }.get(narrow).cells.raw(0), u64::MAX);
+    assert_eq!(unsafe { __faber_clif_v1_tensor_sum(arena, narrow, 6) }, -1);
     let restored = unsafe {
         __faber_clif_v1_tensor_create(arena, super::TAG_U64, 0, shape_list(arena, &[1]), 6)
     };

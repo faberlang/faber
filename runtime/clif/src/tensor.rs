@@ -478,6 +478,46 @@ impl Cells {
     fn raw_vec(&self) -> Vec<u64> {
         (0..self.len()).map(|i| self.raw(i)).collect()
     }
+    fn checked_sum_raw(&self) -> Option<u128> {
+        let mut total = 0_u128;
+        macro_rules! add_narrow {
+            ($values:expr, $sidecar:expr, $value:ident => $raw:expr) => {
+                for (index, &$value) in $values.iter().enumerate() {
+                    let raw: u64 = $raw | $sidecar.get(&index).copied().unwrap_or(0);
+                    total = total.checked_add(u128::from(raw))?;
+                }
+            };
+        }
+        match self {
+            Self::F32(values, sidecar) => {
+                add_narrow!(values, sidecar, value => u64::from(value.to_bits()));
+            }
+            Self::F64(values, sidecar) => {
+                add_narrow!(values, sidecar, value => value.to_bits());
+            }
+            Self::I32(values, sidecar) => {
+                add_narrow!(values, sidecar, value => u64::from(value as u32));
+            }
+            Self::I64(values, sidecar) => {
+                add_narrow!(values, sidecar, value => value as u64);
+            }
+            Self::U8(values, sidecar) => {
+                add_narrow!(values, sidecar, value => u64::from(value));
+            }
+            Self::U32(values, sidecar) => {
+                add_narrow!(values, sidecar, value => u64::from(value));
+            }
+            Self::U64(values) => {
+                for &value in values {
+                    total = total.checked_add(u128::from(value))?;
+                }
+            }
+            Self::Bool(values, sidecar) => {
+                add_narrow!(values, sidecar, value => u64::from(value));
+            }
+        }
+        Some(total)
+    }
     fn from_raw(
         kind: DenseKind,
         alloc: RegionAllocator,
@@ -2098,13 +2138,10 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_sum(
                 .unwrap_or_else(|_| exit_trap(NUMERUS_OVERFLOW, TrapKind::ProgramLogic))
         }
         DenseKind::U64 => {
-            let mut total: u128 = 0;
-            for offset in 0..tensor.cells.len() {
-                let bits = tensor.cells.raw(offset);
-                total = total
-                    .checked_add(u128::from(bits))
-                    .unwrap_or_else(|| exit_trap(NUMERUS_OVERFLOW, TrapKind::ProgramLogic));
-            }
+            let total = tensor
+                .cells
+                .checked_sum_raw()
+                .unwrap_or_else(|| exit_trap(NUMERUS_OVERFLOW, TrapKind::ProgramLogic));
             let total = u64::try_from(total)
                 .unwrap_or_else(|_| exit_trap(NUMERUS_OVERFLOW, TrapKind::ProgramLogic));
             i64::from_ne_bytes(total.to_ne_bytes())
@@ -4222,11 +4259,7 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_rows(
                     TrapKind::ProgramLogic,
                 );
             }
-            let targets: Vec<f64> = targets
-                .cells
-                .iter()
-                .map(|cell| row_number(targets.kind, *cell))
-                .collect();
+            let targets = row_numbers_from_raw(targets.kind, &targets.cells);
             let mut loss = 0.0;
             for (row, target) in numbers
                 .chunks_exact_mut(columns)
