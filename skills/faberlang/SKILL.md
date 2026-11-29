@@ -382,6 +382,60 @@ silence.
 - Tests live in dedicated `_test.rs` files, not in inline
   `#[cfg(test)] mod tests`.
 
+## Finding complexity hotspots
+
+Use `scripta/hotspots` to deterministically locate high-leverage targets for
+code review, simplification, and structural cleanup without reading the whole
+workspace. It runs with no Cargo build and combines four lenses:
+
+- **Cognitive complexity & nesting** (`cognitive`, `nesting`): uses
+  `rust-code-analysis-cli` metrics plus scrubbed brace-depth measurement so
+  deeply nested control flow stands out from flat `match` dispatch. Anonymous
+  closures stay folded into their enclosing function while nested named `fn`
+  and `impl` items are subtracted and scored separately.
+- **Git churn × complexity** (`churn`): crosses cognitive load with recent
+  commit and fix-commit counts (`--since`, default `90 days`) to surface
+  complex code that keeps getting patched.
+- **State-machine / struct smells** (`state-machine`): flags braced structs
+  with scattered `bool` flags, `Option<T>` fields, parallel collections, or
+  interior mutability where illegal states may be representable. Runs with
+  stdlib Python alone (does not require `rust-code-analysis-cli`).
+- **File bloat & test gaps** (`files`): ranks oversized production files by
+  code size, cognitive load, `#[allow(clippy::...)]` / `unwrap` / panic counts,
+  churn, and missing companion `_test.rs` / `_proof_test.rs` files.
+
+```bash
+./scripta/hotspots --core --lens all --top 15              # all lenses across Cargo.toml default-members
+./scripta/hotspots --crate radix-semantic --brief --top 10 # Markdown review packet for one crate
+./scripta/hotspots --core --lens nesting --top 20          # deeply nested control flow (cog/cyc & brace depth)
+./scripta/hotspots --core --lens state-machine --top 20    # struct / state-machine refactor candidates
+./scripta/hotspots --core --lens churn --since "90 days"   # complex code with high recent fix churn
+./scripta/hotspots --core --format json                    # deterministic JSON output
+```
+
+Key flags:
+
+- Scope: `--core` (workspace `default-members`), `--crate <name>` (repeatable,
+  including `runtime/<name>`), `--exclude-crate <name>`, `--path <prefix>`,
+  `--no-git`, `--include-tests`. Explicit scopes fail closed (exit `2`) when
+  unresolved or empty.
+- Lenses: `--lens composite` (default), `cognitive`, `nesting`, `churn`,
+  `state-machine`, `files`, `all`; tune thresholds with `--top N` and
+  `--min-cognitive N`.
+- Output: `--format text` (default), `--brief` / `--format md` (review packet
+  with line spans, flags, recent commits, same-file struct candidates, and
+  checklists), `--format json`. Pass `--rca-json <file>` to replay a saved
+  `rust-code-analysis-cli -m -O json` stream.
+- Prerequisite: function and file complexity lenses need
+  `rust-code-analysis-cli` on `PATH` (install command printed on exit `2` if
+  absent); `--lens state-machine` needs only Python 3.
+
+Treat hotspot output as a starting point for review rather than a mandate to
+rewrite every flagged function. Verify whether complexity reflects genuine
+domain branching (such as exhaustive grammar or IR dispatch) versus accidental
+nesting or scattered state before refactoring, and keep cleanup changes in
+commits of their own.
+
 ## Refusal invariants
 
 These current language boundaries have named diagnostics asserted in the tree:
