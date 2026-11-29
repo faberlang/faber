@@ -262,6 +262,14 @@ fn authored_range_lockstep_reaches_qualification() {
             let mut unit = analyze_source(&Session::new(analysis_cfg), "ranges.fab", source, AnalyzeRequest::default())
                 .unwrap_or_else(|errors| panic!("{source}: {errors:?}"));
             assert_eq!(lockstep_count(&unit), 1);
+            if target == Target::HirHaskell {
+                // The Haskell emitter lowers the plain range shape: qualification
+                // admits it and the authored lockstep head stays in the HIR.
+                qualify_for_target(&mut unit, &cfg, "ranges.fab", source)
+                    .unwrap_or_else(|errors| panic!("{target:?}: {source}: {errors:?}"));
+                assert_eq!(lockstep_count(&unit), 1, "{target:?} keeps the authored head");
+                continue;
+            }
             let errors = qualify_for_target(&mut unit, &cfg, "ranges.fab", source).unwrap_err();
             assert_eq!(errors.len(), 1, "{target:?}: {errors:?}");
             assert_eq!(errors[0].code, Some("SEM008"));
@@ -271,6 +279,48 @@ fn authored_range_lockstep_reaches_qualification() {
             assert_eq!(errors[0].args[0].value, "reducta_lockstep_unsupported");
         }
     }
+}
+
+#[test]
+fn haskell_accepts_three_binder_range_lockstep() {
+    for (latin, source) in [
+        (
+            true,
+            "incipit { nota reducta via summa ante 4 cum ante 4 cum ante 4 sit x cum y cum z { redde x + y + z } }",
+        ),
+        (
+            false,
+            "main { print reduce via sum exclusive 4 with exclusive 4 with exclusive 4 let x with y with z { return x + y + z } }",
+        ),
+    ] {
+        let cfg = Config::default()
+            .with_dev_locale_root()
+            .with_target(Target::HirHaskell);
+        let cfg = if latin { cfg.with_latin_locale() } else { cfg };
+        let analysis_cfg = cfg.clone().with_target(Target::HirFaber);
+        let mut unit = analyze_source(&Session::new(analysis_cfg), "ranges.fab", source, AnalyzeRequest::default())
+            .unwrap_or_else(|errors| panic!("{source}: {errors:?}"));
+        assert_eq!(lockstep_count(&unit), 1);
+        qualify_for_target(&mut unit, &cfg, "ranges.fab", source)
+            .unwrap_or_else(|errors| panic!("{source}: {errors:?}"));
+        assert_eq!(lockstep_count(&unit), 1);
+    }
+}
+
+#[test]
+fn haskell_acceptance_still_walks_nested_unsupported_lockstep() {
+    let source = "fn t(tensor<int, [4]> a) → int { return reduce via sum exclusive 4 with exclusive 4 let x with y if (reduce via sum exclusive 4 with a let u with v { return u + v }) ≡ 16 { return x + y } } main { }";
+    let cfg = Config::default()
+        .with_dev_locale_root()
+        .with_target(Target::HirHaskell);
+    let analysis_cfg = cfg.clone().with_target(Target::HirFaber);
+    let mut unit = analyze_source(&Session::new(analysis_cfg), "nested.fab", source, AnalyzeRequest::default())
+        .unwrap_or_else(|errors| panic!("{source}: {errors:?}"));
+    assert_eq!(lockstep_count(&unit), 2);
+    let errors = qualify_for_target(&mut unit, &cfg, "nested.fab", source).unwrap_err();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].code, Some("SEM008"));
+    assert_eq!(errors[0].issue(), Some("reducta_lockstep_unsupported"));
 }
 
 #[test]
