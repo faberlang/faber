@@ -502,3 +502,48 @@ fn rejects_trailing_via_policy_after_call_while_preserving_conversion_and_next_l
     let next_line = parse_ok_la("incipit {\n    f(1)\n    via ← 2\n}");
     assert!(next_line.success());
 }
+
+#[test]
+fn indexed_method_policy_and_axis_are_preserved() {
+    for policy in ["summa", "factum", "maxima", "minima", "V"] {
+        let source = format!("incipit {{ sit _ x ← dst.scatter<via {policy}>(axis 1, ids, src) }}");
+        let result = parse_ok_la(&source);
+        let call = first_call_expr(&result);
+        assert!(matches!(&call.callee.kind, ExprKind::Member(_)));
+        assert!(
+            matches!(call.type_args.as_slice(), [radix_syntax::GenericArgExpr::Via { name, .. }] if result.interner.resolve(name.name) == policy)
+        );
+        assert_eq!(call.args.len(), 3);
+        assert!(call.args[0].axis);
+        assert!(!call.args[1].axis && !call.args[2].axis);
+    }
+}
+
+#[test]
+fn indexed_calls_parse_default_and_legacy_forms_without_policy() {
+    for (expr, flags) in [
+        ("dst.scatter(axis 1, ids, src)", vec![true, false, false]),
+        ("src.gather(axis 1, ids)", vec![true, false]),
+        ("src.gather(ids)", vec![false]),
+    ] {
+        let result = parse_ok_la(&format!("incipit {{ sit _ x ← {expr} }}"));
+        let call = first_call_expr(&result);
+        assert!(call.type_args.is_empty());
+        assert_eq!(
+            call.args.iter().map(|arg| arg.axis).collect::<Vec<_>>(),
+            flags
+        );
+    }
+}
+
+#[test]
+fn indexed_policy_glyph_is_not_a_generic_argument() {
+    for glyph in ["∑", "∏"] {
+        let source = format!("incipit {{ sit _ x ← dst.scatter<via {glyph}>(axis 1, ids, src) }}");
+        let result = crate::test_support::parse_program_la(&source);
+        assert!(
+            !result.success(),
+            "glyph {glyph} must not parse as a policy"
+        );
+    }
+}
