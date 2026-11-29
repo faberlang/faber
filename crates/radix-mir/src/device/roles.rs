@@ -75,7 +75,9 @@ pub struct MirDeviceFunctionMetadata {
     pub tier: KernelTier,
     /// Optional synthetic host function executing top-of-kernel launch-uniform `assert`/`require`
     /// checks on the host before device dispatch, absent when no pre-launch guard was extracted.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// `serde(default)` keeps older text layouts decoding; the field is never skipped on encode
+    /// because the postcard binary wire is positional and reads every declared field.
+    #[serde(default)]
     pub prelaunch: Option<MirFunctionId>,
 }
 
