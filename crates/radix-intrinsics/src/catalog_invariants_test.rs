@@ -22,7 +22,7 @@ use radix_types::{
 };
 
 #[test]
-fn char_classification_receiver_is_isolated_without_admitting_methods() {
+fn char_classification_receiver_is_isolated_and_methods_are_zero_arity_booleans() {
     let char_type = Type::Primitive(Primitive::Littera);
     assert_eq!(
         receivers_for_type(&char_type),
@@ -35,7 +35,10 @@ fn char_classification_receiver_is_isolated_without_admitting_methods() {
     for name in [
         "digit", "letter", "space", "upper", "lower", "control", "ascii",
     ] {
-        assert!(lookup_method(IntrinsicReceiver::Littera, name, 0).is_none());
+        let entry = lookup_method(IntrinsicReceiver::Littera, name, 0).expect(name);
+        assert_eq!(entry.return_kind, super::IntrinsicReturnKind::Bool);
+        assert!(lookup_method(IntrinsicReceiver::Littera, name, 1).is_none());
+        assert!(lookup_method(IntrinsicReceiver::Ascii, name, 0).is_none());
     }
 }
 

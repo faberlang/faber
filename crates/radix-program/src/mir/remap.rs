@@ -350,6 +350,7 @@ pub(super) fn remap_runtime_call_text_symbols(
         MirIntrinsic::Diagnostic(_)
         | MirIntrinsic::Assert
         | MirIntrinsic::Collection(_)
+        | MirIntrinsic::CharClassification(_)
         | MirIntrinsic::Scan(_)
         | MirIntrinsic::Atomic(_)
         | MirIntrinsic::Complex(_)

@@ -122,7 +122,9 @@ mod host_execution_project_test;
 // Version 13 adds the MirVectorOp::Math lane-lifted math variant.
 // Version 14 adds parameterized binary float types (`FloatBits`, `SymbolicFloat`),
 // `MirCollectionOp::Ldexp` / `TensorLdexp`, and `MirVectorOp::Ldexp`.
-pub const PACKAGE_MIR_ARTIFACT_VERSION: u32 = 15;
+// Version 15 is the current package MIR schema before character classification.
+// Version 16 adds `MirIntrinsic::CharClassification` to the serialized MIR program.
+pub const PACKAGE_MIR_ARTIFACT_VERSION: u32 = 16;
 
 /// The accepted artifact ABI/schema version of the `DeviceArtifact` packet:
 /// the exact-match admission set for an artifact's declared `abi_version`.

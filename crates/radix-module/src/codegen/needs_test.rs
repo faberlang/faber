@@ -93,6 +93,15 @@ incipit {
 
 #[test]
 #[cfg(feature = "hir-rust")]
+fn rust_char_classification_requests_nd_runtime_dependency() {
+    let (hir, types) = analyze_hir("incipit {\n  sit littera c ← '3'\n  nota c.digit()\n}\n");
+    let needs = collect_rust_needs(&hir, &types, BTreeSet::new(), None);
+    assert!(needs.needs_regex, "the Nd helper requires the regex-syntax feature");
+    assert!(needs.needs_faber_runtime, "the Nd helper is provided by the faber runtime");
+}
+
+#[test]
+#[cfg(feature = "hir-rust")]
 fn rust_needs_faber_runtime_for_an_integer_only_program() {
     // The exact-integer helpers live in `faber::exact`, so integer arithmetic
     // alone makes a program depend on the runtime crate.

@@ -37,6 +37,50 @@ fn accepts(source: &str) {
 }
 
 #[test]
+fn char_classification_methods_are_boolean_receiver_methods() {
+    accepts(
+        "incipit {\n    sit littera c ← 'A'\n    nota c.digit()\n    nota c.letter()\n    nota c.space()\n    nota c.upper()\n    nota c.lower()\n    nota c.control()\n    nota c.ascii()\n}",
+    );
+}
+
+#[test]
+fn char_classification_rejects_wrong_receivers_and_arguments() {
+    for (call, code, issue) in [
+        (
+            "sit numerus n ← 1\n    nota n.digit()",
+            "SEM004",
+            "unknown_method",
+        ),
+        (
+            "sit littera c ← 'A'\n    nota c.digit(1)",
+            "SEM004",
+            "unknown_method",
+        ),
+        (
+            "sit littera c ← 'A'\n    nota c.digit<textus>()",
+            "SEM011",
+            "intrinsic_method_type_args",
+        ),
+        (
+            "sit littera c ← 'A'\n    nota c.upper(1)",
+            "SEM004",
+            "unknown_method",
+        ),
+    ] {
+        let source = format!("incipit {{\n    {call}\n}}");
+        let result = analyze(&source);
+        assert!(
+            result.diagnostics.iter().any(|d| {
+                crate::semantic_spec(d.kind).code == code
+                    && d.args.contains(&DiagnosticArg::new("issue", issue))
+            }),
+            "expected {code}:{issue}, got {:?} for {source}",
+            result.diagnostics
+        );
+    }
+}
+
+#[test]
 fn list_unknown_methods_are_rejected() {
     for call in [
         "prepend(0)",

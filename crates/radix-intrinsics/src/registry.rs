@@ -238,6 +238,8 @@ pub enum IntrinsicMirKind {
     /// Append each source element in order, in place, through a dedicated loop expansion.
     /// There is no callback and no single collection operation for the whole join.
     ListExtend,
+    /// A character classification predicate, returning a Boolean for one Unicode scalar.
+    CharClassification(radix_types::CharClassification),
     /// Callback-based filtering of a list or set, preserving the collection family.
     HigherOrderFiltrata,
     /// Callback-based mapping with an inferred output element type for lists or sets.
@@ -509,6 +511,16 @@ macro_rules! intrinsic {
             IntrinsicMirKind::Complex(MirComplexOp::$op)
         )
     };
+    ($receiver:ident, $name:expr, $args:expr, $params:expr, $ret:ident, char_classification $predicate:ident) => {
+        intrinsic_row!(
+            $receiver,
+            $name,
+            $args,
+            $params,
+            $ret,
+            IntrinsicMirKind::CharClassification(radix_types::CharClassification::$predicate)
+        )
+    };
     ($receiver:ident, $name:expr, $args:expr, $params:expr, $ret:ident, $mir:ident) => {
         intrinsic_row!(
             $receiver,
@@ -753,6 +765,14 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     intrinsic!(Copia, "symmetrica", 1, &[IntrinsicParamKind::SetInner], SetInner, collection SymmetricDifference),
     intrinsic!(Copia, "unio", 1, &[IntrinsicParamKind::SetInner], SetInner, collection Union),
     intrinsic!(Copia, "vacua", 0, &[], Bool, collection IsEmpty),
+    // littera — scalar classifications are ordinary bool-returning methods.
+    intrinsic!(Littera, "digit", 0, &[], Bool, char_classification Digit),
+    intrinsic!(Littera, "letter", 0, &[], Bool, char_classification Letter),
+    intrinsic!(Littera, "space", 0, &[], Bool, char_classification Space),
+    intrinsic!(Littera, "upper", 0, &[], Bool, char_classification Upper),
+    intrinsic!(Littera, "lower", 0, &[], Bool, char_classification Lower),
+    intrinsic!(Littera, "control", 0, &[], Bool, char_classification Control),
+    intrinsic!(Littera, "ascii", 0, &[], Bool, char_classification Ascii),
     // ascii
     intrinsic!(Ascii, "cursor", 0, &[], CursorLittera, collection CordCursor),
     // textus

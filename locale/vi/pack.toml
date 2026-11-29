@@ -4289,6 +4289,14 @@ exemplars = ["./exemplars/salve-munde.vi.fab"]
 # only for the technical names en also keeps (rms_norm, rope, gelu, silu,
 # swizzle).
 [intrinsics]
+# Single-word character predicates retain canonical spellings in this reader.
+digit = "chữsố"
+letter = "chữcái"
+space = "khoảngtrắng"
+upper = "viếthoa"
+lower = "viếtthường"
+control = "điềukhiển"
+ascii = "mãascii"
 compare_exchange = "so_sánh_và_đổi"
 exchange = "đổi"
 load = "nạp"

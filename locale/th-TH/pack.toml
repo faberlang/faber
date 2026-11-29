@@ -4269,6 +4269,14 @@ exemplars = ["./exemplars/salve-munde.th-TH.fab"]
 # only for the technical names en also keeps (rms_norm, rope, gelu, silu,
 # swizzle).
 [intrinsics]
+# Single-word character predicates retain canonical spellings in this reader.
+digit = "เลข"
+letter = "อักษร"
+space = "ช่องว่าง"
+upper = "พิมพ์ใหญ่"
+lower = "พิมพ์เล็ก"
+control = "ควบคุม"
+ascii = "แอสกี"
 compare_exchange = "เทียบแล้วสลับ"
 exchange = "สลับ"
 load = "โหลด"

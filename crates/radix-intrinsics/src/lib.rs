@@ -421,6 +421,7 @@ pub fn mir_collection_op(entry: &MethodIntrinsic) -> Option<MirCollectionOp> {
     match entry.mir_kind {
         IntrinsicMirKind::Collection(op) => Some(op),
         IntrinsicMirKind::Atomic(_)
+        | IntrinsicMirKind::CharClassification(_)
         | IntrinsicMirKind::HigherOrderAll
         | IntrinsicMirKind::HigherOrderAny
         | IntrinsicMirKind::HigherOrderFind
@@ -446,6 +447,7 @@ pub fn mir_atomic_op(entry: &MethodIntrinsic) -> Option<MirAtomicOp> {
     match entry.mir_kind {
         IntrinsicMirKind::Atomic(op) => Some(op),
         IntrinsicMirKind::Collection(_)
+        | IntrinsicMirKind::CharClassification(_)
         | IntrinsicMirKind::HigherOrderAll
         | IntrinsicMirKind::HigherOrderAny
         | IntrinsicMirKind::HigherOrderFind

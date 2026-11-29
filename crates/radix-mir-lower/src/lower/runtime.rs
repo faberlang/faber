@@ -494,6 +494,21 @@ impl FunctionBuilder<'_> {
         let method_name = self.resolve_method_name(method)?.to_owned();
         if let Some(receiver_ty) = receiver.ty {
             let payload = self.types.get(self.method_receiver_payload_id(receiver_ty));
+            if let Some(entry) = radix_intrinsics::lookup_method_for_type(payload, &method_name, args.len())
+                && let radix_intrinsics::IntrinsicMirKind::CharClassification(predicate) = entry.mir_kind
+            {
+                let lowered_receiver = self.lower_expr_value(receiver)?;
+                let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bivalens));
+                return Some(self.runtime_call_value(
+                    MirIntrinsic::CharClassification(predicate),
+                    vec![lowered_receiver],
+                    bool_ty,
+                    expr.span,
+                ));
+            }
+        }
+        if let Some(receiver_ty) = receiver.ty {
+            let payload = self.types.get(self.method_receiver_payload_id(receiver_ty));
             if radix_intrinsics::lookup_method_for_type(payload, &method_name, args.len())
                 .is_some_and(|entry| matches!(entry.mir_kind, radix_intrinsics::IntrinsicMirKind::TensorLimes))
             {

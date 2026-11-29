@@ -4293,6 +4293,14 @@ exemplars = ["./exemplars/salve-munde.ar.fab"]
 # only for the technical names en also keeps (rms_norm, rope, gelu, silu,
 # swizzle).
 [intrinsics]
+# Single-word character predicates retain canonical spellings in this reader.
+digit = "رقم"
+letter = "حرف"
+space = "مسافة"
+upper = "عليا"
+lower = "سفلى"
+control = "تحكم"
+ascii = "آسكي"
 compare_exchange = "قارن_وبدل"
 exchange = "بدل"
 load = "حمل"

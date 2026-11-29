@@ -339,6 +339,25 @@ fn locale_pack_standard_math_names_are_untranslated_in_every_pack() {
 /// the member unusable in that locale (`SEM004 unknown_method`) and an identity
 /// row leaks the Latin spelling into a native-language source (web5).
 #[test]
+fn locale_char_classification_spellings_are_single_words_and_la_uses_identity() {
+    let names = ["digit", "letter", "space", "upper", "lower", "control", "ascii"];
+    for locale in ["en", "th-TH", "ar", "zh-Hans", "zh-Hant", "vi", "hi"] {
+        let pack = owned_installed_pack(locale);
+        for name in names {
+            let surface = pack.intrinsic_surface(name);
+            assert!(!surface.contains('_'), "{locale} `{name}`: {surface}");
+            assert!(!surface.is_empty(), "{locale} `{name}` has no surface");
+            assert!(pack.intrinsics.contains_key(name), "{locale} missing `{name}` row");
+        }
+    }
+    let latin = owned_installed_pack("la");
+    for name in names {
+        assert!(!latin.intrinsics.contains_key(name), "la uses identity-by-absence for `{name}`");
+        assert_eq!(latin.intrinsic_surface(name), name);
+    }
+}
+
+#[test]
 fn locale_pack_completeness_intrinsics_cover_registry_in_every_pack() {
     let registry: BTreeSet<&str> = INTRINSICS.iter().map(|entry| entry.faber_name).collect();
     for locale in ["en", "th-TH", "ar", "zh-Hans", "zh-Hant", "vi", "hi"] {

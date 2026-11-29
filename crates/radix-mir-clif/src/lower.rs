@@ -1766,3 +1766,7 @@ impl FunctionLower<'_, '_> {
 #[cfg(test)]
 #[path = "lower_test.rs"]
 mod lower_test;
+
+#[cfg(test)]
+#[path = "lower/char_classification_dispatch_test.rs"]
+mod char_classification_dispatch_test;

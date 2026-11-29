@@ -73,6 +73,17 @@ These holes occupy different slots and never substitute for each other.
 The question mark has other punctuation uses outside a name slot, including
 optional access (`x?.field`); those are not name holes.
 
+## Character classification
+
+A `char` receiver has zero-argument Boolean methods `digit()`, `letter()`,
+`space()`, `upper()`, `lower()`, `control()`, and `ascii()` (all single words,
+without underscores). `digit()` is Unicode general category Decimal_Number
+(`Nd`), not general numeric status: Arabic-Indic and fullwidth digits match,
+superscript digits and Roman numerals do not. The other definitions are Unicode
+`Alphabetic`, `White_Space`, `Uppercase`, `Lowercase`, general category `Cc`,
+and the exact ASCII range U+0000–U+007F, respectively. Latin uses the same
+canonical spellings when no translated row is present.
+
 ## Common wrong guesses (mainstream-language priors)
 
 These are wrong, and each fails at parse or check. Examples are `en` (the

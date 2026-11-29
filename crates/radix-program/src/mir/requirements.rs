@@ -160,6 +160,7 @@ pub(super) fn collect_runtime_call_requirement(
         | MirIntrinsic::FormatValue { .. }
         | MirIntrinsic::Convert(_)
         | MirIntrinsic::Collection(_)
+        | MirIntrinsic::CharClassification(_)
         | MirIntrinsic::Atomic(_)
         | MirIntrinsic::Complex(_)
         | MirIntrinsic::Panic

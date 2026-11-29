@@ -227,7 +227,9 @@ impl MirRuntimeAbi {
                 MirRuntimeAbiKind::CoreSemantics,
                 false,
             ),
-            MirIntrinsic::Collection(_) | MirIntrinsic::Complex(_) => (
+            MirIntrinsic::Collection(_)
+            | MirIntrinsic::CharClassification(_)
+            | MirIntrinsic::Complex(_) => (
                 MirRuntimeAbiFamily::RuntimeCollection,
                 MirRuntimeAbiKind::CoreSemantics,
                 false,

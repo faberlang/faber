@@ -2051,6 +2051,10 @@ functio apply((numerus) → numerus ⇥ textus op, numerus n) → numerus ⇥ te
 
 Bare `textus` / `ascii` are unbounded; their bounded forms take one `尺寸` / `NATURAL` capacity, not a width marker or language-wide default. In bounded list and string counts, `尺寸 _` (en `size _`) infers capacity from a same-family witness. Bare `_` is refused by `capacity_hole_requires_size` and remains the type hole in type slots. Bare `ascii` is not a hole.
 
+## Character classification
+
+A `littera` supports zero-argument Boolean methods `.digit()`, `.letter()`, `.space()`, `.upper()`, `.lower()`, `.control()`, and `.ascii()` (English and Latin identity spellings; no underscores). These are methods, not `is` pseudo-types. `.digit()` is Unicode general category `Nd` only (Arabic-Indic and fullwidth digits match; superscript digits and Roman numerals do not); `.letter()` is `Alphabetic`, `.space()` is `White_Space`, `.upper()`/`.lower()` are `Uppercase`/`Lowercase`, `.control()` is `Cc`, and `.ascii()` is exactly U+0000–U+007F.
+
 Capacities and extents are buffer bounds, so their values may arrive at compile time or at run time (`尺寸` means one
 thing everywhere; gpu-reset rule 11). Binding-time support depends on the type and target; see the type descriptions here and the target capability matrix rather than treating run-time bounds as universally unavailable. For dense tensor shapes, an explicit `size` lift can bind an extent at run time, and the extent is checked at the store that observes it. Type parameters, element types, numeric widths, tensor rank and layout, `vector` and `matrix` register shapes, and `atomic<T>` stay compile-time; a whole-shape `_` must still resolve its rank at compile time.
 

@@ -370,6 +370,25 @@ impl Validator<'_, '_> {
                 self.validate_conversion_struct_defaults(scope, conversion, span);
             }
             MirIntrinsic::Collection(op) => self.validate_collection_call(scope, *op, call, span),
+            MirIntrinsic::CharClassification(_) => {
+                self.require_arg_count(call.args.len(), 1, span, "character classification");
+                if let [receiver] = call.args.as_slice()
+                    && let Some(receiver_ty) = self.validate_operand(scope, receiver, span)
+                {
+                    self.require_exact(
+                        receiver_ty,
+                        self.primitive(Primitive::Littera),
+                        span,
+                        "character classification receiver is not littera",
+                    );
+                }
+                self.require_exact(
+                    call.return_ty,
+                    self.primitive(Primitive::Bivalens),
+                    span,
+                    "character classification result is not bivalens",
+                );
+            }
             MirIntrinsic::Atomic(op) => self.validate_atomic_call(scope, *op, call, span),
             MirIntrinsic::Panic | MirIntrinsic::Abort => {
                 self.require_arg_count(call.args.len(), 1, span, "panic runtime call");

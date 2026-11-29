@@ -2237,6 +2237,7 @@ impl MirVisitor for ClifCapability<'_> {
         // The conversion predicate recognizes only reply shapes with a lowering path; other
         // operations can pass this family-level gate and still be refused by the emitter.
         if self.supported_conversion(&call.intrinsic)
+            || matches!(&call.intrinsic, MirIntrinsic::CharClassification(_))
             || matches!(
                 &call.intrinsic,
                 MirIntrinsic::TypeCheck(op)

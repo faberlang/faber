@@ -532,6 +532,7 @@ fn intrinsic(value: &MirIntrinsic) -> String {
         MirIntrinsic::FormatValue { spec } => format!("format_value spec sym#{}", spec.0),
         MirIntrinsic::Convert(conversion) => conversion_intrinsic(conversion),
         MirIntrinsic::Collection(op) => format!("collection {}", collection_op(*op)),
+        MirIntrinsic::CharClassification(predicate) => format!("char_classification {predicate:?}"),
         MirIntrinsic::Atomic(op) => format!("atomic {}", op.spelling()),
         MirIntrinsic::Panic => "panic".to_owned(),
         MirIntrinsic::Abort => "abort".to_owned(),

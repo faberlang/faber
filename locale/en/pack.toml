@@ -324,6 +324,15 @@ exchange = "exchange"
 load = "load"
 store = "store"
 
+# littera scalar classifications — zero-argument bool predicates; canonical English identities.
+digit = "digit"
+letter = "letter"
+space = "space"
+upper = "upper"
+lower = "lower"
+control = "control"
+ascii = "ascii"
+
 # lista (30)
 accipe = "get"
 # sermo directional view methods (SERMO_VIEW_METHODS): `accipe` / `cursor`

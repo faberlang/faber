@@ -277,6 +277,49 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             MirIntrinsic::Collection(op) => {
                 self.eval_collection(*op, &call.args, call.return_ty, span)
             }
+            MirIntrinsic::CharClassification(predicate) => {
+                let [operand] = call.args.as_slice() else {
+                    return Err(RunnerError::internal(
+                        span,
+                        "character classification arity",
+                    ));
+                };
+                let character = match self.eval_operand(operand, span)? {
+                    Value::Char(ch) => ch,
+                    Value::Ascii(byte) => char::from(byte),
+                    _ => {
+                        return Err(RunnerError::internal(
+                            span,
+                            "character classification value",
+                        ));
+                    }
+                };
+                let result = match predicate {
+                    radix_types::CharClassification::Digit => {
+                        radix_mir_values::regex_program::char_is_decimal_digit(character)
+                            .map_err(|error| RunnerError::internal(span, error))?
+                    }
+                    radix_types::CharClassification::Letter => {
+                        radix_mir_values::regex_program::char_is_letter(character)
+                    }
+                    radix_types::CharClassification::Space => {
+                        radix_mir_values::regex_program::char_is_space(character)
+                    }
+                    radix_types::CharClassification::Upper => {
+                        radix_mir_values::regex_program::char_is_upper(character)
+                    }
+                    radix_types::CharClassification::Lower => {
+                        radix_mir_values::regex_program::char_is_lower(character)
+                    }
+                    radix_types::CharClassification::Control => {
+                        radix_mir_values::regex_program::char_is_control(character)
+                    }
+                    radix_types::CharClassification::Ascii => {
+                        radix_mir_values::regex_program::char_is_ascii(character)
+                    }
+                };
+                Ok(Value::Bool(result))
+            }
             MirIntrinsic::Atomic(op) => Err(RunnerError::not_yet(
                 span,
                 &format!("intrinsic Atomic({})", op.spelling()),

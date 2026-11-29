@@ -1537,6 +1537,8 @@ pub enum MirIntrinsic {
     Convert(MirConversion),
     /// Compiler-owned collection operation; the shared operation catalog determines its signature.
     Collection(MirCollectionOp),
+    /// Unicode scalar classification; takes one `littera` handle and returns `bivalens`.
+    CharClassification(radix_types::CharClassification),
     /// Compiler-owned atomic operation with operation-specific access and type requirements.
     Atomic(MirAtomicOp),
     /// Raise a language failure with a message rather than taking an alternate-exit edge.

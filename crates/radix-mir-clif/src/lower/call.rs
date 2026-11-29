@@ -1736,6 +1736,18 @@ impl FunctionLower<'_, '_> {
             {
                 Ok(())
             }
+            MirIntrinsic::CharClassification(predicate) => {
+                let ([receiver], Some(destination)) = (call.args.as_slice(), destination) else {
+                    return Err(Decline::new("character classification shape"));
+                };
+                let (Some(character), Rep::Char) = self.operand(receiver)? else {
+                    return Err(Decline::new("character classification receiver"));
+                };
+                let result = self
+                    .call_runtime(&abi::char_classification_symbol(*predicate), &[character])?
+                    .ok_or_else(|| Decline::new("character classification result"))?;
+                self.define_result(destination, Some(result), Rep::Bool)
+            }
             MirIntrinsic::Collection(op) => self.collection_op(destination, *op, &call.args),
             MirIntrinsic::Complex(op) => {
                 self.complex_op(destination, *op, call.return_ty, &call.args)

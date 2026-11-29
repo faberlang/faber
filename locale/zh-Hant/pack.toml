@@ -4294,6 +4294,14 @@ exemplars = ["./exemplars/salve-munde.zh-Hant.fab"]
 # only for the technical names en also keeps (rms_norm, rope, gelu, silu,
 # swizzle).
 [intrinsics]
+# Single-word character predicates retain canonical spellings in this reader.
+digit = "數字"
+letter = "字母"
+space = "空白"
+upper = "大寫"
+lower = "小寫"
+control = "控制"
+ascii = "阿斯基"
 compare_exchange = "比較並交換"
 exchange = "交換"
 load = "載入"
