@@ -1261,13 +1261,7 @@ fn analyze_kernel(
             .filter(|param| param.kind == radix_syntax::GenericParamKind::Magnitudo)
             .map(|param| param.def_id)
             .chain(function.params.iter().filter_map(|param| {
-                (is_integer_value_type(Some(param.ty), types)
-                    || matches!(
-                        types.get(types.peel_access_marker(param.ty).1),
-                        Type::Primitive(Primitive::Fractus | Primitive::Bivalens)
-                            | Type::SizedNumeric(..)
-                    ))
-                .then_some(param.def_id)
+                is_prelaunch_scalar_param_ty(types, param.ty).then_some(param.def_id)
             }))
             .collect(),
         in_prelaunch_prefix: coordinate_ranges.is_none(),
@@ -3633,9 +3627,11 @@ impl BodyFacts<'_> {
     /// facts without recording GPU-lane numeric checks for host-executed guards).
     fn try_handle_prelaunch_stmt(&mut self, stmt: &HirStatement) -> bool {
         match &stmt.kind {
-            HirStatementKind::Tacet => true,
             HirStatementKind::Local(local)
                 if !local.mutable
+                    && local
+                        .ty
+                        .is_none_or(|ty| is_prelaunch_scalar_param_ty(self.types, ty))
                     && local
                         .init
                         .as_ref()
@@ -3661,7 +3657,7 @@ impl BodyFacts<'_> {
                     then_catch: None,
                     else_block: None,
                 } => {
-                    let Some(err_expr) = single_throw_expr(then_block) else {
+                    let Some(err_expr) = single_prelaunch_error_expr(then_block) else {
                         return false;
                     };
                     if self.is_prelaunch_uniform_expr(cond)
@@ -5791,17 +5787,31 @@ fn expr_always_diverges(expr: &HirExpression) -> bool {
     }
 }
 
-fn single_throw_expr(block: &HirBlock) -> Option<&HirExpression> {
-    if block.statements.is_empty()
-        && let Some(expr) = block.expr.as_deref()
-        && let HirExpressionKind::Throw(inner) = &expr.kind
-    {
-        return Some(inner);
+fn is_prelaunch_scalar_param_ty(types: &TypeTable, mut ty: TypeId) -> bool {
+    loop {
+        match types.get(ty) {
+            Type::Alias(_, inner) | Type::Ref(_, inner) => ty = *inner,
+            Type::Primitive(
+                Primitive::Numerus
+                | Primitive::Fractus
+                | Primitive::Bivalens
+                | Primitive::Textus
+                | Primitive::Vacuum,
+            )
+            | Type::SizedNumeric(..)
+            | Type::RangedInt { .. }
+            | Type::WitnessRangedInt { .. }
+            | Type::Enum(_) => return true,
+            _ => return false,
+        }
     }
+}
+
+fn single_prelaunch_error_expr(block: &HirBlock) -> Option<&HirExpression> {
     if block.expr.is_none()
         && let [stmt] = block.statements.as_slice()
         && let HirStatementKind::Expr(expr) = &stmt.kind
-        && let HirExpressionKind::Throw(inner) = &expr.kind
+        && let HirExpressionKind::Throw(inner) | HirExpressionKind::Panic(inner) = &expr.kind
     {
         return Some(inner);
     }
@@ -5939,3 +5949,7 @@ impl TypeFacts {
         facts
     }
 }
+
+#[cfg(test)]
+#[path = "kernel_requirements_prefix_test.rs"]
+mod prelaunch_prefix_tests;

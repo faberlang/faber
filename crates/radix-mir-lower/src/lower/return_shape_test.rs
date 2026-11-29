@@ -161,3 +161,163 @@ incipit {}
     lower_source(source, &["use_words", "make_words", "make_counts"])
         .unwrap_or_else(|errors| panic!("nested default alias return MIR failed: {errors:?}"));
 }
+
+#[test]
+fn prelaunch_prefix_respects_barriers_and_panic() {
+    let source = r#"
+@ kernel
+fn guard(i32 n) → i32 {
+    assert n ≻ 0
+    return n
+}
+@ kernel
+fn trailing(i32 n) → i32 {
+    assert n ≻ 0
+    let i32 value ← n + 1
+    return value
+}
+@ kernel
+fn stopped(i32 n) → i32 {
+    pass
+    assert n ≻ 0
+    return n
+}
+@ kernel
+fn range_stopped(i32 n) → i32 {
+    let range<i32> window ← n ‥ n
+    assert n ≻ 0
+    return n
+}
+@ kernel
+fn panic_guard(i32 n) → i32 {
+    if n ≡ 0 { panic "bad" }
+    return n
+}
+@ kernel
+fn throw_guard(i32 n) → i32 ⇥ string {
+    if n ≡ 0 { throw "bad" }
+    return n
+}
+@ kernel
+fn throw_tail(i32 n) → i32 ⇥ string {
+    if n ≡ 0 { throw "bad" }
+    return n
+}
+@ kernel
+fn panic_extra(i32 n) → i32 {
+    if n ≡ 0 {
+        panic "bad"
+        pass
+    }
+    return n
+}
+"#;
+    let pack = LocalePack::from_toml_path(workspace_locale_pack_path("en")).expect("English pack");
+    let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &pack));
+    assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+    let mut config = PassConfig::for_target(Target::MirClif);
+    config.locale_pack = Some(pack);
+    let analysis = radix_semantic::analyze(parsed.program.as_ref().unwrap(), &config, &mut parsed.interner);
+    assert!(analysis.success(), "{:?}", analysis.diagnostics);
+    // Source throw is a statement; synthesize the HIR-only tail shape.
+    let mut hir = analysis.hir.as_ref().unwrap().clone();
+    let function = hir
+        .items
+        .iter_mut()
+        .find_map(|item| match &mut item.kind {
+            HirItemKind::Function(function) if parsed.interner.resolve(function.name) == "throw_tail" => Some(function),
+            _ => None,
+        })
+        .unwrap();
+    let HirStatementKind::Expr(expr) = &mut function.body.as_mut().unwrap().statements[0].kind else {
+        panic!("if statement")
+    };
+    let HirExpressionKind::Si { then_block, .. } = &mut expr.kind else {
+        panic!("if expression")
+    };
+    let HirStatementKind::Expr(throw) = then_block.statements.remove(0).kind else {
+        panic!("throw statement")
+    };
+    then_block.expr = Some(Box::new(throw));
+    let libraries = LibraryRegistry::default();
+    let function_facts = FunctionFactTable::default();
+    let resolved_uses = ResolvedUseIndex::default();
+    let qualified_identities = QualifiedIdentityTable::default();
+    let provenance = FunctionProvenanceTable::default();
+    let display_tokens = DisplayTokens::latin();
+    let view = AnalyzedModuleApplicationView {
+        stamp: AnalysisStamp::from_persisted(1),
+        hir: &hir,
+        types: &analysis.types,
+        shape_obligations: &analysis.shape_obligations,
+        kernel_requirements: &analysis.kernel_requirements,
+        kernel_eligibility: &analysis.kernel_eligibility,
+        tensor_edge_policies: &analysis.tensor_edge_policies,
+        resolver: &analysis.resolver,
+        annotation_contracts: &analysis.annotation_contracts,
+        libraries: &libraries,
+        function_facts: &function_facts,
+        resolved_uses: &resolved_uses,
+        qualified_identities: &qualified_identities,
+        package_import_identities: None,
+        provenance: &provenance,
+        radix_lanes: &analysis.radix_lanes,
+        gpu_builtins: &analysis.gpu_builtins,
+        cli_program: None,
+        display_tokens: &display_tokens,
+        interner: &parsed.interner,
+    };
+    let lowered = lower_analyzed_unit(view, MirLoweringOptions::default()).expect("lower kernels");
+    for (name, expected) in [
+        ("guard", true),
+        ("trailing", true),
+        ("stopped", false),
+        ("range_stopped", false),
+        ("panic_guard", true),
+        ("throw_guard", true),
+        ("throw_tail", false),
+        ("panic_extra", false),
+    ] {
+        let function = lowered
+            .validated
+            .program()
+            .functions
+            .iter()
+            .find(|f| f.name.is_some_and(|s| lowered.interner.resolve(s) == name))
+            .unwrap();
+        let metadata = &lowered.device_function_metadata[&function.id];
+        assert_eq!(metadata.prelaunch.is_some(), expected, "{name}");
+    }
+    let prelaunch = |name: &str| {
+        let function = lowered
+            .validated
+            .program()
+            .functions
+            .iter()
+            .find(|f| f.name.is_some_and(|s| lowered.interner.resolve(s) == name))
+            .unwrap();
+        let id = lowered.device_function_metadata[&function.id]
+            .prelaunch
+            .unwrap();
+        lowered
+            .validated
+            .program()
+            .functions
+            .iter()
+            .find(|f| f.id == id)
+            .unwrap()
+    };
+    assert_eq!(prelaunch("guard").locals.len(), prelaunch("trailing").locals.len());
+    assert_eq!(
+        prelaunch("guard")
+            .blocks
+            .iter()
+            .map(|b| b.statements.len())
+            .sum::<usize>(),
+        prelaunch("trailing")
+            .blocks
+            .iter()
+            .map(|b| b.statements.len())
+            .sum::<usize>()
+    );
+}

@@ -2991,3 +2991,108 @@ main {}
         );
     }
 }
+
+#[test]
+fn prelaunch_prefix_stops_at_tacet_and_range_local() {
+    for prefix in ["pass", "let range<i32> window ← n ‥ n"] {
+        let source = format!(
+            r#"
+@ kernel
+@ public
+fn guarded(i32 n) → i32 {{
+    {prefix}
+    assert 1 % n ≻ 0
+    return 0
+}}
+main {{}}
+"#
+        );
+        let fixture = analyze_en(&source);
+        assert!(
+            target_row(&fixture, "guarded", Target::MirMetal)
+                .failures
+                .iter()
+                .any(|f| matches!(f, KernelRequirementFailure::DivideByZeroPossible { .. })),
+            "prefix {prefix}: {:?}",
+            target_row(&fixture, "guarded", Target::MirMetal).failures
+        );
+    }
+}
+
+#[test]
+fn prelaunch_panic_guard_only_skips_extracted_shape() {
+    for (body, extracted) in [
+        ("panic \"bad\"", true),
+        ("panic \"bad\"\n        pass", false),
+    ] {
+        let source = format!(
+            r#"
+@ kernel
+@ public
+fn guarded() → d64 {{
+    if (90000000000 ↦ d64) * (90000000000 ↦ d64) * (90000000000 ↦ d64) ≻ 0 {{
+        {body}
+    }}
+    return 0 ↦ d64
+}}
+main {{}}
+"#
+        );
+        let fixture = analyze_en(&source);
+        assert_eq!(
+            has_diagnostic_identity(&fixture, "SEM008", "nucleum_wide_intermediate"),
+            !extracted,
+            "body {body}: {:?}",
+            fixture.diagnostics
+        );
+    }
+}
+
+#[test]
+fn prelaunch_trailing_local_is_still_checked_on_device() {
+    let fixture = analyze_en(
+        r#"
+@ kernel
+@ public
+fn guarded(i32 n) → i32 {
+    assert n ≻ 0
+    let i32 quotient ← 1 % (n - n)
+    return quotient
+}
+main {}
+"#,
+    );
+    let report = target_row(&fixture, "guarded", Target::MirMetal);
+    assert!(
+        report
+            .failures
+            .iter()
+            .any(|f| matches!(f, KernelRequirementFailure::DivideByZeroPossible { .. })),
+        "{:?}",
+        report.failures
+    );
+}
+
+#[test]
+fn prelaunch_barrier_corpus_reports_only_expected_error() {
+    for case in [
+        include_str!(
+            "../../../../corpus/behavior/kernel-requirements/prelaunch-stops-at-pass/main.fab"
+        ),
+        include_str!(
+            "../../../../corpus/behavior/kernel-requirements/prelaunch-stops-at-range-local/main.fab"
+        ),
+    ] {
+        let fixture = analyze_en(case.split_once("+++ faber\n").unwrap().1);
+        let errors: Vec<_> = fixture
+            .diagnostics
+            .iter()
+            .filter(|d| d.is_error())
+            .collect();
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(
+            has_diagnostic_identity(&fixture, "SEM008", "nucleum_wide_intermediate"),
+            "{errors:?}"
+        );
+    }
+}
