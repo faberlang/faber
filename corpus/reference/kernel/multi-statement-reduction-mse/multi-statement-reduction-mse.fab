@@ -1,0 +1,69 @@
++++ toml
+term = "multi-statement reduction mse"
+kind = "kernel"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "nucleum_sugar", "kernel_decl", "param_list", "parameter", "generic_params", "type_annotation", "owned_type", "base_type", "shape_suffix", "figura", "figura_list", "binding_decl", "sit_decl", "itera_stmt", "itera_clause", "apud_clause", "filum_clause", "itera_binding", "assignment", "place", "expression", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "typed_constructor", "return_clause", "nota_stmt", "incipit_stmt", "fixum_decl", "array_literal", "literal"]
+category = "kernel"
+summary = "A kernel body of two elementwise tensor statements ending in a whole-tensor mean lowers and runs: mse squares the residual of two tensor parameters and averages it, at 2×2, at 16×16, and at 32×32 (1024 elements over four partials)."
+related = ["nucleum", "tensor", "size", "mean"]
+locale = "en"
+
++++ faber
+# An error of squares is two elementwise statements and one reduction: neither
+# `residual` nor `squared` is a kernel parameter, so the mean folds a computed
+# operand rather than a buffer.
+#
+#   prediction = [[1.0, 2.0], [3.0, 4.0]]
+#   target     = [[0.0, 1.0], [1.0, 2.0]]
+#   residual   = [[1.0, 1.0], [2.0, 2.0]]
+#   mean       = (1.0 + 1.0 + 4.0 + 4.0) / 4 = 2.5
+#
+# The 16×16 call covers 256 elements, exactly one reduction workgroup wide:
+# a single partial. prediction[[i, j]] = k = i * 16 + j for k in 0..255 and
+# target is zero, so the result is mean(k²) = 21717.5.
+#
+# The 32×32 call covers 1024 elements over four 256-element partials, which
+# the host combines: forecast[[i, j]] = 2 * i + j against observed[[i, j]] =
+# i + j leaves residual[[i, j]] = i, so each of the 32 rows contributes
+# 32 * i² and the mean is 32 * (0² + 1² + ... + 31²) / 1024 = 333312 / 1024
+# = 325.5.
+
+@ public
+kernel mse<size M, size N>(tensor<f32, [M, N]> prediction, tensor<f32, [M, N]> target) → f32 {
+    let _ residual ← prediction - target
+    let _ squared ← residual ⊙ residual
+    return squared.mean()
+}
+
+main {
+    let tensor<f32, [2, 2]> prediction ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [2, 2]>
+    let tensor<f32, [2, 2]> target ← [0.0, 1.0, 1.0, 2.0] ↦ tensor<f32, [2, 2]>
+    print mse(prediction, target)
+
+    mut tensor<f32, [16, 16]> wide ← tf32[16, 16] {}
+
+    for exclusive 16 let i {
+        for exclusive 16 let j {
+            wide[[i, j]] ← (i * 16 + j) ↦ f32
+        }
+    }
+
+    let tensor<f32, [16, 16]> zeros ← tf32[16, 16] {}
+    print mse(wide, zeros)
+
+    mut tensor<f32, [32, 32]> forecast ← tf32[32, 32] {}
+    mut tensor<f32, [32, 32]> observed ← tf32[32, 32] {}
+
+    for exclusive 32 let i {
+        for exclusive 32 let j {
+            forecast[[i, j]] ← (i * 2 + j) ↦ f32
+            observed[[i, j]] ← (i + j) ↦ f32
+        }
+    }
+
+    print mse(forecast, observed)
+}
+
++++ text stdout
+2.5
+21717.5
+325.5
