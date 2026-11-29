@@ -141,14 +141,15 @@ fn desugars_lockstep_to_a_single_reduction_with_coordinate_indexed_extra_binding
     };
     assert_eq!(local.def_id, EXTRA);
     assert_eq!(local.ty, Some(elem));
-    assert!(matches!(
-        local.init.as_ref().unwrap().kind,
-        HirExpressionKind::Index(..)
-    ));
-    assert!(matches!(
-        filter.as_ref().unwrap().kind,
-        HirExpressionKind::Index(..)
-    ));
+    let expected_index_ty = types.array(elem);
+    let HirExpressionKind::Index(_, init_index) = &local.init.as_ref().unwrap().kind else {
+        panic!()
+    };
+    assert_eq!(init_index.ty, Some(expected_index_ty));
+    let HirExpressionKind::Index(_, filter_index) = &filter.as_ref().unwrap().kind else {
+        panic!()
+    };
+    assert_eq!(filter_index.ty, Some(expected_index_ty));
 }
 
 #[test]
@@ -301,6 +302,8 @@ fn kernel_coordinates_use_i32() {
     let HirExpressionKind::Index(_, index) = &local.init.as_ref().unwrap().kind else {
         panic!()
     };
+    let i32_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    assert_eq!(index.ty, Some(types.array(i32_ty)));
     let HirExpressionKind::Array(coords) = &index.kind else {
         panic!()
     };

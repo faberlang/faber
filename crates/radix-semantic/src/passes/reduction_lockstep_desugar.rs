@@ -112,6 +112,7 @@ impl HirVisitorMut for Rewriter<'_> {
         } else {
             self.types.primitive(Primitive::Numerus)
         };
+        let index_ty = self.types.array(coordinate_ty);
 
         let rank = tensor_shape(source.ty, self.types)
             .map(|(_, shape)| match self.types.get_index(shape) {
@@ -169,6 +170,7 @@ impl HirVisitorMut for Rewriter<'_> {
                 indexed_source.clone(),
                 &coordinates,
                 coordinate_ty,
+                index_ty,
                 element_ty,
                 expr.span,
             );
@@ -177,6 +179,7 @@ impl HirVisitorMut for Rewriter<'_> {
                 source: indexed_source,
                 coordinates: coordinates.clone(),
                 coordinate_ty,
+                index_ty,
                 element_ty,
                 span: expr.span,
             });
@@ -277,6 +280,7 @@ impl Rewriter<'_> {
         source: HirExpression,
         coordinates: &[(DefId, Symbol)],
         coordinate_ty: radix_types::TypeId,
+        index_ty: radix_types::TypeId,
         element_ty: Option<radix_types::TypeId>,
         span: Span,
     ) -> HirExpression {
@@ -285,6 +289,7 @@ impl Rewriter<'_> {
             source,
             coordinates,
             coordinate_ty,
+            index_ty,
             element_ty,
             span,
         )
@@ -296,6 +301,7 @@ fn make_index_read(
     mut source: HirExpression,
     coordinates: &[(DefId, Symbol)],
     coordinate_ty: radix_types::TypeId,
+    index_ty: radix_types::TypeId,
     element_ty: Option<radix_types::TypeId>,
     span: Span,
 ) -> HirExpression {
@@ -314,7 +320,7 @@ fn make_index_read(
     let index = HirExpression {
         id: ids.next_hir(),
         kind: HirExpressionKind::Array(indices),
-        ty: None,
+        ty: Some(index_ty),
         span,
     };
     HirExpression {
@@ -330,6 +336,7 @@ struct FilterReplacement {
     source: HirExpression,
     coordinates: Vec<(DefId, Symbol)>,
     coordinate_ty: radix_types::TypeId,
+    index_ty: radix_types::TypeId,
     element_ty: Option<radix_types::TypeId>,
     span: Span,
 }
@@ -349,6 +356,7 @@ fn replace_binders(expr: &mut HirExpression, ids: &mut Ids, replacements: &[Filt
                     replacement.source.clone(),
                     &replacement.coordinates,
                     replacement.coordinate_ty,
+                    replacement.index_ty,
                     replacement.element_ty,
                     replacement.span,
                 );
