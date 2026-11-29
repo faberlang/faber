@@ -32,8 +32,9 @@ const TRANSLATED_KEPT_IDENTITY: &[&str] = &[
 // The registry retains `conversion` as an identity alias row
 // (`KeywordScope::Alias`). The sealed English and Latin packs omit it, the six
 // other packs localize it; `nihil` is the permanent `[types]` null-type word,
-// so la omits it from `[keywords]` (D23.2). The sealed omissions are the one
-// list in `locale_test.rs` (`SEALED_KEYWORD_ROW_OMISSIONS`), shared below.
+// so la owns no `[keywords]` row for it (D23.2). The intended omissions are the
+// single list in `locale/pack-parity-baseline.toml` `[intended_omissions]`,
+// shared by `scripta/check-locale-pack-parity` and read by `locale_test.rs`.
 
 /// Load a pack's **owned** rows from the raw file (no `inherits` merge).
 fn owned_installed_pack(locale: &str) -> LocalePack {

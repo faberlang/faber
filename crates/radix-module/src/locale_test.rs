@@ -69,48 +69,67 @@ fn pack_key_set<'a>(keys: impl Iterator<Item = &'a String>) -> BTreeSet<String> 
     keys.cloned().collect()
 }
 
-/// Registry spellings that a sealed reader surface intentionally omits.
+/// Reader-pack keyword rows that installed packs intentionally omit.
 ///
-/// The lexer registry keeps `conversion` as a keyword identity alias for tooling, and the
-/// D23.2 null split moves `nihil` out of the keyword block into the type block. Completeness
-/// compares each installed pack with the scaffold after applying these settled per-locale
-/// exceptions; no pack row is synthesized here.
-pub(super) const SEALED_KEYWORD_ROW_OMISSIONS: &[(&str, &str)] = &[
-    ("en", "conversion"),
-    ("la", "conversion"),
-    ("la", "nihil"),
-    ("la", "before"),
-    ("la", "until"),
-    // Latin spells the route opener and the handler annotation with one word
-    // (`ad`, ruling 2026-11-01): the la pack omits the `responsum` row, and
-    // the parser keeps dispatching `@ ad` while no pack row spells it.
-    ("la", "responsum"),
-    ("ar", "before"),
-    ("ar", "until"),
-    ("hi", "before"),
-    ("hi", "until"),
-    ("th-TH", "before"),
-    ("th-TH", "until"),
-    ("vi", "before"),
-    ("vi", "until"),
-    ("zh-Hans", "before"),
-    ("zh-Hans", "until"),
-    ("zh-Hant", "before"),
-    ("zh-Hant", "until"),
-];
+/// The single source is `locale/pack-parity-baseline.toml` `[intended_omissions]`,
+/// which `scripta/check-locale-pack-parity` reads too, so the static gate and this
+/// completeness rule cannot drift. The entries are settled per-locale exceptions
+/// (retired range words, the `conversion` registry alias, la `responsum`); the
+/// reasons live in that file's header, and no pack row is synthesized here.
+#[derive(serde::Deserialize)]
+struct IntendedOmissionsFile {
+    intended_omissions: BTreeMap<String, OmittedKeywordRows>,
+}
+
+#[derive(serde::Deserialize)]
+struct OmittedKeywordRows {
+    #[serde(default)]
+    keywords: Vec<String>,
+}
+
+fn parity_baseline_path() -> PathBuf {
+    // `workspace_locale_pack_path("la")` is `<locale root>/la/pack.toml`.
+    crate::locale::workspace_locale_pack_path("la")
+        .parent()
+        .and_then(std::path::Path::parent)
+        .map(|locale_root| locale_root.join("pack-parity-baseline.toml"))
+        .expect("installed la pack path should name a locale directory")
+}
+
+fn read_intended_omissions(path: &std::path::Path) -> Vec<(String, String)> {
+    let source = std::fs::read_to_string(path).unwrap_or_else(|err| panic!("read {}: {err:?}", path.display()));
+    let parsed: IntendedOmissionsFile =
+        toml::from_str(&source).unwrap_or_else(|err| panic!("parse {}: {err:?}", path.display()));
+    parsed
+        .intended_omissions
+        .into_iter()
+        .flat_map(|(locale, rows)| {
+            rows.keywords
+                .into_iter()
+                .map(move |key| (locale.clone(), key))
+        })
+        .collect()
+}
+
+fn sealed_keyword_row_omissions() -> &'static [(String, String)] {
+    static OMISSIONS: std::sync::OnceLock<Vec<(String, String)>> = std::sync::OnceLock::new();
+    OMISSIONS.get_or_init(|| read_intended_omissions(&parity_baseline_path()))
+}
 
 /// Installed packs own the batch modifier spelling as part of the sealed keyword surface.
 pub(super) fn is_allowed_keyword_row_omission(pack_id: &str, section: &str, key: &str) -> bool {
     section == "keyword"
-        && SEALED_KEYWORD_ROW_OMISSIONS
+        && sealed_keyword_row_omissions()
             .iter()
-            .any(|&(omitted_locale, omitted_key)| omitted_locale == pack_id && omitted_key == key)
+            .any(|(omitted_locale, omitted_key)| omitted_locale == pack_id && omitted_key == key)
 }
 
 fn assert_pack_keys_match(pack_id: &str, section: &str, mut expected: BTreeSet<String>, actual: BTreeSet<String>) {
-    for &(_, omitted_key) in SEALED_KEYWORD_ROW_OMISSIONS {
-        if is_allowed_keyword_row_omission(pack_id, section, omitted_key) {
-            expected.remove(omitted_key);
+    if section == "keyword" {
+        for (omitted_locale, omitted_key) in sealed_keyword_row_omissions() {
+            if omitted_locale == pack_id {
+                expected.remove(omitted_key.as_str());
+            }
         }
     }
     let missing: Vec<_> = expected.difference(&actual).cloned().collect();
@@ -235,6 +254,24 @@ fn locale_pack_completeness_all_installed_packs_own_scaffold_surface_keys() {
             pack_key_set(installed.types.keys()),
         );
     }
+}
+
+/// The intended-omission list is a settled exception list, not a hiding place:
+/// every entry names a scaffold keyword row its pack really omits, so a typo, a
+/// retired keyword, or a row that later lands fails here.
+#[test]
+fn locale_pack_completeness_intended_omissions_are_sealed_scaffold_rows() {
+    let scaffold = latin_locale_pack();
+    let mut failures = Vec::new();
+    for (locale, key) in sealed_keyword_row_omissions() {
+        let installed = owned_pack(locale);
+        if !scaffold.keywords.contains_key(key) {
+            failures.push(format!("{locale}:{key} is not a scaffold keyword row"));
+        } else if installed.keywords.contains_key(key) {
+            failures.push(format!("{locale}:{key} is now owned by the pack: remove its baseline line"));
+        }
+    }
+    assert!(failures.is_empty(), "locale/pack-parity-baseline.toml: {failures:?}");
 }
 
 #[test]

@@ -1,8 +1,19 @@
-# Reader-pack rows missing when scripta/check-locale-pack-parity was added (2026-11-26).
-# The gate tolerates exactly these; add the row to the pack and remove its line here.
-# Never add lines: a new keyword or type goes into every pack.
+# Reader-pack keyword rows that installed packs intentionally omit: settled
+# per-locale exceptions, not gaps to fill. `scripta/check-locale-pack-parity`
+# tolerates exactly these, and the radix-module completeness tests apply the
+# same list (read from this file), so the gate and the test cannot drift.
+#
+# `before`/`until` are retired English range operators: the parser claims them
+# only to report the `ante`/`usque` migration, so the translated packs carry no
+# row. `conversion` is a registry identity alias of `conversio`: an own row in
+# en or la would collide with the sealed `conversio` row they already own.
+# Latin spells the route opener and the handler annotation with one word (`ad`,
+# ruling 2026-11-01), so it has no `responsum` row.
+#
+# A new gap fails. A line whose pack gains the row also fails (remove it). Never
+# add a line for a new keyword: it goes into every pack, or its omission is ruled.
 
-[missing]
+[intended_omissions]
 "ar" = { keywords = ["before", "until"] }
 "en" = { keywords = ["conversion"] }
 "hi" = { keywords = ["before", "until"] }
