@@ -1,6 +1,6 @@
 //! Building blocks for checking trap literals against the English pack's Latin keys.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 
@@ -214,17 +214,97 @@ fn quoted_literals(source: &str, language: Language) -> Vec<(usize, String)> {
     literals
 }
 
+// The allowed spellings are matched as whole tokens; they must never hide a
+// different forbidden word elsewhere in the same literal.
+fn literal_violations(literal: &str, words: &HashSet<String>) -> Vec<String> {
+    const ALLOWED: &[&str] = &["ascii", "inf", "decimal", "d64"];
+    let is_word = |c: char| c == '_' || c.is_alphanumeric();
+    let mut hits = Vec::new();
+    let mut offset = 0;
+    while offset < literal.len() {
+        let rest = &literal[offset..];
+        let c = rest.chars().next().unwrap();
+        if !is_word(c) {
+            offset += c.len_utf8();
+            continue;
+        }
+        if let Some(tail) = rest.strip_prefix("list<b8>") {
+            if !tail.chars().next().is_some_and(is_word) {
+                offset += "list<b8>".len();
+                continue;
+            }
+        }
+        let end = rest.find(|c: char| !is_word(c)).unwrap_or(rest.len());
+        let word = &rest[..end];
+        if words.contains(word) && !ALLOWED.contains(&word) {
+            hits.push(word.to_owned());
+        }
+        offset += end;
+    }
+    hits
+}
+
 fn violations(source: &str, words: &HashSet<String>) -> Vec<String> {
     quoted_literals(source, Language::Rust)
         .into_iter()
-        .flat_map(|(_, literal)| {
-            literal
-                .split(|c: char| c != '_' && !c.is_alphanumeric())
-                .filter(|word| words.contains(*word))
-                .map(str::to_owned)
-                .collect::<Vec<_>>()
-        })
+        .flat_map(|(_, literal)| literal_violations(&literal, words))
         .collect()
+}
+
+#[test]
+fn allowed_tokens_do_not_hide_other_violations() {
+    let words = [
+        "ascii", "inf", "decimal", "d64", "list", "b8", "numerus", "itera",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
+    assert_eq!(
+        literal_violations("ascii numerus list<b8> inf itera decimal d64", &words),
+        ["numerus", "itera"]
+    );
+    assert!(literal_violations("ascii inf decimal d64", &words).is_empty());
+    assert_eq!(literal_violations("list<b8>suffix", &words), ["list", "b8"]);
+    assert_eq!(
+        literal_violations("numerus numerus", &words),
+        ["numerus", "numerus"]
+    );
+}
+
+// Exception inventories compare multiplicities, not just membership: adding a
+// duplicate must be reviewed just as removing an obsolete exception must be.
+fn exception_count_mismatches<'a>(
+    expected: impl IntoIterator<Item = (&'a str, &'a str, &'a str)>,
+    actual: impl IntoIterator<Item = (&'a str, &'a str, &'a str)>,
+) -> Vec<(&'a str, &'a str, &'a str)> {
+    let mut counts = HashMap::new();
+    for key in expected {
+        *counts.entry(key).or_insert(0_i64) += 1;
+    }
+    for key in actual {
+        *counts.entry(key).or_insert(0_i64) -= 1;
+    }
+    let mut mismatches: Vec<_> = counts
+        .into_iter()
+        .filter_map(|(key, count)| (count != 0).then_some(key))
+        .collect();
+    mismatches.sort_unstable();
+    mismatches
+}
+
+#[test]
+fn exceptions_are_exact_and_occurrence_counted() {
+    let entry = ("runtime/a", "identifier numerus", "numerus");
+    let other_literal = ("runtime/a", "numerus overflow", "numerus");
+    let other_file = ("runtime/b", "identifier numerus", "numerus");
+    assert!(exception_count_mismatches([entry, entry], [entry, entry]).is_empty());
+    assert_eq!(exception_count_mismatches([entry], [entry, entry]), [entry]);
+    assert_eq!(exception_count_mismatches([entry, entry], [entry]), [entry]);
+    assert_eq!(
+        exception_count_mismatches([], [other_literal]),
+        [other_literal]
+    );
+    assert_eq!(exception_count_mismatches([], [other_file]), [other_file]);
 }
 
 #[test]
