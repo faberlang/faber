@@ -1,6 +1,57 @@
 use super::*;
 
 #[test]
+fn byte_list_carrier_decodes_without_owning_backing() {
+    let arena = crate::test_arena_ptr();
+    let list = list_new_from(arena, &[(TAG_BITS, 0), (TAG_BITS, 255)]);
+    let text = text_new(arena, &[0, 255]);
+    for carrier in [
+        ByteListCarrier {
+            kind: ByteListCarrier::LIST,
+            handle: list.cast(),
+        },
+        ByteListCarrier {
+            kind: ByteListCarrier::TEXT,
+            handle: text,
+        },
+    ] {
+        let view = unsafe { carrier.view() }.unwrap();
+        assert_eq!(view.len(), 2);
+        assert_eq!(view.get(1), Some(255));
+        assert_eq!(view.get(-1), None);
+        assert_eq!(view.get(2), None);
+        assert_eq!(
+            unsafe { list_ref(view.slice(arena, 0, 2)) }
+                .items
+                .as_slice(),
+            &[(TAG_BITS, 0), (TAG_BITS, 255)]
+        );
+    }
+    assert_eq!(unsafe { list_ref(list) }.items.len(), 2);
+    assert_eq!(unsafe { text_bytes(text) }, &[0, 255]);
+    assert!(
+        unsafe {
+            ByteListCarrier {
+                kind: 2,
+                handle: text,
+            }
+            .view()
+        }
+        .is_none()
+    );
+    assert!(
+        unsafe {
+            ByteListCarrier {
+                kind: ByteListCarrier::LIST,
+                handle: std::ptr::null(),
+            }
+            .view()
+        }
+        .is_none()
+    );
+}
+
+#[test]
 fn byte_list_view_reads_both_backings_without_owning_them() {
     let arena = crate::test_arena_ptr();
     let list = list_new_from(arena, &[(TAG_BITS, 195), (TAG_BITS, 191)]);

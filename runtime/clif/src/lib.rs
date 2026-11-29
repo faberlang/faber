@@ -523,6 +523,40 @@ pub struct List {
     items: ArenaBuf<(i32, i64)>,
 }
 
+/// Two-word, non-owning representation reserved for immutable byte-list references.
+/// The handle retains its original list or text layout; copying this value never
+/// transfers ownership. It is not yet used by generated code.
+#[allow(dead_code)]
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct ByteListCarrier {
+    kind: i64,
+    handle: *const u8,
+}
+
+#[allow(dead_code)]
+impl ByteListCarrier {
+    const LIST: i64 = 0;
+    const TEXT: i64 = 1;
+
+    /// Decode a valid live backing handle. Unknown kinds and null handles are rejected.
+    ///
+    /// # Safety
+    ///
+    /// The handle must point to a live allocation of the layout selected by `kind`
+    /// for the returned view's lifetime, without mutation during that lifetime.
+    unsafe fn view<'a>(self) -> Option<ByteListView<'a>> {
+        if self.handle.is_null() {
+            return None;
+        }
+        match self.kind {
+            Self::LIST => Some(ByteListView::List(unsafe { &*self.handle.cast::<List>() })),
+            Self::TEXT => Some(ByteListView::Text(unsafe { text_bytes(self.handle) })),
+            _ => None,
+        }
+    }
+}
+
 /// Read-only view of either existing list cells or text bytes. This internal
 /// building block does not own either backing allocation.
 #[allow(dead_code)]
