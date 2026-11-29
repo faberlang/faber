@@ -1143,6 +1143,19 @@ impl FunctionLower<'_, '_> {
             Rep::Pages => {
                 self.buffer_binary(op, a, b, &abi::PAGES_EQ, &abi::PAGES_BITOP, Rep::Pages)
             }
+            Rep::Complex => match op {
+                MirBinOp::Eq | MirBinOp::NotEq => {
+                    let code = self
+                        .builder
+                        .ins()
+                        .iconst(types::I32, i64::from(op == MirBinOp::NotEq));
+                    let out = self
+                        .call_runtime(&abi::COMPLEX_CMP, &[code, a, b])?
+                        .ok_or_else(|| Decline::new("complex eq result"))?;
+                    Ok((out, Rep::Bool))
+                }
+                _ => Err(Decline::new("unsupported binary op on complex")),
+            },
             Rep::Char
             | Rep::Regex
             | Rep::Match

@@ -905,8 +905,9 @@ pub struct FunctionProvenanceTableWire {
 /// `Itera` lane-domain id, a `Reduction` bool, and no `Scan` field) instead of a binder pair,
 /// the ranged kernel numeric policy split out from the unbounded saturating word,
 /// compile-time `<via V>` policy generic parameters and applied policy arguments, and
-/// type-only `HirConversioTarget` after retiring interval clamping on `↦`.
-pub const SCHEMA_VERSION: u32 = 98;
+/// type-only `HirConversioTarget` after retiring interval clamping on `↦`, and
+/// first-class complex floating-point types (`Type::Complex`, `cf32`/`cf64`).
+pub const SCHEMA_VERSION: u32 = 99;
 
 /// Runtime boundary at which a retained shape equality must be enforced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

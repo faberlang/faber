@@ -297,7 +297,9 @@ impl FunctionBuilder<'_> {
                 // Use projectable-place lowering so narrowed optional bases unwrap before field
                 // projection.
                 let mut place = self.lower_projectable_place(object)?;
-                place.projections.push(MirProjection::Field(*name));
+                place
+                    .projections
+                    .push(self.lower_field_projection(object.ty, *name));
                 let ty = expr.ty.map_or(fallback_ty, MirType::semantic);
                 Some((place, ty))
             }

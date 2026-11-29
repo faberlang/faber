@@ -137,6 +137,10 @@ pub(crate) fn substitute_alias_params(
             let inner = substitute_alias_params(types, inner, vars);
             types.atomic(inner)
         }
+        Type::Complex(inner) => {
+            let inner = substitute_alias_params(types, inner, vars);
+            types.complex(inner)
+        }
         Type::Intervallum(inner, step) => {
             let inner = substitute_alias_params(types, inner, vars);
             types.intervallum_with_step(inner, step)
@@ -343,6 +347,10 @@ pub fn freshen_alias_index_holes(types: &mut TypeTable, ty: TypeId) -> TypeId {
         Type::Atomic(inner) => {
             let inner = freshen_alias_index_holes(types, inner);
             types.atomic(inner)
+        }
+        Type::Complex(inner) => {
+            let inner = freshen_alias_index_holes(types, inner);
+            types.complex(inner)
         }
         Type::Intervallum(inner, step) => {
             let inner = freshen_alias_index_holes(types, inner);

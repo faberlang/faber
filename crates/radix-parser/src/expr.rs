@@ -2161,6 +2161,7 @@ impl Parser {
         if radix_types::numeric_width::is_numeric_width_type_sugar(name)
             || radix_types::numeric_width::parse_words_sugar_count(name).is_some()
             || radix_types::numeric_width::parse_pages_sugar_count(name).is_some()
+            || radix_types::numeric_width::complex_sugar_width_marker(name).is_some()
             || radix_types::numeric_width::vector_sugar_width_marker(name).is_some()
         {
             return true;
@@ -2201,6 +2202,7 @@ impl Parser {
                 | "ratio"
                 | "verba"
                 | "paginae"
+                | "complexus"
         )
     }
 
@@ -2229,10 +2231,11 @@ impl Parser {
             .reader_type_latin_keys
             .get(name)
             .map_or(name, String::as_str);
-        // Raw-bits list sugar has no extent constructor: `lb8[0]` must
-        // remain indexing of an ordinary value identifier named `lb8`.
+        // Raw-bits list sugar and complex width sugar have no extent constructor:
+        // `lb8[0]` and `cf32[0]` remain ordinary indexing, never extent constructors.
         if radix_types::numeric_width::lista_sugar_width_marker(latin)
             .is_some_and(|marker| radix_types::BitsWidth::from_marker(marker).is_some())
+            || radix_types::numeric_width::complex_sugar_width_marker(latin).is_some()
         {
             return false;
         }
@@ -3382,6 +3385,8 @@ impl Parser {
                     self.try_parse_qualified_typed_constructor(&ident)?
                 {
                     constructor
+                } else if let Some(constructor) = self.try_parse_complex_call_constructor(&ident)? {
+                    constructor
                 } else if self.check(&TokenKind::LBrace)
                     && !self.empty_brace_starts_loop_body()
                     && self.looks_like_typed_constructor_fields()
@@ -3396,12 +3401,28 @@ impl Parser {
                         kind: ExprKind::Object(ObjectExpr { fields }),
                         span: ident.span.merge(self.previous_span()),
                     };
+                    let (kind, form) = if let Some(width) =
+                        radix_types::numeric_width::complex_sugar_width_marker(
+                            self.interner.resolve(ident.name),
+                        ) {
+                        let width = width.to_owned();
+                        let elem = self.width_element_type_expr(&width, type_span);
+                        (
+                            TypeExprKind::Named(
+                                self.keyword_ident("complexus", type_span),
+                                vec![GenericArgExpr::Type(elem)],
+                            ),
+                            TypeFormLevel::SHORT,
+                        )
+                    } else {
+                        (TypeExprKind::Named(ident, Vec::new()), TypeFormLevel::LONG)
+                    };
                     let ty = TypeExpr {
                         nullable: false,
                         mode: None,
-                        kind: TypeExprKind::Named(ident, Vec::new()),
+                        kind,
                         span: type_span,
-                        form: TypeFormLevel::LONG,
+                        form,
                         iuncta_label: None,
                     };
                     ExprKind::Verte(VerteExpr {
@@ -3687,7 +3708,13 @@ impl Parser {
             // the stated spelling must produce the same type identity (the
             // keyed form is the ascription's source). Qualified paths keep
             // their authored namespace spelling.
-            let head = if keyed_entries {
+            let head = if keyed_entries
+                || self
+                    .reader_type_latin_keys
+                    .get(self.interner.resolve(head.name))
+                    .is_some_and(|key| key == "complexus")
+                || self.interner.resolve(head.name) == "complexus"
+            {
                 self.canonical_type_ident(head)
             } else {
                 head
@@ -3728,6 +3755,94 @@ impl Parser {
             expr: Box::new(object),
             ty,
         })))
+    }
+
+    /// Parse functional complex constructors `cf32(re, im)`, `cf64(re, im)`, and
+    /// `complex<T>(re, im)` (`la`: `complexus<T>(re, im)`) as `Verte(Iuncta([re, im]), ty)`.
+    fn try_parse_complex_call_constructor(
+        &mut self,
+        first: &Ident,
+    ) -> Result<Option<ExprKind>, ParseError> {
+        let name = self.interner.resolve(first.name).to_owned();
+        if let Some(width) = radix_types::numeric_width::complex_sugar_width_marker(&name)
+            && self.check(&TokenKind::LParen)
+        {
+            let width = width.to_owned();
+            let elem = self.width_element_type_expr(&width, first.span);
+            let ty = TypeExpr {
+                nullable: false,
+                mode: None,
+                kind: TypeExprKind::Named(
+                    self.keyword_ident("complexus", first.span),
+                    vec![GenericArgExpr::Type(elem)],
+                ),
+                span: first.span,
+                form: TypeFormLevel::SHORT,
+                iuncta_label: None,
+            };
+            return self.finish_complex_call_args(first.span, ty).map(Some);
+        }
+        let is_complex_head = self
+            .reader_type_latin_keys
+            .get(&name)
+            .is_some_and(|key| key == "complexus")
+            || name == "complexus";
+        if !is_complex_head || !self.check(&TokenKind::LtAscii) {
+            return Ok(None);
+        }
+        let checkpoint = self.checkpoint();
+        let Ok(type_params) = self.parse_constructor_type_args() else {
+            self.restore(checkpoint);
+            return Ok(None);
+        };
+        if !self.check(&TokenKind::LParen) {
+            self.restore(checkpoint);
+            return Ok(None);
+        }
+        let type_span = first.span.merge(self.previous_span());
+        let head = self.canonical_type_ident(Ident {
+            name: first.name,
+            span: first.span,
+        });
+        let ty = TypeExpr {
+            nullable: false,
+            mode: None,
+            kind: TypeExprKind::Named(head, type_params),
+            span: type_span,
+            form: TypeFormLevel::LONG,
+            iuncta_label: None,
+        };
+        self.finish_complex_call_args(type_span, ty).map(Some)
+    }
+
+    /// Consume `(re, im)` for a complex functional constructor and build `Verte(Iuncta, ty)`.
+    fn finish_complex_call_args(
+        &mut self,
+        start: Span,
+        ty: TypeExpr,
+    ) -> Result<ExprKind, ParseError> {
+        self.advance();
+        let mut elements = Vec::new();
+        while !self.check(&TokenKind::RParen) && !self.is_at_end() {
+            elements.push(self.parse_expression()?);
+            if !self.eat(&TokenKind::Comma) {
+                break;
+            }
+        }
+        self.expect_issue(&TokenKind::RParen, "call_arguments_end")?;
+        let args_span = start.merge(self.previous_span());
+        let tuple = Expr {
+            id: self.next_id(),
+            kind: ExprKind::Iuncta(IunctaExpr {
+                type_args: Vec::new(),
+                elements,
+            }),
+            span: args_span,
+        };
+        Ok(ExprKind::Verte(VerteExpr {
+            expr: Box::new(tuple),
+            ty,
+        }))
     }
 
     /// Build the retired-null error using the active reader's replacement value word.

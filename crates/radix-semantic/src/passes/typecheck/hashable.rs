@@ -153,6 +153,7 @@ impl TypeChecker<'_> {
             | Type::Matrix(_, _)
             | Type::Sparsa(_, _)
             | Type::Atomic(_)
+            | Type::Complex(_)
             | Type::Cursor(_)
             | Type::AsyncCursor(_, _)
             | Type::Promissum(_)

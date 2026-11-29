@@ -452,6 +452,15 @@ impl FunctionLower<'_, '_> {
         {
             return self.pages_convert(plan, destination, conversion, argument);
         }
+        if conversion.store.is_none()
+            && let Some(plan) = super::complex::complex_conversion_plan(
+                self.state.input.types,
+                conversion.source_ty.semantic_id(),
+                conversion.target_ty.semantic_id(),
+            )
+        {
+            return self.complex_convert(plan, destination, conversion, argument);
+        }
         // An exact `u64` converted to a trapping integer checks its range in full; every other
         // integer operand narrows to the `i64` carrier as it is read.
         let (value, rep) = self.scalar_wide(argument)?;

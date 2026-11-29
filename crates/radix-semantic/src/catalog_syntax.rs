@@ -1191,6 +1191,9 @@ fn invalid_type_message(args: &[DiagnosticArg]) -> Option<String> {
                 "parameterized float requires 2 or 3 extents (`[E, M]` or `[S, E, M]`), got {count}"
             ))
         }
+        "complex_sugar_bracket_form" => {
+            Some("complex width sugar does not take bracketed extents".to_owned())
+        }
         _ => None,
     }
 }
@@ -1252,6 +1255,9 @@ fn invalid_type_help(args: &[DiagnosticArg]) -> Option<String> {
             "write `float[E, M]` for a signed float or `float[S, E, M]` with sign bits `S` in `0..=1`"
                 .to_owned(),
         ),
+        "complex_sugar_bracket_form" => {
+            Some("write `tensor<cf32, [N]>` or `cf32` without trailing brackets".to_owned())
+        }
         _ => None,
     }
 }

@@ -152,6 +152,8 @@ pub enum MirAggregateFamily {
     Words,
     /// A 4 KiB page-aligned buffer (`p1`–`p32` / `pages<size N>`).
     Pages,
+    /// A complex value pair (`complex<T>`, `cf32`, `cf64`).
+    Complex,
 }
 
 /// How an aggregate's storage is carried.
@@ -960,6 +962,9 @@ fn layout_kind_for_type(
         }
         Type::Record(_) => {
             LayoutResolution::Resolved(physical_aggregate(MirAggregateFamily::Record))
+        }
+        Type::Complex(_) => {
+            LayoutResolution::Resolved(physical_aggregate(MirAggregateFamily::Complex))
         }
         Type::Set(_) => LayoutResolution::Resolved(opaque_aggregate(MirAggregateFamily::Set)),
         Type::Tensor(element, shape) => tensor_layout_kind(types, *element, *shape, memo, visiting),

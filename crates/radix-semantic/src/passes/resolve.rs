@@ -2400,6 +2400,12 @@ fn resolve_type_expr(
                 }
                 return;
             }
+            if name_str == "complexus" {
+                for param in params {
+                    resolve_generic_arg(resolver, interner, param, errors);
+                }
+                return;
+            }
             if name_str == "intervallum" {
                 // The first argument is the bound type; the optional second is
                 // the compile-time step, which the type-lowering sites validate
@@ -3604,7 +3610,9 @@ fn is_builtin_type(name: &str) -> bool {
             | "instans"
             | "verba"
             | "paginae"
+            | "complexus"
     ) || crate::numeric_width::is_numeric_width_type_sugar(name)
+        || crate::numeric_width::complex_sugar_width_marker(name).is_some()
         || crate::numeric_width::parse_words_sugar_count(name).is_some()
         || crate::numeric_width::parse_pages_sugar_count(name).is_some()
         || crate::numeric_width::parse_out_of_range_int_width(name).is_some()
@@ -5250,6 +5258,27 @@ fn lower_named_type(
             return Err(TypeLowerError::Issue(ISSUE_MATRIX_INCOMPLETE));
         }
         return Err(TypeLowerError::Issue(ISSUE_MATRIX_MISSING_FIGURA));
+    }
+
+    if name_str == "complexus" {
+        if params.len() != 1 {
+            return Err(TypeLowerError::Issue("complex_arity"));
+        }
+        let GenericArgExpr::Type(param) = &params[0] else {
+            return Err(TypeLowerError::Issue("complex_component_not_binary_float"));
+        };
+        if matches!(param.kind, TypeExprKind::UnionHole) {
+            return Err(TypeLowerError::Issue("complex_component_not_binary_float"));
+        }
+        let component = lower_type_expr(param, resolver, interner, types)?;
+        match radix_types::validate_complex_component(types, component) {
+            Ok(_) => return Ok(types.complex(component)),
+            Err(issue) => {
+                return Err(TypeLowerError::Issue(
+                    crate::passes::typecheck::complex::complex_component_issue_name(issue),
+                ));
+            }
+        }
     }
 
     if name_str == "iuncta" {

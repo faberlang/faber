@@ -1042,6 +1042,7 @@ fn alias_body_matches(
         | (Some(radix_types::Type::Promissum(left)), Some(radix_types::Type::Promissum(right)))
         | (Some(radix_types::Type::Cursor(left)), Some(radix_types::Type::Cursor(right)))
         | (Some(radix_types::Type::Atomic(left)), Some(radix_types::Type::Atomic(right)))
+        | (Some(radix_types::Type::Complex(left)), Some(radix_types::Type::Complex(right)))
         | (Some(radix_types::Type::Option(left)), Some(radix_types::Type::Option(right)))
         | (Some(radix_types::Type::Ref(_, left)), Some(radix_types::Type::Ref(_, right))) => {
             pair(*left, *right)
@@ -1198,6 +1199,7 @@ pub(super) fn generic_alias_body_matches(
             | radix_types::Type::Promissum(body_child)
             | radix_types::Type::Cursor(body_child)
             | radix_types::Type::Atomic(body_child)
+            | radix_types::Type::Complex(body_child)
             | radix_types::Type::Option(body_child),
             radix_types::Type::Array(witness_child)
             | radix_types::Type::Queue(witness_child)
@@ -1206,6 +1208,7 @@ pub(super) fn generic_alias_body_matches(
             | radix_types::Type::Promissum(witness_child)
             | radix_types::Type::Cursor(witness_child)
             | radix_types::Type::Atomic(witness_child)
+            | radix_types::Type::Complex(witness_child)
             | radix_types::Type::Option(witness_child),
         ) => same_variant && recurse(*body_child, *witness_child),
         (
@@ -1846,6 +1849,46 @@ fn validate_type_form(
                         validate_short_array_child(&form.args[0], site, types)?;
                     } else if level.0 != 0 {
                         return Err(type_presentation_issue("array_level", site));
+                    }
+                }
+                radix_types::Type::Complex(element) => {
+                    if form.args.len() != 1 {
+                        return Err(type_presentation_issue("complex_argument_arity", site));
+                    }
+                    validate_type_arg(
+                        &form.args[0],
+                        *element,
+                        site,
+                        root_slot,
+                        types,
+                        named_defs,
+                        alias_params,
+                        named_defaults,
+                        conversation,
+                        check_symbol,
+                        check_def,
+                        check_type,
+                        check_index,
+                    )?;
+                    if level.0 == 1 {
+                        let radix_hir::HirTypeFormArg::Type(child) = &form.args[0] else {
+                            return Err(type_presentation_issue("short_child_kind", site));
+                        };
+                        if !matches!(
+                            types.types().get(child.ty.0 as usize),
+                            Some(radix_types::Type::SizedNumeric(
+                                radix_types::Primitive::Fractus,
+                                radix_types::NumericWidth::F32 | radix_types::NumericWidth::F64
+                            ))
+                        ) || !matches!(
+                            child.head,
+                            radix_hir::HirTypeFormHead::Semantic(child_level) if child_level.0 == 1
+                        ) || !child.args.is_empty()
+                        {
+                            return Err(type_presentation_issue("short_width_child", site));
+                        }
+                    } else if level.0 != 0 {
+                        return Err(type_presentation_issue("complex_level", site));
                     }
                 }
                 radix_types::Type::BoundedArray { element, .. }

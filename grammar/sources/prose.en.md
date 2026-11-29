@@ -1388,6 +1388,7 @@ alone also accepts the raw-bits widths `b8`, `b16`, `b32`, and `b64`:
 | Sugar | Long form | Bracket rule |
 | ----- | --------- | ------------ |
 | `i8` … `u64`, `f16`/`f32`/`f64`, `d64`, `inf` | none: the bare marker is the type (the wrapped `numerus<W>` / `fractus<W>` long form is rejected, `numeric_wrapper_retired`) | none (bare marker) |
+| `cf32`, `cf64` | `complexus<f32>`, `complexus<f64>` (en `complex<f32>`, `complex<f64>`) | none |
 | `lf32`, `lu32`, `li64`, … | `lista<f32>`, `lista<u32>`, `lista<i64>`, … | none |
 | `lb8`, `lb16`, `lb32`, `lb64` | `lista<b8>`, `lista<b16>`, `lista<b32>`, `lista<b64>` | none |
 | `tf32`, `tf32[2, 3]`, `ti64[N]` | `tensor<f32, _>`, `tensor<f32, [2, 3]>`, `tensor<i64, [N]>` | optional `Figura` |

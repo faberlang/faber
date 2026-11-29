@@ -731,6 +731,7 @@ fn scan_place_references(place: &MirPlace, scan: &mut MirReferenceScan) {
             | MirProjection::VariantField { .. }
             | MirProjection::VectorLane(_)
             | MirProjection::MatrixCell { .. }
+            | MirProjection::ComplexPart(_)
             | MirProjection::SharedCell => {}
         }
     }

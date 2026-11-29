@@ -43,6 +43,7 @@ use std::rc::Rc;
 
 mod aggregate;
 mod bits_list;
+mod complex;
 mod inf;
 mod littera;
 mod octeti_tensor;
@@ -207,6 +208,12 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         // Bit reinterpretation must keep the pattern rather than take a numeric cast.
         if let Some(reinterpreted) = self.reinterpret_bits(&value, source_ty, &target) {
             return Ok(reinterpreted);
+        }
+        // Complex scalar casts and `via le|be` byte codecs.
+        if let Some(converted) =
+            self.convert_complex(&value, source_ty, target_ty, params, recovery, span)
+        {
+            return converted;
         }
         // Width-changing bit lists regroup bytes; element-wise numeric conversion is wrong.
         if let Some(converted) =

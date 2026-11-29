@@ -934,6 +934,10 @@ WORDS_SUGAR ::=
 @status capture-pending
 PAGES_SUGAR ::=
 
+# parser type-position identifier cf32 or cf64 (locale-invariant, type-position and call/braced-constructor head only so value identifiers stay unreserved); long form complexus<f32> / complexus<f64> (en complex<f32> / complex<f64>); not a lexer token
+@status capture-pending
+COMPLEX_WIDTH_SUGAR ::=
+
 # parser type-position l + numeric WIDTH_MARKER (except inf) or b8/b16/b32/b64: lb8/lb16/lb32/lb64 denote lista<b8>/lista<b16>/lista<b32>/lista<b64>; other collection prefixes do not accept bits widths; not a lexer token
 @status capture-pending
 LISTA_WIDTH_SUGAR ::=
@@ -1477,7 +1481,7 @@ range_argument  := range_bound range_glyph range_bound
 sized_range_argument := 'magnitudo' range_argument
 range_glyph     := '‥' | '…'
 range_bound     := '-'? NATURAL | '-'? NUMBER | '-'? '∞' | 'magnitudo'? IDENTIFIER (('+' | '-') NATURAL)?
-width_type_sugar := WIDTH_MARKER | WORDS_SUGAR | PAGES_SUGAR | LISTA_WIDTH_SUGAR
+width_type_sugar := WIDTH_MARKER | WORDS_SUGAR | PAGES_SUGAR | COMPLEX_WIDTH_SUGAR | LISTA_WIDTH_SUGAR
                 | (TENSOR_WIDTH_SUGAR | SPARSA_WIDTH_SUGAR | VECTOR_WIDTH_SUGAR) shape_suffix?
                 | MATRIX_WIDTH_SUGAR shape_suffix
 shape_suffix    := '[' figura_list? ']'

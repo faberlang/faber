@@ -177,6 +177,23 @@ impl FunctionBuilder<'_> {
                 mir_ty,
                 span,
             )),
+            Type::Complex(component) => {
+                let comp_ty = MirType::semantic(*component);
+                let zero = self.assign_temp(
+                    MirValueKind::Operand(MirOperand::Constant(MirConstant::Float(0.0))),
+                    comp_ty,
+                    span,
+                );
+                Some(self.construct_temp(
+                    MirAggregateKind::Complex,
+                    MirAggregateFields::Ordered(vec![
+                        radix_mir::MirAggregateItem::Operand(zero.clone()),
+                        radix_mir::MirAggregateItem::Operand(zero),
+                    ]),
+                    mir_ty,
+                    span,
+                ))
+            }
             Type::Struct(def_id) => self.type_zero_struct_operand(*def_id, mir_ty, span),
             Type::Enum(def_id) => self.type_zero_enum_operand(*def_id, mir_ty, span),
             _ => {

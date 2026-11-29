@@ -317,6 +317,7 @@ pub(super) fn rewrite_place_sources(
             | MirProjection::Field(_)
             | MirProjection::VectorLane(_)
             | MirProjection::MatrixCell { .. }
+            | MirProjection::ComplexPart(_)
             | MirProjection::SharedCell => {}
             MirProjection::ClosureCapture { source, .. } => {
                 if let Some(rewritten) = rewritten_source(unit_path, *source, source_rewrites) {

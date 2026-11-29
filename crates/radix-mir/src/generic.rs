@@ -283,7 +283,8 @@ fn try_bind_generic_type_witness(
         | (Type::Queue(expected_inner), Type::Queue(actual_inner))
         | (Type::Stack(expected_inner), Type::Stack(actual_inner))
         | (Type::Intervallum(expected_inner, _), Type::Intervallum(actual_inner, _))
-        | (Type::Option(expected_inner), Type::Option(actual_inner)) => {
+        | (Type::Option(expected_inner), Type::Option(actual_inner))
+        | (Type::Complex(expected_inner), Type::Complex(actual_inner)) => {
             try_bind_generic_type_witness(
                 types,
                 *expected_inner,
@@ -1395,6 +1396,15 @@ fn instantiate_type_id<W: InstantiateWalk>(
             index,
             Type::Array,
         ),
+        Type::Complex(inner) => instantiate_unary_type(
+            types,
+            inner,
+            generic_bindings,
+            shape_bindings,
+            span,
+            index,
+            Type::Complex,
+        ),
         Type::Map(key, value) => {
             let key =
                 instantiate_type_id(types, key, generic_bindings, shape_bindings, span, index)?;
@@ -2132,7 +2142,8 @@ fn type_matches_candidate(types: &TypeTable, id: TypeId, candidate: &Type) -> bo
         | (Type::Stack(a), Type::Stack(b))
         | (Type::Intervallum(a, _), Type::Intervallum(b, _))
         | (Type::Option(a), Type::Option(b))
-        | (Type::Atomic(a), Type::Atomic(b)) => types.equals(*a, *b),
+        | (Type::Atomic(a), Type::Atomic(b))
+        | (Type::Complex(a), Type::Complex(b)) => types.equals(*a, *b),
         (Type::AsyncCursor(a_item, a_alternate), Type::AsyncCursor(b_item, b_alternate)) => {
             types.equals(*a_item, *b_item) && types.equals(*a_alternate, *b_alternate)
         }
@@ -2318,6 +2329,7 @@ fn type_contains_param_inner(types: &TypeTable, ty: TypeId, seen: &mut FxHashSet
         | Type::Queue(inner)
         | Type::Stack(inner)
         | Type::Atomic(inner)
+        | Type::Complex(inner)
         | Type::Intervallum(inner, _)
         | Type::Option(inner)
         | Type::Ref(_, inner)

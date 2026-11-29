@@ -345,6 +345,16 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                 }
                 _ => Err(RunnerError::internal(span, "matrix cell write base")),
             },
+            radix_mir::MirProjection::ComplexPart(part) => match (value, assigned) {
+                (Value::Complex(re, im), Value::Float(new_val)) => match part {
+                    radix_mir::MirComplexPart::Real => Ok(Value::Complex(new_val, im)),
+                    radix_mir::MirComplexPart::Imag => Ok(Value::Complex(re, new_val)),
+                },
+                _ => Err(RunnerError::internal(
+                    span,
+                    "complex part write base or value",
+                )),
+            },
             radix_mir::MirProjection::SharedCell => match value {
                 Value::SharedCell(cell) => {
                     // A cell stores for one binding shared with closures; the

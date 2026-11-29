@@ -3039,6 +3039,7 @@ pub(crate) fn validate_referential_integrity(
             | radix_types::Type::Queue(t)
             | radix_types::Type::Stack(t)
             | radix_types::Type::Atomic(t)
+            | radix_types::Type::Complex(t)
             | radix_types::Type::Intervallum(t, _)
             | radix_types::Type::Option(t)
             | radix_types::Type::Ref(_, t) => {

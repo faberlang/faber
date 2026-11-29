@@ -1115,6 +1115,7 @@ fn contains_unresolved_type(
         | Type::Promissum(inner)
         | Type::Cursor(inner)
         | Type::Atomic(inner)
+        | Type::Complex(inner)
         | Type::Intervallum(inner, _)
         | Type::Option(inner) => {
             contains_unresolved_type(*inner, types, seen, require_concrete_sizes)
@@ -1663,6 +1664,11 @@ fn substitute_type(
             types,
             interner,
         )),
+        Type::Complex(inner) => {
+            let component =
+                substitute_type(inner, type_map, index_map, policy_bindings, types, interner);
+            return types.complex(component);
+        }
         Type::Intervallum(inner, step) => Type::Intervallum(
             substitute_type(inner, type_map, index_map, policy_bindings, types, interner),
             substitute_index(step, index_map, types),

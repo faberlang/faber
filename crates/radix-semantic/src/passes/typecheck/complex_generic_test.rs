@@ -1,0 +1,184 @@
+//! Post-specialization validation tests for `complex<T>` components across
+//! generic functions, symbolic parameterized floats, aliases, and structs.
+
+fn compile_en(source: &str) -> crate::test_support::AnalyzedFixture {
+    let mut config = crate::PassConfig::base();
+    config.locale_pack = Some(
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .expect("load English locale pack"),
+    );
+    crate::test_support::analyze_source_with_config(source, config)
+}
+
+fn expect_sem008(source: &str, expected_issue: &str) {
+    let result = compile_en(source);
+    assert!(
+        !result.is_ok(),
+        "expected SEM008:{expected_issue}, but analysis succeeded:\n{source}"
+    );
+    let has_expected = result.diagnostics.iter().any(|diag| {
+        diag.kind == crate::SemanticErrorKind::LoweringError && diag.issue() == Some(expected_issue)
+    });
+    assert!(
+        has_expected,
+        "expected SEM008:{expected_issue}, got diagnostics: {:?}\n{source}",
+        result.diagnostics
+    );
+}
+
+fn expect_ok(source: &str) {
+    let result = compile_en(source);
+    assert!(
+        result.is_ok(),
+        "expected success, got diagnostics: {:?}\n{source}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn generic_function_explicit_non_float_component_rejected() {
+    expect_sem008(
+        r"fn id<T>(complex<T> z) → complex<T> {
+    return z
+}
+
+main {
+    let i32 x ← 1
+    let _ z ← id<i32>(x)
+    print z
+}",
+        "complex_component_not_binary_float",
+    );
+}
+
+#[test]
+fn generic_function_inferred_non_float_component_rejected() {
+    expect_sem008(
+        r"fn make<T>(T x) → complex<T> {
+    return complex<T>(x, x)
+}
+
+main {
+    let i32 x ← 1
+    let _ z ← make(x)
+    print z
+}",
+        "complex_component_not_binary_float",
+    );
+}
+
+#[test]
+fn generic_function_body_only_complex_component_rejected() {
+    expect_sem008(
+        r"fn body_only<T>(T x) → T {
+    let complex<T> z ← complex<T>(x, x)
+    return z.re
+}
+
+main {
+    let i32 x ← 1
+    print body_only(x)
+}",
+        "complex_component_not_binary_float",
+    );
+}
+
+#[test]
+fn generic_function_policy_float_component_rejected() {
+    expect_sem008(
+        r"fn make<T>(T x) → complex<T> {
+    return complex<T>(x, x)
+}
+
+main {
+    let trapping<f32> x ← 1.0
+    let _ z ← make<trapping<f32>>(x)
+    print z
+}",
+        "complex_component_policy_float",
+    );
+}
+
+#[test]
+fn generic_symbolic_float_unsigned_and_exponent_only_rejected() {
+    expect_sem008(
+        r"fn make<size S, size E, size M>(float[S, E, M] x) → complex<float[S, E, M]> {
+    return complex<float[S, E, M]>(x, x)
+}
+
+main {
+    let float[0, 4, 3] x ← 1.0
+    let _ z ← make<size 0, size 4, size 3>(x)
+    print z
+}",
+        "complex_component_unsigned_float",
+    );
+
+    expect_sem008(
+        r"fn make<size S, size E, size M>(float[S, E, M] x) → complex<float[S, E, M]> {
+    return complex<float[S, E, M]>(x, x)
+}
+
+main {
+    let float[1, 8, 0] x ← 1.0
+    let _ z ← make<size 1, size 8, size 0>(x)
+    print z
+}",
+        "complex_component_exponent_only_float",
+    );
+}
+
+#[test]
+fn generic_alias_and_struct_invalid_complex_component_rejected() {
+    expect_sem008(
+        r"type Pair<T> = complex<T>
+
+fn take(Pair<i32> z) → i32 {
+    return z.re
+}",
+        "complex_component_not_binary_float",
+    );
+
+    expect_sem008(
+        r"class Box<T> {
+    let complex<T> z
+}
+
+fn take(Box<i32> b) → i32 {
+    return b.z.re
+}",
+        "complex_component_not_binary_float",
+    );
+}
+
+#[test]
+fn generic_complex_valid_specializations_accepted() {
+    expect_ok(
+        r"fn make<T>(T x) → complex<T> {
+    return complex<T>(x, x)
+}
+
+fn make_param<size S, size E, size M>(float[S, E, M] x) → complex<float[S, E, M]> {
+    return complex<float[S, E, M]>(x, x)
+}
+
+type Pair<T> = complex<T>
+
+class Box<T> {
+    let complex<T> z
+}
+
+main {
+    let f32 a ← 1.5
+    let cf32 z1 ← make(a)
+    let float[1, 4, 3] b ← 1.5
+    let complex<float[1, 4, 3]> z2 ← make_param<size 1, size 4, size 3>(b)
+    let Pair<f32> z3 ← cf32(1.0, 2.0)
+    let Box<f64> bx ← Box<f64> { z = cf64(1.0, 2.0) }
+    print z1
+    print z2
+    print z3
+    print bx.z
+}",
+    );
+}

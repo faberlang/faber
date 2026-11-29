@@ -795,6 +795,7 @@ impl TypeTable {
                 | Type::Promissum(inner)
                 | Type::Cursor(inner)
                 | Type::Atomic(inner)
+                | Type::Complex(inner)
                 | Type::Intervallum(inner, _)
                 | Type::Option(inner)
                 | Type::Ref(_, inner)
@@ -1280,6 +1281,7 @@ impl TypeTable {
             | Type::PolicyFloat(_, _)
             | Type::RangedFloat { .. }
             | Type::SymbolicFloat { .. }
+            | Type::Complex(_)
             | Type::SizedInstans(_) => true,
             _ => false,
         }
@@ -1463,6 +1465,51 @@ impl TypeTable {
     /// Allocate an `atomic<T>` storage-sensitive cell type.
     pub fn atomic(&mut self, element: TypeId) -> TypeId {
         self.intern(Type::Atomic(element))
+    }
+
+    /// Allocate a `complex<T>` (`la`: `complexus<T>`) value type.
+    ///
+    /// Canonicalizes bare `Primitive::Fractus` to `SizedNumeric(Fractus, F64)` so
+    /// `cf64`, `complex<f64>`, `complex<float>`, and `complex<float[11, 52]>` share
+    /// a single `TypeId`.
+    pub fn complex(&mut self, component: TypeId) -> TypeId {
+        let canonical = match self.get(component) {
+            Type::Primitive(Primitive::Fractus) => {
+                self.sized_numeric(Primitive::Fractus, NumericWidth::F64)
+            }
+            _ => component,
+        };
+        self.intern(Type::Complex(canonical))
+    }
+
+    /// Component float type of `complex<T>`, peeling type aliases.
+    #[must_use]
+    pub fn complex_component(&self, ty: TypeId) -> Option<TypeId> {
+        match self.get(ty) {
+            Type::Complex(component) => Some(*component),
+            Type::Alias(_, inner) => self.complex_component(*inner),
+            _ => None,
+        }
+    }
+
+    /// Concrete [`FloatFormat`] of a `complex<T>` component, when `T` is a concrete binary float.
+    #[must_use]
+    pub fn complex_float_format(&self, ty: TypeId) -> Option<crate::FloatFormat> {
+        let component = self.complex_component(ty)?;
+        self.binary_float_format(component)
+    }
+
+    /// Concrete [`FloatFormat`] of a bare binary float type (`f16`, `bf16`, `f32`, `f64`,
+    /// `float[S, E, M]`, or bare `fractus`), peeling aliases. Returns `None` for non-floats,
+    /// policy/ranged wrappers, and symbolic floats.
+    #[must_use]
+    pub fn binary_float_format(&self, ty: TypeId) -> Option<crate::FloatFormat> {
+        match self.get(ty) {
+            Type::Alias(_, inner) => self.binary_float_format(*inner),
+            Type::Primitive(Primitive::Fractus) => Some(crate::FloatFormat::F64),
+            Type::SizedNumeric(Primitive::Fractus, width) => width.float_format(),
+            _ => None,
+        }
     }
 
     /// Whether two index expressions describe the same compile-time term.
@@ -2011,6 +2058,7 @@ impl TypeTable {
                 self.equals(*ae, *be) && self.index_equals(*a_shape, *b_shape)
             }
             (Type::Atomic(ae), Type::Atomic(be)) => self.equals(*ae, *be),
+            (Type::Complex(ae), Type::Complex(be)) => self.equals(*ae, *be),
             (Type::Intervallum(ae, a_step), Type::Intervallum(be, b_step)) => {
                 self.equals(*ae, *be) && self.index_equals(*a_step, *b_step)
             }
@@ -2443,6 +2491,11 @@ impl TypeTable {
                     && self.index_equals(*a_m, *b_m)
             }
             (Type::SymbolicFloat { .. }, Type::Primitive(Primitive::Valor)) => true,
+
+            // Complex value types are invariant in their component float width;
+            // explicit `↦` converts between component widths.
+            (Type::Complex(from_elem), Type::Complex(to_elem)) => self.equals(*from_elem, *to_elem),
+            (Type::Complex(_), Type::Primitive(Primitive::Valor)) => true,
 
             // Structural assignability: type-argument positions are invariant
             // everywhere. A container of one element type never stands in for
@@ -2954,6 +3007,11 @@ pub enum Type {
         exp: IndexId,
         mant: IndexId,
     },
+
+    /// First-class complex value type `complex<T>` (`la`: `complexus<T>`), where `T`
+    /// is a bare signed IEEE binary float (`f16`, `bf16`, `f32`, `f64`, or `float[E, M]`
+    /// with `S = 1, M >= 1`), or a generic/symbolic float parameter before specialization.
+    Complex(TypeId),
 }
 
 impl Hash for Type {
@@ -3085,6 +3143,7 @@ impl Hash for Type {
                 exp.hash(state);
                 mant.hash(state);
             }
+            Self::Complex(component) => component.hash(state),
             Self::Error => {}
         }
     }
@@ -3712,6 +3771,82 @@ pub fn is_atomic_element_type(types: &TypeTable, ty: TypeId) -> bool {
     )
 }
 
+/// Reason why a `complex<T>` component type is rejected.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ComplexComponentIssue {
+    /// Component is unsigned (`float[0, E, M]`): complex negation/conjugation requires a sign bit.
+    UnsignedFloat,
+    /// Component is exponent-only (`float[S, E, 0]`): complex values require a zero representation.
+    ExponentOnlyFloat,
+    /// Component carries a store policy or range wrapper (`trapping<...>`, `saturating<...>`).
+    PolicyFloat,
+    /// Component is not a binary floating-point type.
+    NotBinaryFloat,
+}
+
+/// Validate a `complex<T>` component type.
+///
+/// Returns:
+/// - `Ok(Some(format))` for any admitted concrete bare signed IEEE binary float (`S = 1, M >= 1`).
+/// - `Ok(None)` for deferred generic/inference/symbolic-float/error placeholders (re-checked on
+///   specialization once concrete).
+/// - `Err(issue)` for disallowed concrete component types (unsigned floats, exponent-only floats,
+///   policy/ranged floats, integers, decimals, non-numerics).
+///
+/// # Errors
+///
+/// Returns [`ComplexComponentIssue`] when `ty` is a concrete type disallowed as a complex component.
+pub fn validate_complex_component(
+    types: &TypeTable,
+    ty: TypeId,
+) -> Result<Option<crate::FloatFormat>, ComplexComponentIssue> {
+    match types.get(ty) {
+        Type::Alias(_, inner) => validate_complex_component(types, *inner),
+        Type::Param(_) | Type::Infer(_) | Type::Error => Ok(None),
+        Type::SymbolicFloat { sign, exp, mant } => {
+            match types.get_index(*sign) {
+                IndexExpr::Literal(0) => return Err(ComplexComponentIssue::UnsignedFloat),
+                IndexExpr::Literal(v) if *v != 1 => {
+                    return Err(ComplexComponentIssue::NotBinaryFloat);
+                }
+                _ => {}
+            }
+            if matches!(types.get_index(*mant), IndexExpr::Literal(0)) {
+                return Err(ComplexComponentIssue::ExponentOnlyFloat);
+            }
+            if matches!(types.get_index(*exp), IndexExpr::Literal(e) if *e < 2) {
+                return Err(ComplexComponentIssue::NotBinaryFloat);
+            }
+            if matches!(
+                (
+                    types.get_index(*sign),
+                    types.get_index(*exp),
+                    types.get_index(*mant),
+                ),
+                (
+                    IndexExpr::Literal(_),
+                    IndexExpr::Literal(_),
+                    IndexExpr::Literal(_)
+                )
+            ) {
+                return Err(ComplexComponentIssue::NotBinaryFloat);
+            }
+            Ok(None)
+        }
+        Type::Primitive(Primitive::Fractus) => Ok(Some(crate::FloatFormat::F64)),
+        Type::SizedNumeric(Primitive::Fractus, width) => match width.float_format() {
+            Some(fmt) if !fmt.is_signed() => Err(ComplexComponentIssue::UnsignedFloat),
+            Some(fmt) if fmt.is_exponent_only() => Err(ComplexComponentIssue::ExponentOnlyFloat),
+            Some(fmt) => Ok(Some(fmt)),
+            None => Err(ComplexComponentIssue::NotBinaryFloat),
+        },
+        Type::PolicyFloat(_, _) | Type::RangedFloat { .. } => {
+            Err(ComplexComponentIssue::PolicyFloat)
+        }
+        _ => Err(ComplexComponentIssue::NotBinaryFloat),
+    }
+}
+
 /// Whether `ty` is a time carrier: bare `instans` or `instans<N>`, the shapes
 /// the precision widening lattice applies to.
 fn is_instans_carrier(ty: &Type) -> bool {
@@ -3757,6 +3892,7 @@ fn type_refs_in_bounds(ty: &Type, types_len: usize, indices_len: usize) -> bool 
         | Type::Stack(e)
         | Type::Option(e)
         | Type::Atomic(e)
+        | Type::Complex(e)
         | Type::Ref(_, e)
         | Type::Alias(_, e) => type_in_bounds(e),
         Type::Map(k, v)

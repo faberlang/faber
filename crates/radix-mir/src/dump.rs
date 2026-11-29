@@ -352,6 +352,7 @@ fn aggregate_fmt(aggregate: &MirAggregate) -> String {
         MirAggregateKind::EnumVariant(def_id) => format!("variant def#{}", def_id.0),
         MirAggregateKind::Words => "words".to_owned(),
         MirAggregateKind::Pages => "pages".to_owned(),
+        MirAggregateKind::Complex => "complex".to_owned(),
     };
     format!(
         "{kind}: {} {}",
@@ -480,6 +481,10 @@ fn place_fmt(place: &MirPlace) -> String {
             MirProjection::MatrixCell { row, column } => {
                 push_fmt!(out, ".cell{row}_{column}");
             }
+            MirProjection::ComplexPart(part) => match part {
+                crate::MirComplexPart::Real => out.push_str(".re"),
+                crate::MirComplexPart::Imag => out.push_str(".im"),
+            },
         }
     }
     out
@@ -530,6 +535,7 @@ fn intrinsic(value: &MirIntrinsic) -> String {
         MirIntrinsic::Atomic(op) => format!("atomic {}", op.spelling()),
         MirIntrinsic::Panic => "panic".to_owned(),
         MirIntrinsic::Abort => "abort".to_owned(),
+        MirIntrinsic::Complex(op) => op.name().to_owned(),
         MirIntrinsic::Provider(provider) => provider_intrinsic(provider),
         MirIntrinsic::SermoOpen => "sermo_open".to_owned(),
         MirIntrinsic::SermoSetOpener => "sermo_set_opener".to_owned(),

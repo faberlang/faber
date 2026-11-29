@@ -230,6 +230,13 @@ impl super::FaberCodegen<'_> {
                 surface,
             ),
 
+            Type::Complex(elem) => self.format_unary_type(
+                surface.type_surface(TypeBindingKind::Complex),
+                *elem,
+                names,
+                surface,
+            ),
+
             Type::Intervallum(bound, step) => {
                 let head = surface
                     .type_surface(TypeBindingKind::TensorFamily(TensorFamilyKind::Intervallum));
@@ -934,6 +941,7 @@ impl super::FaberCodegen<'_> {
                 }
             }
             Type::Array(_) => Ok(format!("l{}", self.fused_width_marker(form)?)),
+            Type::Complex(_) => Ok(format!("c{}", self.fused_width_marker(form)?)),
             Type::Tensor(_, shape) => match form.args.as_slice() {
                 [HirTypeFormArg::Type(child), HirTypeFormArg::Size(index)]
                     if self.same_figura(*index, *shape, surface) =>
@@ -1323,6 +1331,11 @@ impl super::FaberCodegen<'_> {
             Type::Atomic(_) => Ok(format!(
                 "{}<{}>",
                 surface.type_surface(TypeBindingKind::TensorFamily(TensorFamilyKind::Atomic)),
+                self.single_type_form_child(form, names, surface)?
+            )),
+            Type::Complex(_) => Ok(format!(
+                "{}<{}>",
+                surface.type_surface(TypeBindingKind::Complex),
                 self.single_type_form_child(form, names, surface)?
             )),
             Type::Intervallum(_, step) => match form.args.as_slice() {

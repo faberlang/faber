@@ -604,6 +604,7 @@ fn collect_place_variant_defs(place: &MirPlace, variants: &mut Vec<DefId>) {
             | MirProjection::ClosureCapture { .. }
             | MirProjection::VectorLane(_)
             | MirProjection::MatrixCell { .. }
+            | MirProjection::ComplexPart(_)
             | MirProjection::SharedCell => {}
         }
     }
@@ -2199,6 +2200,7 @@ fn rewrite_place_variant_defs(place: &mut MirPlace, variant_remap: &HashMap<DefI
             | MirProjection::ClosureCapture { .. }
             | MirProjection::VectorLane(_)
             | MirProjection::MatrixCell { .. }
+            | MirProjection::ComplexPart(_)
             | MirProjection::SharedCell => {}
         }
     }
@@ -3127,6 +3129,7 @@ pub(super) fn shift_place_ids(place: &mut MirPlace, offset: u32) {
             | MirProjection::VariantField { .. }
             | MirProjection::VectorLane(_)
             | MirProjection::MatrixCell { .. }
+            | MirProjection::ComplexPart(_)
             | MirProjection::SharedCell => {}
         }
     }
@@ -3198,7 +3201,8 @@ pub(super) fn shift_aggregate_ids(aggregate: &mut MirAggregate, offset: u32) {
         | MirAggregateKind::Matrix
         | MirAggregateKind::SharedCell
         | MirAggregateKind::Words
-        | MirAggregateKind::Pages => {}
+        | MirAggregateKind::Pages
+        | MirAggregateKind::Complex => {}
     }
     match &mut aggregate.fields {
         MirAggregateFields::Ordered(items) => {

@@ -933,6 +933,20 @@ pub fn is_numeric_width_type_sugar(name: &str) -> bool {
         || width_prefixed_sugar_marker(name, 'm').is_some()
         || width_prefixed_sugar_marker(name, 's').is_some()
         || lista_sugar_width_marker(name).is_some()
+        || complex_sugar_width_marker(name).is_some()
+}
+
+/// Borrow the component float marker after `c` in complex width sugar (`cf32`, `cf64`).
+///
+/// Only `cf32` (`complex<f32>`) and `cf64` (`complex<f64>`) are ruled width sugars;
+/// all other complex element widths use `complex<T>` (`la`: `complexus<T>`).
+#[must_use]
+pub fn complex_sugar_width_marker(name: &str) -> Option<&str> {
+    match name {
+        "cf32" => Some("f32"),
+        "cf64" => Some("f64"),
+        _ => None,
+    }
 }
 
 /// Borrow the numeric marker after `t` in width sugar, such as `tf32`.

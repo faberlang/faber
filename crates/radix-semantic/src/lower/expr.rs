@@ -3293,6 +3293,7 @@ fn via_target_takes_hint(lowerer: &Lowerer<'_>, target: &HirConversioTarget) -> 
             | crate::Type::Bits(_)
             | crate::Type::Words { .. }
             | crate::Type::Pages { .. }
+            | crate::Type::Complex(_)
             | crate::Type::Error => return true,
             // `lista<bN> ↔ lista<number>` takes `via le|be` exactly when the
             // width changes; the checker owns that rule, since only it sees
@@ -3303,6 +3304,7 @@ fn via_target_takes_hint(lowerer: &Lowerer<'_>, target: &HirConversioTarget) -> 
                     lowerer.types.get(*elem),
                     crate::Type::Bits(_)
                         | crate::Type::Words { .. }
+                        | crate::Type::Complex(_)
                         | crate::Type::Param(_)
                         | crate::Type::SizedNumeric(..)
                         | crate::Type::Primitive(Primitive::Numerus | Primitive::Fractus)

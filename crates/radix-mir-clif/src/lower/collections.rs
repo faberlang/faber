@@ -2670,6 +2670,23 @@ impl FunctionLower<'_, '_> {
                 let lane = self.builder.ins().iconst(types::I64, i64::from(*lane));
                 self.call_runtime(&abi::LIST_GET, &[current, lane])?
             }
+            MirProjection::ComplexPart(part) => {
+                if current_rep != Rep::Complex {
+                    return Err(Decline::new("complex part of a non-complex"));
+                }
+                let sym = match part {
+                    radix_mir::MirComplexPart::Real => &abi::COMPLEX_RE,
+                    radix_mir::MirComplexPart::Imag => &abi::COMPLEX_IM,
+                };
+                let f = self
+                    .call_runtime(sym, &[current])?
+                    .ok_or_else(|| Decline::new("complex part result"))?;
+                Some(
+                    self.builder
+                        .ins()
+                        .bitcast(types::I64, MemFlagsData::new(), f),
+                )
+            }
             MirProjection::Index(index) | MirProjection::ProvenIndex(index)
                 if current_rep == Rep::Tensor =>
             {

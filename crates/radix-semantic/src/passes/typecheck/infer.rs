@@ -109,6 +109,7 @@ impl TypeChecker<'_> {
             | Type::Promissum(inner)
             | Type::Cursor(inner)
             | Type::Atomic(inner)
+            | Type::Complex(inner)
             | Type::Intervallum(inner, _)
             | Type::Set(inner)
             | Type::Alias(_, inner)
@@ -929,6 +930,11 @@ impl TypeChecker<'_> {
                     self.unify_with_policy(inner_a, inner_b, span, issue, UnifyPolicy::Invariant);
                 return self.types.atomic(inner);
             }
+            (Type::Complex(inner_a), Type::Complex(inner_b)) => {
+                let inner =
+                    self.unify_with_policy(inner_a, inner_b, span, issue, UnifyPolicy::Invariant);
+                return self.types.complex(inner);
+            }
             (Type::Intervallum(inner_a, a_step), Type::Intervallum(inner_b, b_step)) => {
                 let inner = self.unify_with_policy(inner_a, inner_b, span, issue, policy);
                 // Steps are part of the type identity (`TypeTable::is_assignable`),
@@ -1413,7 +1419,7 @@ impl TypeChecker<'_> {
     /// remain invariant and are not expanded. Successful expansion can intern types and
     /// substitute generic parameters; chained alias applications are normalized
     /// recursively rather than left wrapped around the resulting carrier.
-    fn normalize_applied_alias(&mut self, ty: TypeId) -> TypeId {
+    pub(super) fn normalize_applied_alias(&mut self, ty: TypeId) -> TypeId {
         let Type::Applied(base, args) = self.types.get(ty).clone() else {
             return ty;
         };

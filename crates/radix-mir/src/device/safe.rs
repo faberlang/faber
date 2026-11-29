@@ -515,6 +515,7 @@ impl<'a> DeviceSafeClassifier<'a> {
             | Type::Bits(_)
             | Type::Words { .. }
             | Type::Pages { .. }
+            | Type::Complex(_)
             | Type::Atomic(_)
             | Type::Tensor(_, _)
             | Type::Vector(_, _)

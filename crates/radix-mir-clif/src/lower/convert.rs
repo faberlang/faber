@@ -3515,8 +3515,8 @@ impl FunctionLower<'_, '_> {
         })
     }
 
-    /// Emit a list-length failure flag for an inclusive range; the upper bound may be absent.
-    fn outside_ranged_length(
+    /// Emit a list-length failure flag for an inclusive range.
+    pub(super) fn outside_ranged_length(
         &mut self,
         list: Value,
         min: u64,

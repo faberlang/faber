@@ -281,6 +281,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 span,
                 &format!("intrinsic Atomic({})", op.spelling()),
             )),
+            MirIntrinsic::Complex(op) => self.eval_complex(*op, &call.args, call.return_ty, span),
             MirIntrinsic::Assert => self.eval_assert(&call.args, span),
             MirIntrinsic::Panic | MirIntrinsic::Abort => {
                 // The message is observable output: a pending device fault comes first.
@@ -1973,6 +1974,7 @@ fn value_needs_tensor_escape_preparation(value: &Value) -> bool {
             .iter()
             .any(value_needs_tensor_escape_preparation),
         Value::Tuple(items) => items.iter().any(value_needs_tensor_escape_preparation),
+        Value::Complex(_, _) => false,
         Value::Map(items) => items
             .borrow()
             .values()

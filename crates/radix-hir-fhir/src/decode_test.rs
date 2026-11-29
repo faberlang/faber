@@ -70,15 +70,16 @@ fn decode_rejects_truncated_payload() {
 
 #[test]
 fn decode_rejects_unsupported_schema_version() {
+    let future_version = SCHEMA_VERSION + 1;
     let mut artifact = stub_artifact();
-    artifact.schema_version = 99;
+    artifact.schema_version = future_version;
     let bytes = encode(&artifact).expect("encode artifact");
     match decode(&bytes) {
-        Err(HirArtifactError::UnsupportedSchemaVersion {
-            found: 99,
-            expected: SCHEMA_VERSION,
-        }) => {}
-        other => panic!("expected UnsupportedSchemaVersion(99), got {other:?}"),
+        Err(HirArtifactError::UnsupportedSchemaVersion { found, expected }) => {
+            assert_eq!(found, future_version);
+            assert_eq!(expected, SCHEMA_VERSION);
+        }
+        other => panic!("expected UnsupportedSchemaVersion({future_version}), got {other:?}"),
     }
 }
 

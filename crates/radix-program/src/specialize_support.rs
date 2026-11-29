@@ -609,6 +609,10 @@ pub(crate) fn import_semantic_type_basic(
             let inner = import_semantic_type_basic(source, target, inner, imported);
             target.ensure_array(inner)
         }
+        Type::Complex(inner) => {
+            let inner = import_semantic_type_basic(source, target, inner, imported);
+            target.complex(inner)
+        }
         Type::BoundedArray { element, capacity } => {
             let element = import_semantic_type_basic(source, target, element, imported);
             let capacity = import_index_expr_basic(source, target, capacity);
@@ -1002,6 +1006,7 @@ fn type_contains_symbolic(ty: TypeId, types: &TypeTable, require_concrete_sizes:
         | Type::Promissum(inner)
         | Type::Cursor(inner)
         | Type::Atomic(inner)
+        | Type::Complex(inner)
         | Type::Option(inner)
         | Type::Ref(_, inner)
         | Type::Alias(_, inner) => type_contains_symbolic(*inner, types, require_concrete_sizes),

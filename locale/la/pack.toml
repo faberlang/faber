@@ -266,6 +266,7 @@ census = "census"
 ratio = "ratio"
 verba = "verba"
 paginae = "paginae"
+complexus = "complexus"
 # Conversation family (DECISIONS D6.16). The meus/tuus rows also spell
 # the sermo view methods `s.meus<T>()` / `s.tuus<T>()`.
 sermo = "sermo"
@@ -6776,3 +6777,71 @@ help = "scribe `i32` (vel aliam latitudinem integram expressam)"
 [diagnostics.PKG001.issues.invalid_mir_applied_class_field_materialization_limit_exceeded]
 message = "MIR invalidum: terminus materiei camporum classis applicatae exceditur (64)"
 help = "graphus camporum classis applicatae non clauditur: campus classis genericae classem suam ad compositum ex parametris ipsius classis aedificatum adhibet, ita unaquaeque substitutio applicationem maiorem internaret; genus campi scribe ut applicationes admissae finitae maneant"
+
+[diagnostics.PARSE040.issues.complex_sugar_bracket_form]
+message = "forma brevis complexa `cf32` / `cf64` figuram inter uncos non accipit"
+help = "scribe `cf32` vel `cf64` sine uncis; adhibe `tensor<cf32, [...]>` pro tensore complexo"
+
+[diagnostics.SEM008.issues.complex_arity]
+message = "`complexus<T>` unum tantum argumentum typi exigit"
+help = "scribe `complexus<T>` cum uno fracto binario signato, vel `cf32` / `cf64`"
+
+[diagnostics.SEM008.issues.complex_component_unsigned_float]
+message = "pars `complexus<T>` debet esse fractus binarius signatus (`S = 1`)"
+help = "adhibe fractum binarium signatum ut `f32`, `f64`, vel `fractus[E, M]`"
+
+[diagnostics.SEM008.issues.complex_component_exponent_only_float]
+message = "pars `complexus<T>` mantissam (`M >= 1`) exigit"
+help = "adhibe fractum binarium IEEE signatum cum saltem uno bito mantissae"
+
+[diagnostics.SEM008.issues.complex_component_policy_float]
+message = "pars `complexus<T>` debet esse fractus nudus sine `exactus` vel `saturatus`"
+help = "tolle involucionem `exactus<...>` vel `saturatus<...>` a parte complexa"
+
+[diagnostics.SEM008.issues.complex_component_not_binary_float]
+message = "pars `complexus<T>` debet esse fractus binarius IEEE signatus"
+help = "adhibe `f16`, `bf16`, `f32`, `f64`, vel `fractus[E, M]` cum `M >= 1`"
+
+[diagnostics.SEM011.issues.complex_operand_mismatch]
+message = "operanda complexa eundem typum partium habere debent"
+help = "verte alterum operandorum per `↦` ante operationem"
+
+[diagnostics.SEM011.issues.complex_ordering_refused]
+message = "numeri complexi ordinem non habent"
+help = "compara `.abs()`, `.re`, vel `.im` expresse"
+
+[diagnostics.SEM011.issues.complex_operator_refused]
+message = "hic operator in numeris complexis non definitur"
+help = "numeri complexi admittunt `+`, `-`, `*`, `/` (`÷`), `-` unarium, et aequalitatem (`≡`, `≢`, `≅`, `≇`, `≈`, `≉`)"
+
+[diagnostics.SEM011.issues.complex_field_duplicate]
+message = "campus duplicatus in constructore complexo"
+help = "da `re` et `im` semel tantum"
+
+[diagnostics.SEM011.issues.complex_constructor_arity]
+message = "constructor complexus duo argumenta `(re, im)` exigit"
+help = "da ambas partes realem et imaginariam, vel `{{}` pro zero complexo"
+
+[diagnostics.SEM004.issues.complex_field_unknown]
+message = "valori complexo talis campus deest"
+help = "valores complexi tantum `.re` et `.im` habent"
+
+[diagnostics.SEM004.issues.complex_field_missing]
+message = "constructori complexo `re` aut `im` deest"
+help = "da et `re` et `im`, vel `{{}` pro zero complexo"
+
+[diagnostics.SEM016.issues.complex_endian_hint_required]
+message = "conversio inter valores complexos et `lista<b8>` ordinem octettorum exigit"
+help = "adde `via le` vel `via be` conversioni"
+
+[diagnostics.SEM016.issues.complex_endian_width_unsupported]
+message = "conversio binaria `via le|be` formatum partium octettis aequatum exigit"
+help = "adhibe fractum binarium signatum 8, 16, 32, vel 64 bitorum (`f16`, `bf16`, `f32`, `f64`, `fractus[4, 3]`)"
+
+[diagnostics.SEM016.issues.complex_via_not_allowed]
+message = "conversiones complexae scalares clausulam `via` non accipiunt"
+help = "tolle `via le` / `via be` ex hac conversione scalari"
+
+[diagnostics.CODEGEN001.issues.complex_type_target_unsupported_not_yet]
+message = "typus complexus `{type}` in scopo {target} nondum deprimitur"
+help = "adhibe scopum CLIF (`faber run` / `--target clif`) vel interpretem MIR pro `complexus<T>`"

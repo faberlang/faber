@@ -887,7 +887,8 @@ impl MirAggregateKind {
             | Self::Vector
             | Self::Matrix
             | Self::Words
-            | Self::Pages => None,
+            | Self::Pages
+            | Self::Complex => None,
         }
     }
 }
@@ -982,6 +983,17 @@ pub enum MirProjection {
         /// Zero-based column, required to be within the literal matrix shape.
         column: u8,
     },
+    /// Component projection (`.re` or `.im`) on a `complex<T>` place.
+    ComplexPart(MirComplexPart),
+}
+
+/// Which component of a `complex<T>` value a [`MirProjection::ComplexPart`] addresses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum MirComplexPart {
+    /// Real part (`.re`).
+    Real,
+    /// Imaginary part (`.im`).
+    Imag,
 }
 
 impl MirProjection {
@@ -1556,6 +1568,8 @@ pub enum MirIntrinsic {
     /// Explicit `mori`: abort the program with a message (`abort: <text>`) rather than a
     /// language trap.
     Abort,
+    /// Scalar complex arithmetic, elementary math, or comparison operation.
+    Complex(radix_types::MirComplexOp),
 }
 
 /// The scalar operator a lane-wise [`MirVectorOp`] applies per lane.
@@ -2373,6 +2387,8 @@ pub enum MirAggregateKind {
     Words,
     /// 4 KiB page-aligned buffer zero-initialization (`p1`–`p32` / `pages<size N>`).
     Pages,
+    /// Complex value `[re, im]` construction (`complex<T>` / `cf32` / `cf64`).
+    Complex,
 }
 
 /// Field payload shape for aggregate construction.

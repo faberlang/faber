@@ -1427,6 +1427,7 @@ fn canonical_type_shape(analysis: &AnalyzedModule, type_id: TypeId, active: &mut
                 .collect::<Vec<_>>()
                 .join(",")
         ),
+        Type::Complex(elem) => format!("complex<{}>", canonical_type_shape(analysis, *elem, active)),
         Type::Error => "error".to_owned(),
     };
     active.remove(&type_id.0);

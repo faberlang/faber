@@ -7,7 +7,7 @@
 //! with both (`radix-mir-clif/tests/abi_symbols.rs`).
 
 use crate as root;
-use crate::{dec, format_rt, inf, ins, pages, producer, regex_rt, sermo, tensor, words};
+use crate::{complex, dec, format_rt, inf, ins, pages, producer, regex_rt, sermo, tensor, words};
 
 macro_rules! sym {
     ($module:ident, $name:ident) => {
@@ -133,6 +133,18 @@ pub fn runtime_symbols() -> Vec<(&'static str, *const u8)> {
         sym!(pages, __faber_clif_v1_pages_get),
         sym!(pages, __faber_clif_v1_pages_to_w32_list),
         sym!(pages, __faber_clif_v1_pages_from_w32_list),
+        sym!(complex, __faber_clif_v1_complex_new),
+        sym!(complex, __faber_clif_v1_complex_re),
+        sym!(complex, __faber_clif_v1_complex_im),
+        sym!(complex, __faber_clif_v1_complex_abs),
+        sym!(complex, __faber_clif_v1_complex_unary),
+        sym!(complex, __faber_clif_v1_complex_binary),
+        sym!(complex, __faber_clif_v1_complex_cmp),
+        sym!(complex, __faber_clif_v1_complex_to_text),
+        sym!(complex, __faber_clif_v1_complex_from_bytes),
+        sym!(complex, __faber_clif_v1_complex_to_bytes),
+        sym!(complex, __faber_clif_v1_complex_list_from_bytes),
+        sym!(complex, __faber_clif_v1_complex_list_to_bytes),
         sym!(pages, __faber_clif_v1_pages_to_b32_list),
         sym!(pages, __faber_clif_v1_pages_from_b32_list),
         sym!(pages, __faber_clif_v1_pages_to_b8_list),

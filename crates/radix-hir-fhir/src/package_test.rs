@@ -124,15 +124,20 @@ fn package_legacy_rejects_live_msgpack_schema_version() {
 
 #[test]
 fn package_rejects_unsupported_unit_schema_version() {
+    let future_version = SCHEMA_VERSION + 1;
     let mut pkg = stub_package();
-    pkg.modules[0].unit_schema_version = 99;
+    pkg.modules[0].unit_schema_version = future_version;
     match decode_package(&encode(&pkg)) {
         Err(FhirPackageError::UnsupportedUnitSchemaVersion {
             module,
-            found: 99,
-            expected: SCHEMA_VERSION,
-        }) => assert_eq!(module, "src/main.fab"),
-        other => panic!("expected UnsupportedUnitSchemaVersion(99), got {other:?}"),
+            found,
+            expected,
+        }) => {
+            assert_eq!(module, "src/main.fab");
+            assert_eq!(found, future_version);
+            assert_eq!(expected, SCHEMA_VERSION);
+        }
+        other => panic!("expected UnsupportedUnitSchemaVersion({future_version}), got {other:?}"),
     }
 }
 

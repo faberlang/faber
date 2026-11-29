@@ -1434,6 +1434,7 @@ impl TypeChecker<'_> {
             | Type::Matrix(inner, _)
             | Type::Vector(inner, _)
             | Type::Atomic(inner)
+            | Type::Complex(inner)
             | Type::Intervallum(inner, _)
             | Type::Option(inner) => self.destination_type_has_inference_hole_inner(*inner, seen),
             Type::Map(key, value) | Type::Ledger(key, value) => {
@@ -1515,6 +1516,9 @@ impl TypeChecker<'_> {
                     return result;
                 }
                 if let Some(result) = self.pages_negation(operand_ty, operand.span) {
+                    return result;
+                }
+                if let Some(result) = self.complex_negation(operand_ty, operand.span) {
                     return result;
                 }
                 if self.is_infer(self.resolve_inferred_type(operand_ty)) {
@@ -1929,6 +1933,9 @@ impl TypeChecker<'_> {
                 if let Some(result) = self.pages_binary(op, lhs_ty, rhs_ty, lhs.span) {
                     return result;
                 }
+                if let Some(result) = self.complex_binary(op, lhs_ty, rhs_ty, lhs.span) {
+                    return result;
+                }
                 if let Some(result) = self.bits_binary(op, lhs_ty, rhs_ty, lhs.span) {
                     return result;
                 }
@@ -1978,6 +1985,9 @@ impl TypeChecker<'_> {
                 if let Some(result) = self.pages_binary(op, lhs_ty, rhs_ty, lhs.span) {
                     return result;
                 }
+                if let Some(result) = self.complex_binary(op, lhs_ty, rhs_ty, lhs.span) {
+                    return result;
+                }
                 if let Some(result) = self.bits_binary(op, lhs_ty, rhs_ty, lhs.span) {
                     return result;
                 }
@@ -2011,6 +2021,9 @@ impl TypeChecker<'_> {
                 if let Some(result) = self.pages_binary(op, lhs_ty, rhs_ty, lhs.span) {
                     return result;
                 }
+                if let Some(result) = self.complex_binary(op, lhs_ty, rhs_ty, lhs.span) {
+                    return result;
+                }
                 if let Some(result) = self.bits_binary(op, lhs_ty, rhs_ty, lhs.span) {
                     return result;
                 }
@@ -2038,6 +2051,9 @@ impl TypeChecker<'_> {
                 if let Some(result) = self.pages_binary(op, lhs_ty, rhs_ty, lhs.span) {
                     return result;
                 }
+                if let Some(result) = self.complex_binary(op, lhs_ty, rhs_ty, lhs.span) {
+                    return result;
+                }
                 if let Some(result) = self.bits_binary(op, lhs_ty, rhs_ty, lhs.span) {
                     return result;
                 }
@@ -2061,6 +2077,9 @@ impl TypeChecker<'_> {
                     return result;
                 }
                 if let Some(result) = self.pages_binary(op, lhs_ty, rhs_ty, lhs.span) {
+                    return result;
+                }
+                if let Some(result) = self.complex_binary(op, lhs_ty, rhs_ty, lhs.span) {
                     return result;
                 }
                 if let Some(result) = self.bits_binary(op, lhs_ty, rhs_ty, lhs.span) {
@@ -2137,6 +2156,9 @@ impl TypeChecker<'_> {
                 if let Some(result) = self.pages_binary(op, lhs_ty, rhs_ty, lhs.span) {
                     return result;
                 }
+                if let Some(result) = self.complex_binary(op, lhs_ty, rhs_ty, lhs.span) {
+                    return result;
+                }
                 if let Some(result) = self.bits_binary(op, lhs_ty, rhs_ty, lhs.span) {
                     return result;
                 }
@@ -2195,6 +2217,9 @@ impl TypeChecker<'_> {
             .check_literal_beside_numeric_param(lhs, rhs_ty)
             .unwrap_or(lhs_ty);
         if let Some(result) = self.check_list_compare(op, lhs_ty, rhs_ty, lhs.span) {
+            return result;
+        }
+        if let Some(result) = self.complex_binary(op, lhs_ty, rhs_ty, lhs.span) {
             return result;
         }
         if let Some(result) = self.check_tensor_lift_compare(op, lhs, rhs, lhs_ty, rhs_ty) {
@@ -2260,6 +2285,9 @@ impl TypeChecker<'_> {
         if let Some(result) = self.pages_binary(op, lhs_ty, rhs_ty, lhs.span) {
             return result;
         }
+        if let Some(result) = self.complex_binary(op, lhs_ty, rhs_ty, lhs.span) {
+            return result;
+        }
         if let Some(result) = self.bits_binary(op, lhs_ty, rhs_ty, lhs.span) {
             return result;
         }
@@ -2322,10 +2350,16 @@ impl TypeChecker<'_> {
         if let Some(result) = self.pages_binary(op, lhs_ty, rhs_ty, lhs.span) {
             return result;
         }
+        if let Some(result) = self.complex_binary(op, lhs_ty, rhs_ty, lhs.span) {
+            return result;
+        }
         if let Some(result) = self.bits_binary(op, lhs_ty, rhs_ty, lhs.span) {
             return result;
         }
         if let Some(result) = self.check_list_compare(op, lhs_ty, rhs_ty, lhs.span) {
+            return result;
+        }
+        if let Some(result) = self.complex_binary(op, lhs_ty, rhs_ty, lhs.span) {
             return result;
         }
         if let Some(result) = self.check_tensor_lift_compare(op, lhs, rhs, lhs_ty, rhs_ty) {

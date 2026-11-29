@@ -1190,14 +1190,19 @@ fn loader_fail_closed() {
     }
 
     // Version mismatch: same artifact but with future schema version.
+    let future_version = radix_hir_fhir::SCHEMA_VERSION + 1;
     let mut version_mismatch = minimal_test_artifact();
-    version_mismatch.schema_version = 99;
+    version_mismatch.schema_version = future_version;
     let bytes = serialize_artifact(&version_mismatch);
     let result = load_fhir(&bytes);
     match result {
-        Err(HirArtifactError::UnsupportedSchemaVersion { found, .. }) => assert_eq!(found, 99),
-        Err(other) => panic!("expected UnsupportedSchemaVersion(found=99), got {other:?}"),
-        Ok(_) => panic!("expected UnsupportedSchemaVersion(found=99), got Ok"),
+        Err(HirArtifactError::UnsupportedSchemaVersion { found, .. }) => {
+            assert_eq!(found, future_version);
+        }
+        Err(other) => {
+            panic!("expected UnsupportedSchemaVersion(found={future_version}), got {other:?}")
+        }
+        Ok(_) => panic!("expected UnsupportedSchemaVersion(found={future_version}), got Ok"),
     }
 }
 
@@ -1550,16 +1555,17 @@ fn adversarial_truncated_postcard() {
     }
 }
 
-/// Valid artifact with schema_version = 99 → UnsupportedSchemaVersion.
+/// Valid artifact with a future schema_version → UnsupportedSchemaVersion.
 #[test]
 fn adversarial_version_mismatch() {
+    let future_version = radix_hir_fhir::SCHEMA_VERSION + 1;
     let mut artifact = minimal_test_artifact();
-    artifact.schema_version = 99;
+    artifact.schema_version = future_version;
     let bytes = serialize_artifact(&artifact);
     let result = load_fhir(&bytes);
     match result {
         Err(HirArtifactError::UnsupportedSchemaVersion { found, expected }) => {
-            assert_eq!(found, 99);
+            assert_eq!(found, future_version);
             assert_eq!(expected, radix_hir_fhir::SCHEMA_VERSION);
         }
         Err(other) => panic!("expected UnsupportedSchemaVersion, got {other:?}"),

@@ -51,6 +51,7 @@ pub(crate) use wide::{PatternFacts, bit_pattern_admitted};
 mod arith;
 mod closure;
 mod collections;
+pub(crate) mod complex;
 pub(crate) mod convert;
 mod decimal_methods;
 mod device;
@@ -208,6 +209,8 @@ pub(crate) enum Rep {
     /// Arena-allocated multi-word (`w1`–`w32`) handle.
     Words,
     Pages,
+    /// Arena-allocated complex value pair (`complex<T>`, `cf32`, `cf64`).
+    Complex,
     /// Tagged list; whole-vector and whole-matrix stores copy this carrier.
     List,
     /// Record/environment handle.
@@ -261,6 +264,7 @@ impl Rep {
             | Self::Bits(_)
             | Self::Words
             | Self::Pages
+            | Self::Complex
             | Self::List
             | Self::Record
             | Self::Opt
@@ -334,6 +338,7 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
         | Type::BoundedAscii { .. } => Ok(Rep::Text),
         Type::Bits(width) => Ok(Rep::Bits(*width)),
         Type::Words { .. } => Ok(Rep::Words),
+        Type::Complex(_) => Ok(Rep::Complex),
         Type::Pages { .. } => Ok(Rep::Pages),
         Type::Struct(_) | Type::Enum(_) | Type::Interface(_) => Ok(Rep::Record),
         Type::Applied(base, _)
@@ -1400,6 +1405,7 @@ impl FunctionLower<'_, '_> {
                 }
                 MirAggregateKind::Words => self.construct_words(destination, aggregate),
                 MirAggregateKind::Pages => self.construct_pages(destination, aggregate),
+                MirAggregateKind::Complex => self.construct_complex(destination, aggregate),
             },
         }
     }
@@ -1416,6 +1422,41 @@ impl FunctionLower<'_, '_> {
         let value = self
             .call_runtime(&abi::PAGES_ZERO, &[count_val])?
             .ok_or_else(|| Decline::new("pages zero result"))?;
+        let (variable, _) = self.place_slot(destination)?;
+        self.builder.def_var(variable, value);
+        Ok(())
+    }
+
+    fn construct_complex(
+        &mut self,
+        destination: &MirPlace,
+        aggregate: &MirAggregate,
+    ) -> Lowered<()> {
+        let format = self
+            .state
+            .input
+            .types
+            .complex_float_format(aggregate.ty.semantic_id())
+            .unwrap_or(radix_types::FloatFormat::F64);
+        let MirAggregateFields::Ordered(items) = &aggregate.fields else {
+            return Err(Decline::new("complex aggregate fields"));
+        };
+        let [
+            MirAggregateItem::Operand(re_op),
+            MirAggregateItem::Operand(im_op),
+        ] = items.as_slice()
+        else {
+            return Err(Decline::new("complex aggregate arity"));
+        };
+        let re = self.float_operand(re_op)?;
+        let im = self.float_operand(im_op)?;
+        let fmt = self
+            .builder
+            .ins()
+            .iconst(types::I32, Self::pack_float_format(format));
+        let value = self
+            .call_runtime(&abi::COMPLEX_NEW, &[re, im, fmt])?
+            .ok_or_else(|| Decline::new("complex new result"))?;
         let (variable, _) = self.place_slot(destination)?;
         self.builder.def_var(variable, value);
         Ok(())

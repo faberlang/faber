@@ -530,6 +530,9 @@ impl FunctionBuilder<'_> {
         if let Some(lowered) = self.lower_atomic_method(receiver, &method_name, args, expr) {
             return Some(lowered);
         }
+        if let Some(lowered) = self.lower_complex_method(receiver, &method_name, args, expr) {
+            return Some(lowered);
+        }
         if let Some(lowered) = self.lower_lista_ordina(receiver, &method_name, args, expr) {
             return Some(lowered);
         }

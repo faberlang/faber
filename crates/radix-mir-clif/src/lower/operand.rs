@@ -198,6 +198,18 @@ impl FunctionLower<'_, '_> {
                     .ok_or_else(|| Decline::new("text index result"))?;
                 continue;
             }
+            if let (MirProjection::ComplexPart(part), Rep::Complex) = (projection, current_rep) {
+                let sym = match part {
+                    radix_mir::MirComplexPart::Real => &abi::COMPLEX_RE,
+                    radix_mir::MirComplexPart::Imag => &abi::COMPLEX_IM,
+                };
+                current = self
+                    .call_runtime(sym, &[current])?
+                    .ok_or_else(|| Decline::new("complex part result"))?;
+                ty = self.projected_type(ty, projection)?;
+                current_rep = Rep::Float;
+                continue;
+            }
             if let (MirProjection::Index(index) | MirProjection::ProvenIndex(index), Rep::Pages) =
                 (projection, current_rep)
             {

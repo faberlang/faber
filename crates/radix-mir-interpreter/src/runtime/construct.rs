@@ -25,6 +25,27 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                 let items = self.eval_ordered_fields(&aggregate.fields, span)?;
                 Ok(Value::Tuple(items))
             }
+            MirAggregateKind::Complex => {
+                let items = self.eval_ordered_fields(&aggregate.fields, span)?;
+                let [re_val, im_val] = items.as_slice() else {
+                    return Err(RunnerError::internal(
+                        span,
+                        "complex construct requires exactly two components",
+                    ));
+                };
+                let (Value::Float(re), Value::Float(im)) = (re_val, im_val) else {
+                    return Err(RunnerError::internal(
+                        span,
+                        "complex construct components must be floats",
+                    ));
+                };
+                let format = self
+                    .types
+                    .complex_float_format(aggregate.ty.semantic_id())
+                    .unwrap_or(radix_types::FloatFormat::F64);
+                let (re, im) = radix_types::complex_math::round_pair(*re, *im, format);
+                Ok(Value::Complex(re, im))
+            }
             MirAggregateKind::Array => {
                 let items = self.eval_ordered_fields(&aggregate.fields, span)?;
                 let items = self.apply_element_display_width(items, aggregate.ty.semantic_id());

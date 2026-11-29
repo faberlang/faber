@@ -1737,6 +1737,9 @@ impl FunctionLower<'_, '_> {
                 Ok(())
             }
             MirIntrinsic::Collection(op) => self.collection_op(destination, *op, &call.args),
+            MirIntrinsic::Complex(op) => {
+                self.complex_op(destination, *op, call.return_ty, &call.args)
+            }
             MirIntrinsic::TypeCheck(op) => {
                 let ([operand], Some(destination)) = (call.args.as_slice(), destination) else {
                     return Err(Decline::new("type check shape"));
@@ -2646,6 +2649,129 @@ impl FunctionLower<'_, '_> {
                 Ok(CopyOut::Unchecked)
             }
         }
+    }
+
+    /// Lower `MirIntrinsic::Complex(op)` into its CLIF runtime C-ABI call.
+    pub(super) fn complex_op(
+        &mut self,
+        destination: Option<&MirPlace>,
+        op: radix_types::MirComplexOp,
+        return_ty: MirType,
+        args: &[MirOperand],
+    ) -> Lowered<()> {
+        use radix_types::MirComplexOp;
+        let format = self
+            .state
+            .input
+            .types
+            .complex_float_format(return_ty.semantic_id())
+            .or_else(|| {
+                self.state
+                    .input
+                    .types
+                    .binary_float_format(return_ty.semantic_id())
+            })
+            .unwrap_or(radix_types::FloatFormat::F64);
+        let fmt = self
+            .builder
+            .ins()
+            .iconst(types::I32, Self::pack_float_format(format));
+        let (result, rep) = match op {
+            MirComplexOp::Neg
+            | MirComplexOp::Conj
+            | MirComplexOp::Exp
+            | MirComplexOp::Ln
+            | MirComplexOp::Sqrt
+            | MirComplexOp::Sin
+            | MirComplexOp::Cos => {
+                let [arg] = args else {
+                    return Err(Decline::new("unary complex arity"));
+                };
+                let (val, val_rep) = self.scalar(arg)?;
+                if val_rep != Rep::Complex {
+                    return Err(Decline::new("unary complex operand representation"));
+                }
+                let code = match op {
+                    MirComplexOp::Neg => 0,
+                    MirComplexOp::Conj => 1,
+                    MirComplexOp::Exp => 2,
+                    MirComplexOp::Ln => 3,
+                    MirComplexOp::Sqrt => 4,
+                    MirComplexOp::Sin => 5,
+                    MirComplexOp::Cos => 6,
+                    _ => return Err(Decline::new("unexpected unary complex op")),
+                };
+                let code_val = self.builder.ins().iconst(types::I32, code);
+                let out = self
+                    .call_runtime(&abi::COMPLEX_UNARY, &[code_val, val, fmt])?
+                    .ok_or_else(|| Decline::new("complex unary result"))?;
+                (out, Rep::Complex)
+            }
+            MirComplexOp::Abs => {
+                let [arg] = args else {
+                    return Err(Decline::new("complex abs arity"));
+                };
+                let (val, val_rep) = self.scalar(arg)?;
+                if val_rep != Rep::Complex {
+                    return Err(Decline::new("complex abs operand representation"));
+                }
+                let out = self
+                    .call_runtime(&abi::COMPLEX_ABS, &[val, fmt])?
+                    .ok_or_else(|| Decline::new("complex abs result"))?;
+                (out, Rep::Float)
+            }
+            MirComplexOp::Add | MirComplexOp::Sub | MirComplexOp::Mul | MirComplexOp::Div => {
+                let [lhs_arg, rhs_arg] = args else {
+                    return Err(Decline::new("binary complex arity"));
+                };
+                let (lhs, lhs_rep) = self.scalar(lhs_arg)?;
+                let (rhs, rhs_rep) = self.scalar(rhs_arg)?;
+                if lhs_rep != Rep::Complex || rhs_rep != Rep::Complex {
+                    return Err(Decline::new("binary complex operand representation"));
+                }
+                let code = match op {
+                    MirComplexOp::Add => 0,
+                    MirComplexOp::Sub => 1,
+                    MirComplexOp::Mul => 2,
+                    MirComplexOp::Div => 3,
+                    _ => return Err(Decline::new("unexpected binary complex op")),
+                };
+                let code_val = self.builder.ins().iconst(types::I32, code);
+                let out = self
+                    .call_runtime(&abi::COMPLEX_BINARY, &[code_val, lhs, rhs, fmt])?
+                    .ok_or_else(|| Decline::new("complex binary result"))?;
+                (out, Rep::Complex)
+            }
+            MirComplexOp::Eq
+            | MirComplexOp::Ne
+            | MirComplexOp::ApproxEq
+            | MirComplexOp::ApproxNe => {
+                let [lhs_arg, rhs_arg] = args else {
+                    return Err(Decline::new("complex cmp arity"));
+                };
+                let (lhs, lhs_rep) = self.scalar(lhs_arg)?;
+                let (rhs, rhs_rep) = self.scalar(rhs_arg)?;
+                if lhs_rep != Rep::Complex || rhs_rep != Rep::Complex {
+                    return Err(Decline::new("complex cmp operand representation"));
+                }
+                let code = match op {
+                    MirComplexOp::Eq => 0,
+                    MirComplexOp::Ne => 1,
+                    MirComplexOp::ApproxEq => 2,
+                    MirComplexOp::ApproxNe => 3,
+                    _ => return Err(Decline::new("unexpected complex cmp op")),
+                };
+                let code_val = self.builder.ins().iconst(types::I32, code);
+                let out = self
+                    .call_runtime(&abi::COMPLEX_CMP, &[code_val, lhs, rhs])?
+                    .ok_or_else(|| Decline::new("complex cmp result"))?;
+                (out, Rep::Bool)
+            }
+        };
+        if let Some(destination) = destination {
+            self.define_result(destination, Some(result), rep)?;
+        }
+        Ok(())
     }
 }
 

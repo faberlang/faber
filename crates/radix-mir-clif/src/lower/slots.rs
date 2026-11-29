@@ -124,6 +124,7 @@ impl FunctionLower<'_, '_> {
             | Rep::Ins
             | Rep::Bits(_)
             | Rep::Words
+            | Rep::Complex
             | Rep::Pages
             | Rep::List
             | Rep::Record
@@ -648,6 +649,13 @@ impl FunctionLower<'_, '_> {
             MirProjection::VectorLane(_) | MirProjection::MatrixCell { .. } => {
                 self.element_type(ty)
             }
+            MirProjection::ComplexPart(_) => self
+                .state
+                .input
+                .types
+                .complex_component(ty.semantic_id())
+                .map(MirType::semantic)
+                .ok_or_else(|| Decline::new("complex part base type")),
             MirProjection::Field(name) => Ok(self.field_slot(ty, *name)?.1),
             MirProjection::VariantField { variant, field } => {
                 Ok(self.variant_slot_for_type(ty, *variant, *field)?.1)
@@ -701,6 +709,7 @@ impl FunctionLower<'_, '_> {
             Rep::Bits(width) => abi::TAG_BITS + i64::from(width.bits().trailing_zeros() - 3),
             Rep::Words => abi::TAG_WORDS,
             Rep::Pages => abi::TAG_PAGES,
+            Rep::Complex => abi::TAG_COMPLEX,
             Rep::List | Rep::Func | Rep::Tuple => abi::TAG_LIST,
             Rep::Record => abi::TAG_STRUCT,
             Rep::Opt => abi::TAG_OPT,

@@ -147,6 +147,13 @@ impl<H: Host + ?Sized> Runner<'_, H> {
     /// Collection values stay untouched here so a list copy keeps its `Rc`.
     /// List/vector/matrix *elements* round in `eval_construct`.
     pub(crate) fn apply_declared_float_width(&self, value: Value, ty: TypeId) -> Value {
+        if let Value::Complex(re, im) = value {
+            if let Some(format) = self.types.complex_float_format(ty) {
+                let (r, i) = radix_types::complex_math::round_pair(re, im, format);
+                return Value::Complex(r, i);
+            }
+            return Value::Complex(re, im);
+        }
         let Value::Float(v) = value else {
             return value;
         };

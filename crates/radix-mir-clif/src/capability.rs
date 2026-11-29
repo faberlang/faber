@@ -720,6 +720,7 @@ impl<'a> ClifCapability<'a> {
             | Type::SizedNumeric(Primitive::Numerus, _)
             | Type::Bits(_)
             | Type::Words { .. }
+            | Type::Complex(_)
             | Type::Pages { .. }
             | Type::SizedInstans(_)
             | Type::BoundedTextus { .. }
@@ -1102,6 +1103,7 @@ impl<'a> ClifCapability<'a> {
             | MirAggregateKind::Vector
             | MirAggregateKind::Matrix
             | MirAggregateKind::Words
+            | MirAggregateKind::Complex
             | MirAggregateKind::Pages => None,
             // A dense tensor construct carries no elements (the interpreter admits
             // only the empty form); the bridge serves it. Sparse empties use
@@ -1466,6 +1468,7 @@ impl<'a> ClifCapability<'a> {
             MirIntrinsic::Convert(conversion)
                 if crate::lower::convert::words_conversion_supported(self.types, conversion)
                     || crate::lower::convert::pages_conversion_supported(self.types, conversion)
+                    || crate::lower::complex::complex_conversion_supported(self.types, conversion)
         );
         open_data
             || words
@@ -1854,7 +1857,7 @@ impl MirVisitor for ClifCapability<'_> {
             && !integer_result
             && !matches!(
                 self.types.get(value.ty.semantic_id()),
-                Type::Bits(_) | Type::Words { .. } | Type::Pages { .. }
+                Type::Bits(_) | Type::Words { .. } | Type::Pages { .. } | Type::Complex(_)
             )
         {
             self.record(gap_not_yet!("bit_operation", "bit operation"));
@@ -1898,6 +1901,7 @@ impl MirVisitor for ClifCapability<'_> {
                         | MirProjection::Field(_)
                         | MirProjection::VariantField { .. }
                         | MirProjection::ClosureCapture { .. }
+                        | MirProjection::ComplexPart(_)
                         | MirProjection::SharedCell
                 )
             })
@@ -2250,6 +2254,7 @@ impl MirVisitor for ClifCapability<'_> {
                     | MirIntrinsic::Assert
                     | MirIntrinsic::Panic
                     | MirIntrinsic::Abort
+                    | MirIntrinsic::Complex(_)
                     | MirIntrinsic::Cede
                     | MirIntrinsic::Duplicate
                     | MirIntrinsic::ReadLine

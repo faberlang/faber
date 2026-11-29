@@ -1127,6 +1127,62 @@ fn semantic_invalid_operand_types_help(args: &[DiagnosticArg]) -> Option<String>
         "pages_operand_mismatch" => Some(
             "use two values of the same pN width; a pN does not mix with numbers or other widths".to_owned(),
         ),
+        "complex_arity" => Some(
+            "write `complex<T>` with exactly one binary float component type, or use `cf32` / `cf64`"
+                .to_owned(),
+        ),
+        "complex_component_unsigned_float" => Some(
+            "complex components require a sign bit (`S = 1`); use a signed binary float such as `f32`, `f64`, or `float[E, M]`"
+                .to_owned(),
+        ),
+        "complex_component_exponent_only_float" => Some(
+            "complex components require a mantissa (`M >= 1`) so zero is representable; use a signed IEEE binary float"
+                .to_owned(),
+        ),
+        "complex_component_policy_float" => Some(
+            "complex components must be bare signed binary floats without `trapping<...>` or `saturating<...>` wrappers"
+                .to_owned(),
+        ),
+        "complex_component_not_binary_float" => Some(
+            "use a signed IEEE binary float component (`f16`, `bf16`, `f32`, `f64`, or `float[E, M]` with `M >= 1`)"
+                .to_owned(),
+        ),
+        "complex_operand_mismatch" => Some(
+            "use two complex values of the same component width, or convert one explicitly with `↦`"
+                .to_owned(),
+        ),
+        "complex_ordering_refused" => Some(
+            "complex numbers have no total ordering; compare `.abs()`, `.re`, or `.im` explicitly"
+                .to_owned(),
+        ),
+        "complex_operator_refused" => Some(
+            "complex numbers support `+`, `-`, `*`, `/` (`÷`), unary `-`, and equality (`≡`, `≢`, `≅`, `≇`, `≈`, `≉`)"
+                .to_owned(),
+        ),
+        "complex_field_unknown" => Some(
+            "complex values expose only `.re` and `.im` component fields".to_owned(),
+        ),
+        "complex_field_missing" => Some(
+            "supply both `re` and `im` fields, or write empty `{}` for the complex zero"
+                .to_owned(),
+        ),
+        "complex_field_duplicate" => Some(
+            "specify each of `re` and `im` at most once".to_owned(),
+        ),
+        "complex_constructor_arity" => Some(
+            "pass exactly two component values `(re, im)` to the complex constructor".to_owned(),
+        ),
+        "complex_endian_hint_required" => Some(
+            "specify `via le` or `via be` when converting complex values to or from `list<b8>`"
+                .to_owned(),
+        ),
+        "complex_endian_width_unsupported" => Some(
+            "binary `via le|be` I/O requires a byte-aligned component format (8, 16, 32, or 64 bits per component)"
+                .to_owned(),
+        ),
+        "complex_via_not_allowed" => Some(
+            "remove the `via` clause; scalar complex conversions take no byte-order hint".to_owned(),
+        ),
         "int_bit_width_out_of_range" => Some(
             "use u1 through u64 for unsigned integers, or i2 through i64 for signed integers (i1 is not supported)".to_owned(),
         ),

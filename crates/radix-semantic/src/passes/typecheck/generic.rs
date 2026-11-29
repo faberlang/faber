@@ -441,6 +441,11 @@ impl TypeChecker<'_> {
                 self.bind_explicit_type_args(&sig, explicit_type_args, &shape_symbols)
             };
 
+        if !explicit_type_args.is_empty() && self.validate_complex_components_in_sig(&sig, span) {
+            self.typecheck_call_arg_exprs(args);
+            return self.error_type;
+        }
+
         let invalid_arithmetic = sig
             .params
             .iter()
@@ -575,6 +580,9 @@ impl TypeChecker<'_> {
             return self.error_type;
         }
         if self.reject_inferred_type_arg_domain_misses(&sig, &param_vars, span) {
+            return self.error_type;
+        }
+        if self.validate_complex_components_in_sig(&sig, span) {
             return self.error_type;
         }
         // Bound failures preserve the known result to avoid a second error in
@@ -1448,6 +1456,10 @@ impl TypeChecker<'_> {
                 let inner = self.freshen_anonymous_type_holes(inner, holes);
                 self.types.atomic(inner)
             }
+            Type::Complex(inner) => {
+                let inner = self.freshen_anonymous_type_holes(inner, holes);
+                self.types.complex(inner)
+            }
             Type::Ledger(key, value) => {
                 let key = self.freshen_anonymous_type_holes(key, holes);
                 let value = self.freshen_anonymous_type_holes(value, holes);
@@ -1854,6 +1866,11 @@ impl TypeChecker<'_> {
                 let inner =
                     self.substitute_type_params_with_policies(inner, vars, shape_vars, policy_vars);
                 self.types.atomic(inner)
+            }
+            Type::Complex(inner) => {
+                let inner =
+                    self.substitute_type_params_with_policies(inner, vars, shape_vars, policy_vars);
+                self.types.complex(inner)
             }
             Type::Ledger(key, value) => {
                 let key = self.substitute_type_params_with_policies(
@@ -2654,6 +2671,7 @@ fn collect_type_param_symbols(
         | Type::Promissum(inner)
         | Type::Cursor(inner)
         | Type::Atomic(inner)
+        | Type::Complex(inner)
         | Type::Intervallum(inner, _)
         | Type::Option(inner)
         | Type::Ref(_, inner)
@@ -2738,6 +2756,7 @@ fn first_index_arithmetic_error_in_type(
         | radix_types::Type::Promissum(inner)
         | radix_types::Type::Cursor(inner)
         | radix_types::Type::Atomic(inner)
+        | radix_types::Type::Complex(inner)
         | radix_types::Type::Intervallum(inner, _)
         | radix_types::Type::Option(inner)
         | radix_types::Type::Ref(_, inner)

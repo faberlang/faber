@@ -83,6 +83,9 @@ impl TypeChecker<'_> {
         if let Some(result) = self.check_verte_object_entries(effective_target, entries, span) {
             return result;
         }
+        if let Some(result) = self.check_complex_verte_tuple(effective_target, source, span) {
+            return result;
+        }
         if json_entries_for_genus {
             self.invalid_conversion(ISSUE_INFERRED_CONSTRUCTOR_ENTRIES_NEED_MAP, span);
             // The named error stands alone: the node takes the target's type.
@@ -454,6 +457,7 @@ impl TypeChecker<'_> {
             | Type::Matrix(inner, _)
             | Type::Vector(inner, _)
             | Type::Atomic(inner)
+            | Type::Complex(inner)
             | Type::Intervallum(inner, _)
             | Type::Option(inner) => self.verte_type_has_inference_hole_inner(*inner, seen),
             Type::Map(key, value) | Type::Ledger(key, value) => {

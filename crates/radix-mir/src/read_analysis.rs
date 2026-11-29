@@ -342,7 +342,8 @@ fn push_place_index_locals(place: &MirPlace, out: &mut Vec<MirLocalId>) {
             | MirProjection::ClosureCapture { .. }
             | MirProjection::SharedCell
             | MirProjection::VectorLane(_)
-            | MirProjection::MatrixCell { .. } => {}
+            | MirProjection::MatrixCell { .. }
+            | MirProjection::ComplexPart(_) => {}
         }
     }
 }
@@ -381,7 +382,8 @@ fn push_place_index_slots(place: &MirPlace, out: &mut Vec<MirPlaceBase>) {
             | MirProjection::ClosureCapture { .. }
             | MirProjection::SharedCell
             | MirProjection::VectorLane(_)
-            | MirProjection::MatrixCell { .. } => {}
+            | MirProjection::MatrixCell { .. }
+            | MirProjection::ComplexPart(_) => {}
         }
     }
 }
@@ -746,7 +748,8 @@ fn place_index_reads_temp(place: &MirPlace, temp: MirTempId) -> bool {
         | MirProjection::ClosureCapture { .. }
         | MirProjection::SharedCell
         | MirProjection::VectorLane(_)
-        | MirProjection::MatrixCell { .. } => false,
+        | MirProjection::MatrixCell { .. }
+        | MirProjection::ComplexPart(_) => false,
     })
 }
 

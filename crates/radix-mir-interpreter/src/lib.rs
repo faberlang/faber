@@ -1096,6 +1096,7 @@ fn element_display_width(ty: TypeId, types: &TypeTable, depth: u8) -> Option<Num
     match types.get(ty) {
         Type::SizedNumeric(_, width) if width.is_float() || width.is_decimal() => Some(*width),
         Type::PolicyFloat(_, width) => Some(*width),
+        Type::Complex(inner) => element_display_width(*inner, types, depth + 1),
         _ => element_display_width(wrapped_element(ty, types)?, types, depth + 1),
     }
 }

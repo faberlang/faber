@@ -164,6 +164,7 @@ impl FunctionLower<'_, '_> {
                 ));
             }
             Rep::Words => self.call_runtime(&abi::WORDS_TO_HEX, &[value])?,
+            Rep::Complex => self.call_runtime(&abi::COMPLEX_TO_TEXT, &[value])?,
             Rep::Pages => {
                 return Err(crate::lower::decline_not_yet!(
                     "pages_display",
@@ -688,6 +689,16 @@ impl FunctionLower<'_, '_> {
                     reference,
                     &[self.arena.expect("arena entry parameter"), stream, text],
                 );
+            }
+            Rep::Complex => {
+                let text = self
+                    .call_runtime(&abi::COMPLEX_TO_TEXT, &[value])?
+                    .ok_or_else(|| Decline::new("complex print text"))?;
+                let arena = self
+                    .arena
+                    .ok_or_else(|| Decline::new("arena entry parameter"))?;
+                let reference = self.runtime_ref(&abi::PRINT_TEXT)?;
+                self.builder.ins().call(reference, &[arena, stream, text]);
             }
             Rep::Pages => return Err(crate::lower::decline_not_yet!("pages_print", "pages print")),
         }

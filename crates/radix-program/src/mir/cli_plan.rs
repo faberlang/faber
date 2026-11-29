@@ -1782,6 +1782,10 @@ pub(super) fn import_semantic_type_with_nominal(
             let inner = import_semantic_type_with_nominal(source, target, inner, imported, nominal);
             target.ensure_array(inner)
         }
+        Type::Complex(inner) => {
+            let inner = import_semantic_type_with_nominal(source, target, inner, imported, nominal);
+            target.complex(inner)
+        }
         Type::BoundedArray { element, capacity } => {
             let element =
                 import_semantic_type_with_nominal(source, target, element, imported, nominal);

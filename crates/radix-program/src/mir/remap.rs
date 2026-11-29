@@ -266,6 +266,7 @@ pub(super) fn remap_place_text_symbols(
             }
             | MirProjection::VectorLane(_)
             | MirProjection::MatrixCell { row: _, column: _ }
+            | MirProjection::ComplexPart(_)
             | MirProjection::SharedCell => {}
         }
     }
@@ -351,6 +352,7 @@ pub(super) fn remap_runtime_call_text_symbols(
         | MirIntrinsic::Collection(_)
         | MirIntrinsic::Scan(_)
         | MirIntrinsic::Atomic(_)
+        | MirIntrinsic::Complex(_)
         | MirIntrinsic::Panic
         | MirIntrinsic::Abort
         | MirIntrinsic::Sermo(_)

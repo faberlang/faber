@@ -1,0 +1,26 @@
++++ toml
+term = "complex"
+kind = "type"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "width_type_sugar", "expression", "literal", "nota_stmt"]
+category = "arithmetic"
+canonical = true
+summary = "First-class complex floating-point value type `complex<T>` (`la`: `complexus<T>`) with width sugars `cf32` (`complex<f32>`) and `cf64` (`complex<f64>`), pairing two bare signed IEEE binary float components (`re`, `im`)."
+syntax = "complex<T> | cf32 | cf64"
+related = ["f16", "bf16", "f32", "f64", "param-float"]
+locale = "en"
+
++++ faber
+main {
+    let cf64 a ← cf64(3.0, 4.0)
+    let cf64 b ← cf64 { re = 1.0, im = -2.0 }
+    print a + b
+    print a * b
+    print a.conj()
+    print a.abs()
+}
+
++++ text stdout
+4.0 + 2.0i
+11.0 - 2.0i
+3.0 - 4.0i
+5.0

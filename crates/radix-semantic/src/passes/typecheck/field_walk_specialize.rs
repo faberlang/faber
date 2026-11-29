@@ -529,6 +529,7 @@ impl TypeChecker<'_> {
             | Type::Queue(inner)
             | Type::Stack(inner)
             | Type::Atomic(inner)
+            | Type::Complex(inner)
             | Type::Set(inner)
             | Type::Promissum(inner)
             | Type::Cursor(inner)

@@ -49,6 +49,44 @@ impl FunctionLower<'_, '_> {
                 let index = self.matrix_cell_index(container_ty, *row, *column)?;
                 self.call_runtime(&abi::LIST_SET, &[handle, index, tag, bits])?;
             }
+            MirProjection::ComplexPart(part) => {
+                if handle_rep != Rep::Complex {
+                    return Err(Decline::new("complex part write on non-complex"));
+                }
+                let format = self
+                    .state
+                    .input
+                    .types
+                    .complex_float_format(container_ty.semantic_id())
+                    .unwrap_or(radix_types::FloatFormat::F64);
+                let (re, im) = match part {
+                    radix_mir::MirComplexPart::Real => {
+                        let im = self
+                            .call_runtime(&abi::COMPLEX_IM, &[handle])?
+                            .ok_or_else(|| Decline::new("complex im read"))?;
+                        (value, im)
+                    }
+                    radix_mir::MirComplexPart::Imag => {
+                        let re = self
+                            .call_runtime(&abi::COMPLEX_RE, &[handle])?
+                            .ok_or_else(|| Decline::new("complex re read"))?;
+                        (re, value)
+                    }
+                };
+                let fmt = self
+                    .builder
+                    .ins()
+                    .iconst(types::I32, Self::pack_float_format(format));
+                let updated = self
+                    .call_runtime(&abi::COMPLEX_NEW, &[re, im, fmt])?
+                    .ok_or_else(|| Decline::new("complex update result"))?;
+                if container.projections.is_empty() {
+                    let (variable, _) = self.place_slot(&container)?;
+                    self.builder.def_var(variable, updated);
+                } else {
+                    self.write_projected(&container, updated, Rep::Complex)?;
+                }
+            }
             MirProjection::VectorLane(lane) => {
                 if handle_rep != Rep::List {
                     return Err(Decline::new("lane of a non-vector"));

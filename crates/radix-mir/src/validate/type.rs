@@ -979,6 +979,7 @@ impl Validator<'_, '_> {
             | Type::Tensor(inner, _)
             | Type::Vector(inner, _)
             | Type::Matrix(inner, _)
+            | Type::Complex(inner)
             | Type::Sparsa(inner, _)
             | Type::Atomic(inner)
             | Type::Option(inner)

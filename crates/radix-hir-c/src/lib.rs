@@ -733,6 +733,10 @@ impl CCodegen<'_> {
         types: &TypeTable,
         arena: bool,
     ) -> Result<(String, bool), CodegenError> {
+        radix_codegen_shared::reject_complex_type(
+            types,
+            radix_codegen_shared::unsupported::Target::HirC,
+        )?;
         radix_codegen_shared::reject_param_float_type(
             types,
             radix_codegen_shared::unsupported::Target::HirC,

@@ -199,6 +199,7 @@ mod word_route_test;
 mod bits;
 /// Closing-contract recognition, conversation methods, and possible retention-cycle warnings.
 mod closing;
+pub(crate) mod complex;
 #[cfg(test)]
 #[path = "construction_source_test.rs"]
 mod construction_source_test;

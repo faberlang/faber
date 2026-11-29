@@ -189,6 +189,10 @@ pub fn format_faber_type<F: Fn(DefId) -> String>(
             "atomic<{}>",
             format_faber_type(*elem, types, interner, resolve_def)
         ),
+        Type::Complex(elem) => format!(
+            "complexus<{}>",
+            format_faber_type(*elem, types, interner, resolve_def)
+        ),
 
         Type::Intervallum(bound, step) => {
             let bound = format_faber_type(*bound, types, interner, resolve_def);

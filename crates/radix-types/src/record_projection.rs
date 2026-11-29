@@ -716,6 +716,7 @@ fn scalar_metadata(ty: &Type) -> bool {
         ) | Type::SizedNumeric(_, _)
             | Type::Bits(_)
             | Type::Words { .. }
+            | Type::Complex(_)
             | Type::ModularWord(_)
             | Type::SaturatingWord(_)
             | Type::RangedInt { .. }

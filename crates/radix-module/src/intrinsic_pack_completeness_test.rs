@@ -284,6 +284,7 @@ const STANDARD_NAME_UNTRANSLATED: &[&str] = &[
     "expm1",
     "log1p",
     "hypot",
+    "conj",
     "softmax_causal",
     "materialize",
 ];

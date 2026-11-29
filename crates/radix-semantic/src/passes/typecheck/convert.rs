@@ -861,6 +861,15 @@ impl TypeChecker<'_> {
         ) {
             return result_ty;
         }
+        if let Some(result_ty) = self.check_complex_conversion(
+            source_ty,
+            target_resolved,
+            params,
+            recovery.as_deref_mut(),
+            span,
+        ) {
+            return result_ty;
+        }
         // A `bits B` side is judged once here and per instance after specialization;
         // it precedes the byte-list rows, which would otherwise read `list<B>` as a
         // numeric list.
@@ -2721,6 +2730,10 @@ impl TypeChecker<'_> {
             ),
             Type::Record(fields) => {
                 self.check_record_fields(&fields, entries, target_resolved, span);
+                Some(target_resolved)
+            }
+            Type::Complex(component) => {
+                self.check_complex_object_fields(component, entries, target_resolved, span);
                 Some(target_resolved)
             }
             _ => None,

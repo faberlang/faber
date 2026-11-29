@@ -510,6 +510,7 @@ pub enum InterfaceTypeSnapshot {
     Sparsa(Box<InterfaceTypeSnapshot>, InterfaceIndexSnapshot),
     /// Atomic cell containing the child type.
     Atomic(Box<InterfaceTypeSnapshot>),
+    Complex(Box<InterfaceTypeSnapshot>),
     /// Interval bound type only; import reconstructs step one, regardless of the producer step.
     Intervallum(Box<InterfaceTypeSnapshot>),
     /// Numeric primitive family and fixed width, copied without revalidating their combination.
@@ -1374,6 +1375,9 @@ fn snapshot_interface_type_inner(
         Type::Atomic(element) => Ok(InterfaceTypeSnapshot::Atomic(Box::new(
             snapshot_interface_type_inner(*element, types, interner, resolver, module_identity)?,
         ))),
+        Type::Complex(element) => Ok(InterfaceTypeSnapshot::Complex(Box::new(
+            snapshot_interface_type_inner(*element, types, interner, resolver, module_identity)?,
+        ))),
         Type::Intervallum(bound, _) => Ok(InterfaceTypeSnapshot::Intervallum(Box::new(
             snapshot_interface_type_inner(*bound, types, interner, resolver, module_identity)?,
         ))),
@@ -1801,6 +1805,10 @@ fn import_interface_type_inner(
         InterfaceTypeSnapshot::Atomic(element) => {
             let element = import_interface_type_inner(element, types, interner, resolver)?;
             Ok(types.atomic(element))
+        }
+        InterfaceTypeSnapshot::Complex(element) => {
+            let element = import_interface_type_inner(element, types, interner, resolver)?;
+            Ok(types.complex(element))
         }
         InterfaceTypeSnapshot::Intervallum(bound) => {
             let bound = import_interface_type_inner(bound, types, interner, resolver)?;

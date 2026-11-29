@@ -127,6 +127,28 @@ impl FunctionBuilder<'_> {
         Some(self.runtime_call_value(MirIntrinsic::Atomic(op), lowered_args, ty, expr.span))
     }
 
+    /// Lower `complex<T>` methods (`conj`, `abs`, `exp`, `ln`, `sqrt`, `sin`, `cos`) to `MirIntrinsic::Complex`.
+    pub(super) fn lower_complex_method(
+        &mut self,
+        receiver: &HirExpression,
+        method_name: &str,
+        args: &[HirCallArg],
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        let payload_ty = self.method_receiver_payload_id(receiver.ty?);
+        if !matches!(self.normalized_type(payload_ty), Type::Complex(_)) {
+            return None;
+        }
+        let entry =
+            radix_intrinsics::lookup_method_for_type(self.normalized_type(payload_ty), method_name, args.len())?;
+        let op = radix_intrinsics::mir_complex_op(entry)?;
+        let mut lowered_args = Vec::with_capacity(args.len() + 1);
+        lowered_args.push(self.lower_expr_value(receiver)?);
+        lowered_args.extend(self.lower_hir_call_args(args)?);
+        let ty = self.expr_ty(expr)?;
+        Some(self.runtime_call_value(MirIntrinsic::Complex(op), lowered_args, ty, expr.span))
+    }
+
     /// Recognize the 9 failable numeric scalar arithmetic methods (`divisa`/`divida`,
     /// `modulata`/`modula`, `potentia`, `sinistrata`/`sinistra`, `dextrata`/`dextra`)
     /// and lower them through failable helpers so error cases route to the error channel.

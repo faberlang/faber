@@ -142,7 +142,8 @@ impl IntrinsicTypeContext {
             | Type::Matrix(inner, _)
             | Type::Vector(inner, _)
             | Type::Intervallum(inner, _)
-            | Type::Atomic(inner) => Self {
+            | Type::Atomic(inner)
+            | Type::Complex(inner) => Self {
                 inner: Some(*inner),
                 key: None,
                 value: None,

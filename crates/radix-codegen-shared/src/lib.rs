@@ -32,6 +32,8 @@ pub mod carried_reduce_gate;
 pub mod cli_help;
 /// Target-neutral CLI metadata copied from analysis for leaf emitters.
 pub mod cli_ir;
+/// Complex floating-point (`complex<T>`, `cf32`, `cf64`) admission checks.
+pub mod complex_gate;
 /// Thread-local conversion-arm observations for measurement consumers.
 pub mod conversio_arm;
 /// Decimal carrier parsing, rounding, and borrowed HIR shape probes.
@@ -472,6 +474,8 @@ pub use carried_reduce_gate::{
     carried_reduce_target_unsupported, carried_reduce_target_unsupported_named,
     reject_carried_reduce, reject_carried_reduce_named,
 };
+/// Complex floating-point admission, owned by [`complex_gate`].
+pub use complex_gate::reject_complex_type;
 /// Identifier and bounded-name policies, owned by [`ident`].
 pub use ident::{
     SCALAR_LOOP_CANDIDATES, SCALAR_LOOP_FALLBACK, VALUE_JOIN_CANDIDATES, VALUE_JOIN_FALLBACK,

@@ -90,8 +90,33 @@ impl FunctionBuilder<'_> {
             return result.ok();
         }
         let mut place = self.lower_projectable_place(object)?;
-        place.projections.push(MirProjection::Field(name));
+        place
+            .projections
+            .push(self.lower_field_projection(object.ty, name));
         Some(MirOperand::Place(place))
+    }
+
+    /// Map `.re` / `.im` on `Type::Complex` to `MirProjection::ComplexPart`, and every other
+    /// member access to `MirProjection::Field`.
+    pub(in crate::lower) fn lower_field_projection(
+        &self,
+        object_ty: Option<TypeId>,
+        name: radix_lexer::Symbol,
+    ) -> MirProjection {
+        if let Some(ty) = object_ty
+            && self
+                .types
+                .complex_component(self.types.peel_access_marker(ty).1)
+                .is_some()
+            && let Some(interner) = self.context.interner
+        {
+            match interner.resolve(name) {
+                "re" => return MirProjection::ComplexPart(radix_mir::MirComplexPart::Real),
+                "im" => return MirProjection::ComplexPart(radix_mir::MirComplexPart::Imag),
+                _ => {}
+            }
+        }
+        MirProjection::Field(name)
     }
 
     /// Recognize `.nuntius` on alias-normalized `textus` or `ignotum` as an identity read.
@@ -1268,7 +1293,9 @@ impl FunctionBuilder<'_> {
                     return Some(self.materialize_operand_place(operand, ty, expr.span));
                 }
                 let mut place = self.lower_projectable_place(object)?;
-                place.projections.push(MirProjection::Field(*name));
+                place
+                    .projections
+                    .push(self.lower_field_projection(object.ty, *name));
                 Some(place)
             }
             HirExpressionKind::Index(object, index) => {
@@ -1393,7 +1420,13 @@ impl FunctionBuilder<'_> {
                 Some(MirOperand::Place(place))
             }
             HirNonNullKind::Member(name) => {
-                place.projections.push(MirProjection::Field(*name));
+                let inner_ty = object.ty.and_then(|ty| match self.normalized_type(ty) {
+                    Type::Option(inner) => Some(*inner),
+                    _ => Some(ty),
+                });
+                place
+                    .projections
+                    .push(self.lower_field_projection(inner_ty, *name));
                 Some(MirOperand::Place(place))
             }
             HirNonNullKind::Index(index) => {
@@ -1488,6 +1521,7 @@ impl FunctionBuilder<'_> {
         for projection in &place.projections {
             ty = match projection {
                 MirProjection::Field(name) => self.struct_field_storage_ty(ty, *name)?,
+                MirProjection::ComplexPart(_) => MirType::semantic(self.types.complex_component(ty.semantic_id())?),
                 _ => return None,
             };
         }

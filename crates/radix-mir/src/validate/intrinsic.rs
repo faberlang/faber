@@ -380,6 +380,61 @@ impl Validator<'_, '_> {
                     "panic runtime call does not return numquam",
                 );
             }
+            MirIntrinsic::Complex(op) => {
+                self.require_arg_count(call.args.len(), op.arity(), span, op.name());
+                let mut first_ty = None;
+                for arg in &call.args {
+                    if let Some(arg_ty) = self.validate_operand(scope, arg, span) {
+                        if self
+                            .context
+                            .types
+                            .complex_component(arg_ty.semantic_id())
+                            .is_none()
+                        {
+                            self.error(span, "complex intrinsic operand is not complex");
+                        }
+                        if first_ty.is_none() {
+                            first_ty = Some(arg_ty);
+                        }
+                    }
+                }
+                match op {
+                    radix_types::MirComplexOp::Eq
+                    | radix_types::MirComplexOp::Ne
+                    | radix_types::MirComplexOp::ApproxEq
+                    | radix_types::MirComplexOp::ApproxNe => {
+                        self.require_exact(
+                            call.return_ty,
+                            self.primitive(Primitive::Bivalens),
+                            span,
+                            "complex comparison does not return bivalens",
+                        );
+                    }
+                    radix_types::MirComplexOp::Abs => {
+                        if let Some(recv) = first_ty
+                            && let Some(component) =
+                                self.context.types.complex_component(recv.semantic_id())
+                        {
+                            self.require_exact(
+                                call.return_ty,
+                                MirType::semantic(component),
+                                span,
+                                "complex abs does not return component float type",
+                            );
+                        }
+                    }
+                    _ => {
+                        if let Some(recv) = first_ty {
+                            self.require_exact(
+                                call.return_ty,
+                                recv,
+                                span,
+                                "complex operation return type mismatch",
+                            );
+                        }
+                    }
+                }
+            }
             // These variants receive only the enclosing call's general validation. Do not
             // mistake this empty branch for a checked provider/opener-specific signature.
             MirIntrinsic::Provider(_) | MirIntrinsic::SermoOpen | MirIntrinsic::SermoSetOpener => {}

@@ -55,6 +55,7 @@ impl TypeChecker<'_> {
     pub fn finalize_hir(&mut self, hir: &mut HirModule) {
         WARNED_HOLE_VARS.with(|cell| cell.borrow_mut().clear());
         self.visit_program_mut(hir);
+        self.validate_resolved_generic_call_bodies(hir);
     }
 
     /// Normalize semantic type witnesses in the matching module's authored-type and discard
@@ -153,6 +154,10 @@ impl TypeChecker<'_> {
             Type::Atomic(element) => {
                 let element = self.canonicalize_type(element);
                 self.types.atomic(element)
+            }
+            Type::Complex(element) => {
+                let element = self.canonicalize_type(element);
+                self.types.complex(element)
             }
             Type::Intervallum(element, step) => {
                 let element = self.canonicalize_type(element);
@@ -383,6 +388,7 @@ impl TypeChecker<'_> {
             self.collect_hole_shape_warnings(current, span);
             let canonical = self.canonicalize_type(current);
             self.report_unresolved_type_inference(canonical, span, issue);
+            self.validate_complex_types_in(canonical, span);
             *ty = Some(canonical);
         }
     }
@@ -393,6 +399,7 @@ impl TypeChecker<'_> {
         self.collect_hole_shape_warnings(*ty, span);
         let canonical = self.canonicalize_type(*ty);
         self.report_unresolved_type_inference(canonical, span, issue);
+        self.validate_complex_types_in(canonical, span);
         *ty = canonical;
     }
 
@@ -418,6 +425,7 @@ impl TypeChecker<'_> {
                 span,
                 "cannot_infer_expression_type",
             ) {
+                self.validate_complex_types_in(canonical, span);
                 *ty = Some(canonical);
             }
         }
@@ -506,6 +514,7 @@ impl TypeChecker<'_> {
             | Type::Stack(inner)
             | Type::BoundedStack { element: inner, .. }
             | Type::Atomic(inner)
+            | Type::Complex(inner)
             | Type::Intervallum(inner, _)
             | Type::Set(inner)
             | Type::Promissum(inner)
@@ -685,6 +694,7 @@ impl TypeChecker<'_> {
             | Type::Stack(inner)
             | Type::BoundedStack { element: inner, .. }
             | Type::Atomic(inner)
+            | Type::Complex(inner)
             | Type::Intervallum(inner, _)
             | Type::Set(inner)
             | Type::Promissum(inner)

@@ -1423,6 +1423,10 @@ impl Lowerer<'_> {
             return Some(self.lower_ratio_type(params));
         }
 
+        if name_str == "complexus" {
+            return Some(self.lower_complex_type(params));
+        }
+
         if let Some(collection) = CollectionKind::from_name(name_str) {
             return Some(self.lower_collection_type(collection, params));
         }
@@ -1456,6 +1460,35 @@ impl Lowerer<'_> {
             })
             .collect();
         self.types.tuple(elements)
+    }
+
+    /// Lower `complex<T>` (`la`: `complexus<T>`) into `Type::Complex(T)`.
+    ///
+    /// Admits bare signed IEEE binary float components (`S = 1, M >= 1`) plus
+    /// generic/inference/symbolic placeholders validated on specialization.
+    fn lower_complex_type(&mut self, params: &[GenericArgExpr]) -> TypeId {
+        if params.len() != 1 {
+            self.error("complex_arity");
+            return self.types.intern(Type::Error);
+        }
+        let GenericArgExpr::Type(param) = &params[0] else {
+            self.error("complex_component_not_binary_float");
+            return self.types.intern(Type::Error);
+        };
+        if matches!(param.kind, TypeExprKind::UnionHole) {
+            self.current_span = param.span;
+            self.error("complex_component_not_binary_float");
+            return self.types.intern(Type::Error);
+        }
+        let component = self.lower_nested_type(param);
+        match radix_types::validate_complex_component(self.types, component) {
+            Ok(_) => self.types.complex(component),
+            Err(issue) => {
+                self.current_span = param.span;
+                self.error(crate::passes::typecheck::complex::complex_component_issue_name(issue));
+                self.types.intern(Type::Error)
+            }
+        }
     }
 
     /// Lower `ratio<label: T, …>` into interned `Type::Record`.
@@ -1515,6 +1548,7 @@ impl Lowerer<'_> {
             crate::locale::TypeBindingKind::Ratio => Some(self.lower_ratio_type(params)),
             crate::locale::TypeBindingKind::Words => Some(self.lower_words_type(params)),
             crate::locale::TypeBindingKind::Pages => Some(self.lower_pages_type(params)),
+            crate::locale::TypeBindingKind::Complex => Some(self.lower_complex_type(params)),
             // Shape families require dedicated TypeExprKind nodes, not a flat argument list.
             // Other rows have no direct constructor in this locale dispatcher and continue
             // through canonical-name lookup. In particular, bare series keeps its dynamic

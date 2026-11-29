@@ -1009,6 +1009,7 @@ pub(super) fn runtime_scalar_bindings_in_type(types: &TypeTable, root: TypeId) -
             | Type::Promissum(element)
             | Type::Cursor(element)
             | Type::Atomic(element)
+            | Type::Complex(element)
             | Type::Option(element)
             | Type::Ref(_, element)
             | Type::RangedArray { element, .. } => {

@@ -783,6 +783,7 @@ fn package_msgpack_rejects_unsupported_package_schema_version() {
 #[test]
 fn package_msgpack_rejects_unsupported_manifest_unit_version() {
     let bytes = encode_package_msgpack(&multi_module_package()).expect("encode");
+    let future_version = SCHEMA_VERSION + 1;
     let patched = patch_uint(
         &bytes,
         &[
@@ -790,7 +791,7 @@ fn package_msgpack_rejects_unsupported_manifest_unit_version() {
             Step::Idx(0),
             Step::Key("unit_schema_version"),
         ],
-        99,
+        u64::from(future_version),
     );
     match decode_package_msgpack(&patched) {
         Err(MsgpackError::InvalidPackage(FhirPackageError::UnsupportedUnitSchemaVersion {
@@ -799,7 +800,7 @@ fn package_msgpack_rejects_unsupported_manifest_unit_version() {
             expected,
         })) => {
             assert_eq!(module, "src/aux.fab");
-            assert_eq!(found, 99);
+            assert_eq!(found, future_version);
             assert_eq!(expected, SCHEMA_VERSION);
         }
         other => panic!("expected manifest unit version rejection, got {other:?}"),

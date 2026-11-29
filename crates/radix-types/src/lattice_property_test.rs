@@ -589,6 +589,7 @@ impl TypeName for Type {
             Type::PolicyFloat(_, _) => "policy_float",
             Type::RangedFloat { .. } => "ranged_float",
             Type::SymbolicFloat { .. } => "symbolic_float",
+            Type::Complex(_) => "complexus",
             Type::TensorEdgePolicy(_) => "tensor_edge_policy",
             Type::Union(_) => "union",
             Type::Intersection(_) => "intersection",

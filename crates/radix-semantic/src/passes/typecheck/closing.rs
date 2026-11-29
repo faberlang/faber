@@ -473,6 +473,7 @@ fn child_types(ty: &Type, out: &mut Vec<TypeId>) {
         | Type::Ref(_, inner)
         | Type::Alias(_, inner)
         | Type::Atomic(inner)
+        | Type::Complex(inner)
         | Type::Cursor(inner)
         | Type::Promissum(inner) => out.push(*inner),
         Type::BoundedArray { element, .. }

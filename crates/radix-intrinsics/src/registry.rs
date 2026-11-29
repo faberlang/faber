@@ -18,7 +18,8 @@
 //! as `radix-mir-lower/src/lower/runtime.rs`, but a row is not a target-support guarantee.
 
 use radix_types::{
-    GenericParamSort, MirAtomicOp, MirBinaryMathFunction, MirCollectionOp, MirMathFunction,
+    GenericParamSort, MirAtomicOp, MirBinaryMathFunction, MirCollectionOp, MirComplexOp,
+    MirMathFunction,
 };
 
 /// A dispatch family for compiler-owned receiver methods, not a complete semantic type.
@@ -64,6 +65,8 @@ pub enum IntrinsicReceiver {
     Regex,
     /// Regex match accessors; the match type is reached through inference, not a source type name.
     Match,
+    /// First-class complex numbers `complex<T>` (`cf32`, `cf64`, `complex<float[E, M]>`).
+    Complex,
 }
 
 /// A value-parameter recipe interpreted in the receiver's semantic type context.
@@ -258,6 +261,8 @@ pub enum IntrinsicMirKind {
     CodegenOnly,
     /// A tensor edge-policy operation requiring a resolved policy payload during MIR lowering.
     TensorLimes,
+    /// A scalar complex operation (`conj`, `abs`, `exp`, `ln`, `sqrt`, `sin`, `cos`).
+    Complex(MirComplexOp),
 }
 
 /// An arena-independent default for a declared catalog generic.
@@ -492,6 +497,16 @@ macro_rules! intrinsic {
             $params,
             $ret,
             IntrinsicMirKind::Atomic(MirAtomicOp::$op)
+        )
+    };
+    ($receiver:ident, $name:expr, $args:expr, $params:expr, $ret:ident, complex $op:ident) => {
+        intrinsic_row!(
+            $receiver,
+            $name,
+            $args,
+            $params,
+            $ret,
+            IntrinsicMirKind::Complex(MirComplexOp::$op)
         )
     };
     ($receiver:ident, $name:expr, $args:expr, $params:expr, $ret:ident, $mir:ident) => {
@@ -1775,6 +1790,14 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     intrinsic!(Match, "terminus", 0, &[], Numerus, collection MatchEnd),
     intrinsic!(Match, "coetus", 1, &[IntrinsicParamKind::NumerusIndex], OptionTextus, collection MatchGroup),
     intrinsic!(Match, "nominatus", 1, &[IntrinsicParamKind::Textus], OptionTextus, collection MatchNamed),
+    // complex
+    intrinsic!(Complex, "conj", 0, &[], SameAsReceiver, complex Conj),
+    intrinsic!(Complex, "abs", 0, &[], Inner, complex Abs),
+    intrinsic!(Complex, "exp", 0, &[], SameAsReceiver, complex Exp),
+    intrinsic!(Complex, "ln", 0, &[], SameAsReceiver, complex Ln),
+    intrinsic!(Complex, "sqrt", 0, &[], SameAsReceiver, complex Sqrt),
+    intrinsic!(Complex, "sin", 0, &[], SameAsReceiver, complex Sin),
+    intrinsic!(Complex, "cos", 0, &[], SameAsReceiver, complex Cos),
 ];
 
 /// A namespace/struct result recipe interpreted after generic binding.

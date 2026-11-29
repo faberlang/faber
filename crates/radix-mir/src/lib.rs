@@ -225,8 +225,8 @@ pub use nodes::*;
 // Shared vocabulary owned by radix-types; re-exported so MIR consumers need
 // one import.
 pub use radix_types::{
-    CapabilityGap, KernelModule, Lowerability, MirAtomicOp, MirCollectionOp, MirKernelAxis,
-    MirKernelBuiltin,
+    CapabilityGap, KernelModule, Lowerability, MirAtomicOp, MirCollectionOp, MirComplexOp,
+    MirKernelAxis, MirKernelBuiltin,
 };
 // Rank-2 matmul/reduction readiness rows (product reporting).
 pub use rank2_reduction_readiness::{

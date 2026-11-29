@@ -161,6 +161,7 @@ pub(super) fn collect_runtime_call_requirement(
         | MirIntrinsic::Convert(_)
         | MirIntrinsic::Collection(_)
         | MirIntrinsic::Atomic(_)
+        | MirIntrinsic::Complex(_)
         | MirIntrinsic::Panic
         | MirIntrinsic::Abort
         | MirIntrinsic::SermoOpen

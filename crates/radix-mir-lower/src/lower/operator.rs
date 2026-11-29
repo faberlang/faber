@@ -35,6 +35,22 @@ impl FunctionBuilder<'_> {
         {
             return lowered.ok();
         }
+        if op == HirUnOp::Neg
+            && operand.ty.is_some_and(|ty| {
+                self.types
+                    .complex_component(self.types.peel_access_marker(ty).1)
+                    .is_some()
+            })
+        {
+            let value = self.lower_expr_value(operand)?;
+            let ty = self.expr_ty(expr)?;
+            return Some(self.runtime_call_value(
+                MirIntrinsic::Complex(radix_types::MirComplexOp::Neg),
+                vec![value],
+                ty,
+                expr.span,
+            ));
+        }
         let mir_op = mir_un_op(op);
         // `-9223372036854775808`: the magnitude 2^63 has no `Int(i64)` form, but its negation is
         // exactly `i64::MIN` (an untyped constant is an exact value), so the negated literal is one
@@ -162,6 +178,17 @@ impl FunctionBuilder<'_> {
         // (which fails them closed).
         if op.is_glyph_product() {
             return self.lower_glyph_product(op, lhs, rhs, expr);
+        }
+        if let Some(complex_op) = self.complex_binary_op(op, lhs, rhs) {
+            let lhs_val = self.lower_expr_value(lhs)?;
+            let rhs_val = self.lower_expr_value(rhs)?;
+            let ty = self.expr_ty(expr)?;
+            return Some(self.runtime_call_value(
+                MirIntrinsic::Complex(complex_op),
+                vec![lhs_val, rhs_val],
+                ty,
+                expr.span,
+            ));
         }
         if op == HirBinOp::TrueDiv {
             return self.lower_true_division(lhs, rhs, expr);
@@ -512,6 +539,37 @@ impl FunctionBuilder<'_> {
         }
         // `∉` is the existing boolean negation of the same `Contains` call.
         Some(self.assign_temp(MirValueKind::Unary { op: MirUnOp::Not, operand: contained }, ty, expr.span))
+    }
+
+    /// Classify a binary expression on `Type::Complex` operands into its `MirComplexOp`.
+    fn complex_binary_op(
+        &self,
+        op: HirBinOp,
+        lhs: &HirExpression,
+        rhs: &HirExpression,
+    ) -> Option<radix_types::MirComplexOp> {
+        let is_complex = |expr: &HirExpression| {
+            expr.ty.is_some_and(|ty| {
+                self.types
+                    .complex_component(self.types.peel_access_marker(ty).1)
+                    .is_some()
+            })
+        };
+        if !is_complex(lhs) || !is_complex(rhs) {
+            return None;
+        }
+        use radix_types::MirComplexOp;
+        match op {
+            HirBinOp::Add => Some(MirComplexOp::Add),
+            HirBinOp::Sub => Some(MirComplexOp::Sub),
+            HirBinOp::Mul => Some(MirComplexOp::Mul),
+            HirBinOp::Div | HirBinOp::TrueDiv => Some(MirComplexOp::Div),
+            HirBinOp::Eq | HirBinOp::StrictEq | HirBinOp::ApproxEq => Some(MirComplexOp::Eq),
+            HirBinOp::NotEq | HirBinOp::StrictNotEq | HirBinOp::ApproxNotEq => Some(MirComplexOp::Ne),
+            HirBinOp::FuzzyEq => Some(MirComplexOp::ApproxEq),
+            HirBinOp::FuzzyNotEq => Some(MirComplexOp::ApproxNe),
+            _ => None,
+        }
     }
 
     /// Use joined decimal carriers and fixed relative/absolute tolerances for approximate

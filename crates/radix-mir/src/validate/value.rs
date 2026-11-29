@@ -1460,6 +1460,14 @@ impl Validator<'_, '_> {
                 MirProjection::MatrixCell { row, column } => {
                     self.project_matrix_cell(ty, *row, *column, span)?
                 }
+                MirProjection::ComplexPart(_) => {
+                    let Some(component) = self.context.types.complex_component(ty.semantic_id())
+                    else {
+                        self.error(span, "complex part projection requires complex base type");
+                        return None;
+                    };
+                    MirType::semantic(component)
+                }
             };
             if !matches!(
                 projection,

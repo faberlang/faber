@@ -279,6 +279,7 @@ census = "census"
 ratio = "record"
 verba = "words"
 paginae = "pages"
+complexus = "complex"
 # Conversation family (DECISIONS D6.16, amended 2026-11-01: the inbound view
 # pairs `receive` with `send`). The meus/tuus rows also spell
 # the sermo view methods `s.meus<T>()` / `s.tuus<T>()`.
@@ -485,6 +486,7 @@ log2 = "log2"
 expm1 = "expm1"
 log1p = "log1p"
 hypot = "hypot"
+conj = "conj"
 ldexp = "ldexp"
 relu = "relu"
 cross_entropy = "cross_entropy"
@@ -7355,3 +7357,71 @@ help = "write `i32` (or another explicit integer width)"
 [diagnostics.PKG001.issues.invalid_mir_applied_class_field_materialization_limit_exceeded]
 message = "invalid MIR: applied class field materialization limit exceeded (64)"
 help = "the applied-class field graph does not close: a generic class field applies its own class to a compound built from that class's own parameters, so each substitution pass would intern a larger application; rewrite the field type so the reachable applications stay finite"
+
+[diagnostics.PARSE040.issues.complex_sugar_bracket_form]
+message = "complex width sugar `cf32` / `cf64` cannot take bracket shapes"
+help = "write `cf32` or `cf64` without brackets; use `tensor<cf32, [...]>` for a shaped complex tensor"
+
+[diagnostics.SEM008.issues.complex_arity]
+message = "`complex<T>` requires exactly one component type argument"
+help = "write `complex<T>` with one signed IEEE binary float component, or use `cf32` / `cf64`"
+
+[diagnostics.SEM008.issues.complex_component_unsigned_float]
+message = "`complex<T>` component must be a signed binary float (`S = 1`)"
+help = "use a signed binary float such as `f32`, `f64`, or `float[E, M]`"
+
+[diagnostics.SEM008.issues.complex_component_exponent_only_float]
+message = "`complex<T>` component must have a mantissa (`M >= 1`)"
+help = "use a signed IEEE binary float with at least one mantissa bit so zero is representable"
+
+[diagnostics.SEM008.issues.complex_component_policy_float]
+message = "`complex<T>` component must be a bare float without policy or range wrappers"
+help = "remove `trapping<...>` / `saturating<...>` wrappers from the complex component type"
+
+[diagnostics.SEM008.issues.complex_component_not_binary_float]
+message = "`complex<T>` component must be a signed IEEE binary float"
+help = "use `f16`, `bf16`, `f32`, `f64`, or `float[E, M]` with `M >= 1`"
+
+[diagnostics.SEM011.issues.complex_operand_mismatch]
+message = "complex operands must share the same component type"
+help = "convert one operand explicitly with `↦` before combining different complex precisions"
+
+[diagnostics.SEM011.issues.complex_ordering_refused]
+message = "complex values have no ordering"
+help = "compare `.abs()`, `.re`, or `.im` explicitly instead"
+
+[diagnostics.SEM011.issues.complex_operator_refused]
+message = "this operator is not defined on complex values"
+help = "complex values support `+`, `-`, `*`, `/` (`÷`), unary `-`, and equality (`≡`, `≢`, `≅`, `≇`, `≈`, `≉`)"
+
+[diagnostics.SEM011.issues.complex_field_duplicate]
+message = "duplicate component field in complex constructor"
+help = "specify each of `re` and `im` at most once"
+
+[diagnostics.SEM011.issues.complex_constructor_arity]
+message = "complex constructor requires exactly two component arguments `(re, im)`"
+help = "pass both real and imaginary components, or use `{{}` for the complex zero"
+
+[diagnostics.SEM004.issues.complex_field_unknown]
+message = "complex values have no such field"
+help = "complex values expose only `.re` and `.im`"
+
+[diagnostics.SEM004.issues.complex_field_missing]
+message = "complex constructor is missing `re` or `im`"
+help = "supply both `re` and `im`, or write empty `{{}` for the complex zero"
+
+[diagnostics.SEM016.issues.complex_endian_hint_required]
+message = "converting between complex values and `list<b8>` requires an explicit byte order"
+help = "add `via le` or `via be` to the conversion"
+
+[diagnostics.SEM016.issues.complex_endian_width_unsupported]
+message = "binary `via le|be` conversion requires a byte-aligned complex component format"
+help = "use an 8-, 16-, 32-, or 64-bit signed binary float component (`f16`, `bf16`, `f32`, `f64`, `float[4, 3]`, etc.)"
+
+[diagnostics.SEM016.issues.complex_via_not_allowed]
+message = "scalar complex conversions do not accept a `via` clause"
+help = "remove `via le` / `via be` from this scalar conversion"
+
+[diagnostics.CODEGEN001.issues.complex_type_target_unsupported_not_yet]
+message = "the complex type `{type}` has no lowering on the {target} target yet"
+help = "run on CLIF (`faber run` / `--target clif`) or the MIR interpreter, or avoid `complex<T>` on this target"

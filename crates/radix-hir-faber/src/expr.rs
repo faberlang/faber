@@ -2547,7 +2547,7 @@ impl super::FaberCodegen<'_> {
             }
 
             match self.types.get(target) {
-                Type::Record(_) => {
+                Type::Record(_) | Type::Complex(_) => {
                     if self.inferred_constructor_ids.contains(&owner) {
                         writer.write("_");
                     } else {
@@ -2595,6 +2595,21 @@ impl super::FaberCodegen<'_> {
                 }
                 _ => {}
             }
+        }
+
+        if matches!(self.types.get(target), Type::Complex(_))
+            && let HirExpressionKind::Tuple(items, None) = &source.kind
+        {
+            writer.write(&rendered_target);
+            writer.write("(");
+            for (idx, item) in items.iter().enumerate() {
+                if idx > 0 {
+                    writer.write(", ");
+                }
+                self.write_expr(item, names, surface, writer);
+            }
+            writer.write(")");
+            return;
         }
 
         // `∷` is a postfix cast, so its source must be emitted at unary
@@ -3706,6 +3721,7 @@ impl super::FaberCodegen<'_> {
                             | Type::Sparsa(_, _)
                             | Type::Intervallum(..)
                             | Type::Atomic(_)
+                            | Type::Complex(_)
                             | Type::SizedNumeric(_, _)
                             | Type::ModularWord(_)
                             | Type::Primitive(

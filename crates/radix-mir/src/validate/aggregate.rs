@@ -136,6 +136,41 @@ impl Validator<'_, '_> {
                     self.error(span, "pages aggregate type is not pages");
                 }
             }
+            (MirAggregateKind::Complex, MirAggregateFields::Ordered(items)) => {
+                let Some(component) = self
+                    .context
+                    .types
+                    .complex_component(aggregate.ty.semantic_id())
+                else {
+                    self.error(span, "complex aggregate type is not complex");
+                    return;
+                };
+                if items.len() != 2 {
+                    self.error(
+                        span,
+                        "complex aggregate construction expects exactly 2 items (re, im)",
+                    );
+                    return;
+                }
+                let component_ty = MirType::semantic(component);
+                for item in items {
+                    let MirAggregateItem::Operand(operand) = item else {
+                        self.error(
+                            span,
+                            "complex aggregate construction does not admit spreads",
+                        );
+                        continue;
+                    };
+                    if let Some(op_ty) = self.validate_operand(scope, operand, span) {
+                        self.require_assignable(
+                            op_ty,
+                            component_ty,
+                            span,
+                            "complex aggregate component type mismatch",
+                        );
+                    }
+                }
+            }
             (MirAggregateKind::Interval { .. }, MirAggregateFields::Ordered(items)) => {
                 let Type::Intervallum(element, _) = self.type_kind(aggregate.ty) else {
                     self.error(span, "interval aggregate type is not intervallum");

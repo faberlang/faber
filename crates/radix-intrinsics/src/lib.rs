@@ -267,6 +267,7 @@ pub fn receivers_for_type(ty: &Type) -> &'static [IntrinsicReceiver] {
         Type::Sparsa(_, _) => &[IntrinsicReceiver::Sparsa],
         Type::Intervallum(..) => &[IntrinsicReceiver::Intervallum],
         Type::Atomic(_) => &[IntrinsicReceiver::Atomic],
+        Type::Complex(_) => &[IntrinsicReceiver::Complex],
         _ => &[],
     }
 }
@@ -431,6 +432,7 @@ pub fn mir_collection_op(entry: &MethodIntrinsic) -> Option<MirCollectionOp> {
         | IntrinsicMirKind::HigherOrderCumulata
         | IntrinsicMirKind::TensorLimes
         | IntrinsicMirKind::RegisterMath(_)
+        | IntrinsicMirKind::Complex(_)
         | IntrinsicMirKind::CodegenOnly => None,
     }
 }
@@ -455,7 +457,17 @@ pub fn mir_atomic_op(entry: &MethodIntrinsic) -> Option<MirAtomicOp> {
         | IntrinsicMirKind::HigherOrderCumulata
         | IntrinsicMirKind::TensorLimes
         | IntrinsicMirKind::RegisterMath(_)
+        | IntrinsicMirKind::Complex(_)
         | IntrinsicMirKind::CodegenOnly => None,
+    }
+}
+
+/// Extract a row's direct MIR complex operation, or `None` for all other classifications.
+#[must_use]
+pub fn mir_complex_op(entry: &MethodIntrinsic) -> Option<radix_types::MirComplexOp> {
+    match entry.mir_kind {
+        IntrinsicMirKind::Complex(op) => Some(op),
+        _ => None,
     }
 }
 

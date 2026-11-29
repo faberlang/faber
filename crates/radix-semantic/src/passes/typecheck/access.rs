@@ -628,6 +628,9 @@ impl TypeChecker<'_> {
         if let Type::Map(_, value_ty) | Type::Ledger(_, value_ty) = self.types.get(resolved) {
             return *value_ty;
         }
+        if let Type::Complex(component) = *self.types.get(resolved) {
+            return self.check_complex_member(component, name, span);
+        }
         if let Type::Record(fields) = self.types.get(resolved) {
             if let Some(field_ty) = fields.get(&name).copied() {
                 return field_ty;

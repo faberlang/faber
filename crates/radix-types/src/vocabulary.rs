@@ -1236,6 +1236,95 @@ impl KernelModule {
     }
 }
 
+/// Scalar complex-number operation identity carried by `MirIntrinsic::Complex`.
+///
+/// Every variant evaluates on host carriers `(f64, f64)` and rounds its result component(s)
+/// to the operand/destination component [`crate::FloatFormat`]. Appended as a distinct enum
+/// so FMIR wire indices of existing intrinsics stay stable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum MirComplexOp {
+    /// `a + b` → `complex<T>`.
+    Add,
+    /// `a - b` → `complex<T>`.
+    Sub,
+    /// `a * b` → `complex<T>`.
+    Mul,
+    /// `a / b` (`÷`) via Smith's overflow-safe algorithm → `complex<T>`.
+    Div,
+    /// `-a` → `complex<T>`.
+    Neg,
+    /// `a.conj()` → `complex<T>`.
+    Conj,
+    /// `a.abs()` (`hypot(re, im)`) → `T`.
+    Abs,
+    /// `a.exp()` → `complex<T>`.
+    Exp,
+    /// `a.ln()` → `complex<T>`.
+    Ln,
+    /// `a.sqrt()` → `complex<T>`.
+    Sqrt,
+    /// `a.sin()` → `complex<T>`.
+    Sin,
+    /// `a.cos()` → `complex<T>`.
+    Cos,
+    /// Exact componentwise equality (`≡`, `≅`, `=`) → `bivalens`.
+    Eq,
+    /// Exact componentwise inequality (`≢`, `≇`, `!=`) → `bivalens`.
+    Ne,
+    /// Fuzzy complex equality (`≈`) → `bivalens`.
+    ApproxEq,
+    /// Fuzzy complex inequality (`≉`) → `bivalens`.
+    ApproxNe,
+}
+
+impl MirComplexOp {
+    /// Stable diagnostic/dump name for the complex operation.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Add => "complex_add",
+            Self::Sub => "complex_sub",
+            Self::Mul => "complex_mul",
+            Self::Div => "complex_div",
+            Self::Neg => "complex_neg",
+            Self::Conj => "complex_conj",
+            Self::Abs => "complex_abs",
+            Self::Exp => "complex_exp",
+            Self::Ln => "complex_ln",
+            Self::Sqrt => "complex_sqrt",
+            Self::Sin => "complex_sin",
+            Self::Cos => "complex_cos",
+            Self::Eq => "complex_eq",
+            Self::Ne => "complex_ne",
+            Self::ApproxEq => "complex_approx_eq",
+            Self::ApproxNe => "complex_approx_ne",
+        }
+    }
+
+    /// Number of MIR operand arguments expected by this operation.
+    #[must_use]
+    pub const fn arity(self) -> usize {
+        match self {
+            Self::Neg
+            | Self::Conj
+            | Self::Abs
+            | Self::Exp
+            | Self::Ln
+            | Self::Sqrt
+            | Self::Sin
+            | Self::Cos => 1,
+            Self::Add
+            | Self::Sub
+            | Self::Mul
+            | Self::Div
+            | Self::Eq
+            | Self::Ne
+            | Self::ApproxEq
+            | Self::ApproxNe => 2,
+        }
+    }
+}
+
 #[cfg(test)]
 #[path = "char_classification_test.rs"]
 mod char_classification_test;

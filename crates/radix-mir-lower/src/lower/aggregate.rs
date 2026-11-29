@@ -469,6 +469,10 @@ impl FunctionBuilder<'_> {
                 let ty = self.expr_ty(expr)?;
                 Some(self.construct_temp(MirAggregateKind::Record, MirAggregateFields::Named(fields), ty, expr.span))
             }
+            Type::Complex(component) => {
+                let component = *component;
+                self.lower_verte_complex(source, target, component, entries, expr)
+            }
             Type::Map(_, _) | Type::Ledger(_, _) => {
                 // A bare `{ "k": v }` literal ascribed with `∷` stays a JSON
                 // value literal source (it has no object entries); its members
@@ -623,6 +627,125 @@ impl FunctionBuilder<'_> {
                 Some(self.assign_temp(MirValueKind::Operand(operand), ty, expr.span))
             }
         }
+    }
+
+    /// Lower functional (`cf32(re, im)` / `complex<T>(re, im)`) or braced (`complex<T> { re = ..., im = ... }`,
+    /// `cf32 {}`) complex construction into `MirAggregateKind::Complex` with ordered `[re, im]` operands.
+    fn lower_verte_complex(
+        &mut self,
+        source: &HirExpression,
+        target: TypeId,
+        component: TypeId,
+        entries: Option<&Vec<HirObjectField>>,
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        let mir_ty = MirType::semantic(target);
+        let comp_ty = MirType::semantic(component);
+        if let Some(entries) = entries {
+            if entries.is_empty() {
+                let zero = self.assign_temp(
+                    MirValueKind::Operand(MirOperand::Constant(MirConstant::Float(0.0))),
+                    comp_ty,
+                    expr.span,
+                );
+                return Some(self.construct_temp(
+                    MirAggregateKind::Complex,
+                    MirAggregateFields::Ordered(vec![
+                        MirAggregateItem::Operand(zero.clone()),
+                        MirAggregateItem::Operand(zero),
+                    ]),
+                    mir_ty,
+                    expr.span,
+                ));
+            }
+            let mut re_op: Option<MirOperand> = None;
+            let mut im_op: Option<MirOperand> = None;
+            let mut spread_base: Option<MirPlace> = None;
+            for field in entries {
+                match &field.key {
+                    HirObjectKey::Ident(name) | HirObjectKey::String(name) => {
+                        let key = self.context.interner.map(|i| i.resolve(*name));
+                        let Some(val_expr) = field.value.as_ref() else {
+                            continue;
+                        };
+                        let lowered = self.lower_expr_value(val_expr)?;
+                        match key {
+                            Some("re") => re_op = Some(lowered),
+                            Some("im") => im_op = Some(lowered),
+                            _ => {}
+                        }
+                    }
+                    HirObjectKey::Spread(base_expr) => {
+                        let base_val = self.lower_expr_value(base_expr)?;
+                        spread_base = Some(self.materialize_operand_place(base_val, mir_ty, base_expr.span));
+                    }
+                    HirObjectKey::Computed(_) => {}
+                }
+            }
+            let re = match re_op {
+                Some(op) => op,
+                None => {
+                    if let Some(base) = &spread_base {
+                        let mut p = base.clone();
+                        p.projections
+                            .push(MirProjection::ComplexPart(radix_mir::MirComplexPart::Real));
+                        MirOperand::Place(p)
+                    } else {
+                        self.assign_temp(
+                            MirValueKind::Operand(MirOperand::Constant(MirConstant::Float(0.0))),
+                            comp_ty,
+                            expr.span,
+                        )
+                    }
+                }
+            };
+            let im = match im_op {
+                Some(op) => op,
+                None => {
+                    if let Some(base) = &spread_base {
+                        let mut p = base.clone();
+                        p.projections
+                            .push(MirProjection::ComplexPart(radix_mir::MirComplexPart::Imag));
+                        MirOperand::Place(p)
+                    } else {
+                        self.assign_temp(
+                            MirValueKind::Operand(MirOperand::Constant(MirConstant::Float(0.0))),
+                            comp_ty,
+                            expr.span,
+                        )
+                    }
+                }
+            };
+            return Some(self.construct_temp(
+                MirAggregateKind::Complex,
+                MirAggregateFields::Ordered(vec![MirAggregateItem::Operand(re), MirAggregateItem::Operand(im)]),
+                mir_ty,
+                expr.span,
+            ));
+        }
+        if let HirExpressionKind::Tuple(elements, _) = &source.kind
+            && elements.len() == 2
+        {
+            let re = self.lower_expr_value(&elements[0])?;
+            let im = self.lower_expr_value(&elements[1])?;
+            return Some(self.construct_temp(
+                MirAggregateKind::Complex,
+                MirAggregateFields::Ordered(vec![MirAggregateItem::Operand(re), MirAggregateItem::Operand(im)]),
+                mir_ty,
+                expr.span,
+            ));
+        }
+        if source
+            .ty
+            .is_some_and(|src_ty| self.types.equals(src_ty, target))
+        {
+            return self.lower_expr_value(source);
+        }
+        self.errors.push(MirError::unsupported(
+            expr.span,
+            "complex construction source shape unsupported before MIR lowering",
+        ));
+        None
     }
 
     /// Lower a struct construction whose cast target is the struct (or the

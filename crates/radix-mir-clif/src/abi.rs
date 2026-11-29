@@ -127,6 +127,8 @@ pub const TAG_U64: i64 = 24;
 pub const TAG_WORDS: i64 = 25;
 /// Tagged-cell discriminator for a 4 KiB page-aligned buffer (`p1`–`p32`) handle.
 pub const TAG_PAGES: i64 = 28;
+/// Tagged-cell discriminator for a `complex<T>` handle.
+pub const TAG_COMPLEX: i64 = 29;
 /// Tagged-cell discriminator for IEEE binary64 payload bits, not a numeric integer cast.
 pub const TAG_FLOAT: i64 = 1;
 /// A float cell of declared `f32` width: the payload is still the `f64`
@@ -1109,6 +1111,78 @@ pub const PARSE_F64: RuntimeSymbol = RuntimeSymbol {
 pub const WORDS_ZERO: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_words_zero",
     params: &[I64],
+    ret: Some(Ptr),
+};
+/// Construct `complex<T>`: (re, im, packed_fmt) -> complex handle.
+pub const COMPLEX_NEW: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_complex_new",
+    params: &[F64, F64, I32],
+    ret: Some(Ptr),
+};
+/// Read real part `.re`: (complex) -> f64.
+pub const COMPLEX_RE: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_complex_re",
+    params: &[Ptr],
+    ret: Some(F64),
+};
+/// Read imaginary part `.im`: (complex) -> f64.
+pub const COMPLEX_IM: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_complex_im",
+    params: &[Ptr],
+    ret: Some(F64),
+};
+/// Complex modulus `.abs()`: (complex, packed_fmt) -> f64.
+pub const COMPLEX_ABS: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_complex_abs",
+    params: &[Ptr, I32],
+    ret: Some(F64),
+};
+/// Complex unary/math op (`0=neg..6=cos`): (op, complex, packed_fmt) -> complex handle.
+pub const COMPLEX_UNARY: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_complex_unary",
+    params: &[I32, Ptr, I32],
+    ret: Some(Ptr),
+};
+/// Complex binary op (`0=add..3=div`): (op, lhs, rhs, packed_fmt) -> complex handle.
+pub const COMPLEX_BINARY: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_complex_binary",
+    params: &[I32, Ptr, Ptr, I32],
+    ret: Some(Ptr),
+};
+/// Complex comparison (`0=eq, 1=ne, 2=approx_eq, 3=approx_ne`): (op, lhs, rhs) -> bool.
+pub const COMPLEX_CMP: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_complex_cmp",
+    params: &[I32, Ptr, Ptr],
+    ret: Some(I8),
+};
+/// Render `complex<T>` as text: (complex) -> text handle.
+pub const COMPLEX_TO_TEXT: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_complex_to_text",
+    params: &[Ptr],
+    ret: Some(Ptr),
+};
+/// Decode `list<b8>` into `complex<T>`: (list, packed_fmt, big_endian) -> complex handle (or null).
+pub const COMPLEX_FROM_BYTES: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_complex_from_bytes",
+    params: &[Ptr, I32, I32],
+    ret: Some(Ptr),
+};
+/// Encode `complex<T>` into `list<b8>`: (complex, packed_fmt, big_endian) -> list handle.
+pub const COMPLEX_TO_BYTES: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_complex_to_bytes",
+    params: &[Ptr, I32, I32],
+    ret: Some(Ptr),
+};
+/// Decode `list<b8>` into `list<complex<T>>`: (list, packed_fmt, big_endian) -> list handle (or null).
+pub const COMPLEX_LIST_FROM_BYTES: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_complex_list_from_bytes",
+    params: &[Ptr, I32, I32],
+    ret: Some(Ptr),
+};
+/// Encode `list<complex<T>>` into `list<b8>`: (list, packed_fmt, big_endian) -> list handle.
+pub const COMPLEX_LIST_TO_BYTES: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_complex_list_to_bytes",
+    params: &[Ptr, I32, I32],
     ret: Some(Ptr),
 };
 /// Whole-value equality for `wN`: (left, right) -> bool.
@@ -3615,6 +3689,18 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     PAGES_FROM_B32_LIST,
     PAGES_TO_B8_LIST,
     PAGES_FROM_B8_LIST,
+    COMPLEX_NEW,
+    COMPLEX_RE,
+    COMPLEX_IM,
+    COMPLEX_ABS,
+    COMPLEX_UNARY,
+    COMPLEX_BINARY,
+    COMPLEX_CMP,
+    COMPLEX_TO_TEXT,
+    COMPLEX_FROM_BYTES,
+    COMPLEX_TO_BYTES,
+    COMPLEX_LIST_FROM_BYTES,
+    COMPLEX_LIST_TO_BYTES,
     CONVERT_MESSAGE,
     LIST_COMPARE,
     SET_ALGEBRA,

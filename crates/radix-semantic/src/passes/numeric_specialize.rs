@@ -18,8 +18,10 @@ use crate::{
     TypeParamConstraint, TypeTable,
 };
 use handroll::FxHashSet;
-use radix_hir::visit::{HirVisitor, walk_expr};
-use radix_hir::{DefId, HirExpression, HirExpressionKind, HirModule};
+use radix_hir::visit::{HirVisitor, walk_expr, walk_stmt};
+use radix_hir::{
+    DefId, HirExpression, HirExpressionKind, HirFunction, HirModule, HirStatement, HirStatementKind,
+};
 use radix_lexer::{Interner, Span};
 
 /// Issue name for cross-module numeric-generic calls that have no package specialization route.
@@ -166,6 +168,7 @@ pub fn check_instance_constant_stores(
         if instances.contains(&item.def_id)
             && let radix_hir::HirItemKind::Function(function) = &item.kind
         {
+            visitor.check_function_signature_complex_types(function, item.span);
             visitor.visit_function(function);
         }
     }
@@ -517,10 +520,111 @@ impl InstanceConstantStoreChecker<'_> {
             );
         }
     }
+    fn check_function_signature_complex_types(&mut self, function: &HirFunction, span: Span) {
+        for param in &function.params {
+            self.check_complex_type(param.ty, param.span);
+        }
+        if let Some(ret) = function.ret_ty {
+            self.check_complex_type(ret, span);
+        }
+        if let Some(err) = function.err_ty {
+            self.check_complex_type(err, span);
+        }
+    }
+
+    fn check_complex_type(&mut self, ty: radix_types::TypeId, span: Span) {
+        let mut seen = FxHashSet::default();
+        self.check_complex_type_inner(ty, span, &mut seen);
+    }
+
+    fn check_complex_type_inner(
+        &mut self,
+        ty: radix_types::TypeId,
+        span: Span,
+        seen: &mut FxHashSet<radix_types::TypeId>,
+    ) {
+        if !seen.insert(ty) {
+            return;
+        }
+        match self.types.get(ty) {
+            Type::Complex(component) => {
+                if let Err(issue) = radix_types::validate_complex_component(self.types, *component)
+                {
+                    let issue_name =
+                        crate::passes::typecheck::complex::complex_component_issue_name(issue);
+                    let duplicate = self.errors.iter().any(|existing| {
+                        existing.kind == SemanticErrorKind::LoweringError
+                            && existing.span == span
+                            && existing.issue() == Some(issue_name)
+                    });
+                    if !duplicate {
+                        self.push(SemanticErrorKind::LoweringError, issue_name, span);
+                    }
+                }
+            }
+            Type::Alias(_, inner)
+            | Type::Array(inner)
+            | Type::RangedArray { element: inner, .. }
+            | Type::BoundedArray { element: inner, .. }
+            | Type::Queue(inner)
+            | Type::BoundedQueue { element: inner, .. }
+            | Type::Stack(inner)
+            | Type::BoundedStack { element: inner, .. }
+            | Type::Atomic(inner)
+            | Type::Intervallum(inner, _)
+            | Type::Set(inner)
+            | Type::Promissum(inner)
+            | Type::Cursor(inner)
+            | Type::Option(inner)
+            | Type::Ref(_, inner)
+            | Type::Tensor(inner, _)
+            | Type::Vector(inner, _)
+            | Type::Matrix(inner, _)
+            | Type::Sparsa(inner, _) => self.check_complex_type_inner(*inner, span, seen),
+            Type::Map(a, b)
+            | Type::Ledger(a, b)
+            | Type::PromissumFailable(a, b)
+            | Type::AsyncCursor(a, b) => {
+                self.check_complex_type_inner(*a, span, seen);
+                self.check_complex_type_inner(*b, span, seen);
+            }
+            Type::Record(fields) => {
+                for (_, field_ty) in fields {
+                    self.check_complex_type_inner(*field_ty, span, seen);
+                }
+            }
+            Type::Tuple(items) | Type::Union(items) => {
+                for item in items {
+                    self.check_complex_type_inner(*item, span, seen);
+                }
+            }
+            Type::Applied(base, args) => {
+                self.check_complex_type_inner(*base, span, seen);
+                for arg in args {
+                    if let radix_types::AppliedArg::Type(arg_ty) = arg {
+                        self.check_complex_type_inner(*arg_ty, span, seen);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 impl HirVisitor for InstanceConstantStoreChecker<'_> {
+    fn visit_stmt(&mut self, stmt: &HirStatement) {
+        if let HirStatementKind::Local(local) = &stmt.kind
+            && let Some(ty) = local.ty
+        {
+            self.check_complex_type(ty, stmt.span);
+        }
+        walk_stmt(self, stmt);
+    }
+
     fn visit_expr(&mut self, expr: &HirExpression) {
+        if let Some(ty) = expr.ty {
+            self.check_complex_type(ty, expr.span);
+        }
         self.check_bits_literal(expr);
         self.check_bits_conversion(expr);
         if let HirExpressionKind::Conversio {

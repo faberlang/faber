@@ -2628,6 +2628,10 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
                 ));
                 None
             }
+            MirProjection::ComplexPart(_) => self
+                .types()
+                .complex_component(base_ty.semantic_id())
+                .map(MirType::semantic),
         }
     }
 

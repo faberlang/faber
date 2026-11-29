@@ -82,6 +82,13 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                     .ok_or_else(|| RunnerError::internal(span, "matrix cell out of bounds")),
                 _ => Err(RunnerError::internal(span, "matrix cell projection base")),
             },
+            radix_mir::MirProjection::ComplexPart(part) => match value {
+                Value::Complex(re, im) => match part {
+                    radix_mir::MirComplexPart::Real => Ok(Value::Float(re)),
+                    radix_mir::MirComplexPart::Imag => Ok(Value::Float(im)),
+                },
+                _ => Err(RunnerError::internal(span, "complex part projection base")),
+            },
             radix_mir::MirProjection::ClosureCapture {
                 environment,
                 source,

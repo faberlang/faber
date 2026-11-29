@@ -324,6 +324,11 @@ impl Parser {
             {
                 form = TypeFormLevel::SHORT;
                 self.parse_sparsa_width_sugar(&name, width)?
+            } else if let Some(width) =
+                radix_types::numeric_width::complex_sugar_width_marker(&name_str)
+            {
+                form = TypeFormLevel::SHORT;
+                self.parse_complex_width_sugar(&name, width)?
             } else if path.len() == 1 && name_str == "fractus" && self.check(&TokenKind::LBracket) {
                 self.parse_param_float(name.span)?
             } else if path.len() == 1
@@ -786,6 +791,23 @@ impl Parser {
         ))
     }
 
+    /// Expand complex width sugar (`cf32`, `cf64`) into `complexus<f32>` / `complexus<f64>`.
+    fn parse_complex_width_sugar(
+        &mut self,
+        name: &Ident,
+        width: &str,
+    ) -> Result<TypeExprKind, ParseError> {
+        self.reject_type_sugar_angle_bracket("complexus")?;
+        if self.check(&TokenKind::LBracket) {
+            return Err(self.invalid_type_error("complex_sugar_bracket_form"));
+        }
+        let elem = self.width_element_type_expr(width, name.span);
+        Ok(TypeExprKind::Named(
+            self.keyword_ident("complexus", name.span),
+            vec![GenericArgExpr::Type(elem)],
+        ))
+    }
+
     /// Expand a tensor-width head, reading a bracketed shape when present.
     ///
     /// Without brackets the shape is `FiguraExpr::Infer`, not an empty tuple. Angle arguments
@@ -973,7 +995,7 @@ impl Parser {
     ///
     /// The caller supplies the valid width marker and source head span. The result is SHORT,
     /// non-nullable, unlabeled, and mode-free, with no type arguments.
-    fn width_element_type_expr(&mut self, width: &str, span: Span) -> TypeExpr {
+    pub(super) fn width_element_type_expr(&mut self, width: &str, span: Span) -> TypeExpr {
         TypeExpr {
             nullable: false,
             mode: None,
