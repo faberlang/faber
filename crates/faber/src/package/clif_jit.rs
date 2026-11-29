@@ -737,6 +737,10 @@ fn try_kernel_route(
                     crate::engine_route::HostFallback::Stats,
                 )),
                 DefaultKernelRoute::NotClaimed => Ok(()),
+                DefaultKernelRoute::PrepareFailed(diagnostics) if routing.stats => {
+                    Err(DefaultDecline::Refused(diagnostics))
+                }
+                DefaultKernelRoute::PrepareFailed(_) => Ok(()),
                 DefaultKernelRoute::Deferred(diagnostics) => {
                     Err(DefaultDecline::Refused(diagnostics))
                 }

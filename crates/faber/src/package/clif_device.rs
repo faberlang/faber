@@ -187,10 +187,11 @@ pub(super) fn run_if_kernel_package(
 
 /// What the default engine learned from one attempt at a kernel program.
 pub(super) enum DefaultKernelRoute {
-    /// The route did not claim the input: the prepared unit declares no kernel, or it could not
-    /// be prepared in the interpreter's shape. The generic JIT compile follows and reports any
-    /// source failure itself; nothing has executed.
+    /// The route did not claim the input: the prepared unit declares no kernel. The generic JIT
+    /// compile follows; nothing has executed.
     NotClaimed,
+    /// Preparation failed before claiming a non-package-prepared unit.
+    PrepareFailed(Vec<Diagnostic>),
     /// The attempt failed before any program code ran: preparation, device admission or image
     /// construction. The caller reports these diagnostics and exits.
     Deferred(Vec<Diagnostic>),
@@ -242,9 +243,10 @@ pub(super) fn run_default_kernel_package(
         DeviceJitOutcome::PrepareFailed(diagnostics) if package_prep => {
             DefaultKernelRoute::Deferred(diagnostics)
         }
-        DeviceJitOutcome::KernelFree | DeviceJitOutcome::PrepareFailed(_) => {
-            DefaultKernelRoute::NotClaimed
+        DeviceJitOutcome::PrepareFailed(diagnostics) => {
+            DefaultKernelRoute::PrepareFailed(diagnostics)
         }
+        DeviceJitOutcome::KernelFree => DefaultKernelRoute::NotClaimed,
         DeviceJitOutcome::HostDeclined(diagnostics) => {
             DefaultKernelRoute::HostDeclined(diagnostics)
         }

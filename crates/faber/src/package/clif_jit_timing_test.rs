@@ -70,3 +70,88 @@ fn host_stats_include_route_and_compile_preparation() {
         }
     );
 }
+
+#[cfg(all(feature = "run", feature = "device-runtime"))]
+#[test]
+fn default_stats_preserves_preparation_diagnostics() {
+    use super::{DefaultDecline, FailureRendering, KernelEntry, KernelRouting, try_kernel_route};
+    use crate::engine_route::HostFallback;
+    use crate::package::mir::CpuDeviceShape;
+    use radix::program::mir::DeviceSelection;
+
+    let dir = tempfile::tempdir().expect("temp dir");
+    std::fs::create_dir(dir.path().join("src")).expect("source dir");
+    std::fs::write(
+        dir.path().join("faber.toml"),
+        r#"[package]
+name = "stats-fixture"
+version = "0.1.0"
+edition = "2026"
+[paths]
+source = "src"
+entry = "main.fab"
+[build]
+kind = "bin"
+"#,
+    )
+    .expect("manifest");
+    let entry = dir.path().join("src/main.fab");
+    let config = radix::module::driver::Config::default()
+        .with_target(radix::module::codegen::Target::MirFmirBinary);
+    let rendering = FailureRendering {
+        mode: radix::services::DiagnosticMode::Normal,
+        pack: None,
+    };
+    let route = |stats| KernelRouting {
+        config: &config,
+        selection: DeviceSelection::Cpu,
+        shape: CpuDeviceShape::default(),
+        package_prep: None,
+        rendering: &rendering,
+        stats,
+        stats_reporter: None,
+    };
+    std::fs::write(&entry, "main { print missing }\n").expect("source");
+    // Both --stats and --stats-file set the same routing.stats flag.
+    let result = try_kernel_route(
+        KernelEntry::Default {
+            routing: &route(true),
+            note: false,
+        },
+        &entry,
+        &[],
+    );
+    let Err(DefaultDecline::Refused(diagnostics)) = result else {
+        panic!("stats must preserve preparation failure");
+    };
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.code == Some("SEM008") && d.issue() == Some("undefined_name")),
+        "{diagnostics:?}"
+    );
+    assert!(
+        try_kernel_route(
+            KernelEntry::Default {
+                routing: &route(false),
+                note: false
+            },
+            &entry,
+            &[]
+        )
+        .is_ok()
+    );
+
+    std::fs::write(&entry, "main { print 1 }\n").expect("source");
+    assert!(matches!(
+        try_kernel_route(
+            KernelEntry::Default {
+                routing: &route(true),
+                note: false
+            },
+            &entry,
+            &[]
+        ),
+        Err(DefaultDecline::Announce(HostFallback::Stats))
+    ));
+}
