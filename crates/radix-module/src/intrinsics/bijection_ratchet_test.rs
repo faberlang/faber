@@ -441,18 +441,21 @@ fn probe_source(row: &crate::intrinsics::MethodIntrinsic, dtype: &Dtype, mutable
     };
     let receiver = if is_limes { "r.disloco([1])" } else { receiver };
     let call = format!("{receiver}.{}{}({})", row.faber_name, generic_suffix, args.join(", "));
-    let body = if row.return_kind == IntrinsicReturnKind::Vacuum {
+    let body = if row.failable {
+        if row.return_kind == IntrinsicReturnKind::Vacuum {
+            // Failable mutations need a handler too, but have no value to bind.
+            format!("    fac {{\n        {call}\n    }} cape err {{\n    }}")
+        } else {
+            // Failable reads need a handler so the probe measures method admission,
+            // not SEM011 failable_call_requires_handler.
+            format!("    fac {{\n        sit _ ex ← {call}\n    }} cape err {{\n    }}")
+        }
+    } else if row.return_kind == IntrinsicReturnKind::Vacuum {
         format!("    {call}")
     } else if key == "Tensor.gather/1" {
         // Gather's shape-transforming result cannot be inferred from the
         // `_` binding; pin the result shape like the corpus exemplar.
         format!("    sit {sugar}[4, 3] ex ← {call}")
-    } else if row.failable {
-        // A failable read (`apud`, need; unit sb272) reports on `⇥`
-        // and needs a `⊥` default, a `fac`/`cape` handler or an enclosing `⇥`:
-        // the probe supplies a handler so it meets method admission, not
-        // SEM011 failable_call_requires_handler.
-        format!("    fac {{\n        sit _ ex ← {call}\n    }} cape err {{\n    }}")
     } else {
         format!("    sit _ ex ← {call}")
     };
@@ -812,6 +815,7 @@ fn every_mir_collection_op_variant_is_reachable_or_permanently_allowed() {
         MirCollectionOp::Reverse,
         MirCollectionOp::ReverseInPlace,
         MirCollectionOp::Sort,
+        MirCollectionOp::Ldexp,
         MirCollectionOp::Union,
         MirCollectionOp::Intersection,
         MirCollectionOp::Difference,
@@ -895,6 +899,7 @@ fn every_mir_collection_op_variant_is_reachable_or_permanently_allowed() {
         MirCollectionOp::TensorRelu,
         MirCollectionOp::TensorSoftmax,
         MirCollectionOp::TensorTranspose,
+        MirCollectionOp::TensorLdexp,
         MirCollectionOp::TensorCruxEntropia,
         MirCollectionOp::SparseNonzeroCount,
         MirCollectionOp::SparseDensify,
@@ -924,6 +929,11 @@ fn every_mir_collection_op_variant_is_reachable_or_permanently_allowed() {
     ];
     // K5: one payload variant per lifted math function, all registry rows.
     all.extend(radix_types::MirMathFunction::ALL.map(MirCollectionOp::TensorMath));
+    // Equal-shape binary tensor math has two explicit payload variants.
+    all.extend([
+        MirCollectionOp::TensorMath2(radix_types::MirBinaryMathFunction::Atan2),
+        MirCollectionOp::TensorMath2(radix_types::MirBinaryMathFunction::Hypot),
+    ]);
     // A2-LIFT G01: the same functions as scalar float methods (not `Abs`,
     // whose scalar form is the numeric `Absolute` row).
     all.extend(radix_types::MirMathFunction::SCALAR.map(MirCollectionOp::ScalarMath));
