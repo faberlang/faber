@@ -178,6 +178,22 @@ fn extrema_emit(source: &str, from: &FloatParamLocale, to: &FloatParamLocale) ->
 }
 
 #[test]
+fn extrema_glyph_grouping_and_method_twins_roundtrip() {
+    let la = FloatParamLocale { english: false };
+    for (expression, expected) in [
+        ("(a ⊔ b) * c", "(a ⊔ b) * c"),
+        ("a - (b ⊓ c)", "a - (b ⊓ c)"),
+        ("a ⊔ (b ⊓ c)", "a ⊔ (b ⊓ c)"),
+        ("a.maximus(b) ⊓ c.minimus(a)", "a.maximus(b) ⊓ c.minimus(a)"),
+    ] {
+        let input = format!("functio f(f32 a, f32 b, f32 c) → f32 {{ redde {expression} }}");
+        let output = extrema_emit(&input, &la, &la);
+        assert!(output.contains(expected), "{output}");
+        assert_eq!(output, extrema_emit(&output, &la, &la));
+    }
+}
+
+#[test]
 fn extrema_glyph_roundtrip_and_conversion() {
     let la = FloatParamLocale { english: false };
     let en = FloatParamLocale { english: true };
