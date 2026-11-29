@@ -1,8 +1,9 @@
 //! C emission and execution proofs for lane kernels on the pthread chunk pool.
 //!
 //! The bracket-range regression compiles its source and stdout oracle directly from the
-//! kernel-launch corpus; focused programs remain inline. The exact output is asserted at fixed
-//! worker counts. Refusal tests pin the named not-yet reasons by diagnostic identity.
+//! kernel-launch corpus, and the ignored thread-host-map comparison does the same for a
+//! bench corpus case; other focused programs remain inline. The exact output is asserted at
+//! fixed worker counts. Refusal tests pin the named not-yet reasons by diagnostic identity.
 
 use crate::lane_kernel::{
     LANE_BODY_REFUSAL, LANE_NESTED_LOOP_REFUSAL, LANE_STATEMENTS_REFUSAL, LANE_STORE_REFUSAL,
@@ -237,6 +238,46 @@ main {
             "exact host chunk count {chunks}"
         );
     }
+}
+
+/// Operator-run exact-chunk comparison for the `corpus/bench/thread-host-map` benchmark.
+///
+/// The benchmark's host lane reads `seeds` and writes `hashes`: distinct collection roots,
+/// which the alias-safety policy treats as possibly shared storage, so the emitter keeps the
+/// sequential fallback. This is a fallback stdout comparison, not a launcher-dispatch proof:
+/// forced exact chunk counts and fixed worker counts must leave the benchmark's stdout
+/// byte-for-byte equal to the corpus oracle. Admitting the launcher would need an
+/// alias-disjointness proof for the two roots; until then the exact-chunk override is inert.
+#[test]
+#[ignore = "executes the corpus/bench/thread-host-map benchmark; operator-run only"]
+fn host_lane_thread_host_map_exact_chunks() {
+    let corpus = include_str!("../../../corpus/bench/thread-host-map/main.fab");
+    let (_, source_and_oracle) = corpus
+        .split_once("+++ faber\n")
+        .expect("thread-host-map has a Faber source section");
+    let (source, oracle) = source_and_oracle
+        .split_once("\n+++ text stdout\n")
+        .expect("thread-host-map has a stdout oracle");
+    let code = program("thread-host-map.fab", &inline(source));
+    assert!(
+        !code.contains("faber_host_lane_launch("),
+        "thread-host-map must keep the sequential fallback while its read and write roots\n lack an alias-disjointness proof:\n{code}"
+    );
+    let mut outputs = Vec::new();
+    for count in [2u32, 4] {
+        for chunks in [1usize, 2, 16] {
+            let stdout = run_c_with_exact_host_chunks(source, workers(count), chunks);
+            assert_eq!(
+                stdout, oracle,
+                "fallback stdout with {count} workers and exact chunks {chunks}"
+            );
+            outputs.push(stdout);
+        }
+    }
+    assert!(
+        outputs.windows(2).all(|pair| pair[0] == pair[1]),
+        "every forced chunk count must print the same fallback stdout"
+    );
 }
 
 #[test]
