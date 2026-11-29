@@ -6758,3 +6758,39 @@ main {
         "compose must construct a concrete Matrix aggregate before returning into the optional slot"
     );
 }
+
+#[test]
+fn char_classification_unicode_corpus_compiles_for_clif() {
+    let fixture = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../corpus/behavior/littera/char-classification-unicode/main.fab"
+    ));
+    let source = fixture
+        .split("+++ faber\n")
+        .nth(1)
+        .unwrap()
+        .split("\n+++ text stdout")
+        .next()
+        .unwrap();
+    let session = Session::new(Config::default().with_target(Target::MirClif));
+    let unit = crate::driver::analyze_source(&session, "char-classification.fab", source, AnalyzeRequest::default())
+        .expect("classification source analyzes");
+    let result = crate::driver::compile_analyzed(&session, "char-classification.fab", source, unit);
+    assert!(result.success(), "CLIF compilation failed: {:?}", result.diagnostics);
+}
+
+#[test]
+fn char_classification_ascii_literal_receiver_is_rejected() {
+    let source = "main { print '7'.letter() }";
+    let session = Session::new(Config::default().with_target(Target::MirClif));
+    let Err(errors) = crate::driver::analyze_source(&session, "char-literal.fab", source, AnalyzeRequest::default())
+    else {
+        panic!("ASCII receiver must be rejected");
+    };
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.issue() == Some("unknown_method")),
+        "{errors:?}"
+    );
+}
