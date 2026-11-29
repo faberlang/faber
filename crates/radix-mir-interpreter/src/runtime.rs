@@ -449,13 +449,25 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             ));
         }
         if dispatched {
-            if let Some(CallOutcome::Err(_)) =
+            if let Some(CallOutcome::Err(error)) =
                 self.run_kernel_prelaunch(func_id, &arg_values, span)?
             {
-                return Err(RunnerError::internal(
+                // A cursor stream has no try channel: like the CLIF non-try
+                // prelaunch trap, a text payload is the trap text and any other
+                // payload keeps the generic rejection.
+                let message = match error {
+                    Value::Str(text) => text.to_string(),
+                    Value::Ascii(byte) => char::from(byte).to_string(),
+                    Value::Char(character) => character.to_string(),
+                    _ => "kernel prelaunch rejected call".to_owned(),
+                };
+                return Err(RunnerError {
+                    message,
+                    issue: "runner_kernel_prelaunch_rejected".to_owned(),
                     span,
-                    "kernel prelaunch rejected call",
-                ));
+                    code: "runner_trap",
+                    args: Vec::new(),
+                });
             }
             let mut arg_values = arg_values;
             return self.dispatch_kernel_call(func_id, &mut arg_values, span);

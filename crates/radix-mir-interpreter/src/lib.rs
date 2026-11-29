@@ -3416,6 +3416,10 @@ mod capability_test;
 mod kernel_dispatch_test;
 
 #[cfg(test)]
+#[path = "prelaunch_throw_test.rs"]
+mod prelaunch_throw_test;
+
+#[cfg(test)]
 #[path = "decimal_shared_agreement_test.rs"]
 mod decimal_shared_agreement_test;
 

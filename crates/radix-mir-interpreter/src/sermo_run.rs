@@ -299,12 +299,13 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             .collect::<Vec<_>>();
         let dispatched = self.dispatches_kernel(handler, &evaluated, span)?;
         if dispatched {
-            if let Some(CallOutcome::Err(_)) =
+            if let Some(CallOutcome::Err(error)) =
                 self.run_kernel_prelaunch(handler, &evaluated, span)?
             {
-                return Err(RunnerError::internal(
-                    span,
-                    "kernel prelaunch rejected call",
+                return Ok((
+                    Vec::new(),
+                    Some(SermoTerminal::Error(error.deep_copy())),
+                    None,
                 ));
             }
             let mut args = locals
