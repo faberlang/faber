@@ -64,7 +64,8 @@ main {
 
     let f32 unit ← 1.0
     let f32 root_two ← 1.4142135
-    assert unit.hypot(unit) ≡ root_two
+    let f32 unit_hypot ← unit.hypot(unit)
+    assert unit_hypot ≡ root_two
 }
 
 +++ text stdout
