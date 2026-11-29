@@ -3306,6 +3306,13 @@ fn via_target_takes_hint(lowerer: &Lowerer<'_>, target: &HirConversioTarget) -> 
             // `lista<bN> ↔ lista<number>` takes `via le|be` exactly when the
             // width changes; the checker owns that rule, since only it sees
             // the source type. Any other numeric list refuses there too.
+            // Word/page conversions to bounded byte lists require endian hints.
+            crate::Type::BoundedArray { element, .. } => {
+                return matches!(
+                    lowerer.types.get(lowerer.types.peel_access_marker(*element).1),
+                    crate::Type::Bits(radix_types::BitsWidth::B8)
+                );
+            }
             crate::Type::Array(elem) => {
                 // A `bits B` element (`list<B>`) is a `bN` list per instance.
                 return matches!(

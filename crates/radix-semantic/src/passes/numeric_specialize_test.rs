@@ -814,6 +814,72 @@ functio caller({actual} x) → lista<MyBits, magnitudo {capacity}> {{
 }
 
 #[test]
+fn aliased_bounded_b8_generic_conversion_widths() {
+    for (kind, capacity, actual, mismatch) in [
+        ("verbum", 7, "w2", true),
+        ("verbum", 8, "w2", false),
+        ("pagina", 8191, "p2", true),
+        ("pagina", 8192, "p2", false),
+    ] {
+        let source = format!(
+            r#"
+typus MyBits = b8
+functio convert<{kind} T>(T x) {{
+    x ↦ lista<MyBits, magnitudo {capacity}> via le
+}}
+functio caller({actual} x) {{
+    convert(x)
+}}
+"#
+        );
+        let mut fixture = analyze_source_for_target_la(&source, Target::HirRust);
+        assert!(fixture.success(), "{source}: {:?}", fixture.diagnostics);
+        let result = super::specialize(
+            &mut fixture.hir.take().expect("typed HIR"),
+            &fixture.resolver,
+            &mut fixture.radix_lanes.clone(),
+            &mut fixture.types.clone(),
+            &mut fixture.interner.clone(),
+        );
+        if mismatch {
+            let errors = result.expect_err(&source);
+            assert!(
+                errors.iter().any(
+                    |err| matches!(err.kind, SemanticErrorKind::ConversionInvalid)
+                        && err.args.iter().any(|arg| arg.name == "issue"
+                            && arg.value == "bits_conversion_width_mismatch")
+                ),
+                "{source}: {errors:?}"
+            );
+        } else {
+            assert!(result.is_ok(), "{source}: {result:?}");
+        }
+    }
+}
+
+#[test]
+fn aliased_bounded_b32_via_remains_invalid() {
+    let source = r#"
+typus MyBits = b32
+functio convert<verbum T>(T x) {
+    x ↦ lista<MyBits, magnitudo 2> via le
+}
+"#;
+    let fixture = analyze_source_for_target_la(source, Target::HirRust);
+    assert!(
+        fixture.diagnostics.iter().any(|err| matches!(
+            err.kind,
+            SemanticErrorKind::ConversionInvalid
+        ) && err
+            .args
+            .iter()
+            .any(|arg| arg.name == "issue" && arg.value == "conversio_via_target_takes_no_hint")),
+        "{:?}",
+        fixture.diagnostics
+    );
+}
+
+#[test]
 fn aliased_bounded_list_generic_source_conversion_widths() {
     for (kind, capacity, actual, mismatch) in [
         ("verbum", 1, "w2", true),
