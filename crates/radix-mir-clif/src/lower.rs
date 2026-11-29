@@ -1554,7 +1554,7 @@ impl FunctionLower<'_, '_> {
         Ok((computed, rep))
     }
 
-    /// Emit CFG exits/status tuples/writeback; generators return void. `ReturnThread` declines;
+    /// Emit CFG exits/status tuples/writeback; failable generators return status and error bits. `ReturnThread` declines;
     /// unreachable traps.
     fn terminator(&mut self, terminator: &MirTerminator) -> Lowered<()> {
         if self.pending_shape_error.is_some()

@@ -58,11 +58,10 @@ struct StubProducer {
     outcome: Receiver<StubOutcome>,
 }
 
-/// The producer thread's ends: where it parks for a resume, where it delivers, and any error.
+/// The producer thread's ends: where it parks for a resume and where it delivers.
 struct ProducerSide {
     resume: Receiver<()>,
     deliver: SyncSender<StubOutcome>,
-    error: Option<i64>,
 }
 
 thread_local! {
@@ -134,17 +133,16 @@ unsafe extern "C" fn producer_start(_: *const c_void, body: Option<Body>, env: *
             *side.borrow_mut() = Some(ProducerSide {
                 resume: resumed,
                 deliver,
-                error: None,
             });
         });
         // SAFETY: the generated trampoline and its environment, as the runtime contract has it.
         let code = unsafe { body(env.0) };
         let side = SIDE.with(|side| side.borrow_mut().take());
         if let Some(side) = side {
-            let result = match side.error {
-                Some(payload) => StubOutcome::Error(payload),
-                None if code == 0 => StubOutcome::Done,
-                None => StubOutcome::Error(code),
+            let result = if code == 0 {
+                StubOutcome::Done
+            } else {
+                StubOutcome::Error(code)
             };
             let _ = side.deliver.send(result);
         }
@@ -201,14 +199,6 @@ unsafe extern "C" fn producer_yield(_: *const c_void, value: i64) -> i8 {
         }
         1
     })
-}
-
-unsafe extern "C" fn producer_fail(_: *const c_void, payload: i64) {
-    SIDE.with(|side| {
-        if let Some(side) = side.borrow_mut().as_mut() {
-            side.error = Some(payload);
-        }
-    });
 }
 
 unsafe extern "C" fn producer_finish(_: *const c_void, handle: i64) {
@@ -775,7 +765,6 @@ fn run(program: &MirProgram, types: &TypeTable) -> (Vec<i64>, Counts) {
         (crate::abi::PRODUCER_START.name, producer_start as *const u8),
         (crate::abi::PRODUCER_NEXT.name, producer_next as *const u8),
         (crate::abi::PRODUCER_YIELD.name, producer_yield as *const u8),
-        (crate::abi::PRODUCER_FAIL.name, producer_fail as *const u8),
         (
             crate::abi::PRODUCER_FINISH.name,
             producer_finish as *const u8,
@@ -992,13 +981,13 @@ fn stepped_walk_admission_names_each_refused_shape() {
         functions: vec![eager_entry, failable],
     };
     assert!(
-        gaps(&program, &types).contains(&"eager failable generator cursor".to_owned()),
+        gaps(&program, &types).contains(&"failable generator function".to_owned()),
         "{:?}",
         gaps(&program, &types)
     );
 }
 
-fn run_failable_looping_producer(throw_value: i64) {
+fn run_failable_looping_producer(throw_value: i64, propagate: bool, unit_arg: bool) {
     let _serial = SERIAL
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1043,14 +1032,35 @@ fn run_failable_looping_producer(throw_value: i64) {
     failable.blocks.push(yield_block);
 
     // Consumer: walk the failable generator, settle via TryCall into error_block which prints error.
-    let mut entry = consumer(&mut types, Vec::new(), -1);
+    let args = if unit_arg {
+        failable.params.push(MirParam {
+            local: MirLocalId(2),
+            name: None,
+            ty: vacuum,
+            mode: MirParamMode::Owned,
+            span: span(),
+        });
+        failable.locals.push(local(2, vacuum));
+        failable.params.push(MirParam {
+            local: MirLocalId(3),
+            name: None,
+            ty: number,
+            mode: MirParamMode::Owned,
+            span: span(),
+        });
+        failable.locals.push(local(3, number));
+        vec![MirOperand::Constant(MirConstant::Unit), int(123)]
+    } else {
+        Vec::new()
+    };
+    let mut entry = consumer(&mut types, args, -1);
     entry.locals.push(local(2, number));
     let error_place = MirPlace::local(MirLocalId(2));
     let ok_block = MirBlockId(5);
     let error_block = MirBlockId(6);
     entry.blocks[4].terminator.kind = MirTerminatorKind::TryCall {
         destination: None,
-        callee: MirCallee::Value(MirOperand::Place(MirPlace::temp(MirTempId(0)))),
+        callee: MirCallee::Value(MirOperand::Temp(MirTempId(0))),
         args: Vec::new(),
         ok_block,
         error_place: error_place.clone(),
@@ -1059,9 +1069,61 @@ fn run_failable_looping_producer(throw_value: i64) {
     entry
         .blocks
         .push(block(5, Vec::new(), MirTerminatorKind::Return(None)));
+    if propagate {
+        entry.id = MirFunctionId(2);
+        entry.source = Some(DefId(2));
+        entry.error_ty = Some(number);
+        entry.blocks.push(block(
+            6,
+            Vec::new(),
+            MirTerminatorKind::ReturnError(MirOperand::Place(error_place)),
+        ));
+        let mut wrapper = helper(&types);
+        wrapper.id = MirFunctionId(0);
+        wrapper.source = Some(DefId(0));
+        wrapper.locals.push(local(0, number));
+        let caught = MirPlace::local(MirLocalId(0));
+        wrapper.blocks = vec![
+            block(
+                0,
+                Vec::new(),
+                MirTerminatorKind::TryCall {
+                    destination: None,
+                    callee: MirCallee::Function(MirFunctionId(2)),
+                    args: Vec::new(),
+                    ok_block: MirBlockId(1),
+                    error_place: caught.clone(),
+                    error_block: MirBlockId(2),
+                },
+            ),
+            block(
+                1,
+                vec![nota(int(-999), vacuum)],
+                MirTerminatorKind::Return(None),
+            ),
+            block(
+                2,
+                vec![
+                    nota(int(777), vacuum),
+                    nota(MirOperand::Place(caught), vacuum),
+                ],
+                MirTerminatorKind::Return(None),
+            ),
+        ];
+        let program = MirProgram {
+            functions: vec![wrapper, failable, entry],
+        };
+        let (printed, counts) = run(&program, &types);
+        assert_eq!(printed, [100, 0, 101, 1, 777, throw_value]);
+        assert_eq!(counts.nexts, 3);
+        return;
+    }
     entry.blocks.push(block(
         6,
-        vec![nota(MirOperand::Place(error_place), vacuum)],
+        vec![
+            nota(int(777), vacuum),
+            nota(MirOperand::Place(error_place), vacuum),
+        ],
         MirTerminatorKind::Return(None),
     ));
 
@@ -1069,7 +1131,7 @@ fn run_failable_looping_producer(throw_value: i64) {
         functions: vec![entry, failable],
     };
     let (printed, counts) = run(&program, &types);
-    assert_eq!(printed, [100, 0, 101, 1, throw_value]);
+    assert_eq!(printed, [100, 0, 101, 1, 777, throw_value]);
     assert_eq!(counts.starts, 1);
     assert_eq!(counts.nexts, 3);
     assert_eq!(counts.yields, 2);
@@ -1078,12 +1140,62 @@ fn run_failable_looping_producer(throw_value: i64) {
 
 #[test]
 fn failable_looping_producer_yields_in_order_and_settles_thrown_error() {
-    run_failable_looping_producer(42);
+    run_failable_looping_producer(42, false, false);
 }
 
 #[test]
 fn failable_looping_producer_throwing_zero_settles_as_error_not_completion() {
-    run_failable_looping_producer(0);
+    run_failable_looping_producer(0, false, false);
+}
+
+#[test]
+fn failable_stepped_producer_completes_without_error() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut types = TypeTable::new();
+    let number = MirType::semantic(types.primitive(Primitive::Numerus));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let mut producer = generator(&types, true);
+    producer.error_ty = Some(number);
+    let mut entry = consumer(&mut types, vec![int(2)], -1);
+    entry.locals.push(local(2, number));
+    entry.blocks[4].terminator.kind = MirTerminatorKind::TryCall {
+        destination: None,
+        callee: MirCallee::Value(MirOperand::Temp(MirTempId(0))),
+        args: Vec::new(),
+        ok_block: MirBlockId(5),
+        error_place: MirPlace::local(MirLocalId(2)),
+        error_block: MirBlockId(6),
+    };
+    entry.blocks.push(block(
+        5,
+        vec![nota(int(888), vacuum)],
+        MirTerminatorKind::Return(None),
+    ));
+    entry.blocks.push(block(
+        6,
+        vec![nota(int(777), vacuum)],
+        MirTerminatorKind::Return(None),
+    ));
+    let (printed, counts) = run(
+        &MirProgram {
+            functions: vec![entry, producer],
+        },
+        &types,
+    );
+    assert_eq!(printed, [100, 0, 101, 1, 888]);
+    assert_eq!(counts.nexts, 3);
+}
+
+#[test]
+fn failable_stepped_consumer_propagates_zero_error() {
+    run_failable_looping_producer(0, true, false);
+}
+
+#[test]
+fn failable_stepped_producer_erases_unit_argument_before_error_word() {
+    run_failable_looping_producer(42, false, true);
 }
 
 #[test]

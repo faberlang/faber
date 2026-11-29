@@ -1768,10 +1768,12 @@ impl MirVisitor for ClifCapability<'_> {
         if let MirStatementKind::RuntimeCall { destination, call } = &statement.kind
             && let MirIntrinsic::CursorStream(stream) = &call.intrinsic
         {
-            if !stream.stepped && self.failable_generators.contains(&stream.callee) {
+            if (!stream.stepped || self.eager_generators.contains(&stream.callee))
+                && self.failable_generators.contains(&stream.callee)
+            {
                 self.record(gap_not_yet!(
-                    "failable_generator_cursor",
-                    "eager failable generator cursor"
+                    "failable_generator_function",
+                    "failable generator function"
                 ));
             } else if stream.stepped && !self.eager_generators.contains(&stream.callee) {
                 let walk = destination.as_ref().is_some_and(|place| {

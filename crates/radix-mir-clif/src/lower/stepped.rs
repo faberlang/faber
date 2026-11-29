@@ -11,9 +11,10 @@
 //!   sink: a list pointer collects every `cede` (the eager path), and `0` hands each `cede`
 //!   to the runtime yield. One compiled body serves both. A small per-generator trampoline,
 //!   the `(env) -> i64` body the runtime starts, reads the arena and the arguments from the
-//!   environment, calls the generator with sink `0` and returns `0` (normal completion).
-//! - The consumer holds the producer handle, the number of values pulled, whether the last
-//!   pulled value is still unread, and that value's bits in four frontend variables. `Length`
+//!   environment, calls the generator with sink `0`, and returns `0` on completion or `1`
+//!   after storing an error payload in the environment.
+//! - The consumer holds the producer handle, walk counters, the current value and any
+//!   terminal error in frontend variables. `Length`
 //!   resumes the producer one step only when the previous value was read, exactly as the
 //!   oracle's `cursor_step_length`; `cursor[i]` reads the pulled value and marks it read.
 //! - Leaving the walk early simply never resumes the producer again, so none of its later
@@ -22,7 +23,8 @@
 //!   exhaustion is zeroed first, so a finish never reaches a reused handle.
 //!
 //! The environment is a stack slot of the consuming frame: the body reads it only when it
-//! first runs, inside the consumer's first `producer_next`, while that frame is live.
+//! runs, inside the consumer's `producer_next`, while that frame is live. The terminal
+//! rendezvous also orders the producer's error-word store before the consumer reads it.
 //!
 //! Admission is shared with `capability.rs`: [`stepped_walk_temps`] for the consumer shape and
 //! [`stepped_producer_refusal`] for the producer. Anything else keeps a named refusal.
@@ -207,6 +209,10 @@ pub(super) struct SteppedCursor {
     failed: Variable,
     /// The error payload bits delivered by `NEXT_ERROR`.
     error_bits: Variable,
+    /// Environment address, including the producer error word.
+    env: Variable,
+    /// Offset of the reserved error word after carried arguments.
+    error_offset: i32,
     /// The element carrier.
     element: Rep,
     /// The producer's declared error representation, if failable.
@@ -237,7 +243,7 @@ impl ModuleState<'_> {
 
 /// Define the trampoline the runtime runs on the producer's thread: read the arena and the
 /// arguments from the environment, run the generator with sink 0 (every `cede` yields), and
-/// report normal completion.
+/// report completion or store the error payload and report failure.
 ///
 /// # Errors
 ///
@@ -257,11 +263,7 @@ pub(super) fn define_producer_body(
         .ok_or_else(|| Decline::new("unknown producer"))?;
     let inner = state.signature_for(function)?;
     let has_error = function.error_ty.is_some();
-    let fail_id = if has_error {
-        Some(state.runtime_id(&abi::PRODUCER_FAIL)?)
-    } else {
-        None
-    };
+    let error_offset = env_offset(inner.params.len() - 2)?;
     let pointer = state.pointer;
     let mut signature = state.module.make_signature();
     signature.params.push(AbiParam::new(pointer));
@@ -286,7 +288,7 @@ pub(super) fn define_producer_body(
         }
         let reference = state.module.declare_func_in_func(target, builder.func);
         let call = builder.ins().call(reference, &args);
-        if let Some(fail_id) = fail_id {
+        if has_error {
             let results = builder.inst_results(call);
             let status = results[0];
             let payload = results[1];
@@ -295,9 +297,8 @@ pub(super) fn define_producer_body(
             builder.ins().brif(status, fail_block, &[], done_block, &[]);
 
             builder.switch_to_block(fail_block);
-            let fail_ref = state.module.declare_func_in_func(fail_id, builder.func);
-            builder.ins().call(fail_ref, &[arena, payload]);
-            let done = builder.ins().iconst(types::I64, 0);
+            builder.ins().store(flags, payload, env, error_offset);
+            let done = builder.ins().iconst(types::I64, 1);
             builder.ins().return_(&[done]);
 
             builder.switch_to_block(done_block);
@@ -347,13 +348,22 @@ impl FunctionLower<'_, '_> {
                 .and_then(|candidate| candidate.error_ty)
                 .map(|error_ty| rep_of(self.state.input.types, error_ty))
                 .transpose()?;
+            let generator = self
+                .state
+                .input
+                .program
+                .functions
+                .iter()
+                .find(|f| f.source == Some(callee))
+                .ok_or_else(|| Decline::new("unknown producer"))?;
+            let error_offset = env_offset(self.state.signature_for(generator)?.params.len() - 2)?;
             let zero = self.builder.ins().iconst(types::I64, 0);
-            let variables: [Variable; 6] =
+            let variables: [Variable; 7] =
                 std::array::from_fn(|_| self.builder.declare_var(types::I64));
             for variable in variables {
                 self.builder.def_var(variable, zero);
             }
-            let [handle, pulled, pending, current, failed, error_bits] = variables;
+            let [handle, pulled, pending, current, failed, error_bits, env] = variables;
             self.stepped.insert(
                 temp,
                 SteppedCursor {
@@ -363,6 +373,8 @@ impl FunctionLower<'_, '_> {
                     current,
                     failed,
                     error_bits,
+                    env,
+                    error_offset,
                     element,
                     error_rep,
                 },
@@ -453,13 +465,14 @@ impl FunctionLower<'_, '_> {
             })
             .collect::<Lowered<_>>()?;
         let cursor = &self.stepped[&temp];
-        let (handle, pulled, pending, current, failed, error_bits) = (
+        let (handle, pulled, pending, current, failed, error_bits, env_var) = (
             cursor.handle,
             cursor.pulled,
             cursor.pending,
             cursor.current,
             cursor.failed,
             cursor.error_bits,
+            cursor.env,
         );
         // A unit `cede` hands nothing to the sink, so such a walk would never step.
         if cursor.element == Rep::Unit {
@@ -473,7 +486,7 @@ impl FunctionLower<'_, '_> {
         let previous = self.builder.use_var(handle);
         self.call_runtime(&abi::PRODUCER_FINISH, &[previous])?;
 
-        let words = u32::try_from(args.len() + 1)
+        let words = u32::try_from(args.len() + 2)
             .ok()
             .and_then(|words| words.checked_mul(ENV_WORD))
             .ok_or_else(|| {
@@ -489,6 +502,7 @@ impl FunctionLower<'_, '_> {
         ));
         let pointer = self.state.pointer;
         let env = self.builder.ins().stack_addr(pointer, slot, 0);
+        self.builder.def_var(env_var, env);
         let flags = MemFlagsData::new();
         let arena = self.arena.expect("arena entry parameter");
         self.builder.ins().store(flags, arena, env, 0);
@@ -546,15 +560,17 @@ impl FunctionLower<'_, '_> {
             return Ok(None);
         };
         let cursor = &self.stepped[&temp];
-        let (handle, pulled, pending, current, failed, error_bits) = (
+        let (handle, pulled, pending, current, failed, error_bits, env_var) = (
             cursor.handle,
             cursor.pulled,
             cursor.pending,
             cursor.current,
             cursor.failed,
             cursor.error_bits,
+            cursor.env,
         );
 
+        let error_offset = cursor.error_offset;
         let pull = self.builder.create_block();
         let got = self.builder.create_block();
         let ended = self.builder.create_block();
@@ -610,10 +626,11 @@ impl FunctionLower<'_, '_> {
         self.builder.ins().brif(is_error, errored, &[], join, &[]);
 
         self.builder.switch_to_block(errored);
+        let env = self.builder.use_var(env_var);
         let err_bits = self
             .builder
             .ins()
-            .load(types::I64, MemFlagsData::new(), cell, 0);
+            .load(types::I64, MemFlagsData::new(), env, error_offset);
         let one = self.builder.ins().iconst(types::I64, 1);
         self.builder.def_var(failed, one);
         self.builder.def_var(error_bits, err_bits);

@@ -1087,8 +1087,8 @@ impl FunctionLower<'_, '_> {
         }
         if target.error_ty.is_some() {
             return Err(crate::lower::decline_not_yet!(
-                "failable_generator_cursor",
-                "eager failable generator cursor"
+                "failable_generator_function",
+                "failable generator function"
             ));
         }
         let id = target.id;
