@@ -1058,10 +1058,7 @@ pub(crate) fn sequence_conversion(
             | Type::BoundedOcteti { .. }
             | Type::Primitive(Primitive::Octeti),
             Type::SizedNumeric(Primitive::Numerus, NumericWidth::Inf),
-        ) if list_element(table, source).is_some_and(|element| {
-            matches!(resolve(table, element), Type::Bits(BitsWidth::B8))
-        }) =>
-        {
+        ) if list_element(table, source).is_some_and(|element| is_byte_scalar(table, element)) => {
             Some(Seq::BytesInf)
         }
         // A list of floats bulk-encoded as bytes: each element becomes its own IEEE `bytes`

@@ -2669,3 +2669,24 @@ fn unit_channel_tensor_narrowing_returns_a_zero_payload_on_jit() {
         "the success continuation receives the narrowed tensor"
     );
 }
+
+#[test]
+fn byte_lists_plan_inf_reads_without_admitting_wider_elements() {
+    let mut f = Fixture::new();
+    let inf = f.sized(Primitive::Numerus, NumericWidth::Inf);
+    let b8 = f.bits(BitsWidth::B8);
+    let u8_ = f.sized(Primitive::Numerus, NumericWidth::U8);
+    let u16_ = f.sized(Primitive::Numerus, NumericWidth::U16);
+    let capacity = f.types.intern_index(radix_types::IndexExpr::Literal(3));
+    for element in [b8, u8_, u16_] {
+        let array = f.types.array(element);
+        let bounded = f.types.intern(Type::BoundedArray { element, capacity });
+        let expected = if element == u16_ {
+            None
+        } else {
+            Some(Seq::BytesInf)
+        };
+        assert_eq!(sequence_conversion(&f.types, array, inf), expected);
+        assert_eq!(sequence_conversion(&f.types, bounded, inf), expected);
+    }
+}
