@@ -222,15 +222,15 @@ fn glyph_hadamard_divide_vector_shape_mismatch_rejects() {
 
 // --- `·` / `⊙` tensor arms over the symbolic contracts (shape-generics Phase 2) ---
 
-// --- `ᵀ` postfix transpose (rank-2 v1 law) ---
+// --- `⊺` postfix transpose (rank-2 v1 law) ---
 
-// --- S0-G9: `ᵀ` on matrix carriers (rank-2 matrix glyph law) ---
+// --- S0-G9: `⊺` on matrix carriers (rank-2 matrix glyph law) ---
 
 #[test]
 fn glyph_transpose_matrix_parametric_swaps_shape_terms() {
     accepts(
         r"functio transpose<magnitudo R, magnitudo C>(matrix<f32, [R, C]> grid) → matrix<f32, [C, R]> {
-    redde gridᵀ
+    redde grid ⊺
 }",
     );
 }
@@ -240,7 +240,7 @@ fn glyph_transpose_desugars_to_transpose_method_call() {
     let fixture = crate::test_support::analyze_ok_la(
         r"@ publica
 functio flip(matrix<f32, [2, 3]> grid) → matrix<f32, [3, 2]> {
-    redde gridᵀ
+    redde grid ⊺
 }",
     );
     let hir = fixture.result.hir.as_ref().expect("hir");

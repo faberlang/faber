@@ -614,8 +614,10 @@ pub enum TokenKind {
     Minimum, // ⤓ U+2913 min / lower bound
 
     // === Postfix tensor transpose (tensor-glyphs family) ===
-    /// Postfix transpose glyph `ᵀ`; claimed before identifier NFKC can turn it into `T`.
-    Transpose, // ᵀ U+1D40 rank-2 postfix transpose sugar
+    /// Postfix transpose glyph `⊺` (U+22BA).
+    Transpose, // ⊺ U+22BA rank-2 postfix transpose sugar
+    /// Retired postfix transpose glyph `ᵀ`, retained for parser recovery.
+    TransposeRetired, // ᵀ U+1D40; parser reports transpose_glyph_retired
 
     // === Postfix gradient selection (tensor-glyphs family) ===
     /// Postfix gradient-selection glyph `∇`.

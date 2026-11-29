@@ -82,7 +82,7 @@ use radix_syntax::{
 /// no sidecar record.
 type TemplateAuthored = Option<(radix_lexer::Symbol, Vec<(radix_lexer::Symbol, u32)>)>;
 
-/// The parser's private method name for the source-only `ᵀ` suffix: `xᵀ`
+/// The parser's private method name for the source-only `⊺` suffix: `x ⊺`
 /// parses as a call of this marker method, the same spelling typecheck later
 /// rewrites to the transpose intrinsic. Lowering keeps the name and records
 /// the call's node id in the presentation `glyph_ids` so re-emission restores
@@ -912,7 +912,7 @@ impl Lowerer<'_> {
     /// member callees are kept as `MethodCall` so receiver typing can select the
     /// method later. Ordinary calls retain an explicit callee expression.
     ///
-    /// `id` is the call expression's own `HirId`; a glyph transpose (`xᵀ`,
+    /// `id` is the call expression's own `HirId`; a glyph transpose (`x ⊺`,
     /// parsed as a call of the private marker method) records it as the
     /// presentation anchor so Faber re-emission restores the glyph.
     fn lower_vocare(

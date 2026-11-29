@@ -1789,7 +1789,7 @@ fn same_module_finge_construction_unchanged() {
 
 #[test]
 fn postfix_transpose_parses_as_zero_argument_method_marker() {
-    let result = parse_ok_la("sit _ t ← valueᵀ");
+    let result = parse_ok_la("sit _ t ← value ⊺");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Var(var) = &program.statements[0].kind else {
         panic!("expected variable declaration");
@@ -1809,8 +1809,64 @@ fn postfix_transpose_parses_as_zero_argument_method_marker() {
 }
 
 #[test]
+fn retired_transpose_glyph_reports_migration_and_recovers_as_transpose() {
+    let result = parse_program_la("sit _ t ← valueᵀ");
+    let diagnostic = result
+        .errors
+        .iter()
+        .find(|error| {
+            error
+                .args
+                .iter()
+                .any(|arg| arg.name == "issue" && arg.value == "transpose_glyph_retired")
+        })
+        .expect("retired-glyph diagnostic");
+    let arg = |name: &str| {
+        diagnostic
+            .args
+            .iter()
+            .find(|arg| arg.name == name)
+            .map(|arg| arg.value.as_str())
+    };
+    assert_eq!(arg("glyph"), Some("ᵀ"));
+    assert_eq!(arg("replacement"), Some("⊺"));
+    assert_eq!(diagnostic.span, radix_lexer::Span::new(17, 20));
+    let program = result.program.as_ref().expect("recovered program");
+    let StmtKind::Var(var) = &program.statements[0].kind else {
+        panic!("expected variable")
+    };
+    assert!(matches!(
+        var.init.as_deref().map(|expr| &expr.kind),
+        Some(ExprKind::Call(_))
+    ));
+}
+
+#[test]
+fn transpose_accepts_adjacent_glyph_and_binds_on_either_side_of_dot() {
+    let right = parse_ok_la("sit _ g ← a⊺ · b");
+    let p = right.program.as_ref().expect("program");
+    let StmtKind::Var(v) = &p.statements[0].kind else {
+        panic!("variable")
+    };
+    let ExprKind::Binary(dot) = &v.init.as_deref().expect("initializer").kind else {
+        panic!("dot")
+    };
+    assert!(matches!(dot.lhs.kind, ExprKind::Call(_)));
+
+    let left = parse_ok_la("sit _ g ← a · b⊺");
+    let p = left.program.as_ref().expect("program");
+    let StmtKind::Var(v) = &p.statements[0].kind else {
+        panic!("variable")
+    };
+    let ExprKind::Binary(dot) = &v.init.as_deref().expect("initializer").kind else {
+        panic!("dot")
+    };
+    assert!(matches!(dot.rhs.kind, ExprKind::Call(_)));
+}
+
+#[test]
 fn transpose_binds_before_gradient_selection_after_multiplication() {
-    let result = parse_ok_la("sit _ g ← a · bᵀ ∇ [x]");
+    let result = parse_ok_la("sit _ g ← a · b ⊺ ∇ [x]");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Var(var) = &program.statements[0].kind else {
         panic!("expected variable declaration");

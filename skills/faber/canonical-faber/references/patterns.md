@@ -54,7 +54,7 @@ Entry shape: `id` heading, bold one-line claim, one metadata line
 | null-guard-narrowed-use | non-preferred | after an `is none` early-return guard on an immutable binding, plain use — the guard narrows the continuation |
 | structure-over-scalar-fanout | non-preferred | pass the structured value, not a positional scalar fan-out |
 | tensor-glyph-operators | non-preferred | tensor/vector ops through glyph operators (`⊗` `⊙` `⊘` `·`), not method-call spellings |
-| tensor-glyph-transpose | preferred | matrix transpose uses postfix `ᵀ` (a tensor of rank 3 or more swaps its last two axes); rank-1 is refused |
+| tensor-glyph-transpose | preferred | matrix transpose uses postfix `⊺` (a tensor of rank 3 or more swaps its last two axes); rank-1 is refused |
 | tensor-glyph-device-form | preferred | device (`kernel`, la `nucleum`) bodies spell tensor ops with the same glyphs — `out ⇇ a · b` lowers through the tiled matmul recipe; method-call spellings in device bodies are non-preferred |
 | range-reduction-over-accumulator | non-preferred | a sum, product, count or extremum over `k` in `a ‥ b` is `reduce via <op> from a ‥ b let k { return … }`, not a `mut` accumulator and a `for range` loop |
 | tensor-extremum-over-hand-loop | non-preferred | shaped tensor extrema use `reduce via max from` / `reduce via min from` with caller-stated `coalesce`, not a hand-rolled counter loop and sentinel |
@@ -503,13 +503,13 @@ Scope: numeric/tensor code. When reviewing method-call spellings of operations t
 
 ## tensor-glyph-transpose
 
-**A matrix transpose uses the postfix `ᵀ` glyph (`[M,N] → [N,M]`; a tensor of known rank 3 or more swaps its last two axes), not the non-preferred `transpose()` method twin; the glyph is sugar over the existing `Transpose` plan.**
+**A matrix transpose uses the postfix `⊺` (U+22BA) glyph (`[M,N] → [N,M]`; a tensor of known rank 3 or more swaps its last two axes), not the non-preferred `transpose()` method twin; the glyph is sugar over the existing `Transpose` plan.**
 
 preferred · Evidence: `corpus/reference/operator-group/transpose/glyph-transpose.fab`, `grammar/EBNF.md` (Postfix tensor transpose); the method twin is `transpose`; the la spelling of it written in an en file is `SEM004 unknown_method`
 
 ```text
 # ✓ postfix transpose
-let tensor<f32, [3, 2]> output ← inputᵀ
+let tensor<f32, [3, 2]> output ← input ⊺
 
 # ✗ method twin when the postfix surface is legal
 let tensor<f32, [3, 2]> output ← input.transpose()
@@ -518,14 +518,14 @@ let tensor<f32, [3, 2]> output ← input.transpose()
 ```fab
 main {
     let tf32[2, 3] input ← tf32[2, 3] {}
-    let tensor<f32, [3, 2]> output ← inputᵀ
+    let tensor<f32, [3, 2]> output ← input ⊺
     print output.rank()
 }
 ```
 
 The rank rule is deliberate: rank-1 is refused (`SEM011 glyph_transpose_rank1_no_row_column_distinction`) because there is
-no row/column distinction; matrices and tensors of known rank 3 or more transpose (batched tensors keep their leading axes and swap the last two). Execution stays subject to target limits. The precedence form is `a · bᵀ ∇ [x]` →
-`(a · bᵀ) ∇ [x]`; `∇` remains parse-only (a gradient expression is
+no row/column distinction; matrices and tensors of known rank 3 or more transpose (batched tensors keep their leading axes and swap the last two). Execution stays subject to target limits. The precedence form is `a · b ⊺ ∇ [x]` →
+`(a · b ⊺) ∇ [x]`; `∇` remains parse-only (a gradient expression is
 `SEM010 gradient_expression_unsupported`).
 
 ## tensor-glyph-device-form

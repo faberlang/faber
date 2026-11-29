@@ -122,10 +122,10 @@ fn glyph_product_tokens_are_operators_not_registered_keywords() {
 
 #[test]
 fn transpose_lexes_as_dedicated_postfix_operator() {
-    let result = crate::lex("xᵀ");
+    let result = crate::lex("x⊺");
     assert!(
         result.errors.is_empty(),
-        "U+1D40 must lex cleanly: {:?}",
+        "U+22BA must lex cleanly: {:?}",
         result.errors
     );
     assert!(
@@ -133,6 +133,14 @@ fn transpose_lexes_as_dedicated_postfix_operator() {
             .tokens
             .iter()
             .any(|token| token.kind == TokenKind::Transpose)
+    );
+    let retired = crate::lex("xᵀ");
+    assert!(retired.errors.is_empty());
+    assert!(
+        retired
+            .tokens
+            .iter()
+            .any(|token| token.kind == TokenKind::TransposeRetired)
     );
 }
 

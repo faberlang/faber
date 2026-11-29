@@ -138,7 +138,7 @@ pub struct Parser {
     next_node_id: NodeId,
     /// Symbol owner for tokens and generated syntax; moved to the result after parsing.
     interner: Interner,
-    /// `ᵀ` postfix method marker, interned once at construction so
+    /// `⊺` postfix method marker, interned once at construction so
     /// `parse_transpose_postfix` does no per-occurrence interning. The
     /// canonical intrinsic spellings are interned alongside it for the
     /// semantic marker rewrite but only this handle is read back.

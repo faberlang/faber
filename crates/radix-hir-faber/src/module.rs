@@ -108,8 +108,8 @@ pub struct FaberCodegen<'a> {
     /// Ids of `Discerne` expressions lowered from `elige` statements; only
     /// these re-emit with the `elige` vocabulary and a `ceterum` default arm.
     pub(crate) elige_expr_ids: FxHashSet<radix_hir::HirId>,
-    /// Ids of transpose `MethodCall`s authored with the `ᵀ` glyph; only these
-    /// re-emit as `receiverᵀ` rather than `.transpose()`.
+    /// Ids of transpose `MethodCall`s authored with the `⊺` glyph; only these
+    /// re-emit as `receiver ⊺` rather than `.transpose()`.
     pub(crate) glyph_ids: FxHashSet<radix_hir::HirId>,
     /// Ids of `Coalesce` nodes authored as `coalesce each`; only these re-emit the modifier.
     pub(crate) coalesce_each_ids: FxHashSet<radix_hir::HirId>,

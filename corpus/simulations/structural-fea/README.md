@@ -112,7 +112,7 @@ residual before accepting convergence.
 
 ## Verification and inspection
 
-The independent reference assembles BᵀDB with NumPy and uses a dense direct
+The independent reference assembles B ⊺DB with NumPy and uses a dense direct
 solve. It is deliberately limited to verification-sized cases; it never
 performs a Faber solver update. The acceptance harness checks the affine patch,
 all nodal displacements, center stresses, all Gauss positions/stresses/von Mises

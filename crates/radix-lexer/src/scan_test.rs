@@ -780,18 +780,23 @@ fn norm_homoglyphs_suggest_method_shaped_norms() {
 
 #[test]
 fn transpose_lookalikes_get_the_canonical_suffix_advice() {
-    let transpose = lex("ᵀ");
-    assert!(transpose.errors.is_empty(), "ᵀ is the admitted token");
+    let transpose = lex("⊺");
+    assert!(transpose.errors.is_empty(), "⊺ is the admitted token");
     assert!(
         transpose
             .tokens
             .iter()
             .any(|token| token.kind == TokenKind::Transpose)
     );
+    let retired = lex("xᵀ");
+    assert!(retired.errors.is_empty());
+    assert!(matches!(retired.tokens[0].kind, TokenKind::Ident(_)));
+    assert_eq!(retired.tokens[1].kind, TokenKind::TransposeRetired);
 
-    assert_homoglyph_did_you_mean("ᵗ", "ᵗ", "ᵀ");
-    assert_homoglyph_did_you_mean("xᵗ", "ᵗ", "ᵀ");
-    assert_homoglyph_did_you_mean("x ᵗ", "ᵗ", "ᵀ");
+    assert_homoglyph_did_you_mean("ᵗ", "ᵗ", "⊺");
+    assert_homoglyph_did_you_mean("xᵗ", "ᵗ", "⊺");
+    assert_homoglyph_did_you_mean("x ᵗ", "ᵗ", "⊺");
+    assert_homoglyph_did_you_mean("⊤", "⊤", "⊺");
     let attached = lex("xᵗy");
     assert_eq!(attached.errors.len(), 1);
     assert_eq!(attached.errors[0].span, crate::Span::new(1, 4));

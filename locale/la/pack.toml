@@ -1127,6 +1127,10 @@ help = "scribe `⌊x⌉` ad proximum integrum rotundandum, paria ad vicinum pare
 message = "`{glyph}` signum retractum est; negatio `≡` scribitur `{replacement}`"
 help = "scribe `{replacement}` pro `{glyph}`; omne signum negationis easdem lineas habet quas signum negatum (`≡`/`≢`, `≅`/`≇`, `≈`/`≉`)"
 
+[diagnostics.PARSE030.issues.transpose_glyph_retired]
+message = "`{glyph}` is a retired transpose operator; use `{replacement}`"
+help = "write `{replacement}` for postfix tensor transpose"
+
 [diagnostics.PARSE030.issues.itera_source_sort_reduce_unbound]
 message = "expressio ordinata vel reducta fons itera esse non potest"
 help = "liga eam prius ad nomen, deinde itera per nomen: `sit lista<numerus> ys ← ordinata via ascendens ex xs`, deinde `itera ex ys fixum x`"
@@ -3394,20 +3398,20 @@ message = "operator {op} requires identical operand shapes"
 help = "use `↦` to reshape the operands to identical shapes before applying {op}"
 
 [diagnostics.SEM011.issues.glyph_transpose_operands_unsupported]
-message = "ᵀ applies only to tensor values"
-help = "apply ᵀ to a tensor value"
+message = "⊺ applies only to tensor values"
+help = "apply ⊺ to a tensor value"
 
 [diagnostics.SEM011.issues.glyph_transpose_rank1_no_row_column_distinction]
 message = "rank-1 transpose has no row/column distinction"
 help = "rank-1 transpose is permanently declined because it has no row/column distinction"
 
 [diagnostics.SEM011.issues.glyph_transpose_static_rank_required]
-message = "ᵀ requires a statically known rank-2 tensor"
-help = "give ᵀ a statically known rank-2 tensor; shape-generic transpose is not admitted in v1"
+message = "⊺ requires a statically known rank-2 tensor"
+help = "give ⊺ a statically known rank-2 tensor; shape-generic transpose is not admitted in v1"
 
 [diagnostics.SEM011.issues.glyph_transpose_suffix_takes_no_arguments]
-message = "the ᵀ suffix takes no arguments"
-help = "write ᵀ directly after the tensor; the suffix takes no arguments"
+message = "the ⊺ suffix takes no arguments"
+help = "write ⊺ after the tensor; the suffix takes no arguments"
 
 [diagnostics.SEM011.issues.nucleum_fragment_context]
 message = "@ {nucleum} {fragment} call is not legal in this context{?reason| (|)}"

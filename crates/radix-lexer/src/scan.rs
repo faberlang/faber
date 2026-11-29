@@ -706,17 +706,17 @@ impl<'a> Lexer<'a> {
             '«' => return self.scan_guillemet_block_string(start),
             '/' => return self.scan_slash(start),
             '0'..='9' => return self.scan_number(start, c),
-            // U+1D40 is XID-compatible after NFKC, so claim it before the
-            // identifier arm can normalize it to plain `T`.
-            'ᵀ' => return self.emit_token(TokenKind::Transpose, start),
-            'ᵗ' => {
+            // Modifier letters normalize into identifiers; intercept before NFKC.
+            'ᵀ' => return self.emit_token(TokenKind::TransposeRetired, start),
+            '⊺' => return self.emit_token(TokenKind::Transpose, start),
+            'ᵗ' | '⊤' => {
                 self.emit_error(
                     LexErrorKind::CharacterUnexpected,
                     start,
                     vec![
                         DiagnosticArg::new("issue", HOMOGLYPH_ISSUE),
-                        DiagnosticArg::new("char", "ᵗ"),
-                        DiagnosticArg::new("suggestion", "ᵀ"),
+                        DiagnosticArg::new("char", c.to_string()),
+                        DiagnosticArg::new("suggestion", "⊺"),
                     ],
                 );
                 TokenKind::Error
@@ -1225,7 +1225,7 @@ impl<'a> Lexer<'a> {
     fn scan_identifier(&mut self, start: u32) {
         // U+1D40 is XID-compatible under NFKC, but it is a postfix operator
         // rather than identifier text. Make it a lexical boundary so `xᵀ`
-        // produces `Ident("x")`, `Transpose` instead of one normalized name.
+        // produces `Ident("x")`, `TransposeRetired` instead of one normalized name.
         // The lowercase lookalike must also split before NFKC erases it.
         self.cursor
             .eat_while(|c| !matches!(c, 'ᵀ' | 'ᵗ') && is_ident_continue(c));

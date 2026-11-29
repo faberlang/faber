@@ -81,3 +81,8 @@ message = "Retired async posture annotation; write `async` after the function pa
 # value literal again, so a bare `nulla` is an expression, not a predicate.
 # The prefix-predicate form `nulla value` still has no exemplum; its message is
 # owned by the retired-predicate diagnostics, not by this reference list.
+
+[[redirects]]
+term = "ᵀ"
+canonical = "⊺"
+message = "Retired postfix transpose glyph; write ⊺."

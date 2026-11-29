@@ -42,7 +42,7 @@ Every program below runs with `faber run`, and the kernel example with
 ### Tensors and shapes in the type
 
 Outer product `⊗`, matrix product `·`, element-wise product `⊙` and transpose
-`ᵀ` are glyphs, and shapes are part of the type: a mismatch is a compile error
+`⊺` are glyphs, and shapes are part of the type: a mismatch is a compile error
 (`SEM011 glyph_hadamard_shapes_mismatch`), not a run-time surprise.
 
 ```fab
@@ -58,7 +58,7 @@ main {
 
     let list<f32> flat ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
     let tf32[2, 3] m ← flat ↦ tf32[2, 3]
-    let tf32[3, 2] t ← mᵀ.materialize()
+    let tf32[3, 2] t ← m ⊺.materialize()
     let tf32[2, 2] gram ← m · t
     let tf32[2, 3] squares ← m ⊙ m
     print gram.flatten()
@@ -317,7 +317,7 @@ one thing in every context:
 | `↦` | explicit conversion |
 | `≡` `≢` | equality and its negation (whole values, every type) |
 | `∈` `∉` | membership |
-| `⊙` `·` `⊗` `ᵀ` | element-wise product, matrix/dot product, outer product, transpose |
+| `⊙` `·` `⊗` `⊺` | element-wise product, matrix/dot product, outer product, transpose |
 | `=` `:` | compile-time facts only: defaults, aliases, enum members, labels |
 
 Arrows are run-time effects; `=` is never an assignment and never a run-time

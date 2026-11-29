@@ -5,7 +5,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "tensor"
 canonical = false
 summary = "Batched tensor contraction reads borrowed transpose and slice layouts."
-related = ["tensor", "matmul", "ᵀ"]
+related = ["tensor", "matmul", "⊺"]
 locale = "en"
 
 +++ faber
@@ -15,7 +15,7 @@ main {
     let list<f32> flat_left ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]
     let tf32[2, 2, 2] left ← flat_left ↦ tensor<f32, [2, 2, 2]>
     let tf32[2, 2] identity ← [[1.0, 0.0], [0.0, 1.0]] ↦ tensor<f32, [2, 2]>
-    let tf32[2, 2] transposed ← identityᵀ
+    let tf32[2, 2] transposed ← identity ⊺
     let tf32[2, 2, 2] product ← left · transposed
     let tf32[1, 2, 2] second ← product.slice(1, 2)
     print product.flatten()

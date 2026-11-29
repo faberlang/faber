@@ -44,7 +44,7 @@ use radix_lexer::{KeywordOwner, KeywordScope, Span, Symbol, TokenKind, lookup_ke
 use radix_syntax::*;
 use std::collections::HashSet;
 
-/// Internal method spelling used to carry the source-only `ᵀ` suffix through syntax.
+/// Internal method spelling used to carry the source-only `⊺` suffix through syntax.
 ///
 /// Parser construction interns this name once; postfix parsing emits a member call
 /// with no arguments. Semantic lowering preserves the marker and records the authored
@@ -1048,7 +1048,7 @@ impl Parser {
 
     /// Move a gradient on a multiplicative right operand outside the binary node.
     ///
-    /// This makes `a · bᵀ ∇ [x]` select `(a · bᵀ)`, not only `bᵀ`. The check
+    /// This makes `a · b ⊺ ∇ [x]` select `(a · b ⊺)`, not only `b ⊺`. The check
     /// applies to every operator in the multiplicative loop, without inspecting
     /// types or requiring a transpose. Other right-operand shapes are unchanged.
     /// The binary keeps its ID; the replacement gradient receives a fresh ID
@@ -1488,7 +1488,7 @@ impl Parser {
     ///   call := [type-args] `(` args `)`
     ///   member := `.` ident
     ///   index := `[` expr `]`
-    ///   transpose := `ᵀ`
+    ///   transpose := `⊺`
     ///   gradient := '∇' ['[' expression (',' expression)* ']']
     ///   cast := `∷` type
     ///   optional-chain := '?.' ident | '?[' expr `]` | '?(' args `)`
@@ -1521,6 +1521,7 @@ impl Parser {
                 || self.check(&TokenKind::Dot)
                 || self.check(&TokenKind::LBracket)
                 || self.check(&TokenKind::Transpose)
+                || self.check(&TokenKind::TransposeRetired)
                 || self.check(&TokenKind::Nabla)
                 || self.check(&TokenKind::QuestionDot)
                 || self.check(&TokenKind::QuestionBracket)
@@ -1549,6 +1550,9 @@ impl Parser {
                 expr = self.parse_member_postfix(start, expr)?;
             } else if self.check(&TokenKind::LBracket) {
                 expr = self.parse_index_postfix(start, expr)?;
+            } else if self.check(&TokenKind::TransposeRetired) {
+                self.record_retired_transpose_glyph();
+                expr = self.parse_transpose_postfix(start, expr);
             } else if self.check(&TokenKind::Transpose) {
                 expr = self.parse_transpose_postfix(start, expr);
             } else if self.check(&TokenKind::Nabla) {
@@ -1715,7 +1719,27 @@ impl Parser {
         ))
     }
 
-    /// Consume `ᵀ` and wrap `object` in a zero-argument call of the marker method.
+    /// Record the migration diagnostic while preserving the transpose marker for recovery.
+    fn record_retired_transpose_glyph(&mut self) {
+        let span = self.current_span();
+        if self.errors.iter().any(|err| {
+            err.span == span
+                && err
+                    .args
+                    .iter()
+                    .any(|arg| arg.name == "issue" && arg.value == "transpose_glyph_retired")
+        }) {
+            return;
+        }
+        self.errors.push(
+            ParseError::structured(ParseErrorKind::ExpressionInvalid, span)
+                .with_arg("issue", "transpose_glyph_retired")
+                .with_arg("glyph", "ᵀ")
+                .with_arg("replacement", "⊺"),
+        );
+    }
+
+    /// Consume `⊺` and wrap `object` in a zero-argument call of the marker method.
     ///
     /// The marker member span is the glyph; member and call spans cover the
     /// complete receiver chain. Typechecking, not parsing, enforces the glyph's

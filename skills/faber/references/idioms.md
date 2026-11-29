@@ -372,7 +372,7 @@ method-call spellings (`a.matmul(b)` is the non-preferred spelling; prefer
 | `⊙` | elementwise | Hadamard product; operands unify shapes at typecheck |
 | `⊘` | elementwise divide | Hadamard divide; operands require identical shapes at typecheck |
 | `×` | cross product | 3-vector cross |
-| `ᵀ` | postfix transpose | a matrix or a tensor of known rank 3 or more: `[M,N] → [N,M]`, batched tensors keep their leading axes and swap the last two; rank-1 is refused (`glyph_transpose_rank1_no_row_column_distinction`); execution stays subject to target and rank limits |
+| `⊺` | postfix transpose | a matrix or a tensor of known rank 3 or more: `[M,N] → [N,M]`, batched tensors keep their leading axes and swap the last two; rank-1 is refused (`glyph_transpose_rank1_no_row_column_distinction`); execution stays subject to target and rank limits |
 
 The glyphs act on `tensor` / `vector` / `matrix` values (`vf32[3]`, `tf32[4]`, `matrix<f32, [2, 3]>`):
 
@@ -385,7 +385,7 @@ main {
     let _ had ← a ⊙ b
     let _ quot ← a ⊘ b
     let _ cross ← a × b
-    let _ gram ← outer · outerᵀ
+    let _ gram ← outer · outer ⊺
     print dot, had, quot, cross, gram
 }
 ```
@@ -681,7 +681,7 @@ place of one of these is non-idiomatic.
 - **Device form**: glyph operators are legal in `kernel` (la `nucleum`) bodies
   and lower through the plan recipes — `out ⇇ a · b` (a kernel `mut` tensor param is a device buffer, so `←` there is `SEM057`) is the glyph spelling of
   the tiled matmul recipe
-  (likewise `⊗` `⊙` `×` and `ᵀ`). Kernel bodies are checked at
+  (likewise `⊗` `⊙` `×` and `⊺`). Kernel bodies are checked at
   `faber check` time for the host-free subset with named `nucleum_*`
   diagnostics (`corpus/reference/reject/nucleum/legality-reject.fab`). Tensor/matrix iteration
   coordinates in a kernel use `i32`; host iteration coordinates remain `int`

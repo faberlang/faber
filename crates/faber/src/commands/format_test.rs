@@ -1378,13 +1378,13 @@ fn format_control_file_unchanged() {
     );
 }
 
-/// Need: `faber format` keeps the authored `ᵀ` glyph, including on
+/// Need: `faber format` keeps the authored `⊺` glyph, including on
 /// a compound receiver (which re-emits parenthesized), and never rewrites it
 /// to the `.transpose()` method form.
 #[test]
 #[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn format_cli_keeps_the_transpose_glyph() {
-    let source = "+++ toml\nlocale = \"en\"\n\n+++ faber\nfn product_transposed(tensor<f32, [2, 2]> a, tensor<f32, [2, 2]> b) → tensor<f32, [2, 2]> {\n    return (a · b)ᵀ.materialize()\n}\n\nfn flipped(tensor<f32, [2, 2]> a) → tensor<f32, [2, 2]> {\n    return aᵀ.materialize()\n}\n";
+    let source = "+++ toml\nlocale = \"en\"\n\n+++ faber\nfn product_transposed(tensor<f32, [2, 2]> a, tensor<f32, [2, 2]> b) → tensor<f32, [2, 2]> {\n    return (a · b) ⊺.materialize()\n}\n\nfn flipped(tensor<f32, [2, 2]> a) → tensor<f32, [2, 2]> {\n    return a ⊺.materialize()\n}\n";
     let fixture = std::env::temp_dir().join("faber-format-glyph-transpose-cli.fab");
     fs::write(&fixture, source).expect("write glyph transpose fixture");
 
@@ -1395,7 +1395,7 @@ fn format_cli_keeps_the_transpose_glyph() {
         .expect("split")
         .body;
     assert!(
-        body.contains("return (a · b)ᵀ") && body.contains("return aᵀ"),
+        body.contains("return (a · b) ⊺") && body.contains("return a ⊺"),
         "format must keep the transpose glyph:\n{formatted}"
     );
     assert!(
@@ -1407,14 +1407,14 @@ fn format_cli_keeps_the_transpose_glyph() {
 }
 
 /// Need: the glyph id set covers the rounding delimiters and the
-/// transpose suffix alike, so `faber format` keeps `⌊x⌋`, `⌈x⌉`, `⌊x⌉` and `ᵀ`
+/// transpose suffix alike, so `faber format` keeps `⌊x⌋`, `⌈x⌉`, `⌊x⌉` and `⊺`
 /// exactly as authored in both code locales: the output equals the input and
 /// re-parses.
 #[test]
 #[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn format_cli_round_trips_rounding_and_transpose_glyphs() {
-    let english = "+++ toml\nlocale = \"en\"\n\n+++ faber\nfn flipped(tensor<f32, [2, 2]> a) → tensor<f32, [2, 2]> {\n    return aᵀ.materialize()\n}\n\nmain {\n    let float half ← 2.5\n    print ⌊half⌋\n    print ⌈half⌉\n    print ⌊half⌉\n}\n";
-    let latin = "+++ toml\nlocale = \"la\"\n\n+++ faber\nfunctio versa(tensor<f32, [2, 2]> a) → tensor<f32, [2, 2]> {\n    redde aᵀ.materialize()\n}\n\nincipit {\n    sit fractus dimidium ← 2.5\n    nota ⌊dimidium⌋\n    nota ⌈dimidium⌉\n    nota ⌊dimidium⌉\n}\n";
+    let english = "+++ toml\nlocale = \"en\"\n\n+++ faber\nfn flipped(tensor<f32, [2, 2]> a) → tensor<f32, [2, 2]> {\n    return a ⊺.materialize()\n}\n\nmain {\n    let float half ← 2.5\n    print ⌊half⌋\n    print ⌈half⌉\n    print ⌊half⌉\n}\n";
+    let latin = "+++ toml\nlocale = \"la\"\n\n+++ faber\nfunctio versa(tensor<f32, [2, 2]> a) → tensor<f32, [2, 2]> {\n    redde a ⊺.materialize()\n}\n\nincipit {\n    sit fractus dimidium ← 2.5\n    nota ⌊dimidium⌋\n    nota ⌈dimidium⌉\n    nota ⌊dimidium⌉\n}\n";
 
     for (locale, source, pack) in [("en", english, english_pack()), ("la", latin, latin_pack())] {
         let fixture =

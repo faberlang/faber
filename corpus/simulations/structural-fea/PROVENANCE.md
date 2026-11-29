@@ -13,7 +13,7 @@ vendor solver source or reference output is embedded in the Faber solver.
   Both implementations use full tensor-product two-point Gauss quadrature.
   Faber integrates the componentwise isotropic stiffness identity; the
   independent reference forms B and D, transforms through a geometry
-  Jacobian, assembles BᵀDB, and solves the reduced global matrix directly.
+  Jacobian, assembles B ⊺DB, and solves the reduced global matrix directly.
   Stress recovery evaluates the same eight natural sample locations, ordered
   xi outermost and zeta innermost with negative signs first. The reference
   independently constructs B at each point and computes D*B*u; it does not

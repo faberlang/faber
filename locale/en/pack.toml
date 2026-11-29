@@ -1456,6 +1456,10 @@ help = "write `⌊x⌉` to round to the nearest integer, ties to the even neighb
 message = "`{glyph}` is a retired operator; the negation of `≡` is spelled `{replacement}`"
 help = "write `{replacement}` for `{glyph}`; every negation glyph has the same number of lines as the glyph it negates (`≡`/`≢`, `≅`/`≇`, `≈`/`≉`)"
 
+[diagnostics.PARSE030.issues.transpose_glyph_retired]
+message = "`{glyph}` is a retired transpose operator; use `{replacement}`"
+help = "write `{replacement}` for postfix tensor transpose"
+
 [diagnostics.PARSE030.issues.itera_source_sort_reduce_unbound]
 message = "a sort or reduce expression cannot be a loop source"
 help = "bind it to a name first, then loop over the name: `let list<int> ys ← sort via asc from xs`, then `for from ys let x`"
@@ -3840,20 +3844,20 @@ message = "operator {op} requires identical operand shapes"
 help = "use `↦` to reshape the operands to identical shapes before applying {op}"
 
 [diagnostics.SEM011.issues.glyph_transpose_operands_unsupported]
-message = "ᵀ applies only to tensor values"
-help = "apply ᵀ to a tensor value"
+message = "⊺ applies only to tensor values"
+help = "apply ⊺ to a tensor value"
 
 [diagnostics.SEM011.issues.glyph_transpose_rank1_no_row_column_distinction]
 message = "rank-1 transpose has no row/column distinction"
 help = "rank-1 transpose is permanently declined because it has no row/column distinction"
 
 [diagnostics.SEM011.issues.glyph_transpose_static_rank_required]
-message = "ᵀ requires a statically known rank-2 tensor"
-help = "give ᵀ a statically known rank-2 tensor; shape-generic transpose is not admitted in v1"
+message = "⊺ requires a statically known rank-2 tensor"
+help = "give ⊺ a statically known rank-2 tensor; shape-generic transpose is not admitted in v1"
 
 [diagnostics.SEM011.issues.glyph_transpose_suffix_takes_no_arguments]
-message = "the ᵀ suffix takes no arguments"
-help = "write ᵀ directly after the tensor; the suffix takes no arguments"
+message = "the ⊺ suffix takes no arguments"
+help = "write ⊺ after the tensor; the suffix takes no arguments"
 
 [diagnostics.SEM011.issues.nucleum_fragment_context]
 message = "@ {nucleum} {fragment} call is not legal in this context{?reason| (|)}"

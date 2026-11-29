@@ -508,11 +508,11 @@ impl super::FaberCodegen<'_> {
             HirExpressionKind::MethodCall(receiver, _, type_args, args, _)
                 if type_args.is_empty() && args.is_empty() && self.glyph_ids.contains(&expr.id) =>
             {
-                // Authored `xᵀ`: typecheck rewrote the glyph marker to the
+                // Authored `x ⊺`: typecheck rewrote the glyph marker to the
                 // transpose intrinsic and kept the node id; a compound
                 // receiver parenthesizes through the postfix precedence.
                 self.write_expr_prec(receiver, 13, names, surface, writer);
-                writer.write("ᵀ");
+                writer.write(" ⊺");
             }
             HirExpressionKind::MethodCall(receiver, name, type_args, args, _)
                 if let Some(ty) = self.typed_zero_tensor(receiver, *name, type_args, args) =>

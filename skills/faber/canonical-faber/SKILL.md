@@ -123,7 +123,7 @@ finding. The live tree always wins over this library.
 - `observation` — suspected non-idiom with no backing yet; stated as a
   question and queued for the pattern library.
 - `preferred` — used only on library entries that document an endorsed form
-  (for example the `ᵀ` glyph); a review reports the non-endorsed twin as
+  (for example the `⊺` glyph); a review reports the non-endorsed twin as
   `non-preferred`, never `preferred`.
 
 ## Construct-choice pairs
@@ -707,7 +707,7 @@ Other functions whose bodies are already pure glyphs use the same head with
 no body change, and newly written typed leaf functions use `kernel` from the
 start. Ordering: `@ public` before the `kernel` head. A staged-carrier body that
 walks flat lists is *not* a kernel — only glyph bodies qualify
-(`let _ kt ← kbᵀ; let _ scores ← qb · kt`), and `gather_carrier` /
+(`let _ kt ← kb ⊺; let _ scores ← qb · kt`), and `gather_carrier` /
 `transpose_carrier` deliberately remain ordinary functions
 (commented "Not @ kernel: no gather glyph or method twin yet").
 

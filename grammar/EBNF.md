@@ -459,7 +459,7 @@ call_suffix ::= call_type_args? '(' argument_list ')'
 # [224] member_suffix
 member_suffix ::= '.' IDENTIFIER | '[' expression ']'
 # [225] transpose_suffix
-transpose_suffix ::= 'ᵀ'
+transpose_suffix ::= '⊺'
 # [226] optional_suffix
 optional_suffix ::= '?.' IDENTIFIER | '?[' expression ']' | '?(' argument_list ')'
 # [227] non_null_suffix
@@ -2840,13 +2840,13 @@ function that `redde`s.
 ### Operators (by precedence, lowest to highest)
 
 
-**Postfix tensor transpose (`ᵀ`, U+1D40):** `valueᵀ` is rank-2-only
+**Postfix tensor transpose (`⊺`, U+22BA):** `value ⊺` is rank-2-only
 sugar for the existing `transpose` intrinsic and `Transpose` plan entry. It
 maps `[M,N]` to `[N,M]`; rank-1 is a permanent decline because there is no
 row/column distinction, while rank-3+ waits for a batched-transpose consumer.
 The precedence interaction with parse-only gradient selection is settled law,
-not an open fork: `a · bᵀ ∇ [x]` parses `(a · bᵀ) ∇ [x]`, so the transpose
-suffix is consumed before the selection suffix. `⊤` remains unspent.
+not an open fork: `a · b ⊺ ∇ [x]` parses `(a · b ⊺) ∇ [x]`, so the transpose
+suffix is consumed before the selection suffix. `ᵗ` and `⊤` are refused as lookalikes for `⊺`; `ᵀ` is retired.
 
 **Hadamard divide (`⊘`):** `a ⊘ b` is element-wise division, the divide
 companion of `⊙`. It binds at the multiplicative tier with `*` and the other
@@ -3105,11 +3105,11 @@ Using `vel` as a conversio default is rejected with a migration diagnostic. `vel
 
 ### Call and Member Access
 
-A `call_expr` may continue with the zero-argument `transpose_suffix` `ᵀ`
-(U+1D40) after its ordinary primary/member/index chain. This is postfix
+A `call_expr` may continue with the zero-argument `transpose_suffix` `⊺`
+(U+22BA) after its ordinary primary/member/index chain. This is postfix
 source sugar, not a method spelling: semantic analysis applies the rank-2-only
 law and lowers the admitted form through the existing `transpose`/
-`Transpose` plan entry. `a · bᵀ ∇ [x]` is settled as `(a · bᵀ) ∇ [x]`.
+`Transpose` plan entry. `a · b ⊺ ∇ [x]` is settled as `(a · b ⊺) ∇ [x]`.
 
 ### String And Template Literals
 

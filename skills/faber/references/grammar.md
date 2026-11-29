@@ -661,7 +661,7 @@ Grounded in `EBNF.md` and probes against the built binary.
   numeric_ascription_requires_conversion`); `x ↦ T` is the checked runtime conversion. `x ↦ lo ‥ hi` /
   `x ↦ lo … hi` clamps a number into an interval (`15 ↦ 0 ‥ 10` is 9, `15 ↦ 0 … 10` is 10) and takes no `via`/`⊥`.
 - `?.` `?[` `?(` — optional chaining; `!.` `![` `!(` — non-null assertion (`p?.n`, `p!.n` on `P ∪ none`). An optional call on an absent receiver skips its argument evaluation; the receiver is captured before the arguments, `mut` arguments work, and an optional result is flattened.
-- Tensor glyph products `· × ⊗ ⊙ ⊘`, postfix `ᵀ` and `∇` are covered in `references/idioms.md`.
+- Tensor glyph products `· × ⊗ ⊙ ⊘`, postfix `⊺` and `∇` are covered in `references/idioms.md`.
 - `trap { … }` (la `capta`) — expression block that reifies the error channel: the trailing expression is the
   success value and the result type is the success type united with every escaping error type
   (`let r ← trap { f() }`); success and error types that coincide are rejected.
@@ -799,8 +799,8 @@ corresponding idiom entry for:
 
 Tensor glyph operators and `sum` thread reductions are already covered
 in `references/idioms.md`; do not restate their grammar here. The admitted
-transpose suffix is `ᵀ` (U+1D40) on a matrix or a tensor of known rank 3 or more (batched: leading axes kept, last two swapped), and the settled precedence
-form is `a · bᵀ ∇ [x]` → `(a · bᵀ) ∇ [x]`. Rank-1 has no row/column distinction
+transpose suffix is `⊺` (U+22BA) on a matrix or a tensor of known rank 3 or more (batched: leading axes kept, last two swapped), and the settled precedence
+form is `a · b ⊺ ∇ [x]` → `(a · b ⊺) ∇ [x]`. Rank-1 has no row/column distinction
 and is refused (`glyph_transpose_rank1_no_row_column_distinction`).
 
 
