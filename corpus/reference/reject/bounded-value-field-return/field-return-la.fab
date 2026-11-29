@@ -1,0 +1,29 @@
++++ toml
+term = "bounded-value-field-return"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "genus_decl", "genus_member", "field_decl", "functio_decl", "param_list", "parameter", "return_clause", "redde_stmt", "type_annotation", "owned_type", "base_type", "type_arguments", "type_argument", "typed_constructor", "field_list", "field_init", "field_key", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "array_literal", "nota_stmt"]
+category = "binding"
+canonical = false
+summary = "Returning a field of a named bounded buffer is refused: bind a local copy or move first."
+syntax = "functio sumere(Capsa capsa) → lista<numerus, magnitudo 4> { redde capsa.valores } — rejected"
+related = ["copy", "own", "ref", "genus"]
+locale = "la"
+diagnostic = "SEM067:bounded_buffer_named_place"
+diagnostics = ["SEM067:bounded_buffer_named_place"]
+
+[case.expect]
+check_only = true
+
++++ faber
+genus Capsa {
+    varia lista<numerus, magnitudo 4> valores
+}
+
+functio sumere(Capsa capsa) → lista<numerus, magnitudo 4> {
+    redde capsa.valores
+}
+
+incipit {
+    sit Capsa capsa ← Capsa { valores = [1] }
+    nota sumere(capsa)[0]
+}
