@@ -135,7 +135,15 @@ fn u64_shift_high_bit_methods_execute_clif_jit() {
             .with_dev_locale_root()
             .with_clif_engine(crate::ClifEngine::Jit(crate::ClifRuntimeTable::new(symbols))),
     );
-    let source = "incipit {\n sit u64 x ← 1\n nota x.sinistrata(63) ⊥ 0\n varia u64 v ← 1\n v.sinistra(63)\n nota v\n nota x ⇐ 63\n sit u64 two ← 2\n nota two.sinistrata(63) ⊥ 77\n}\n";
+    // Exercise the actual corpus program, so its source cannot drift from the JIT regression.
+    let fixture = include_str!("../../../../corpus/reference/smoke/sinistrata/u64-shift-high-bit.fab");
+    let source = fixture
+        .split_once("+++ faber\n")
+        .expect("Faber section")
+        .1
+        .split_once("+++ text stdout\n")
+        .expect("stdout section")
+        .0;
     let result = crate::driver::compile(&session, "shift.fab", source, crate::driver::ModuleCompileRequest::default());
     assert!(result.success(), "clif-jit emission failed: {:?}", result.diagnostics);
     let Some(crate::Output::ClifJit(output)) = result.output else {
@@ -146,4 +154,15 @@ fn u64_shift_high_bit_methods_execute_clif_jit() {
     let status = unsafe { (output.program.incipit())((&raw mut printed).cast()) };
     assert_eq!(status, 0);
     assert_eq!(printed, [1_i128 << 63, 1_i128 << 63, 1_i128 << 63, 77]);
+    let expected_stdout = fixture
+        .split_once("+++ text stdout\n")
+        .expect("stdout section")
+        .1
+        .trim();
+    let actual_stdout = printed
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert_eq!(actual_stdout, expected_stdout);
 }
