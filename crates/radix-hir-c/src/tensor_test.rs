@@ -474,6 +474,17 @@ fn integer_tensor_rank_three_and_empty_scalar_lifts() {
 }
 
 #[test]
+fn integer_tensor_rank_two_scalar_lifts_preserve_order() {
+    let source =
+        include_str!("../../../corpus/behavior/tensor-lift/integer-rank-two-scalar-lifts/main.fab");
+    let code = crate::test_support::program("integer_rank_two.fab", source);
+    assert_eq!(
+        run_c_code(&code),
+        "[1, 2, 3, 4]\n[8, 7, 6, 5]\n[4, 6, 8, 10]\n[10, 6, 5, 4]\n[0, 2, 0, 0]\n"
+    );
+}
+
+#[test]
 fn integer_tensor_scalar_subtraction_preserves_operand_order() {
     let code = crate::test_support::program(
         "tensor_int_reverse_sub.corpus.fab",
