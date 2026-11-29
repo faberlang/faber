@@ -470,17 +470,32 @@ main {
 }
 
 #[test]
-#[ignore = "toolchain test: reads the corpus package fixture; run with scripta/toolchain-tests"]
+#[ignore = "toolchain test: converts a temp package with template imports; run with scripta/toolchain-tests"]
 fn convert_uses_manifest_import_path_templates() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .join("corpus/simulations/a2-flood/smoke/src/main.fab");
-    let source = fs::read_to_string(&path).expect("read template-import fixture");
+    let dir = tempfile::tempdir().expect("temp template-import workspace");
+    let shared = dir.path().join("shared");
+    let pkg = dir.path().join("pkg");
+    let src = pkg.join("src");
+    fs::create_dir_all(&shared).expect("create shared dir");
+    fs::create_dir_all(&src).expect("create pkg src dir");
+    fs::write(
+        pkg.join("faber.toml"),
+        "[package]\nname = \"template-import-test\"\nversion = \"0.1.0\"\nedition = \"2026\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[paths.templates]\na2 = \"../shared\"\n\n[locale]\nlocale = \"en\"\n",
+    )
+    .expect("write manifest");
+    fs::write(
+        shared.join("params.fab"),
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nconst int STEPS = 1\n",
+    )
+    .expect("write shared module");
+    let path = src.join("main.fab");
+    let source = "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"§a2/params\"\n\nmain {\n    print params.STEPS\n}\n";
+    fs::write(&path, source).expect("write entry");
     let converted = super::super::format::convert_single_doc(
         &path,
         "la",
         None,
-        &source,
+        source,
         radix::services::DiagnosticMode::Normal,
         false,
     )

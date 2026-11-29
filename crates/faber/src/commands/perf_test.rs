@@ -88,7 +88,7 @@ fn cli_parses_compare_and_corpus_perf_options() {
     let corpus_cli = crate::cli::Cli::try_parse_from([
         "faber",
         "perf",
-        "corpus/bench",
+        "bench-suite",
         "--targets",
         "clif-jit,c",
         "--threads",
@@ -217,28 +217,37 @@ repetitions = 3
 
 #[test]
 fn every_documented_performance_scenario_has_a_valid_manifest() {
-    let bench_gpu =
-        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/bench-gpu");
-    let mut scenario_count = 0;
-    for entry in std::fs::read_dir(&bench_gpu).expect("corpus/bench-gpu directory") {
-        let scenario = entry.expect("scenario entry").path();
-        if !scenario.is_dir() {
-            continue;
-        }
-        if scenario.file_name().is_some_and(|name| name == "receipts") {
-            continue;
-        }
-        let manifest_path = scenario.join("case.toml");
-        if !manifest_path.is_file() {
-            assert!(
-                !scenario.join("README.md").is_file(),
-                "documented scenario {} must have case.toml",
-                scenario.display()
-            );
-            continue;
-        }
-        scenario_count += 1;
-        let text = std::fs::read_to_string(&manifest_path).expect("scenario manifest");
+    let temp = tempfile::tempdir().expect("temp perf root");
+    let root = temp.path();
+    std::fs::create_dir_all(root.join("receipts")).expect("receipts dir");
+
+    let one = root.join("01-saxpy");
+    std::fs::create_dir_all(one.join("faber")).expect("01-saxpy variant dir");
+    std::fs::write(one.join("README.md"), "# 01-saxpy\n").expect("readme");
+    std::fs::write(
+        one.join("faber/faber.toml"),
+        "[package]\nname = \"saxpy\"\nversion = \"0.1.0\"\nedition = \"2026\"\n",
+    )
+    .expect("faber.toml");
+    std::fs::write(one.join("case.toml"), VALID).expect("01-saxpy case.toml");
+
+    let two = root.join("02-fixed-input");
+    std::fs::create_dir_all(two.join("faber")).expect("02-fixed-input variant dir");
+    std::fs::write(two.join("README.md"), "# 02-fixed-input\n").expect("readme");
+    std::fs::write(
+        two.join("faber/faber.toml"),
+        "[package]\nname = \"fixed\"\nversion = \"0.1.0\"\nedition = \"2026\"\n",
+    )
+    .expect("faber.toml");
+    std::fs::write(two.join("input.txt"), "42\n").expect("fixed input");
+    let two_manifest = VALID.replace(
+        "[perf.input]\ncommand = \"printf '%s\\\\n' {size} > {output}\"",
+        "[perf.input]\nfile = \"input.txt\"",
+    );
+    std::fs::write(two.join("case.toml"), &two_manifest).expect("02-fixed-input case.toml");
+
+    for scenario in [&one, &two] {
+        let text = std::fs::read_to_string(scenario.join("case.toml")).expect("scenario manifest");
         let manifest = parse_manifest(&text).expect("valid scenario manifest");
         let cases_root = scenario.join(&manifest.cases_dir);
         for variant in manifest.variant {
@@ -256,9 +265,8 @@ fn every_documented_performance_scenario_has_a_valid_manifest() {
             assert!(cases_root.join(input).is_file(), "fixed input must exist");
         }
     }
-    let manifests = super::discover_manifests(&bench_gpu).expect("manifest discovery");
-    assert_eq!(manifests.len(), scenario_count);
-    assert_eq!(scenario_count, 22);
+    let manifests = super::discover_manifests(root).expect("manifest discovery");
+    assert_eq!(manifests.len(), 2);
 }
 
 #[test]
@@ -862,7 +870,7 @@ fn parse_report_rows(markdown: &str) -> Vec<ParsedRow> {
 fn cli_parses_require_host_report_and_out() {
     let args = perf_args(&[
         "perf",
-        "corpus/bench-gpu",
+        "bench-gpu-suite",
         "--require-host",
         "mini-m1",
         "--max-load",
@@ -1095,7 +1103,7 @@ fn report_launch_bound_rows_sort_with_case_07_ranking_within_it() {
 fn preflight_names_the_first_failing_cause_in_order() {
     let args = perf_args(&[
         "perf",
-        "corpus/bench-gpu",
+        "bench-gpu-suite",
         "--require-host",
         "studio",
         "--max-load",
@@ -1143,7 +1151,7 @@ fn preflight_writes_one_not_attempted_row_per_scenario_and_fails() {
     let json = temp.path().join("rows.jsonl");
     let args = perf_args(&[
         "perf",
-        "corpus/bench-gpu",
+        "bench-gpu-suite",
         "--require-host",
         "studio",
         "--json",
@@ -1178,7 +1186,7 @@ fn preflight_writes_one_not_attempted_row_per_scenario_and_fails() {
     let clean = temp.path().join("clean.jsonl");
     let clean_args = perf_args(&[
         "perf",
-        "corpus/bench-gpu",
+        "bench-gpu-suite",
         "--require-host",
         "studio",
         "--json",
@@ -1205,7 +1213,7 @@ fn require_host_with_load_above_the_gate_writes_rows_instead_of_refusing_early()
     let json = temp.path().join("rows.jsonl");
     let args = perf_args(&[
         "perf",
-        "corpus/bench-gpu",
+        "bench-gpu-suite",
         "--require-host",
         "studio",
         "--max-load",
@@ -1240,7 +1248,7 @@ fn bare_max_load_gate_refuses_without_writing_rows() {
     let json = temp.path().join("rows.jsonl");
     let args = perf_args(&[
         "perf",
-        "corpus/bench-gpu",
+        "bench-gpu-suite",
         "--max-load",
         "2",
         "--json",

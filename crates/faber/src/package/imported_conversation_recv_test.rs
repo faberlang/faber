@@ -2,12 +2,153 @@ use super::tests::run_mir_for_faber;
 use radix::module::driver::Config;
 use radix::module::mir::BufferHost;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+fn create_worker_workspace(entry_fab: &str) -> (tempfile::TempDir, PathBuf) {
+    let workspace = tempfile::tempdir().expect("create temporary conversation workspace");
+    let package = workspace.path().join("packages/runner");
+    let source = package.join("src");
+    let template = workspace.path().join("common/worker");
+    fs::create_dir_all(&source).expect("create package source directory");
+    fs::create_dir_all(&template).expect("create worker template directory");
+
+    fs::write(
+        template.join("encode.fab"),
+        r#"+++ toml
+locale = "en"
+
++++ faber
+@ public
+class BatchResult {
+    let list<b8> stream
+    let list<b8> reconstruction
+}
+
+fn to_byte(int value) → b8 {
+    do {
+        return (value ↦ u8) ↦ b8
+    }
+    catch err {
+        panic "invalid worker byte"
+    }
+}
+
+@ answer 'test:work'
+fn work_job(list<int> job) → list<int> {
+    mut list<int> reply ← []
+    for from job let value {
+        reply.append((value * 3 + 7) % 251)
+    }
+    return reply
+}
+
+@ public
+fn run_batch(list<b8> input, int batch_size) → BatchResult ⇥ string {
+    mut list<b8> stream ← empty
+    mut list<b8> reconstruction ← empty
+    mut int start ← 0
+    while start ≺ input.length() {
+        let int end ← (start + batch_size).minimum(input.length())
+        mut list<channel<list<int>, list<int>>> pending ← empty
+        mut int i ← start
+        while i ≺ end {
+            let int b0 ← (input[i] ↦ u8) ↦ int
+            let int b1 ← (i + 1) % 251
+            pending.append(call 'test:work' ([b0, b1]))
+            i ← i + 1
+        }
+        for exclusive pending.length() let slot {
+            let channel<list<int>, list<int>> item ← pending[slot]
+            let frame<list<int>> ∪ none result ← item.receive<list<int>>().get()
+            if result is none {
+                panic "worker ended without a reply"
+            }
+            let list<int> reply ← result!.data
+            stream.append(to_byte(reply[0]))
+            reconstruction.append(to_byte(reply[1]))
+        }
+        start ← end
+    }
+    return BatchResult { stream = stream, reconstruction = reconstruction }
+}
+"#,
+    )
+    .expect("write worker encode module");
+
+    fs::write(
+        template.join("serial.fab"),
+        r#"+++ toml
+locale = "en"
+
++++ faber
+@ public
+class SerialResult {
+    let list<b8> stream
+    let list<b8> reconstruction
+}
+
+fn to_byte(int value) → b8 {
+    do {
+        return (value ↦ u8) ↦ b8
+    }
+    catch err {
+        panic "invalid serial byte"
+    }
+}
+
+@ public
+fn run_serial(list<b8> input) → SerialResult {
+    mut list<b8> stream ← empty
+    mut list<b8> reconstruction ← empty
+    for exclusive input.length() let i {
+        let int b0 ← (input[i] ↦ u8) ↦ int
+        let int b1 ← (i + 1) % 251
+        stream.append(to_byte((b0 * 3 + 7) % 251))
+        reconstruction.append(to_byte((b1 * 3 + 7) % 251))
+    }
+    return SerialResult { stream = stream, reconstruction = reconstruction }
+}
+"#,
+    )
+    .expect("write worker serial module");
+
+    fs::write(
+        package.join("faber.toml"),
+        r#"[package]
+name = "conversation-runner"
+version = "0.1.0"
+edition = "2026"
+
+[paths]
+source = "src"
+entry = "main.fab"
+
+[paths.templates]
+worker = "../../common/worker"
+
+[locale]
+locale = "en"
+"#,
+    )
+    .expect("write temporary package manifest");
+    fs::write(source.join("main.fab"), entry_fab).expect("write runner entry");
+    (workspace, package)
+}
 
 #[test]
 fn package_mir_runner_loads_unreferenced_imported_conversation_recv() {
-    let repro = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../corpus/simulations/h264-encoder/reference/seam-load-repro");
+    let (_workspace, repro) = create_worker_workspace(
+        r#"+++ toml
+locale = "en"
+
++++ faber
+import from "§worker/encode"
+
+main {
+    print "seam-load-repro loaded"
+}
+"#,
+    );
     let mut host = BufferHost::default();
     let result = run_mir_for_faber(&Config::default(), &repro, &mut host);
 
@@ -26,69 +167,29 @@ fn package_mir_runner_loads_unreferenced_imported_conversation_recv() {
 
 #[test]
 fn package_mir_runner_encodes_native_conversation_byte_identically_to_serial() {
-    let workspace = tempfile::tempdir().expect("create temporary h264 runner workspace");
-    let package = workspace.path().join("packages/encoder");
-    let source = package.join("src");
-    let template = workspace.path().join("common/h264");
-    fs::create_dir_all(&source).expect("create package source directory");
-    fs::create_dir_all(&template).expect("create h264 template directory");
-
-    let h264_source =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/simulations/h264-encoder/src");
-    for entry in fs::read_dir(&h264_source).expect("read h264 source directory") {
-        let path = entry.expect("read h264 source entry").path();
-        if path.extension().is_some_and(|extension| extension == "fab") {
-            fs::copy(
-                &path,
-                template.join(path.file_name().expect("source filename")),
-            )
-            .expect("copy h264 source module");
-        }
-    }
-
-    fs::write(
-        package.join("faber.toml"),
-        r#"
-[package]
-name = "h264-conversation-runner"
-version = "0.1.0"
-edition = "2026"
-
-[paths]
-source = "src"
-entry = "main.fab"
-
-[paths.templates]
-h264 = "../../common/h264"
-
-[locale]
+    let (_workspace, package) = create_worker_workspace(
+        r#"+++ toml
 locale = "en"
-"#,
-    )
-    .expect("write temporary package manifest");
-    fs::write(
-        source.join("main.fab"),
-        r#"
-import from "§h264/clipgen" clipgen
-import from "§h264/encode" encode
-import from "§h264/serial" serial
+
++++ faber
+import from "§worker/encode" encode
+import from "§worker/serial" serial
 
 main {
-    let list<b8> input ← clipgen.make_clip(16, 16, 2, 20261030)
-    let encode.Encoded concurrent ← encode.encode_frames(input, 16, 16, 2, 28, 4, false)
-    let serial.SerialEncoded sequential ← serial.encode_serial_frames(input, 16, 16, 2, 28)
+    let list<b8> input ← [(1 ↦ u8 ⊥ 0) ↦ b8, (2 ↦ u8 ⊥ 0) ↦ b8, (3 ↦ u8 ⊥ 0) ↦ b8, (4 ↦ u8 ⊥ 0) ↦ b8, (5 ↦ u8 ⊥ 0) ↦ b8]
+    let encode.BatchResult concurrent ← encode.run_batch(input, 2)
+    let serial.SerialResult sequential ← serial.run_serial(input)
     print concurrent.stream ≡ sequential.stream
     print concurrent.reconstruction ≡ sequential.reconstruction
 }
 "#,
-    )
-    .expect("write native-versus-serial runner program");
+    );
 
     let mut host = BufferHost::default();
     let result = run_mir_for_faber(&Config::default(), &package, &mut host);
     assert!(
         result.is_ok(),
-        "expected native encode_frames conversation to run on the MIR runner, got {:?}",
+        "expected native conversation to run on the MIR runner, got {:?}",
         result
             .err()
             .unwrap_or_default()

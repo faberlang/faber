@@ -1,0 +1,81 @@
++++ toml
+locale = "en"
+
++++ faber
+# A2 flood solver: the donor app's 15-minute series, computed on the device.
+#
+# The donor app (flood-regional-sim src/sweep.ts, runOne) reads the whole state
+# back every 15 simulated minutes and derives three things from it on the host:
+# the depth, speed and compass heading at each named gauge cell; the water
+# volume inside each basin (one bit per basin in basins.u8); and the water
+# standing on land. Here those numbers are made where the state lives: one
+# lane per gauge gathers its own cell, and each volume is one `reduce via sum`
+# whose body reads the cell's basin or kind byte. The host reads a few dozen numbers per sample, never the
+# 22 MB state.
+
+# The donor gives a gauge a velocity only where the water is deeper than this.
+const f32 GAUGE_WET = 0.01
+
+const f32 DEGREES_PER_RADIAN = 57.29577951308232
+
+# Depth (m), speed (m/s) and compass heading (degrees clockwise from north) at
+# each gauge. gamma is the bearing of the grid's +x axis from east at the gauge
+# (the donor's geoAt); rows run north to south, so +v is southward.
+@ public
+kernel gauges<size H, size W, size G>(tensor<vector<f32, size 4>, [H, W]> state, tensor<i32, [G]> rows, tensor<i32, [G]> cols, tensor<f32, [G]> gamma, mut tensor<f32, [G]> depth, mut tensor<f32, [G]> speed, mut tensor<f32, [G]> heading) → void {
+    for from rows at [g] thread lane let r {
+        let vector<f32, size 4> s ← state[[r, cols[[g]]]]
+        let f32 h ← s[0]
+        mut f32 u ← 0.0
+        mut f32 v ← 0.0
+
+        if h ≻ GAUGE_WET {
+            u ← s[1] / h
+            v ← s[2] / h
+        }
+
+        let f32 c ← gamma[[g]].cos()
+        let f32 n ← gamma[[g]].sin()
+        let f32 east ← u * c + v * n
+        let f32 north ← u * n - v * c
+        depth[[g]] ← h
+        speed[[g]] ← (u * u + v * v).sqrt()
+        heading[[g]] ← (east.atan2(north) * DEGREES_PER_RADIAN + 360.0) % 360.0
+    }
+}
+
+# Standing water: the donor sums only positive depths.
+# Standing water on land: the positive depth where the kind byte is not an
+# ocean kind (1 or 2, the donor's test), else 0.
+kernel on_land(f32 h, u8 kind) → f32 {
+    if h ≤ 0.0 or kind ≡ 1 or kind ≡ 2 then return 0.0
+
+    return h
+}
+
+# Standing water in one basin: the positive depth where the cell's basin byte
+# carries `mask` (a cell can lie in nested basins), else 0.
+kernel in_basin(f32 h, u8 code, i32 mask) → f32 {
+    if h ≤ 0.0 or (code ↦ i32) ∧ mask ≡ 0 then return 0.0
+
+    return h
+}
+
+# The standing water of the basin `mask` names, into water[slot]. One grouped
+# reduction keyed by the basin byte would be a single launch, but on Metal a
+# grouped reduction re-reads the grid once per bucket (256 here): 2.8 ms a
+# sample against about 0.04 ms for each plain sum.
+@ public
+kernel basin_water<size H, size W, size V>(tensor<vector<f32, size 4>, [H, W]> state, tensor<u8, [H, W]> basins, i32 mask, i32 slot, mut tensor<f32, [V]> water) → void {
+    water[slot] ← reduce via sum from state at [i, j] thread lane let s {
+        return in_basin(s[0], basins[[i, j]], mask)
+    }
+}
+
+# The standing water on land, into land[0].
+@ public
+kernel land_water<size H, size W>(tensor<vector<f32, size 4>, [H, W]> state, tensor<u8, [H, W]> kinds, mut tensor<f32, [1]> land) → void {
+    land[0] ← reduce via sum from state at [i, j] thread lane let s {
+        return on_land(s[0], kinds[[i, j]])
+    }
+}

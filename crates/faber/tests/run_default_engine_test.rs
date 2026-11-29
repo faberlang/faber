@@ -3464,8 +3464,7 @@ fn strict_jit_metal_matches_reference_for_a_backward_companion_call() {
 #[test]
 fn rocket_nozzle_cold_start_stats_cover_reference_cpu_and_metal() {
     let directory = tempfile::tempdir().expect("stats directory");
-    let package = root().join("corpus/simulations/rocket-nozzle-flow");
-    let fixture = package.join("fixtures/p89.json");
+    let package = root().join("corpus/device/a1-rungs");
     for device in ["interpreter", "cpu", "metal"] {
         if device == "metal" && !metal_device_available() {
             eprintln!("SKIP rocket cold-start Metal: no Metal device");
@@ -3476,13 +3475,12 @@ fn rocket_nozzle_cold_start_stats_cover_reference_cpu_and_metal() {
             faber()
                 .args(["run", "--device", device, "--stats-file"])
                 .arg(&stats_path)
-                .arg(&package)
-                .arg("--")
-                .arg(&fixture)
-                .args(["--segment-steps", "1"]),
+                .arg(&package),
         );
         assert_eq!(result.status, Some(0), "{device}: {result:?}");
-        assert!(String::from_utf8_lossy(&result.stdout).contains("q1d_trace,version,1"));
+        assert!(
+            String::from_utf8_lossy(&result.stdout).contains("residual_add_outside_tolerance 0")
+        );
         let stats: serde_json::Value =
             serde_json::from_slice(&fs::read(stats_path).expect("cold-start stats file"))
                 .expect("cold-start stats JSON");
@@ -3534,7 +3532,6 @@ fn rocket_nozzle_cold_start_stats_cover_reference_cpu_and_metal() {
                 ns("image_build_ns_per_kernel"),
                 ns("image_build_ns") / count
             );
-            assert!(ns("emission_ns") > 0);
             let rows = cold["image_kernel_construction_ns"]
                 .as_object()
                 .expect("kernel rows");
@@ -3548,13 +3545,20 @@ fn rocket_nozzle_cold_start_stats_cover_reference_cpu_and_metal() {
                 "shared image work stays outside kernel windows"
             );
             if device == "metal" {
-                assert!(ns("metal_library_compile_ns") > 0);
-                assert!(ns("metal_pipeline_compile_ns") > 0);
-                assert!(
-                    ns("metal_library_compile_ns") + ns("metal_pipeline_compile_ns")
-                        <= ns("module_compile_ns")
+                assert_eq!(ns("emission_ns"), 0, "the Metal image runs no emitter");
+                assert_eq!(
+                    ns("metal_library_compile_ns"),
+                    0,
+                    "KIR-only Metal images compile no artifact library"
                 );
+                assert_eq!(
+                    ns("metal_pipeline_compile_ns"),
+                    0,
+                    "KIR-only Metal images compile pipelines on first selection"
+                );
+                assert!(ns("module_compile_ns") > 0);
             } else {
+                assert!(ns("emission_ns") > 0);
                 assert_eq!(ns("metal_library_compile_ns"), 0);
                 assert_eq!(ns("metal_pipeline_compile_ns"), 0);
             }

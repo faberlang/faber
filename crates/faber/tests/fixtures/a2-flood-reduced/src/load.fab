@@ -1,0 +1,54 @@
++++ toml
+locale = "en"
+
++++ faber
+# A2 flood solver: lattice build and output encode (host side).
+#
+# The raw inputs are reinterpreted in bulk by `main` (`list<b8> ↦ tensor<E, [...]>
+# via le`, one pass each, no per-element loop). What stays here is the geo
+# lattice build, which is real host math, and the depth encode (one bulk
+# `list<f32> ↦ list<b8> via le`).
+
+import from "norma:math"
+
+# geo.f32 (read as tensor<f32, [GH, GW, 4]>, flattened row-major): GW x GH
+# lattice nodes, 4 F32 each (lat, lon, gamma, unused), turned into the
+# donor's vectorLattice: 3 vec4 per node,
+#   (n, tan lat), (ex, ex . east), (ey, ey . east).
+# The trig runs on the host in f64 and rounds to f32 once, as in the donor.
+@ public
+fn load_geo(list<f32> data, int nodes_count) → list<vector<f32, size 4>> {
+    mut list<vector<f32, size 4>> nodes ← []
+
+    for exclusive nodes_count let k {
+        let float lat ← data[4 * k] ↦ float
+        let float lon ← data[4 * k + 1] ↦ float
+        let float gamma ← data[4 * k + 2] ↦ float
+        let float cl ← math.cos(lat)
+        let float sl ← math.sin(lat)
+        let float co ← math.cos(lon)
+        let float so ← math.sin(lon)
+        let float cg ← math.cos(gamma)
+        let float sg ← math.sin(gamma)
+        # east = (-so, co, 0); north = (-sl co, -sl so, cl)
+        let float ex_x ← cg * -so + sg * (-sl * co)
+        let float ex_y ← cg * co + sg * (-sl * so)
+        let float ex_z ← cg * 0.0 + sg * cl
+        let float ey_x ← sg * -so - cg * (-sl * co)
+        let float ey_y ← sg * co - cg * (-sl * so)
+        let float ey_z ← sg * 0.0 - cg * cl
+        nodes.append([cl * co ↦ f32, cl * so ↦ f32, sl ↦ f32, sl ÷ cl ↦ f32] ↦ vector<f32, size 4>)
+        nodes.append([ex_x ↦ f32, ex_y ↦ f32, ex_z ↦ f32, cg ↦ f32] ↦ vector<f32, size 4>)
+        nodes.append([ey_x ↦ f32, ey_y ↦ f32, ey_z ↦ f32, sg ↦ f32] ↦ vector<f32, size 4>)
+    }
+
+    return nodes
+}
+
+# depth.f32: the h component of the final state, row-major, little-endian F32.
+# One bulk encode: every element becomes its four little-endian bytes, in list
+# order (`list<f32> ↦ list<b8> via le`, the reverse of the bulk decode in `main`).
+@ public
+fn encode_depth(list<f32> depth) → list<b8> {
+    return depth ↦ list<b8> via le
+}

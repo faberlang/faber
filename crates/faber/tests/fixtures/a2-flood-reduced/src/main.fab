@@ -1,0 +1,310 @@
++++ toml
+locale = "en"
+
++++ faber
+# A2 flood solver: headless host program (the launch graph).
+#
+#   faber run radix/corpus/acceptance/a2-flood -- <input-dir> <output-path>
+#
+# <input-dir> holds terrain.json, elev.f32, ocean.u8, basins.u8 and geo.f32
+# (the five inputs the run reads). <output-path> receives the
+# depth field h for every cell, row-major, little-endian F32 (5,555,856 bytes
+# for the 1227 x 1132 grid).
+#
+#   faber run radix/corpus/acceptance/a2-flood -- <input-dir> <output-path> <series-path>
+#
+# The solve is exactly STEPS = 109,185 adaptive steps. dt is produced by
+# `advance` from the wave speed `wave_speed` wrote, both on the device, and is
+# consumed by the stage kernels on the device. The host reads the clock after
+# each adaptive step group, as the donor does. Every 15 simulated minutes (and
+# at the start and the end) it records the donor app's series: gauge depth,
+# speed and heading, basin volumes and land water. Those are computed on the
+# device (src/sample.fab), so a sample reads a few dozen numbers, not the
+# state. The optional <series-path> receives them as CSV, one row per sample.
+# Each `do device` group is a checked device region: host tensor reads occur
+# only between groups, and a kernel error is reported at the group's `catch`
+# boundary.
+#
+# Oracle (acceptance): this case's oracle is NOT stdout — it is the depth
+# field the run writes (little-endian F32, 1227 x 1132), compared against
+# reference/depth.f32 by run.py (`--oracle` judge, reduced-grid accuracy
+# acceptance). No stdout oracle is attached (ruling 2026-11-04: never fake
+# one). Reference-lane status: the full 109,185-step solve exceeds 600 s on
+# the sequential MIR runner (recorded 2026-11-04); the oracle stays the
+# file compare and the device lanes carry the run.
+
+import from "norma:fs"
+
+import from "norma:json"
+
+import from "norma:process"
+
+import from "norma:time"
+
+import from "./params"
+
+import from "./load"
+
+import from "./kernels"
+
+import from "./sample"
+
+main {
+    let list<string> args ← process.argv()
+
+    if args.length() ≢ 2 and args.length() ≢ 3 {
+        print "usage: faber run a2-flood -- <input-dir> <output-path> [<series-path>]"
+        process.exit_process(2)
+    }
+
+    let string dir ← args.get(0) coalesce ""
+    let string out_path ← args.get(1) coalesce ""
+    let string series_path ← args.get(2) coalesce ""
+
+    # --- Inputs (host) -----------------------------------------------------
+    let json doc ← json.parse(fs.read_file<string>(dir + "/terrain.json"))
+    let params.Meta meta ← doc ↦ params.Meta
+    let int h ← meta.height
+    let int w ← meta.width
+    let int gh ← meta.geo.height
+    let int gw ← meta.geo.width
+
+    let size H ← h
+    let size W ← w
+    let size GH ← gh
+    let size GW ← gw
+    # Bulk reinterpretation of the raw files: one pass each, the byte count
+    # must match the extents exactly. ocean.u8 holds the kind plane directly.
+    let tensor<f32, [size H, size W]> elev ← fs.read_bytes(dir + "/elev.f32") ↦ tensor<f32, [size H, size W]> via le
+    let tensor<u8, [size H, size W]> kinds ← fs.read_bytes(dir + "/ocean.u8") ↦ tensor<u8, [size H, size W]>
+    let tensor<f32, [size GH, size GW, 4]> geo_raw ← fs.read_bytes(dir + "/geo.f32") ↦ tensor<f32, [size GH, size GW, 4]> via le
+    let list<f32> geo_flat ← geo_raw.flatten()
+    let tensor<vector<f32, size 4>, [size GH, size GW, 3]> geo ← load.load_geo(geo_flat, gh * gw) ↦ tensor<vector<f32, size 4>, [size GH, size GW, 3]>
+    let params.Params p ← params.make_params(meta, params.flip_profile())
+
+    # --- Series sites (host, once) -------------------------------------------
+    # Gauge cells and their grid bearing, and the basin bits. The bearing is the
+    # donor's geoAt: gamma interpolated bilinearly from the lattice in f64.
+    # The lists are walked as json values: the clif-jit host does not decode a
+    # list of records into a genus. An input set without them (the reduced-grid
+    # cross-check) records only the hour and the land water.
+    let value tree ← doc ↦ value
+    let map<string, value> root ↤ tree
+    let list<value> no_sites ← []
+    let value empty ← no_sites ↦ value
+    let value gauges_value ← root.get("gauges") coalesce empty
+    let value basins_value ← root.get("basins") coalesce empty
+    let list<value> gauge_sites ↤ gauges_value
+    let list<value> basin_sites ↤ basins_value
+    let int gauge_count ← gauge_sites.length()
+    let int basin_count ← basin_sites.length()
+    let size G ← gauge_count
+    mut list<i32> gauge_rows ← []
+    mut list<i32> gauge_cols ← []
+    mut list<f32> gauge_gamma ← []
+    mut string depth_header ← ""
+    mut string speed_header ← ""
+    mut string heading_header ← ""
+
+    for from gauge_sites let site {
+        let map<string, value> fields ↤ site
+        let value name_value ← fields.get("name") coalesce site
+        let value col_value ← fields.get("col") coalesce site
+        let value row_value ← fields.get("row") coalesce site
+        let string name ↤ name_value
+        let int col ↤ col_value
+        let int row ↤ row_value
+        gauge_rows.append(row ↦ i32)
+        gauge_cols.append(col ↦ i32)
+        let float gx ← (col ↦ float) ÷ (meta.geo.step ↦ float)
+        let float gy ← (row ↦ float) ÷ (meta.geo.step ↦ float)
+        let int x0 ← (gx ↦ int via floor).minimum(gw - 2)
+        let int y0 ← (gy ↦ int via floor).minimum(gh - 2)
+        let float fx ← gx - (x0 ↦ float)
+        let float fy ← gy - (y0 ↦ float)
+        let float g00 ← geo_flat.get((y0 * gw + x0) * 4 + 2) coalesce 0.0 ↦ float
+        let float g10 ← geo_flat.get((y0 * gw + x0 + 1) * 4 + 2) coalesce 0.0 ↦ float
+        let float g01 ← geo_flat.get(((y0 + 1) * gw + x0) * 4 + 2) coalesce 0.0 ↦ float
+        let float g11 ← geo_flat.get(((y0 + 1) * gw + x0 + 1) * 4 + 2) coalesce 0.0 ↦ float
+        let float bearing ← (g00 * (1.0 - fx) + g10 * fx) * (1.0 - fy) + (g01 * (1.0 - fx) + g11 * fx) * fy
+        gauge_gamma.append(bearing ↦ f32)
+        depth_header ← depth_header + "," + name + " depth_m"
+        speed_header ← speed_header + "," + name + " speed_mps"
+        heading_header ← heading_header + "," + name + " heading_deg"
+    }
+
+    mut string header ← "hour" + depth_header + speed_header + heading_header
+    mut list<i32> basin_masks ← []
+    mut list<i32> basin_slots ← []
+    mut i32 next_slot ← 0
+
+    for from basin_sites let site {
+        let map<string, value> fields ↤ site
+        let value name_value ← fields.get("name") coalesce site
+        let value bit_value ← fields.get("bit") coalesce site
+        let string name ↤ name_value
+        let int bit ↤ bit_value
+        header ← header + "," + name + " volume_km3"
+        basin_masks.append((1 ⇐ bit) ↦ i32)
+        basin_slots.append(next_slot)
+        next_slot ← next_slot + 1
+    }
+
+    header ← header + ",land water_km3"
+    mut tensor<u8, [size H, size W]> basins ← tensor<u8, [size H, size W]> {}
+
+    if basin_count ≻ 0 {
+        basins ← fs.read_bytes(dir + "/basins.u8") ↦ tensor<u8, [size H, size W]>
+    }
+
+    let tensor<i32, [size G]> rows ← gauge_rows ↦ tensor<i32, [size G]>
+    let tensor<i32, [size G]> cols ← gauge_cols ↦ tensor<i32, [size G]>
+    let tensor<f32, [size G]> gamma ← gauge_gamma ↦ tensor<f32, [size G]>
+    mut tensor<f32, [size G]> gauge_depth ← tf32[size G] {}
+    mut tensor<f32, [size G]> gauge_speed ← tf32[size G] {}
+    mut tensor<f32, [size G]> gauge_heading ← tf32[size G] {}
+    let size V ← basin_count.maximum(1)
+    mut tensor<f32, [size V]> water ← tf32[size V] {}
+    mut tensor<f32, [1]> land ← tf32[1] {}
+    # One cell, in km^2; a depth sum (m) times this over 1000 is km^3.
+    let float cell_km2 ← (meta.cell ↦ float) ÷ 1000.0 * ((meta.cell ↦ float) ÷ 1000.0)
+    mut string series ← header + "\n"
+
+    # --- Device-resident state ---------------------------------------------
+    # a: the state; b: step 1. Step 2 updates a in place, so a and b never
+    # swap.
+    mut tensor<vector<f32, size 4>, [size H, size W]> a ← tensor<vector<f32, size 4>, [size H, size W]> {}
+    mut tensor<vector<f32, size 4>, [size H, size W]> b ← tensor<vector<f32, size 4>, [size H, size W]> {}
+    mut tensor<f32, [24]> clock ← tf32[24] {}
+    mut tensor<f32, [size H, size W]> depth ← tf32[size H, size W] {}
+
+    # The timed window opens after inputs, params, and state tensors are ready.
+    # Clock waits follow the donor's step groups; full-state readbacks occur at
+    # the 15-minute simulation marks, including initial and final samples.
+    let int solve_start ← time.monotonic()
+
+    do device {
+        kernels.init_state(p, elev, kinds, mut a)
+        kernels.init_state(p, elev, kinds, mut b)
+        kernels.wave_speed(p, a, mut clock)
+    }
+    catch err {
+        print "a2-flood: kernel failure during initialization"
+        process.exit_process(1)
+    }
+
+    # A sample is due at the start, at every 15-minute mark, and at the end.
+    mut int steps ← 0
+    mut f32 next_readback_seconds ← 900.0
+    mut list<f32> clock_values ← clock.flatten()
+    mut bool sample_due ← true
+
+    while sample_due or steps ≺ params.STEPS {
+        if sample_due {
+            do device {
+                if gauge_count ≻ 0 {
+                    sample.gauges(a, rows, cols, gamma, mut gauge_depth, mut gauge_speed, mut gauge_heading)
+                }
+
+                for exclusive basin_count let k {
+                    sample.basin_water(a, basins, basin_masks.get(k) coalesce 0, basin_slots.get(k) coalesce 0, mut water)
+                }
+
+                sample.land_water(a, kinds, mut land)
+            }
+            catch err {
+                print "a2-flood: kernel failure during a sample"
+                process.exit_process(1)
+            }
+
+            let float hour ← ((clock_values.get(0) coalesce 0.0 ↦ float) + (clock_values.get(1) coalesce 0.0 ↦ float)) ÷ 3600.0
+            mut string row ← hour ↦ string
+
+            for from gauge_depth.flatten() let x {
+                row ← row + "," + (x ↦ string)
+            }
+
+            for from gauge_speed.flatten() let x {
+                row ← row + "," + (x ↦ string)
+            }
+
+            for from gauge_heading.flatten() let x {
+                row ← row + "," + (x ↦ string)
+            }
+
+            # water holds one depth sum per basin (one unused slot when there are none).
+            let list<f32> sums ← water.flatten()
+
+            for exclusive basin_count let k {
+                let f32 x ← sums.get(k) coalesce 0.0
+                row ← row + "," + ((x ↦ float) * cell_km2 ÷ 1000.0 ↦ string)
+            }
+
+            let f32 land_sum ← land.flatten().get(0) coalesce 0.0
+            row ← row + "," + ((land_sum ↦ float) * cell_km2 ÷ 1000.0 ↦ string)
+            series ← series + row + "\n"
+            sample_due ← false
+        }
+
+        if steps ≺ params.STEPS {
+            let f32 simulated_seconds ← clock_values.get(0) coalesce 0.0 + clock_values.get(1) coalesce 0.0
+            let f32 current_dt ← clock_values.get(2) coalesce 0.0
+            let f32 step_estimate ← (next_readback_seconds - simulated_seconds) / current_dt.maximum(0.001) * 0.999
+            let int batch_steps ← (step_estimate ↦ int via ceil).maximum(1).minimum(400)
+            let int batch_end ← (steps + batch_steps).minimum(params.STEPS)
+
+            do device {
+                for range steps ‥ batch_end let k {
+                    kernels.advance(p, mut clock)
+
+                    if k % params.POTENTIAL_EVERY ≡ 0 {
+                        kernels.potential(p, elev, kinds, geo, clock, mut a)
+                    }
+
+                    kernels.stage1(p, elev, kinds, geo, clock, a, mut b)
+                    kernels.stage2(p, elev, kinds, geo, clock, b, mut a)
+                    kernels.wave_speed(p, a, mut clock)
+                }
+            }
+            catch err {
+                print "a2-flood: kernel failure during the run"
+                process.exit_process(1)
+            }
+
+            steps ← batch_end
+
+            # Match the donor's clock() wait after each step group.
+            clock_values ← clock.flatten()
+            let f32 updated_seconds ← clock_values.get(0) coalesce 0.0 + clock_values.get(1) coalesce 0.0
+
+            if updated_seconds ≥ next_readback_seconds or steps ≡ params.STEPS {
+                sample_due ← true
+            }
+
+            while next_readback_seconds ≤ updated_seconds {
+                next_readback_seconds ← next_readback_seconds + 900.0
+            }
+        }
+    }
+
+    # The last sample's reads close the timed solve; depth encoding is output work.
+    let int solve_ns ← time.monotonic() - solve_start
+    let string solve_text ← "a2-flood: solve_ns " + (solve_ns ↦ string)
+    print solve_text
+
+    # Preserve the depth-only result file, but keep its projection outside solve timing.
+    do device {
+        kernels.depth_plane(a, mut depth)
+    }
+    catch err {
+        print "a2-flood: kernel failure during depth output"
+        process.exit_process(1)
+    }
+
+    let list<f32> flat ← depth.flatten()
+    fs.write_bytes(out_path, load.encode_depth(flat))
+
+    if series_path ≢ "" {
+        fs.write_file(series_path, series)
+    }
+}
