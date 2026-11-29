@@ -716,3 +716,20 @@ fn walk_func_decl_walks_param_alias_and_default() {
         "must visit the param type, name, alias, then default expression"
     );
 }
+
+#[test]
+fn shaped_conversion_carrier_walks_operand_type_and_optional_recovery() {
+    let mut probe = DepthProbe::new();
+    let mut conversion = crate::ShapedConversioExpr {
+        expr: Box::new(lit_expr(1)),
+        target: infer_type(),
+        via: None,
+        recovery: Some(Box::new(lit_expr(2))),
+    };
+    super::walk_shaped_conversio_expr(&mut probe, &conversion);
+    assert_eq!((probe.expr_visits, probe.type_visits), (2, 1));
+    conversion.recovery = None;
+    let mut probe = DepthProbe::new();
+    super::walk_shaped_conversio_expr(&mut probe, &conversion);
+    assert_eq!((probe.expr_visits, probe.type_visits), (1, 1));
+}

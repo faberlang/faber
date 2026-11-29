@@ -52,4 +52,7 @@ pub use span::Spanned;
 /// Ordered comment and newline payloads defined in `trivia.rs`.
 pub use trivia::{CommentLine, Newline, Trivia};
 /// Read-only visitor callbacks, selected walkers, and depth reports from `visit.rs`.
-pub use visit::{DepthExceeded, MAX_VISIT_DEPTH, Visitor, walk_expr, walk_stmt, walk_type_expr};
+pub use visit::{
+    DepthExceeded, MAX_VISIT_DEPTH, Visitor, walk_expr, walk_shaped_conversio_expr, walk_stmt,
+    walk_type_expr,
+};

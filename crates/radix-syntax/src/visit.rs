@@ -2,8 +2,8 @@
 //!
 //! [`Visitor`] receives borrowed syntax and separates callbacks from recursion.
 //! Defaults dispatch to walkers; an override must call the matching walker to
-//! retain that descent. Only statement, expression, and type-expression walkers
-//! are re-exported at the crate root; the program and block walkers stay
+//! retain that descent. Statement, expression, type-expression, and shaped
+//! conversion carrier walkers are re-exported; the program and block walkers stay
 //! crate-internal, so outside this crate their default descent is reachable
 //! only through the `visit_program` and `visit_block` callbacks. No interner or
 //! semantic side table is needed: identifiers are passed through, not
@@ -39,8 +39,8 @@ use super::ast::{
     Ident, IfBody, ImportKind, IndexExpr, IntervallumExpr, IunctaExpr, LiftExtent, MemberExpr,
     NonNullExpr, NonNullKind, ObjectExpr, OptionalChainExpr, OptionalChainKind, Pattern,
     PatternBind, Program, RangeBoundExpr, ReductaExpr, ScanExpr, ScriptumExpr, SecusClause,
-    SortExpr, Stmt, StmtKind, TernaryExpr, TypeCheckExpr, TypeExpr, TypeExprKind, TypeParam,
-    UnaryExpr, VerteExpr,
+    ShapedConversioExpr, SortExpr, Stmt, StmtKind, TernaryExpr, TypeCheckExpr, TypeExpr,
+    TypeExprKind, TypeParam, UnaryExpr, VerteExpr,
 };
 
 /// Largest zero-based guarded entry depth accepted by the walkers.
@@ -664,6 +664,18 @@ fn walk_conversio_expr<V: Visitor>(visitor: &mut V, conversio: &ConversioExpr) {
     visitor.visit_expr(&conversio.expr);
     let ConversioTarget::Explicit(ty) = &conversio.target;
     visitor.visit_type_expr(ty);
+    if let Some(recovery) = &conversio.recovery {
+        visitor.visit_expr(recovery);
+    }
+}
+
+/// Walk the operand, element type, and optional recovery of a shaped conversion.
+///
+/// The carrier is not yet an expression variant; callers must explicitly invoke
+/// this helper until shaped syntax is admitted.
+pub fn walk_shaped_conversio_expr<V: Visitor>(visitor: &mut V, conversio: &ShapedConversioExpr) {
+    visitor.visit_expr(&conversio.expr);
+    visitor.visit_type_expr(&conversio.target);
     if let Some(recovery) = &conversio.recovery {
         visitor.visit_expr(recovery);
     }
