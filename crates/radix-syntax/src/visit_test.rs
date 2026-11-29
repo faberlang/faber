@@ -117,16 +117,25 @@ fn shallow_expr_walk_succeeds() {
 
 #[test]
 fn expr_at_max_depth_succeeds() {
-    // Left spine depths 0..=MAX: root Binary at 0, leaf entry at MAX.
-    let expr = deep_binary_chain(MAX_VISIT_DEPTH);
-    let mut probe = DepthProbe::new();
-    probe.visit_expr(&expr);
-    assert!(
-        probe.exceeded_at.is_none(),
-        "depth {MAX_VISIT_DEPTH} must be allowed, got {:?}",
-        probe.exceeded_at
-    );
-    assert!(probe.expr_visits > MAX_VISIT_DEPTH);
+    // Left spine depths 0..=MAX: root Binary at 0, leaf entry at MAX. Run on
+    // a small-stack thread so per-level frame growth past the limit overflows
+    // and fails the test instead of hiding under the default 8 MiB stack.
+    std::thread::Builder::new()
+        .stack_size(256 * 1024)
+        .spawn(|| {
+            let expr = deep_binary_chain(MAX_VISIT_DEPTH);
+            let mut probe = DepthProbe::new();
+            probe.visit_expr(&expr);
+            assert!(
+                probe.exceeded_at.is_none(),
+                "depth {MAX_VISIT_DEPTH} must be allowed, got {:?}",
+                probe.exceeded_at
+            );
+            assert!(probe.expr_visits > MAX_VISIT_DEPTH);
+        })
+        .expect("spawn small-stack depth-limit thread")
+        .join()
+        .expect("depth-limit walk must stay within a small stack");
 }
 
 #[test]
