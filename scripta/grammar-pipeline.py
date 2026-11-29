@@ -995,7 +995,11 @@ QUOTED_LANG_PROSE_RE = re.compile(r"(?:^|\W)(?:la|en)\s+$")
 
 
 def is_non_translatable_inline(prev_prose: str, inner: str) -> bool:
-    """Leave markdown anchor slugs and `la`/`en` quoted keywords untranslated."""
+    """Leave locale-invariant spans, markdown anchor slugs and `la`/`en` quoted keywords untranslated.
+
+    Locale-invariant spans are the members of LOCALE_INVARIANT_INLINE_SPANS; they read the
+    same in every locale and must not be substituted.
+    """
     return (
         inner in LOCALE_INVARIANT_INLINE_SPANS
         or bool(ANCHOR_SLUG_RE.fullmatch(inner))
