@@ -126,3 +126,198 @@ fn field_axis_formal_witnesses_key_by_the_caller_origin() {
     let local = types.intern_index(IndexExpr::Runtime(RuntimeExtentId::ScalarBinding(DefId(8))));
     assert!(!formal_witness_is_field_axis(&types, local));
 }
+
+#[test]
+fn monomorphization_runaway_shape_resolution_requires_interned_successor() {
+    let mut types = TypeTable::new();
+    let parameter = Symbol(70);
+    let n = types.intern_index(IndexExpr::Param(parameter));
+    let next = types.intern_index(IndexExpr::Affine { base: n, offset: 1 });
+    let three = types.intern_index(IndexExpr::Literal(3));
+    let mut parent = MirShapeBindings::default();
+    parent.insert(parameter, three);
+
+    // Both worklists resolve child shapes through this immutable arena: they
+    // cannot manufacture the next literal if it was not already interned.
+    assert_eq!(resolve_parent_shape_binding(&types, n, &parent), Some(three));
+    assert_eq!(resolve_parent_shape_binding(&types, next, &parent), None);
+    let four = types.intern_index(IndexExpr::Literal(4));
+    assert_eq!(resolve_parent_shape_binding(&types, next, &parent), Some(four));
+    parent.insert(parameter, four);
+    assert_eq!(resolve_parent_shape_binding(&types, next, &parent), None);
+}
+
+#[test]
+fn monomorphization_runaway_local() {
+    use radix_hir::LibraryRegistry;
+    use radix_runtime_contract::display_tokens::DisplayTokens;
+    use radix_semantic::analyzed_application::AnalysisStamp;
+    use radix_semantic::locale::{LocalePack, workspace_locale_pack_path};
+    use radix_semantic::{
+        FunctionFactTable, PassConfig, QualifiedIdentityTable, ResolvedUseIndex, capability::FunctionProvenanceTable,
+    };
+    use radix_target::Target;
+
+    let pack = LocalePack::from_toml_path(workspace_locale_pack_path("en")).unwrap();
+    let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack("main {}", &pack));
+    let mut config = PassConfig::for_target(Target::MirClif);
+    config.locale_pack = Some(pack);
+    let analysis = radix_semantic::analyze(parsed.program.as_ref().unwrap(), &config, &mut parsed.interner);
+    assert!(analysis.success());
+    let libraries = LibraryRegistry::default();
+    let facts = FunctionFactTable::default();
+    let uses = ResolvedUseIndex::default();
+    let identities = QualifiedIdentityTable::default();
+    let provenance = FunctionProvenanceTable::default();
+    let display = DisplayTokens::latin();
+    let unit = AnalyzedModuleApplicationView {
+        stamp: AnalysisStamp::from_persisted(1),
+        hir: analysis.hir.as_ref().unwrap(),
+        types: &analysis.types,
+        shape_obligations: &analysis.shape_obligations,
+        kernel_requirements: &analysis.kernel_requirements,
+        kernel_eligibility: &analysis.kernel_eligibility,
+        tensor_edge_policies: &analysis.tensor_edge_policies,
+        resolver: &analysis.resolver,
+        annotation_contracts: &analysis.annotation_contracts,
+        libraries: &libraries,
+        function_facts: &facts,
+        resolved_uses: &uses,
+        qualified_identities: &identities,
+        package_import_identities: None,
+        provenance: &provenance,
+        radix_lanes: &analysis.radix_lanes,
+        gpu_builtins: &analysis.gpu_builtins,
+        cli_program: None,
+        display_tokens: &display,
+        interner: &parsed.interner,
+    };
+    for growing in [false, true] {
+        let mut types = analysis.types.clone();
+        let mut interner = parsed.interner.clone();
+        let name = interner.intern("T");
+        let param = types.intern(Type::Param(name));
+        let child = if growing { types.array(param) } else { param };
+        let initial = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+        let mut concrete = initial;
+        if growing {
+            for _ in 0..=MAX_MONOMORPHIZATIONS {
+                concrete = types.array(concrete);
+            }
+        }
+        let span = Span::default();
+        let source = DefId(42);
+        let make_function = |id, source, arg| MirFunction {
+            id: MirFunctionId(id),
+            source,
+            name: None,
+            params: vec![],
+            locals: vec![],
+            temps: vec![],
+            blocks: vec![MirBlock {
+                id: MirBlockId(0),
+                span,
+                statements: vec![MirStatement {
+                    kind: MirStatementKind::Call {
+                        destination: None,
+                        callee: MirCallee::definition_with_type_args(DefId(42), vec![MirType::semantic(arg)]),
+                        args: vec![],
+                    },
+                    span,
+                }],
+                terminator: MirTerminator { kind: MirTerminatorKind::Return(None), span },
+            }],
+            return_ty: MirType::semantic(types.primitive(Primitive::Vacuum)),
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            shader_stage: None,
+            span,
+        };
+        let template = make_function(1, Some(source), child);
+        let root = make_function(0, None, initial);
+        let s = Symbol(0);
+        let diagnostics = DiagnosticSymbols {
+            format_templates: [s; 3],
+            separator: s,
+            nihil: s,
+            lockstep_length_mismatch: s,
+            ordo_no_member: s,
+            potentia_negative_exponent: s,
+            numerus_division_failed: s,
+            modulus_division_failed: s,
+            numerus_overflow: s,
+            negative_shift_count: s,
+            range_step_not_positive: s,
+            map_changed_size: s,
+            ponde_invalid_index: s,
+            accipe_invalid_index: s,
+            at_out_of_range: s,
+            slice_out_of_range: s,
+            take_out_of_range: s,
+            take_last_out_of_range: s,
+            drop_out_of_range: s,
+            ranged_push_past_maximum: s,
+            ranged_remove_below_minimum: s,
+            bounded_push_past_capacity: s,
+            rounding_hints: [s; 4],
+        };
+        let mut lowerer = MirLowerer {
+            unit,
+            types: &types,
+            interner: &interner,
+            options: MirLoweringOptions::default(),
+            empty_textus: s,
+            diagnostics,
+            errors: vec![],
+            functions: vec![root, template.clone()],
+            closure_environments: vec![],
+            device_function_metadata: Default::default(),
+            kernel_eligibility_rejections: vec![],
+            grid_reduction_launch_bodies: vec![],
+            pending_tensor_limes: Arc::new(Mutex::new(vec![])),
+            deferred_tensor_limes: vec![],
+            struct_field_types: None,
+            struct_type_params: Default::default(),
+        };
+        let index = MirFunctionIndex::for_functions(&lowerer.functions);
+        let mut state = MonomorphizationState {
+            lowerer: &mut lowerer,
+            templates: FxHashMap::from_iter([(source, template)]),
+            prelaunch_templates: Default::default(),
+            generic_param_order: FxHashMap::from_iter([(
+                source,
+                vec![OrderedParam { name, kind: ParamKind::Typus, runtime_witness: None }],
+            )]),
+            struct_fields: Arc::new(FxHashMap::default()),
+            type_index: ExistingTypeIndex::build(&types),
+            monomorphizations: vec![],
+            instance_index: Default::default(),
+            function_index: index,
+            next_id: MirFunctionId(2),
+            contract_methods: Default::default(),
+            genus_methods: Default::default(),
+        };
+        state.run();
+        if growing {
+            assert_eq!(state.monomorphizations.len(), MAX_MONOMORPHIZATIONS);
+            assert_eq!(state.instance_index.len(), MAX_MONOMORPHIZATIONS);
+            assert_eq!(state.lowerer.errors.len(), 1);
+            assert_eq!(
+                state.lowerer.errors[0].issue,
+                "invalid_mir_generic_monomorphization_limit_exceeded_1024"
+            );
+        } else {
+            assert!(state.lowerer.errors.is_empty(), "{:?}", state.lowerer.errors);
+            assert_eq!(state.monomorphizations.len(), 1);
+            let id = state.monomorphizations[0].function;
+            let instance = state.lowerer.functions.iter().find(|f| f.id == id).unwrap();
+            let MirStatementKind::Call { callee: MirCallee::Function(target), .. } =
+                &instance.blocks[0].statements[0].kind
+            else {
+                panic!("recursive call was not rewritten");
+            };
+            assert_eq!(*target, id);
+        }
+    }
+}

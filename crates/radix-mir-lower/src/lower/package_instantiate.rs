@@ -2816,3 +2816,7 @@ fn find_literal_index(types: &TypeTable, value: u64) -> Option<radix_semantic::I
         matches!(types.get_index(id), IndexExpr::Literal(found) if *found == value).then_some(id)
     })
 }
+
+#[cfg(test)]
+#[path = "package_runaway_test.rs"]
+mod runaway_tests;
