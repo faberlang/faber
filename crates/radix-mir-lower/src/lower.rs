@@ -1789,13 +1789,10 @@ struct CallableLoweringConfig<'input> {
     /// Whether the source body was checked as a declared kernel entry. Inferred variants may
     /// carry a kernel MIR role without having been checked under that admission context.
     kernel_slice_aliases_admitted: bool,
-    /// Top-of-kernel uniform `assert`/`require` expressions hoisted into a host prelaunch check.
-    skip_prelaunch_expr_ids: FxHashSet<HirId>,
 }
 
 struct PrelaunchPrefixPlan {
     statements: Vec<HirStatement>,
-    skip_expr_ids: FxHashSet<HirId>,
     has_throw: bool,
     span: Span,
 }
@@ -2125,9 +2122,6 @@ impl<'a> MirLowerer<'a> {
             && shader_stage.is_some())
         .then(|| self.extract_kernel_prelaunch_plan(&target))
         .flatten();
-        let skip_prelaunch_expr_ids = prelaunch_plan
-            .as_ref()
-            .map_or_else(FxHashSet::default, |plan| plan.skip_expr_ids.clone());
         let CallableLoweringParts {
             params,
             locals,
@@ -2151,7 +2145,6 @@ impl<'a> MirLowerer<'a> {
                 target,
                 def_id,
                 kernel_slice_aliases_admitted: function.is_kernel,
-                skip_prelaunch_expr_ids,
             },
         );
         // A launched body whose grid result is a whole-grid reduction needs a second, sequential
@@ -2216,8 +2209,9 @@ impl<'a> MirLowerer<'a> {
 
     /// Collect the contiguous prefix of launch-uniform `assert` and `require ... throw` checks
     /// at the top of a kernel body (including any immutable launch-uniform `Local` bindings they
-    /// depend on). Returned `skip_expr_ids` omits only the checks from device lowering while
-    /// keeping `Local`s in place for later lane statements.
+    /// depend on) for a host prelaunch companion function. The checks also stay in the device
+    /// body: a device caller may inline this body into its own lane, and only the companion is
+    /// reachable from a dispatch edge.
     fn extract_kernel_prelaunch_plan(&self, target: &CallableLoweringTarget<'_>) -> Option<PrelaunchPrefixPlan> {
         let callable = target.hir_function();
         let body = callable.body.as_ref()?;
@@ -2239,7 +2233,6 @@ impl<'a> MirLowerer<'a> {
         }
 
         let mut statements = Vec::new();
-        let mut skip_expr_ids = FxHashSet::default();
         let mut has_throw = false;
         let mut last_check_len = 0usize;
 
@@ -2265,7 +2258,6 @@ impl<'a> MirLowerer<'a> {
                                 .as_deref()
                                 .is_none_or(|msg| self.is_prelaunch_uniform_expr(msg, &uniform_defs)) =>
                     {
-                        skip_expr_ids.insert(expr.id);
                         statements.push(stmt.clone());
                         last_check_len = statements.len();
                     }
@@ -2296,7 +2288,6 @@ impl<'a> MirLowerer<'a> {
                         {
                             has_throw = true;
                         }
-                        skip_expr_ids.insert(expr.id);
                         statements.push(stmt.clone());
                         last_check_len = statements.len();
                     }
@@ -2306,11 +2297,11 @@ impl<'a> MirLowerer<'a> {
             }
         }
 
-        if last_check_len == 0 || skip_expr_ids.is_empty() {
+        if last_check_len == 0 {
             return None;
         }
         statements.truncate(last_check_len);
-        Some(PrelaunchPrefixPlan { statements, skip_expr_ids, has_throw, span: body.span })
+        Some(PrelaunchPrefixPlan { statements, has_throw, span: body.span })
     }
 
     fn is_prelaunch_uniform_expr(&self, expr: &HirExpression, uniform_defs: &FxHashSet<DefId>) -> bool {
@@ -2518,7 +2509,6 @@ impl<'a> MirLowerer<'a> {
         builder.air_coordinates = self.unit.radix_lanes.lane_for(config.def_id) == Some(radix_semantic::RadixLane::Air);
         builder.declared_return = Some(MirType::semantic(config.declared_return_ty));
         builder.kernel_slice_aliases_admitted = config.kernel_slice_aliases_admitted;
-        builder.skip_prelaunch_expr_ids = config.skip_prelaunch_expr_ids.clone();
         builder.function_shape_relations = function_shape_relations;
         builder.formal_parameter_offset = formal_parameter_offset;
         builder.size_params = size_param_names(&callable.type_params);
@@ -3467,8 +3457,6 @@ pub struct FunctionBuilder<'a> {
     /// Least values that enclosing `si` conditions prove for immutable bindings
     /// while their then-blocks lower; range lowering reads them as bound facts.
     guard_floors: Vec<(DefId, i128)>,
-    /// Prelaunch `assert`/`require` statements already extracted to a host companion function.
-    skip_prelaunch_expr_ids: FxHashSet<HirId>,
 }
 
 impl<'a> FunctionBuilder<'a> {
@@ -3550,7 +3538,6 @@ impl<'a> FunctionBuilder<'a> {
             lane_region: None,
             returned_grid_reduction: false,
             guard_floors: Vec::new(),
-            skip_prelaunch_expr_ids: FxHashSet::default(),
         }
     }
 

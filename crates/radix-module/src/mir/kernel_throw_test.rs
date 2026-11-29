@@ -230,3 +230,77 @@ fn the_callers_own_throw_precedes_the_appended_callee_blocks_in_block_order() {
     // The composed callee blocks are appended after the caller's own blocks.
     assert_eq!(texts, ["too large", "very negative lane", "negative lane"]);
 }
+
+/// The corpus lane spelling: a failable helper called from inside a
+/// `thread lane` body, so its throws compose into the caller's lane region.
+const INLINED_LANE: &str = r#"
+@ kernel
+fn guard(f32 v) → f32 ⇥ string {
+    if v + 2.5 ≺ 0.0 {
+        throw "very negative lane"
+    }
+    if v ≺ 0.0 {
+        throw "negative lane"
+    }
+    return v * 2.0
+}
+
+@ kernel
+@ public
+fn scale(tensor<f32, [8]> src, mut tensor<f32, [8]> dst) → void ⇥ string {
+    for from src at [k] thread lane let v {
+        dst[k] ← guard(v)
+    }
+}
+
+@ cli "kernel-throw-inline-lane"
+main args args {
+    mut tensor<f32, [8]> src ← tf32[8] {}
+    mut tensor<f32, [8]> dst ← tf32[8] {}
+    do all {
+        scale(src, mut dst)
+    }
+    catch err {
+        print err
+    }
+}
+"#;
+
+#[test]
+fn an_inlined_lane_helper_keeps_its_throw_sites_beside_its_prelaunch_companion() {
+    let unit = analyze(INLINED_LANE);
+    let lowered =
+        lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default()).expect("device lowering validates");
+    let functions = &lowered.validated.program().functions;
+    let error_sites = |function: &radix_mir::MirFunction| {
+        function
+            .blocks
+            .iter()
+            .filter(|block| matches!(block.terminator.kind, MirTerminatorKind::ReturnError(_)))
+            .count()
+    };
+    let caller = functions
+        .iter()
+        .find(|function| {
+            function
+                .name
+                .is_some_and(|symbol| lowered.interner.resolve(symbol) == "scale")
+        })
+        .expect("scale lowers");
+    assert_eq!(
+        error_sites(caller),
+        2,
+        "the caller's composed lane region keeps both inlined sites: {caller:#?}"
+    );
+
+    let companions: Vec<_> = functions
+        .iter()
+        .filter(|function| function.source.is_none() && function.error_ty.is_some())
+        .collect();
+    assert_eq!(companions.len(), 1, "one prelaunch companion survives: {companions:#?}");
+    assert_eq!(
+        error_sites(companions[0]),
+        2,
+        "the companion still evaluates both checks: {companions:#?}"
+    );
+}

@@ -710,7 +710,6 @@ impl MirLowerer<'_> {
                     target: CallableLoweringTarget::Function(&variant),
                     def_id: item.def_id,
                     kernel_slice_aliases_admitted: false,
-                    skip_prelaunch_expr_ids: handroll::FxHashSet::default(),
                 },
             );
             if !parts.errors.is_empty() {

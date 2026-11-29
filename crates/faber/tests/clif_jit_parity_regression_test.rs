@@ -84,6 +84,31 @@ fn first_error_code(stderr: &str) -> Option<&str> {
 }
 
 #[test]
+fn clif_jit_lane_kernel_launch_cases_match_golden() {
+    for case in [
+        "inlined-throws-report-the-first-site-in-program-order",
+        "inlined-data-dependent-throw",
+    ] {
+        let source = root()
+            .join("corpus/behavior/kernel-launch")
+            .join(case)
+            .join("main.fab");
+        let output = run_clif_jit(&source);
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "{case}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            output.stdout,
+            golden_section_from(&source).expect("corpus stdout golden"),
+            "{case}: clif-jit output matches its corpus golden"
+        );
+    }
+}
+
+#[test]
 fn boxed_tensor_type_checks_on_valor_run_natively_and_match_golden() {
     for source in [
         root().join("corpus/reference/conversio/valor/valor-composita-tags.fab"),

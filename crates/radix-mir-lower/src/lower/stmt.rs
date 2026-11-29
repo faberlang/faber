@@ -95,11 +95,6 @@ impl HirVisitor for FunctionBuilder<'_> {
                 .push(MirError::unsupported(stmt.span, "statement after a MIR terminator"));
             return;
         }
-        if let HirStatementKind::Expr(expr) = &stmt.kind
-            && self.skip_prelaunch_expr_ids.contains(&expr.id)
-        {
-            return;
-        }
 
         match &stmt.kind {
             HirStatementKind::Local(local) => {
