@@ -33,8 +33,8 @@ use crate::nodes::{
     DefId, HirAnnotation, HirAnnotationValue, HirArrayElement, HirBlock, HirCallArg, HirCape,
     HirCasuArm, HirConversioTarget, HirExpression, HirExpressionKind, HirField, HirFunction,
     HirImportItem, HirItem, HirItemKind, HirLocal, HirMethod, HirModule, HirNonNullKind,
-    HirObjectField, HirObjectKey, HirOptionalChainKind, HirParam, HirPattern, HirStatement,
-    HirStatementKind, HirTypeParam, HirVariant,
+    HirObjectField, HirObjectKey, HirOptionalChainKind, HirParam, HirPattern, HirShapedConversio,
+    HirShapedConversioAssign, HirStatement, HirStatementKind, HirTypeParam, HirVariant,
 };
 use radix_lexer::Symbol;
 
@@ -743,6 +743,49 @@ pub fn walk_expr<V: HirVisitor>(visitor: &mut V, expr: &HirExpression) {
                 visitor.visit_expr(opener);
             }
         }
+    }
+}
+
+/// Visit the expression children of an unattached shaped conversion carrier.
+pub fn walk_shaped_conversion<V: HirVisitor>(visitor: &mut V, conversion: &HirShapedConversio) {
+    visitor.visit_expr(&conversion.source);
+    if let Some(recovery) = &conversion.recovery {
+        visitor.visit_expr(recovery);
+    }
+}
+
+/// Visit the expression children of an unattached shaped assignment carrier.
+pub fn walk_shaped_conversion_assign<V: HirVisitor>(
+    visitor: &mut V,
+    assignment: &HirShapedConversioAssign,
+) {
+    visitor.visit_expr(&assignment.target);
+    visitor.visit_expr(&assignment.source);
+    if let Some(recovery) = &assignment.recovery {
+        visitor.visit_expr(recovery);
+    }
+}
+
+/// Mutably visit the expression children of an unattached shaped conversion carrier.
+pub fn walk_shaped_conversion_mut<V: HirVisitorMut>(
+    visitor: &mut V,
+    conversion: &mut HirShapedConversio,
+) {
+    visitor.visit_expr_mut(&mut conversion.source);
+    if let Some(recovery) = &mut conversion.recovery {
+        visitor.visit_expr_mut(recovery);
+    }
+}
+
+/// Mutably visit the expression children of an unattached shaped assignment carrier.
+pub fn walk_shaped_conversion_assign_mut<V: HirVisitorMut>(
+    visitor: &mut V,
+    assignment: &mut HirShapedConversioAssign,
+) {
+    visitor.visit_expr_mut(&mut assignment.target);
+    visitor.visit_expr_mut(&mut assignment.source);
+    if let Some(recovery) = &mut assignment.recovery {
+        visitor.visit_expr_mut(recovery);
     }
 }
 

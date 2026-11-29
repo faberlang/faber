@@ -266,3 +266,47 @@ fn reduced_coordinates_are_those_not_kept_as_plain_keys() {
     let lone = path(16, i);
     assert_eq!(reduction_reduced_coordinates(&coordinates, &lone), vec![1]);
 }
+
+#[test]
+fn shaped_conversion_carriers_preserve_operands_and_tails() {
+    use super::{
+        HirExpression, HirExpressionKind, HirId, HirLiteral, HirShapedConversio,
+        HirShapedConversioAssign,
+    };
+    use radix_lexer::{Span, Symbol};
+    use radix_types::TypeId;
+
+    let expr = |id| {
+        Box::new(HirExpression {
+            id: HirId(id),
+            kind: HirExpressionKind::Literal(HirLiteral::Int(id.into())),
+            ty: None,
+            span: Span::new(id, id + 1),
+        })
+    };
+    let conversion = HirShapedConversio {
+        source: expr(1),
+        target_element: TypeId(2),
+        params: vec![Symbol(3)],
+        recovery: Some(expr(4)),
+        span: Span::new(1, 5),
+    };
+    assert_eq!(conversion.source.id, HirId(1));
+    assert_eq!(conversion.target_element, TypeId(2));
+    assert_eq!(conversion.params, vec![Symbol(3)]);
+    assert_eq!(conversion.recovery.unwrap().id, HirId(4));
+    assert_eq!(conversion.span, Span::new(1, 5));
+
+    let assignment = HirShapedConversioAssign {
+        target: expr(5),
+        source: expr(6),
+        params: vec![],
+        recovery: None,
+        span: Span::new(5, 7),
+    };
+    assert_eq!(assignment.target.id, HirId(5));
+    assert_eq!(assignment.source.id, HirId(6));
+    assert!(assignment.params.is_empty());
+    assert!(assignment.recovery.is_none());
+    assert_eq!(assignment.span, Span::new(5, 7));
+}

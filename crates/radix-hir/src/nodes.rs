@@ -69,6 +69,41 @@ where
     Option::<T>::deserialize(deserializer)
 }
 
+/// Unattached HIR data for an authored elementwise conversion (`↠`).
+///
+/// This carrier is not an expression variant: it does not admit syntax or
+/// permit execution before lowering and typechecking support are in place.
+#[derive(Debug, Clone)]
+pub struct HirShapedConversio {
+    /// Aggregate operand.
+    pub source: Box<HirExpression>,
+    /// Scalar target element type, not an interval.
+    pub target_element: TypeId,
+    /// Authored `via` hint symbols.
+    pub params: Vec<Symbol>,
+    /// Authored `⊥` fallback, when present.
+    pub recovery: Option<Box<HirExpression>>,
+    /// Span of the entire conversion.
+    pub span: Span,
+}
+
+/// Unattached HIR data for an authored shaped assignment (`↞`).
+///
+/// This carrier is not an expression variant and cannot reach a backend.
+#[derive(Debug, Clone)]
+pub struct HirShapedConversioAssign {
+    /// Destination place.
+    pub target: Box<HirExpression>,
+    /// Aggregate source.
+    pub source: Box<HirExpression>,
+    /// Authored `via` hint symbols.
+    pub params: Vec<Symbol>,
+    /// Authored `⊥` fallback, when present.
+    pub recovery: Option<Box<HirExpression>>,
+    /// Span of the entire assignment.
+    pub span: Span,
+}
+
 /// Stable identity for a named semantic definition.
 ///
 /// Most `DefId` values come from name resolution; lowering also allocates

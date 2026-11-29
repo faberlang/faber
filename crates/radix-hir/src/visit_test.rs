@@ -1005,3 +1005,57 @@ fn mutable_statement_walk_rewrites_return_and_guard_children() {
     // tail is `Vacua`, which the marker leaves alone and the collector ignores.
     assert_eq!(collector.seen, vec![99, 99]);
 }
+
+#[test]
+fn shaped_conversion_carrier_walkers_visit_all_expression_children() {
+    use crate::nodes::{HirShapedConversio, HirShapedConversioAssign};
+    use radix_types::TypeId;
+
+    fn literal(n: u64) -> Box<HirExpression> {
+        Box::new(HirExpression {
+            id: HirId(n as u32),
+            kind: HirExpressionKind::Literal(HirLiteral::Int(n)),
+            ty: None,
+            span: Span::default(),
+        })
+    }
+    struct Increment;
+    impl HirVisitorMut for Increment {
+        fn visit_expr_mut(&mut self, expr: &mut HirExpression) {
+            if let HirExpressionKind::Literal(HirLiteral::Int(n)) = &mut expr.kind {
+                *n += 10;
+            }
+            walk_expr_mut(self, expr);
+        }
+    }
+    let mut conversion = HirShapedConversio {
+        source: literal(1),
+        target_element: TypeId(0),
+        params: vec![],
+        recovery: Some(literal(2)),
+        span: Span::default(),
+    };
+    let mut assignment = HirShapedConversioAssign {
+        target: literal(3),
+        source: literal(4),
+        params: vec![],
+        recovery: Some(literal(5)),
+        span: Span::default(),
+    };
+    let mut collector = ExprCollector { seen: vec![] };
+    walk_shaped_conversion(&mut collector, &conversion);
+    walk_shaped_conversion_assign(&mut collector, &assignment);
+    assert_eq!(collector.seen, [1, 2, 3, 4, 5]);
+    walk_shaped_conversion_mut(&mut Increment, &mut conversion);
+    walk_shaped_conversion_assign_mut(&mut Increment, &mut assignment);
+    let mut collector = ExprCollector { seen: vec![] };
+    walk_shaped_conversion(&mut collector, &conversion);
+    walk_shaped_conversion_assign(&mut collector, &assignment);
+    assert_eq!(collector.seen, [11, 12, 13, 14, 15]);
+    conversion.recovery = None;
+    assignment.recovery = None;
+    let mut collector = ExprCollector { seen: vec![] };
+    walk_shaped_conversion(&mut collector, &conversion);
+    walk_shaped_conversion_assign(&mut collector, &assignment);
+    assert_eq!(collector.seen, [11, 13, 14]);
+}
