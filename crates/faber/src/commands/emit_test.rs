@@ -511,3 +511,38 @@ fn emit_wgsl_route_honours_frontmatter_locale_without_pack_root() {
         "the emitted WGSL must name the Latin kernel:\n{code}"
     );
 }
+
+#[cfg(feature = "hir-rust")]
+#[test]
+fn rust_host_worker_direct_emit_preserves_selected_policy() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let input = fixture(
+        dir.path(),
+        "lanes.fab",
+        "+++\nlocale = \"la\"\n+++\n@ nucleum\n@ publica\nfunctio lane_host(varia tensor<f32, [4]> out, de tensor<f32, [4]> src) → vacuum {\n    itera ex src apud [i] filum lane sit value {\n        out[i] ← value\n    }\n}\n",
+    );
+    let command = emit_command(&input, Target::HirRust);
+    let base = emit::emit_locale_base();
+    for no_package in [false, true] {
+        for (threads, expected, forbidden) in [
+            (Some(1), "= 1usize; let ", "available_parallelism()"),
+            (None, "available_parallelism()", "= 1usize; let "),
+        ] {
+            let result =
+                emit::compile_regular_single_file_emit(&command, threads, None, &base, no_package);
+            let Some(radix::Output::Rust(output)) = result.output else {
+                panic!("expected Rust output: {:?}", result.diagnostics);
+            };
+            assert!(
+                output.code.contains(expected),
+                "missing {expected}: {}",
+                output.code
+            );
+            assert!(
+                !output.code.contains(forbidden),
+                "unexpected {forbidden}: {}",
+                output.code
+            );
+        }
+    }
+}

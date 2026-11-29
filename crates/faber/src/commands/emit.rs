@@ -384,7 +384,7 @@ fn compile_wgsl_with_library_bindings(
 }
 
 /// Compile the normal single-file emitter, including the import-analysis retry used by `emit`.
-fn compile_regular_single_file_emit(
+pub(super) fn compile_regular_single_file_emit(
     command: &EmitCommand,
     threads: Option<u32>,
     code_pack: Option<&radix::module::locale::LocalePack>,
