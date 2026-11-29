@@ -2161,6 +2161,23 @@ fn bounded_array_of_b8_is_bounded_bytes() {
     let buffer = types.bounded_octeti(n8);
     assert_eq!(byte_list, buffer);
 
+    let alias = types.intern(Type::Alias(DefId(700), b8));
+    let nested = types.intern(Type::Alias(DefId(701), alias));
+    assert_eq!(types.bounded_array(nested, n8), buffer);
+    let b32 = types.bits(BitsWidth::B32);
+    let other_alias = types.intern(Type::Alias(DefId(702), b32));
+    let other_list = types.bounded_array(other_alias, n8);
+    assert!(
+        matches!(types.get(other_list), Type::BoundedArray { element, .. } if *element == other_alias)
+    );
+
+    let next = u32::try_from(types.type_count()).expect("type table fits u32");
+    let cyclic = types.intern(Type::Alias(DefId(703), TypeId(next)));
+    let cyclic_list = types.bounded_array(cyclic, n8);
+    assert!(
+        matches!(types.get(cyclic_list), Type::BoundedArray { element, .. } if *element == cyclic)
+    );
+
     let u8_sized = types.sized_numeric(Primitive::Numerus, NumericWidth::U8);
     let numeric_list = types.bounded_array(u8_sized, n8);
     assert_ne!(numeric_list, buffer);
