@@ -932,6 +932,49 @@ fn shared_cell_and_payload_shape_mismatches_are_validated() {
     );
 }
 
+#[test]
+fn enum_variant_payload_instantiation_requires_recorded_type_params() {
+    // The applied-enum payload substitution keys on `enum_type_params`: without
+    // the entry, validation keeps the raw `Param` field type and reports the
+    // aggregate field mismatch; with it, the payload instantiates to the
+    // argument type. This is the context fact a package link must preserve for
+    // an imported generic union.
+    let mut types = TypeTable::new();
+    let bool_ty = types.primitive(Primitive::Bivalens);
+    let enum_def = DefId(40);
+    let variant_def = DefId(41);
+    let enum_ty_id = types.intern(Type::Enum(enum_def));
+    let applied_enum_ty =
+        MirType::semantic(types.intern(Type::Applied(enum_ty_id, vec![AppliedArg::Type(bool_ty)])));
+    let type_param_ty = MirType::semantic(types.intern(Type::Param(Symbol(88))));
+
+    let build = || {
+        construct_program(
+            &types,
+            applied_enum_ty,
+            vec![],
+            MirAggregateKind::EnumVariant(variant_def),
+            MirAggregateFields::Named(vec![named(1, bool_const(true))]),
+        )
+    };
+
+    let mut bare = MirValidationContext::new(&types);
+    bare.variant_parents.insert(variant_def, enum_def);
+    bare.variant_fields.insert(
+        variant_def,
+        FxHashMap::from_iter([(Symbol(1), type_param_ty)]),
+    );
+    bare.variant_field_order
+        .insert(variant_def, vec![Symbol(1)]);
+    assert_eq!(
+        issues_with_context(&build(), &bare),
+        ["mir_validation_named_aggregate_field_type_mismatch"]
+    );
+
+    bare.enum_type_params.insert(enum_def, vec![Symbol(88)]);
+    assert!(issues_with_context(&build(), &bare).is_empty());
+}
+
 fn place(id: u32) -> MirOperand {
     MirOperand::Place(MirPlace::local(MirLocalId(id)))
 }

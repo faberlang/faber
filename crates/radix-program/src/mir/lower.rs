@@ -107,6 +107,8 @@ pub(super) struct RemappedValidation {
     tuus_def: Option<DefId>,
     /// Generic struct parameter symbols in binding order; empty means no parameters.
     struct_type_params: HashMap<DefId, Vec<Symbol>>,
+    /// Generic union parameter symbols in binding order; empty means no parameters.
+    enum_type_params: HashMap<DefId, Vec<Symbol>>,
     /// Struct → the contracts its `implet` clause names, both sides in the
     /// destination's `DefId` space.
     struct_contracts: HashMap<DefId, HashSet<DefId>>,
@@ -200,6 +202,11 @@ impl RemappedValidation {
                 .entry(*def)
                 .or_insert_with(|| params.clone());
         }
+        for (def, params) in &other.enum_type_params {
+            self.enum_type_params
+                .entry(*def)
+                .or_insert_with(|| params.clone());
+        }
         for (def, contracts) in &other.struct_contracts {
             self.struct_contracts
                 .entry(*def)
@@ -262,6 +269,12 @@ impl RemappedValidation {
         for (def, params) in &self.struct_type_params {
             context
                 .struct_type_params
+                .entry(*def)
+                .or_insert_with(|| params.clone());
+        }
+        for (def, params) in &self.enum_type_params {
+            context
+                .enum_type_params
                 .entry(*def)
                 .or_insert_with(|| params.clone());
         }
@@ -818,6 +831,18 @@ fn remap_struct_and_variant_defs(
     // `ns.load<…>(…)` results) instantiate against these bindings.
     for (def, params) in &source.struct_type_params {
         out.struct_type_params
+            .entry(remap_nominal_def(*def))
+            .or_insert_with(|| {
+                params
+                    .iter()
+                    .map(|param| remap_metadata_symbol(*param, source_interner, entry_interner))
+                    .collect()
+            });
+    }
+    // Generic union params drive variant payload instantiation in the
+    // destination's validation context, exactly as struct params do.
+    for (def, params) in &source.enum_type_params {
+        out.enum_type_params
             .entry(remap_nominal_def(*def))
             .or_insert_with(|| {
                 params

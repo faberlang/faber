@@ -808,7 +808,9 @@ impl<'a> LoweringContextMaps<'a> {
     /// Each variant/payload vector preserves interface order, with common payload
     /// fields first; enum enumeration and alias spelling selection are unordered.
     /// This path copies resolver rows without checking variant usability and adds
-    /// no enum type-parameter or variant-position entries. Display names use an
+    /// no variant-position entries. Imported generic unions record their
+    /// declaration params so payload construction through an `Applied` nominal
+    /// instantiates against them. Display names use an
     /// empty enum prefix if the nominal-name lookup has no entry.
     fn record_imported_enum_items(&mut self, unit: AnalyzedModuleApplicationView<'_>) {
         let nominal_names = unit.resolver.imported_file_nominal_names();
@@ -818,6 +820,16 @@ impl<'a> LoweringContextMaps<'a> {
                 .insert(*def, self.interner.resolve(*name).to_owned());
         }
         for (enum_def, _, variants) in unit.resolver.imported_file_enums() {
+            // Imported generic unions must register their declaration params, the
+            // same way imported generic structs do: variant payload construction
+            // through an `Applied` nominal instantiates against these bindings
+            // (the own-item path in `record_enum_item` only covers unions declared
+            // in this unit).
+            if let Some(params) = unit.resolver.imported_enum_type_params(enum_def) {
+                let params = params.to_vec();
+                self.enum_type_params.insert(enum_def, params.clone());
+                self.validation.enum_type_params.insert(enum_def, params);
+            }
             let enum_name = self
                 .validation
                 .display_names

@@ -157,6 +157,100 @@ fn package_mir_merged_validation_carries_imported_variants() {
     .expect("merged package MIR program");
 }
 
+/// A generic union exported by `util.fab` and constructed in `main.fab` with
+/// an applied ascription. Before `enum_type_params` rode the package remap,
+/// the merged validation context had no parameter list for the imported union,
+/// so the payload stayed uninstantiated and validation failed with
+/// `PKG001:mir_validation_named_aggregate_field_type_mismatch`.
+const NOMINAL_GENERIC_UNION_UTIL: &str = "@ public\nunion Carrier<S, A> {\n    Primum { S value },\n    Secundum { A alterum }\n}\n\n@ public\nfn primum_value(Carrier<int, bool> c) \u{2192} int {\n    match c {\n        case Primum let value {\n            return value\n        }\n        case Secundum let alterum {\n            if alterum {\n                return 1\n            }\n            return 0\n        }\n    }\n}\n";
+const NOMINAL_GENERIC_UNION_MAIN: &str = "import from \"./util\" * as utilModule\n\nfn run() \u{2192} int {\n    let utilModule.Carrier<int, bool> c \u{2190} variant utilModule.Carrier.Primum { value = 4 } \u{2237} utilModule.Carrier<int, bool>\n    return utilModule.primum_value(c)\n}\n\nmain {\n    print run()\n}\n";
+
+/// Cross-module generic union construction must validate: the imported
+/// union's parameter list travels with the remap, so the variant payload is
+/// instantiated against the applied ascription instead of staying a raw
+/// `Param` type.
+#[test]
+fn package_mir_merged_validation_carries_imported_enum_type_params() {
+    let dir = crate::test_support::test_temp_dir("s1u2-merged-enum-params");
+    let entry = write_nominal_package(&dir, NOMINAL_GENERIC_UNION_UTIL, NOMINAL_GENERIC_UNION_MAIN);
+    let config = Config::default();
+
+    with_interpreted_lowered_package_mir(
+        &config,
+        &entry,
+        &crate::test_support::test_mir_seams(),
+        |lowered| {
+            let validation = lowered.validated.validation();
+            let carrier = validation
+                .enum_type_params
+                .iter()
+                .find(|(def, params)| {
+                    params.len() == 2
+                        && validation
+                            .enum_variants
+                            .get(def)
+                            .is_some_and(|variants| variants.len() == 2)
+                })
+                .expect("imported generic union parameters must survive the remap");
+            let names: Vec<&str> = carrier
+                .1
+                .iter()
+                .map(|param| lowered.interner.resolve(*param))
+                .collect();
+            assert_eq!(names, ["S", "A"]);
+        },
+    )
+    .unwrap_or_else(|errors| {
+        panic!(
+            "cross-module generic union construction must validate, got {:?}",
+            errors.iter().map(|diag| diag.issue()).collect::<Vec<_>>()
+        )
+    });
+}
+
+/// A sibling module that both declares a private generic union and constructs
+/// its payload. The entry never imports the union, so the merged entry context
+/// can only learn its parameter list from the linked unit's remapped metadata.
+const NOMINAL_PRIVATE_GENERIC_UNION_UTIL: &str = "union Carrier<S, A> {\n    Primum { S value },\n    Secundum { A alterum }\n}\n\n@ public\nfn carrier_value() \u{2192} int {\n    let Carrier<int, bool> c \u{2190} variant Primum { value = 4 } \u{2237} Carrier<int, bool>\n    match c {\n        case Primum let value {\n            return value\n        }\n        case Secundum let alterum {\n            if alterum {\n                return 1\n            }\n            return 0\n        }\n    }\n}\n";
+const NOMINAL_PRIVATE_GENERIC_UNION_MAIN: &str =
+    "import from \"./util\" * as utilModule\n\nmain {\n    print utilModule.carrier_value()\n}\n";
+
+/// Sibling-declared generic union construction survives package linking: the
+/// declaring unit's parameter list is merged into the entry's validation context
+/// alongside its variant payload schemas.
+#[test]
+fn package_mir_merged_validation_carries_sibling_enum_type_params() {
+    let dir = crate::test_support::test_temp_dir("s1u2-merged-sibling-enum-params");
+    let entry = write_nominal_package(
+        &dir,
+        NOMINAL_PRIVATE_GENERIC_UNION_UTIL,
+        NOMINAL_PRIVATE_GENERIC_UNION_MAIN,
+    );
+    let config = Config::default();
+
+    with_interpreted_lowered_package_mir(
+        &config,
+        &entry,
+        &crate::test_support::test_mir_seams(),
+        |lowered| {
+            let validation = lowered.validated.validation();
+            assert!(
+                validation
+                    .enum_type_params
+                    .values()
+                    .any(|params| params.len() == 2),
+                "the sibling union's parameters must reach the merged context"
+            );
+        },
+    )
+    .unwrap_or_else(|errors| {
+        panic!(
+            "sibling generic union construction must validate, got {:?}",
+            errors.iter().map(|diag| diag.issue()).collect::<Vec<_>>()
+        )
+    });
+}
+
 /// S1 U2 negative proof (d) merged-import-validation: struct-field access and
 /// enum-variant construction validate against the merged nominal type —
 /// the struct's fields survive the remap into the entry type table.
