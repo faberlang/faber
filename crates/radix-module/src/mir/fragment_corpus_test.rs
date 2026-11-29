@@ -211,6 +211,30 @@ fn one_ordinary_helper_remains_host_callable_and_composes_for_a_kernel() {
 }
 
 #[test]
+fn host_only_effectful_helper_does_not_prevent_kernel_composition() {
+    let source = r"
+functio noisy(f32 x) → f32 {
+    scribe x
+    redde x
+}
+
+functio host(f32 x) → f32 {
+    redde noisy(x)
+}
+
+functio helper(f32 x) → f32 {
+    redde x + 1.0
+}
+
+@ nucleum
+functio k(f32 x) → f32 {
+    redde helper(x)
+}
+";
+    assert_entry_composes(source, "k", &["helper"], &[MirBinOp::Add]);
+}
+
+#[test]
 fn a_host_effect_helper_is_rejected_with_kernel_call_diagnostic_identity_and_span() {
     let source = r"
 functio noisy(f32 x) → f32 {
