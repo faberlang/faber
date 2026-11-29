@@ -13,6 +13,46 @@
 
 use radix_codegen_shared::CodegenError;
 use radix_diagnostics::DiagnosticArg;
+use radix_hir::{HirExpression, HirExpressionKind};
+
+/// Issue slug for a reduction carrying binder-conversion fields.
+///
+/// Distinct from the shared unsupported-construct family so consumers can
+/// select this refusal and so the carried-field gate stays one identity across
+/// dispatch and every specialization entry.
+pub(crate) const REDUCTION_PRELUDE_ISSUE: &str = "c_reduction_prelude_unsupported";
+
+/// The named refusal for a reduction carrying binder-conversion fields: an
+/// ordered prelude or a raw source-element binding.
+///
+/// The reduction dispatch calls this before choosing a specialization, and
+/// every independently reachable specialization entry calls it again, so no
+/// entry can silently drop the carried fields when another guard is removed.
+/// A reduction carrying neither returns `None` and emission proceeds.
+#[must_use]
+pub(crate) fn reduction_binder_conversion_refusal_if_carried(
+    expr: &HirExpression,
+) -> Option<CodegenError> {
+    let HirExpressionKind::Reduction {
+        prelude,
+        raw_binding,
+        ..
+    } = &expr.kind
+    else {
+        return None;
+    };
+    (!prelude.is_empty() || raw_binding.is_some()).then_some(reduction_binder_conversion_refusal())
+}
+
+/// The named refusal itself, for call sites that have already matched the
+/// carried fields.
+#[must_use]
+pub(crate) fn reduction_binder_conversion_refusal() -> CodegenError {
+    CodegenError::not_yet(
+        "reduction binder conversion is not lowered for the C target",
+        vec![DiagnosticArg::new("issue", REDUCTION_PRELUDE_ISSUE)],
+    )
+}
 
 /// Issue slug used by this leaf's unsupported-construct errors.
 ///

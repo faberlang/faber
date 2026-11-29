@@ -1485,3 +1485,269 @@ fn implied_first_range_selects_members_and_evaluates_all_predicates() {
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("integer division failed"));
 }
+
+// Direct-entry guard proofs. The reduction dispatch and every independently
+// reachable specialization entry call the shared binder-conversion gate, so
+// removing any one call site alone fails one of these cases.
+
+use radix_codegen_shared::CodegenError;
+use radix_hir::{HirExpression, HirExpressionKind, HirId, HirLiteral};
+
+/// Which binder-conversion field a constructed reduction carries.
+#[derive(Clone, Copy, Debug)]
+enum CarriedField {
+    Prelude,
+    RawBinding,
+}
+
+/// One specialization entry of the C reduction emitter.
+#[derive(Clone, Copy)]
+enum ReductionEntry {
+    ArgExtremum,
+    RangeSum,
+    TensorAxis,
+    GridFloat,
+}
+
+/// A well-typed range-sum reduction, carrying the asked binder-conversion
+/// field (or neither). The carried fields are refused before any other read,
+/// so the source needs no valid lowering beyond the types.
+fn reduction_with(
+    carried: Option<CarriedField>,
+    interner: &mut radix_lexer::Interner,
+) -> HirExpression {
+    use radix_hir::{HirStatement, HirStatementKind};
+    use radix_lexer::Span;
+    use radix_types::{Primitive, TypeTable};
+
+    let mut types = TypeTable::new();
+    let numerus = types.primitive(Primitive::Numerus);
+    let range_ty = types.intervallum(numerus);
+    let span = Span::default();
+    HirExpression {
+        id: HirId(1),
+        ty: Some(numerus),
+        span,
+        kind: HirExpressionKind::Reduction {
+            op: radix_hir::HirReductionOp::Sum,
+            source: Box::new(HirExpression {
+                id: HirId(2),
+                ty: Some(range_ty),
+                span,
+                kind: HirExpressionKind::Intervallum {
+                    start: Box::new(HirExpression {
+                        id: HirId(3),
+                        ty: Some(numerus),
+                        span,
+                        kind: HirExpressionKind::Literal(HirLiteral::Int(0)),
+                    }),
+                    end: Box::new(HirExpression {
+                        id: HirId(4),
+                        ty: Some(numerus),
+                        span,
+                        kind: HirExpressionKind::Literal(HirLiteral::Int(4)),
+                    }),
+                    step: None,
+                    kind: radix_hir::HirRangeKind::Exclusive,
+                    implied_start: false,
+                },
+            }),
+            lockstep: Vec::new(),
+            coordinates: Vec::new(),
+            walk_coordinates: Vec::new(),
+            group: None,
+            filum: false,
+            binding: Some((radix_hir::DefId(31), interner.intern("k"))),
+            filter: None,
+            body: Some(radix_hir::HirBlock {
+                statements: vec![HirStatement {
+                    id: HirId(32),
+                    kind: HirStatementKind::Redde(Some(HirExpression {
+                        id: HirId(30),
+                        ty: Some(numerus),
+                        span,
+                        kind: HirExpressionKind::Path(radix_hir::DefId(31)),
+                    })),
+                    span,
+                }],
+                ..Default::default()
+            }),
+            identity: None,
+            mutable: false,
+            prelude: match carried {
+                Some(CarriedField::Prelude) => vec![HirStatement {
+                    id: HirId(99),
+                    kind: HirStatementKind::Tacet,
+                    span,
+                }],
+                _ => Vec::new(),
+            },
+            raw_binding: match carried {
+                Some(CarriedField::RawBinding) => {
+                    Some((radix_hir::DefId(30), interner.intern("raw")))
+                }
+                _ => None,
+            },
+        },
+    }
+}
+
+/// Call one specialization entry directly on the carried reduction, through an
+/// emitter built from a hand-constructed module (no dispatch in between).
+fn direct_entry_outcome(
+    entry: ReductionEntry,
+    carried: Option<CarriedField>,
+) -> Result<String, CodegenError> {
+    use radix_hir::{HirBlock, HirModule, HirStatement, HirStatementKind};
+    use radix_lexer::{Interner, Span};
+    use radix_types::TypeTable;
+
+    let mut interner = Interner::new();
+    let expr = reduction_with(carried, &mut interner);
+    let span = Span::default();
+    let statement = HirStatement {
+        id: HirId(40),
+        kind: HirStatementKind::Expr(expr.clone()),
+        span,
+    };
+    let hir = HirModule {
+        items: Vec::new(),
+        entry: Some(HirBlock::simple(vec![statement], None, span)),
+        entry_annotations: Vec::new(),
+        entry_args_name: None,
+        entry_is_async: false,
+    };
+    let types = TypeTable::new();
+    let codegen = crate::CCodegen::new(&hir, &interner);
+    let instances = crate::instance::InstanceTable::collect(&hir, &types).unwrap();
+    let captured_cells = crate::closure::closure_captured_defs(&hir);
+    use crate::{FxHashMap, FxHashSet, Namer, Returns, Support};
+    let mut emitter = crate::Emitter {
+        names: &codegen.names,
+        types: &types,
+        instances: &instances,
+        subst: None,
+        scope: Namer::program_scope(),
+        items_scope: Namer::program_scope(),
+        locals: FxHashMap::default(),
+        functions: FxHashMap::default(),
+        scalar_helpers: FxHashMap::default(),
+        generator_functions: Vec::new().into_iter().collect(),
+        called: FxHashSet::default(),
+        current: None,
+        entry_args: None,
+        uses_args: false,
+        fac_exits: Vec::new(),
+        unbounded_literals: false,
+        support: Support::default(),
+        depth: 0,
+        loops: 0,
+        returns: Returns::Main,
+        temps: 0,
+        grid_reduction_seq: 0,
+        lane_kernel_seq: 0,
+        lane_store_log: None,
+        lane_slice_views: FxHashMap::default(),
+        lane_fault_class: None,
+        lane_kernel_helpers: Vec::new(),
+        arena: false,
+        genera: FxHashMap::default(),
+        genus_list_elements: FxHashSet::default(),
+        vectors: std::collections::BTreeSet::new(),
+        vector_shows: std::collections::BTreeSet::new(),
+        matrices: std::collections::BTreeSet::new(),
+        matrix_shows: std::collections::BTreeSet::new(),
+        shows: Vec::new(),
+        copies: Vec::new(),
+        generics: FxHashSet::default(),
+        generic_functions: FxHashMap::default(),
+        size_param_axes: Vec::new().into_iter().collect(),
+        generic_instances: Vec::new(),
+        generic_instance_names: FxHashMap::default(),
+        function_substs: FxHashMap::default(),
+        pending_function_instances: Vec::new(),
+        function_instances: FxHashMap::default(),
+        next_function_instance: instances.next_free().saturating_sub(1),
+        function_instance_floor: 0,
+        variants: FxHashMap::default(),
+        equals: Vec::new(),
+        ref_params: FxHashSet::default(),
+        closures: Vec::new(),
+        grid_reduction_helpers: Vec::new(),
+        thunks: Vec::new(),
+        thunk_names: FxHashMap::default(),
+        mutable_defs: FxHashSet::default(),
+        captured_cells,
+        text_literals: Vec::new(),
+        text_literal_index: FxHashMap::default(),
+        modular_mode: crate::expr::ModularMode::PreserveWide,
+        closure_seq: 0,
+        channels: Vec::new(),
+        channel_types: FxHashMap::default(),
+        channel_handlers: FxHashSet::default(),
+        imported_functions: codegen.imported_functions.clone(),
+        module_bindings: codegen.module_bindings.clone(),
+        exported_functions: codegen.exported_functions.clone(),
+        module_only: codegen.module_only,
+        package_mode: codegen.package_mode,
+        used_imports: Vec::new(),
+        used_import_names: FxHashSet::default(),
+        cli: codegen.cli.clone(),
+        discard_binding_exprs: codegen.discard_binding_exprs.clone(),
+        word_routes: codegen.word_routes.clone(),
+        cli_bindings: FxHashMap::default(),
+        cli_entry_var: None,
+        awaiting_async_function: None,
+        frame: None,
+        generator_frames: Vec::new(),
+    };
+    let result = match entry {
+        ReductionEntry::ArgExtremum => emitter.tensor_arg_extremum_reduction(&expr),
+        ReductionEntry::RangeSum => emitter.range_sum_reduction(&expr),
+        ReductionEntry::TensorAxis => emitter.tensor_axis_reduction(&expr),
+        ReductionEntry::GridFloat => emitter.grid_float_reduction(&expr),
+    }?;
+    Ok(result.text)
+}
+
+fn issue_of(error: &CodegenError) -> &str {
+    error
+        .args
+        .iter()
+        .find(|arg| arg.name == "issue")
+        .map(|arg| arg.value.as_str())
+        .expect("refusal carries an issue")
+}
+
+/// Every specialization entry refuses either carried field by name, and
+/// admits a reduction carrying neither (any later failure is that entry's own
+/// refusal, not the binder-conversion gate).
+#[test]
+fn each_specialization_entry_refuses_carried_binder_conversions() {
+    const PRELUDE_ISSUE: &str = "c_reduction_prelude_unsupported_not_yet";
+    let entries: [(&str, ReductionEntry); 4] = [
+        ("arg-extremum", ReductionEntry::ArgExtremum),
+        ("range-sum", ReductionEntry::RangeSum),
+        ("tensor-axis", ReductionEntry::TensorAxis),
+        ("grid-float", ReductionEntry::GridFloat),
+    ];
+    for (name, entry) in entries {
+        for carried in [CarriedField::Prelude, CarriedField::RawBinding] {
+            let error = direct_entry_outcome(entry, Some(carried)).unwrap_err();
+            assert_eq!(issue_of(&error), PRELUDE_ISSUE, "{name} with {carried:?}");
+        }
+        // Empty control: the entry proceeds past the gate. The range-sum
+        // entry lowers the constructed fold outright; the other entries
+        // refuse the hand-built shape by their own rules.
+        match direct_entry_outcome(entry, None) {
+            Ok(_) => {}
+            Err(error) => {
+                assert_ne!(
+                    issue_of(&error),
+                    PRELUDE_ISSUE,
+                    "{name}: an empty prelude and no raw binding must not meet the gate"
+                );
+            }
+        }
+    }
+}

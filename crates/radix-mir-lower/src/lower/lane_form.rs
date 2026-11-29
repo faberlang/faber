@@ -263,7 +263,9 @@ impl FunctionBuilder<'_> {
     /// identity from an outer coalesce when present, otherwise from the reduction itself.
     ///
     /// # Errors
-    /// Returns outer `None` when `source` is not recognized as a grid reduction. `Some(Err(_))`
+    /// Returns outer `None` when `source` is not recognized as a grid reduction, or when it
+    /// carries a binder-conversion prelude or raw binding; that decline falls back to ordinary
+    /// conversion, whose reduction visit refuses the fields by name. `Some(Err(_))`
     /// means the specialized path matched but delegated reduction lowering failed; it must not
     /// fall back to ordinary conversion. `Some(Ok(operand))` is the materialized node result.
     /// Errors and partial MIR/synthetic state from `lower_filum_reduce_expr` remain in the builder.
@@ -282,11 +284,16 @@ impl FunctionBuilder<'_> {
             filter,
             body,
             identity,
+            prelude,
+            raw_binding,
             ..
         } = &reduction.kind
         else {
             return None;
         };
+        if !prelude.is_empty() || raw_binding.is_some() {
+            return None;
+        }
         let identity = match &source.kind {
             HirExpressionKind::Binary(HirBinOp::Coalesce, _, identity) => Some(identity.as_ref()),
             _ => identity.as_deref(),
@@ -322,7 +329,10 @@ impl FunctionBuilder<'_> {
     ///
     /// # Errors
     /// Returns `None` for a non-reduction/missing lane binder or failed delegated lowering. The
-    /// delegated path can append errors, MIR, and synthetic metadata before failing.
+    /// delegated path can append errors, MIR, and synthetic metadata before failing. A reduction
+    /// carrying a binder-conversion prelude or raw binding is refused by name before declining,
+    /// because the callers of this probe early-return and would otherwise discard the fields
+    /// silently instead of reaching the ordinary reduction gate.
     pub(super) fn lower_grid_reduce_coalesce(
         &mut self,
         reduction: &HirExpression,
@@ -330,11 +340,26 @@ impl FunctionBuilder<'_> {
         expr: &HirExpression,
         form: MirFilumForm,
     ) -> Option<MirOperand> {
-        let HirExpressionKind::Reduction { op, source, coordinates, filum: true, binding, filter, body, .. } =
-            &reduction.kind
+        let HirExpressionKind::Reduction {
+            op,
+            source,
+            coordinates,
+            filum: true,
+            binding,
+            filter,
+            body,
+            prelude,
+            raw_binding,
+            ..
+        } = &reduction.kind
         else {
             return None;
         };
+        if !prelude.is_empty() || raw_binding.is_some() {
+            self.errors
+                .push(MirError::not_yet(reduction.span, "reduction binder conversion prelude"));
+            return None;
+        }
         self.lower_filum_reduce_expr(
             &super::control::FilumReduceLowering {
                 op: *op,
@@ -774,11 +799,16 @@ impl FunctionBuilder<'_> {
             binding: Some((inner_index, _)),
             body: Some(term_body),
             identity: None,
+            prelude,
+            raw_binding,
             ..
         } = &value.kind
         else {
             return None;
         };
+        if !prelude.is_empty() || raw_binding.is_some() {
+            return None;
+        }
         if !reduce_coordinates.is_empty() || term_body.expr.is_some() || term_body.statements.len() != 1 {
             return None;
         }

@@ -635,6 +635,13 @@ impl Emitter<'_> {
                 }
             }
             HirExpressionKind::Reduction {
+                prelude,
+                raw_binding,
+                ..
+            } if !prelude.is_empty() || raw_binding.is_some() => {
+                Err(crate::error::reduction_binder_conversion_refusal())
+            }
+            HirExpressionKind::Reduction {
                 filter: Some(_), ..
             } => Err(not_yet("filtered reduction")),
             HirExpressionKind::Reduction {
@@ -4491,10 +4498,15 @@ impl Emitter<'_> {
     /// every number, all-NaN input keeps index zero, and strict comparisons preserve
     /// the first index on ties. The optional result carrier handles a possibly empty
     /// source; rank-one nonempty source types use a plain integer result.
-    fn tensor_arg_extremum_reduction(
+    pub(crate) fn tensor_arg_extremum_reduction(
         &mut self,
         expression: &HirExpression,
     ) -> Result<Operand, CodegenError> {
+        if let Some(error) =
+            crate::error::reduction_binder_conversion_refusal_if_carried(expression)
+        {
+            return Err(error);
+        }
         let HirExpressionKind::Reduction {
             op,
             source,
@@ -4578,7 +4590,15 @@ impl Emitter<'_> {
 
     /// Emit integer range folds, optional first matches, and boolean count/all/any.
     /// Other reduction shapes keep a named refusal.
-    fn range_sum_reduction(&mut self, expression: &HirExpression) -> Result<Operand, CodegenError> {
+    pub(crate) fn range_sum_reduction(
+        &mut self,
+        expression: &HirExpression,
+    ) -> Result<Operand, CodegenError> {
+        if let Some(error) =
+            crate::error::reduction_binder_conversion_refusal_if_carried(expression)
+        {
+            return Err(error);
+        }
         let HirExpressionKind::Reduction {
             op,
             source,

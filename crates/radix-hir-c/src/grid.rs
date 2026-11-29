@@ -120,6 +120,11 @@ impl Emitter<'_> {
         &mut self,
         expression: &HirExpression,
     ) -> Result<Operand, CodegenError> {
+        if let Some(error) =
+            crate::error::reduction_binder_conversion_refusal_if_carried(expression)
+        {
+            return Err(error);
+        }
         let HirExpressionKind::Reduction {
             op,
             source,

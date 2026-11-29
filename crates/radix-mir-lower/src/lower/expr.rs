@@ -1226,8 +1226,8 @@ impl HirExpressionLoweringVisitor for FunctionBuilder<'_> {
         identity: Option<&HirExpression>,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
-        if let HirExpressionKind::Reduction { prelude, .. } = &expr.kind {
-            if !prelude.is_empty() {
+        if let HirExpressionKind::Reduction { prelude, raw_binding, .. } = &expr.kind {
+            if !prelude.is_empty() || raw_binding.is_some() {
                 self.errors
                     .push(MirError::not_yet(expr.span, "reduction binder conversion prelude"));
                 return None;
