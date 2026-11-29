@@ -1,9 +1,5 @@
 //! Aggregate construction, container/scalar collection-operation dispatch, projection reads,
 //! and host tensor bridge lowering.
-//!
-//! This coordinator owns the `collection_op` routing chain and delegates each family to a focused
-//! child module: `aggregate`, `scalar`, `text`, `interval`, `list`, `map`, `projection`, `tensor`,
-//! and `tensor_ops`.
 
 use super::{
     Decline, FunctionLower, Lowered, MirCollectionOp, MirOperand, MirPlace, Rep, Value, abi, lift,
@@ -24,8 +20,7 @@ mod text;
 mod collections_test;
 
 impl FunctionLower<'_, '_> {
-    /// Dispatch lifts then carrier families. Helpers check arity/carriers; discarding destinations
-    /// retains effects, not values.
+    /// Dispatch lifts before carrier-specific operations.
     pub(super) fn collection_op(
         &mut self,
         destination: Option<&MirPlace>,
@@ -42,7 +37,6 @@ impl FunctionLower<'_, '_> {
         self.collection_scalar(destination, op, args, receiver, handle, rep)
     }
 
-    /// Numeric and tensor-summary methods precede pattern dispatch.
     fn collection_scalar(
         &mut self,
         destination: Option<&MirPlace>,
@@ -117,7 +111,6 @@ impl FunctionLower<'_, '_> {
         }
     }
 
-    /// Regex/match methods precede interval dispatch.
     fn collection_pattern(
         &mut self,
         destination: Option<&MirPlace>,
@@ -151,7 +144,6 @@ impl FunctionLower<'_, '_> {
         }
     }
 
-    /// Integer/interval methods precede list dispatch.
     fn collection_interval(
         &mut self,
         destination: Option<&MirPlace>,
@@ -181,7 +173,6 @@ impl FunctionLower<'_, '_> {
         }
     }
 
-    /// List methods precede map/set dispatch.
     fn collection_list(
         &mut self,
         destination: Option<&MirPlace>,
@@ -243,7 +234,6 @@ impl FunctionLower<'_, '_> {
         }
     }
 
-    /// Map/set methods precede text dispatch.
     fn collection_map(
         &mut self,
         destination: Option<&MirPlace>,
@@ -286,7 +276,6 @@ impl FunctionLower<'_, '_> {
         }
     }
 
-    /// Text-only methods precede shared sequence dispatch.
     fn collection_text(
         &mut self,
         destination: Option<&MirPlace>,
@@ -323,7 +312,6 @@ impl FunctionLower<'_, '_> {
         }
     }
 
-    /// Refuse unmatched operation/carrier pairs after shared methods.
     fn collection_shared(
         &mut self,
         destination: Option<&MirPlace>,
