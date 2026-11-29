@@ -1062,6 +1062,7 @@ fn dense_float_method(
 /// shape and batch trap stays identical: a rank-two-to-four receiver, an argument whose
 /// batch axes are a receiver prefix (a vector only beside rank two), and agreeing
 /// contracted extents.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct MatmulPlan {
     vector_rhs: bool,
     rows: i64,
@@ -1071,13 +1072,69 @@ struct MatmulPlan {
     trailing_repeat: i64,
 }
 
-fn matmul_plan(arena: &Arena, l_shape: &[i64], r_shape: &[i64]) -> MatmulPlan {
+impl MatmulPlan {
+    fn left_stride(&self) -> usize {
+        usize::try_from(self.rows * self.inner).unwrap_or_default()
+    }
+
+    fn right_stride(&self) -> usize {
+        let cells = if self.vector_rhs {
+            self.inner
+        } else {
+            self.inner * self.columns
+        };
+        usize::try_from(cells).unwrap_or_default()
+    }
+
+    fn matrix_cells(&self) -> usize {
+        usize::try_from(self.rows * self.columns).unwrap_or_default()
+    }
+
+    fn batch_slices<'a, T>(
+        &self,
+        batch: i64,
+        left: &'a [T],
+        right: &'a [T],
+    ) -> Result<(&'a [T], &'a [T]), &'static str> {
+        let left_stride = self.left_stride();
+        let right_stride = self.right_stride();
+        let left_base = usize::try_from(batch).unwrap_or_default() * left_stride;
+        let rhs_batch = usize::try_from(batch / self.trailing_repeat.max(1)).unwrap_or_default();
+        let right_base = rhs_batch * right_stride;
+        if left_base + left_stride > left.len() || right_base + right_stride > right.len() {
+            return Err("tensor matmul inner dimension mismatch");
+        }
+        Ok((
+            &left[left_base..left_base + left_stride],
+            &right[right_base..right_base + right_stride],
+        ))
+    }
+
+    fn output_shape(&self, left_shape: &[i64]) -> Vec<i64> {
+        let mut shape = left_shape[..left_shape.len() - 2].to_vec();
+        shape.push(self.rows);
+        if !self.vector_rhs {
+            shape.push(self.columns);
+        }
+        shape
+    }
+}
+
+fn checked_extent_product(extents: &[i64]) -> Result<i64, &'static str> {
+    extents
+        .iter()
+        .try_fold(1_i64, |count, extent| count.checked_mul(*extent))
+        .ok_or("tensor element count overflows")
+}
+
+/// Pure shape and batch planner behind [`matmul_plan`].
+fn plan_matmul(l_shape: &[i64], r_shape: &[i64]) -> Result<MatmulPlan, &'static str> {
     if !(2..=4).contains(&l_shape.len()) {
-        trap(arena, "tensor matmul requires rank-2..4 tensor receiver");
+        return Err("tensor matmul requires rank-2..4 tensor receiver");
     }
     let vector_rhs = r_shape.len() == 1 && l_shape.len() == 2;
     if !vector_rhs && !(2..=l_shape.len()).contains(&r_shape.len()) {
-        trap(arena, "tensor matmul requires rank-2..4 tensor argument");
+        return Err("tensor matmul requires rank-2..4 tensor argument");
     }
     let left_batch = &l_shape[..l_shape.len() - 2];
     let right_batch: &[i64] = if vector_rhs {
@@ -1086,10 +1143,7 @@ fn matmul_plan(arena: &Arena, l_shape: &[i64], r_shape: &[i64]) -> MatmulPlan {
         &r_shape[..r_shape.len() - 2]
     };
     if right_batch.len() > left_batch.len() || left_batch[..right_batch.len()] != *right_batch {
-        trap(
-            arena,
-            radix_runtime_contract::tensor::ERR_MATMUL_BATCH_DIMENSION,
-        );
+        return Err(radix_runtime_contract::tensor::ERR_MATMUL_BATCH_DIMENSION);
     }
     let rows = l_shape[l_shape.len() - 2];
     let inner = l_shape[l_shape.len() - 1];
@@ -1099,32 +1153,92 @@ fn matmul_plan(arena: &Arena, l_shape: &[i64], r_shape: &[i64]) -> MatmulPlan {
         r_shape[r_shape.len() - 2]
     };
     if inner != inner_right {
-        trap(arena, "tensor matmul inner dimension mismatch");
+        return Err("tensor matmul inner dimension mismatch");
     }
     let columns = if vector_rhs {
         1
     } else {
         r_shape[r_shape.len() - 1]
     };
-    let matrices = left_batch
-        .iter()
-        .try_fold(1_i64, |count, extent| count.checked_mul(*extent))
-        .unwrap_or_else(|| trap(arena, "tensor element count overflows"));
+    let matrices = checked_extent_product(left_batch)?;
     // The right's batch axes are a prefix: its matrices broadcast across
     // the left's remaining trailing axes.
-    let trailing_repeat = left_batch[right_batch.len()..]
-        .iter()
-        .try_fold(1_i64, |count, extent| count.checked_mul(*extent))
-        .unwrap_or_else(|| trap(arena, "tensor element count overflows"));
+    let trailing_repeat = checked_extent_product(&left_batch[right_batch.len()..])?;
     let (rows, inner, columns) = (rows.max(0), inner.max(0), columns.max(0));
-    MatmulPlan {
+    Ok(MatmulPlan {
         vector_rhs,
         rows,
         inner,
         columns,
         matrices,
         trailing_repeat,
+    })
+}
+
+fn matmul_plan(arena: &Arena, l_shape: &[i64], r_shape: &[i64]) -> MatmulPlan {
+    plan_matmul(l_shape, r_shape).unwrap_or_else(|message| trap(arena, message))
+}
+
+/// Accumulate one matrix-vector product (`[rows, inner] * [inner] -> [rows]`) in
+/// ascending `k` order.
+fn matmul_vector_into<T: Copy, E>(
+    plan: &MatmulPlan,
+    left: &[T],
+    right: &[T],
+    out: &mut [T],
+    mut mac: impl FnMut(T, T, T) -> Result<T, E>,
+) -> Result<(), E> {
+    let rows = usize::try_from(plan.rows).unwrap_or_default();
+    let inner = usize::try_from(plan.inner).unwrap_or_default();
+    for (i, cell) in out.iter_mut().take(rows).enumerate() {
+        let mut acc = *cell;
+        let row_left = i * inner;
+        for kk in 0..inner {
+            acc = mac(acc, left[row_left + kk], right[kk])?;
+        }
+        *cell = acc;
     }
+    Ok(())
+}
+
+/// Accumulate one matrix-matrix product (`[rows, inner] * [inner, columns] -> [rows, columns]`)
+/// in the interpreter's `i / k / j` order.
+fn matmul_matrix_into<T: Copy, E>(
+    plan: &MatmulPlan,
+    left: &[T],
+    right: &[T],
+    out: &mut [T],
+    mut mac: impl FnMut(T, T, T) -> Result<T, E>,
+) -> Result<(), E> {
+    let rows = usize::try_from(plan.rows).unwrap_or_default();
+    let inner = usize::try_from(plan.inner).unwrap_or_default();
+    let columns = usize::try_from(plan.columns).unwrap_or_default();
+    for i in 0..rows {
+        let row_left = i * inner;
+        let row_out = i * columns;
+        for kk in 0..inner {
+            let factor = left[row_left + kk];
+            let row_right = kk * columns;
+            for j in 0..columns {
+                out[row_out + j] = mac(out[row_out + j], factor, right[row_right + j])?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Accumulate one matmul batch into `out` (already initialized to the additive identity).
+fn matmul_batch_into<T: Copy, E>(
+    plan: &MatmulPlan,
+    left: &[T],
+    right: &[T],
+    out: &mut [T],
+    mac: impl FnMut(T, T, T) -> Result<T, E>,
+) -> Result<(), E> {
+    if plan.vector_rhs {
+        return matmul_vector_into(plan, left, right, out, mac);
+    }
+    matmul_matrix_into(plan, left, right, out, mac)
 }
 
 /// The dense-float form of [`tensor_matmul`]: read each operand's row-major float prefix
@@ -1165,62 +1279,30 @@ fn dense_float_matmul(
         let b = right.float_prefix(r_count)?;
         (a, b)
     };
-    let MatmulPlan {
-        vector_rhs,
-        rows,
-        inner,
-        columns,
-        matrices,
-        trailing_repeat,
-    } = matmul_plan(arena, &l_shape, &r_shape);
-    let left_stride = (rows * inner) as usize;
-    let right_stride = if vector_rhs {
-        inner as usize
-    } else {
-        (inner * columns) as usize
-    };
-    let matrix_cells = (rows * columns) as usize;
-    let mut data = vec![0.0_f64; matrix_cells * matrices as usize];
-    for batch in 0..matrices {
-        let left_base = batch as usize * left_stride;
-        let rhs_batch = (batch / trailing_repeat.max(1)) as usize;
-        let right_base = rhs_batch * right_stride;
-        if right_base + right_stride > b.len() {
-            trap(arena, "tensor matmul inner dimension mismatch");
-        }
-        let out_base = batch as usize * matrix_cells;
-        if vector_rhs {
-            // The vector kernel: one accumulator per row, k ascending.
-            for i in 0..rows {
-                let mut acc = 0.0_f64;
-                for kk in 0..inner {
-                    acc += a[left_base + (i * inner + kk) as usize] * b[right_base + kk as usize];
-                }
-                data[out_base + i as usize] = acc;
-            }
-        } else {
-            // The matrix kernel: the receiver's k ascending per cell.
-            for i in 0..rows {
-                for kk in 0..inner {
-                    let factor = a[left_base + (i * inner + kk) as usize];
-                    for j in 0..columns {
-                        data[out_base + (i * columns + j) as usize] +=
-                            factor * b[right_base + (kk * columns + j) as usize];
-                    }
-                }
-            }
-        }
+    let plan = matmul_plan(arena, &l_shape, &r_shape);
+    let matrix_cells = plan.matrix_cells();
+    let batch_count = usize::try_from(plan.matrices).unwrap_or_default();
+    let mut data = vec![0.0_f64; matrix_cells * batch_count];
+    for batch in 0..plan.matrices {
+        let (left_slice, right_slice) = plan
+            .batch_slices(batch, &a, &b)
+            .unwrap_or_else(|message| trap(arena, message));
+        let out_base = usize::try_from(batch).unwrap_or_default() * matrix_cells;
+        matmul_batch_into(
+            &plan,
+            left_slice,
+            right_slice,
+            &mut data[out_base..out_base + matrix_cells],
+            |acc, factor, rhs| Ok::<_, &'static str>(acc + factor * rhs),
+        )
+        .unwrap_or_else(|message| trap(arena, message));
     }
     let storage = match result_kind {
         DenseKind::F64 => DenseStorage::F64(data),
         DenseKind::F32 => DenseStorage::F32(data.into_iter().map(narrow_f64).collect()),
         _ => return None,
     };
-    let mut shape = l_shape[..l_shape.len() - 2].to_vec();
-    shape.push(rows);
-    if !vector_rhs {
-        shape.push(columns);
-    }
+    let shape = plan.output_shape(&l_shape);
     let tensor = TensorValue::try_contiguous_typed(storage, shape)?;
     Some(tensor_handle(state, &Rc::new(RefCell::new(tensor))))
 }
@@ -1642,6 +1724,174 @@ fn float_lifted(operand: &LiftOperand) -> bool {
     }
 }
 
+/// Arithmetic domain chosen for boxed [`tensor_matmul`] accumulation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MatmulArithmetic {
+    Float,
+    Unsigned64,
+    Signed,
+}
+
+fn matmul_arithmetic(kind: DenseKind, left: &[Value], right: &[Value]) -> MatmulArithmetic {
+    let has_float = left
+        .first()
+        .is_some_and(|value| matches!(value, Value::Float(_)))
+        || right
+            .first()
+            .is_some_and(|value| matches!(value, Value::Float(_)));
+    if matches!(kind, DenseKind::F32 | DenseKind::F64) || has_float {
+        return MatmulArithmetic::Float;
+    }
+    if kind == DenseKind::U64 {
+        return MatmulArithmetic::Unsigned64;
+    }
+    MatmulArithmetic::Signed
+}
+
+fn value_as_u128(value: &Value) -> Result<u128, &'static str> {
+    match value {
+        Value::UInt(bits) => Ok(u128::from(*bits)),
+        Value::Int(bits) if *bits >= 0 => Ok(u128::try_from(*bits).unwrap_or_default()),
+        _ => Err("tensor matmul element type mismatch"),
+    }
+}
+
+fn checked_u64_mac(acc: u128, factor: u128, rhs: u128) -> Result<u128, &'static str> {
+    let overflow = radix_runtime_contract::trap::text::NUMERUS_OVERFLOW;
+    let product = factor.checked_mul(rhs).ok_or(overflow)?;
+    let next = acc.checked_add(product).ok_or(overflow)?;
+    if next > u128::from(u64::MAX) {
+        return Err(overflow);
+    }
+    Ok(next)
+}
+
+fn checked_i64_mac(acc: i128, factor: i128, rhs: i128) -> Result<i128, &'static str> {
+    let overflow = radix_runtime_contract::trap::text::NUMERUS_OVERFLOW;
+    let product = factor.checked_mul(rhs).ok_or(overflow)?;
+    let next = acc.checked_add(product).ok_or(overflow)?;
+    if !(i128::from(i64::MIN)..=i128::from(i64::MAX)).contains(&next) {
+        return Err(overflow);
+    }
+    Ok(next)
+}
+
+fn read_matmul_operands(
+    arena: &Arena,
+    state: &BridgeState,
+    left: i64,
+    right: i64,
+) -> (Vec<i64>, Vec<i64>, Vec<Value>, Vec<Value>) {
+    let left_tensor = lookup_tensor(arena, state, left);
+    let right_tensor = lookup_tensor(arena, state, right);
+    let left = left_tensor.borrow();
+    let right = right_tensor.borrow();
+    let Some(l_values) = left.logical_values() else {
+        drop(left);
+        drop(right);
+        trap(arena, "tensor matmul layout is invalid");
+    };
+    let Some(r_values) = right.logical_values() else {
+        drop(left);
+        drop(right);
+        trap(arena, "tensor matmul layout is invalid");
+    };
+    (left.shape.clone(), right.shape.clone(), l_values, r_values)
+}
+
+fn matmul_boxed_batches<T: Copy + Default>(
+    arena: &Arena,
+    plan: &MatmulPlan,
+    left: &[T],
+    right: &[T],
+    mut mac: impl FnMut(T, T, T) -> Result<T, &'static str>,
+    mut encode: impl FnMut(T) -> Value,
+) -> Vec<Value> {
+    let zero = T::default();
+    let matrix_cells = plan.matrix_cells();
+    let batch_count = usize::try_from(plan.matrices).unwrap_or_default();
+    let mut out = Vec::with_capacity(matrix_cells * batch_count);
+    let mut cells = vec![zero; matrix_cells];
+    for batch in 0..plan.matrices {
+        let (left_slice, right_slice) = plan
+            .batch_slices(batch, left, right)
+            .unwrap_or_else(|message| trap(arena, message));
+        cells.fill(zero);
+        matmul_batch_into(plan, left_slice, right_slice, &mut cells, &mut mac)
+            .unwrap_or_else(|message| trap(arena, message));
+        out.extend(cells.iter().copied().map(&mut encode));
+    }
+    out
+}
+
+fn matmul_float_values(
+    arena: &Arena,
+    plan: &MatmulPlan,
+    l_values: &[Value],
+    r_values: &[Value],
+    kind_code: i64,
+) -> Vec<Value> {
+    let a: Vec<f64> = l_values
+        .iter()
+        .map(|value| value_as_float(arena, value))
+        .collect();
+    let b: Vec<f64> = r_values
+        .iter()
+        .map(|value| value_as_float(arena, value))
+        .collect();
+    matmul_boxed_batches(
+        arena,
+        plan,
+        &a,
+        &b,
+        |acc, factor, rhs| Ok(acc + factor * rhs),
+        |value| lift_result_value(arena, kind_code, Some(value), None),
+    )
+}
+
+fn matmul_u64_values(
+    arena: &Arena,
+    plan: &MatmulPlan,
+    l_values: &[Value],
+    r_values: &[Value],
+) -> Vec<Value> {
+    let a: Vec<u128> = l_values
+        .iter()
+        .map(|value| value_as_u128(value).unwrap_or_else(|message| trap(arena, message)))
+        .collect();
+    let b: Vec<u128> = r_values
+        .iter()
+        .map(|value| value_as_u128(value).unwrap_or_else(|message| trap(arena, message)))
+        .collect();
+    matmul_boxed_batches(arena, plan, &a, &b, checked_u64_mac, |value| {
+        Value::UInt(
+            u64::try_from(value).unwrap_or_else(|_| {
+                trap(arena, radix_runtime_contract::trap::text::NUMERUS_OVERFLOW)
+            }),
+        )
+    })
+}
+
+fn matmul_signed_values(
+    arena: &Arena,
+    plan: &MatmulPlan,
+    l_values: &[Value],
+    r_values: &[Value],
+    kind_code: i64,
+) -> Vec<Value> {
+    let a: Vec<i128> = l_values
+        .iter()
+        .map(|value| value_as_int(arena, value))
+        .collect();
+    let b: Vec<i128> = r_values
+        .iter()
+        .map(|value| value_as_int(arena, value))
+        .collect();
+    matmul_boxed_batches(arena, plan, &a, &b, checked_i64_mac, |exact| {
+        lift_result_value(arena, kind_code, None, Some(exact))
+    })
+}
+
 /// Multiply a rank-two tensor by a rank-two tensor or a vector in the
 /// interpreter's i/k/j accumulation order: (left, right, result kind) -> handle.
 ///
@@ -1660,195 +1910,28 @@ pub(super) unsafe extern "C" fn tensor_matmul(
     let kind_code = kind;
     let kind = kind_from_code(arena, kind_code);
     with_bridge(arena, move |state| {
-        let overflow =
-            move || -> ! { trap(arena, radix_runtime_contract::trap::text::NUMERUS_OVERFLOW) };
         collect_if_due(arena, state, &[left, right]);
         if let Some(handle) = dense_float_matmul(arena, state, left, right, kind_code) {
             return handle;
         }
-        let left_tensor = lookup_tensor(arena, state, left);
-        let right_tensor = lookup_tensor(arena, state, right);
-        let (l_shape, r_shape, l_values, r_values) = {
-            let left = left_tensor.borrow();
-            let right = right_tensor.borrow();
-            let Some(l_values) = left.logical_values() else {
-                drop(left);
-                drop(right);
-                trap(arena, "tensor matmul layout is invalid");
-            };
-            let Some(r_values) = right.logical_values() else {
-                trap(arena, "tensor matmul layout is invalid");
-            };
-            (left.shape.clone(), right.shape.clone(), l_values, r_values)
+        let (l_shape, r_shape, l_values, r_values) =
+            read_matmul_operands(arena, state, left, right);
+        let plan = matmul_plan(arena, &l_shape, &r_shape);
+        let data = match matmul_arithmetic(kind, &l_values, &r_values) {
+            MatmulArithmetic::Float => {
+                matmul_float_values(arena, &plan, &l_values, &r_values, kind_code)
+            }
+            MatmulArithmetic::Unsigned64 => matmul_u64_values(arena, &plan, &l_values, &r_values),
+            MatmulArithmetic::Signed => {
+                matmul_signed_values(arena, &plan, &l_values, &r_values, kind_code)
+            }
         };
-        let MatmulPlan {
-            vector_rhs,
-            rows,
-            inner,
-            columns,
-            matrices,
-            trailing_repeat,
-        } = matmul_plan(arena, &l_shape, &r_shape);
-        let matrix_cells = (rows * columns) as usize;
-        let data: Vec<Value> = if matches!(kind, DenseKind::F32 | DenseKind::F64)
-            || l_values
-                .first()
-                .is_some_and(|value| matches!(value, Value::Float(_)))
-            || r_values
-                .first()
-                .is_some_and(|value| matches!(value, Value::Float(_)))
-        {
-            let a: Vec<f64> = l_values
-                .iter()
-                .map(|value| value_as_float(arena, value))
-                .collect();
-            let b: Vec<f64> = r_values
-                .iter()
-                .map(|value| value_as_float(arena, value))
-                .collect();
-            let left_stride = (rows * inner) as usize;
-            let right_stride = if vector_rhs {
-                inner as usize
-            } else {
-                (inner * columns) as usize
-            };
-            let mut out = Vec::with_capacity(matrix_cells * matrices as usize);
-            for batch in 0..matrices {
-                let left_base = batch as usize * left_stride;
-                let rhs_batch = (batch / trailing_repeat.max(1)) as usize;
-                let right_base = rhs_batch * right_stride;
-                if right_base + right_stride > b.len() {
-                    trap(arena, "tensor matmul inner dimension mismatch");
-                }
-                let mut cells = vec![0.0_f64; matrix_cells];
-                for i in 0..rows {
-                    for kk in 0..inner {
-                        let factor = a[left_base + (i * inner + kk) as usize];
-                        for j in 0..columns {
-                            let rhs = if vector_rhs {
-                                b[right_base + kk as usize]
-                            } else {
-                                b[right_base + (kk * columns + j) as usize]
-                            };
-                            cells[(i * columns + j) as usize] += factor * rhs;
-                        }
-                    }
-                }
-                out.extend(
-                    cells
-                        .into_iter()
-                        .map(|value| lift_result_value(arena, kind_code, Some(value), None)),
-                );
-            }
-            out
-        } else if kind == DenseKind::U64 {
-            let unsigned = |value: &Value| -> u128 {
-                match value {
-                    Value::UInt(bits) => u128::from(*bits),
-                    Value::Int(bits) if *bits >= 0 => u128::try_from(*bits).unwrap_or_default(),
-                    _ => trap(arena, "tensor matmul element type mismatch"),
-                }
-            };
-            let a: Vec<u128> = l_values.iter().map(|value| unsigned(value)).collect();
-            let b: Vec<u128> = r_values.iter().map(|value| unsigned(value)).collect();
-            let left_stride = (rows * inner) as usize;
-            let right_stride = if vector_rhs {
-                inner as usize
-            } else {
-                (inner * columns) as usize
-            };
-            let mut out = Vec::with_capacity(matrix_cells * matrices as usize);
-            for batch in 0..matrices {
-                let left_base = batch as usize * left_stride;
-                let rhs_batch = (batch / trailing_repeat.max(1)) as usize;
-                let right_base = rhs_batch * right_stride;
-                if right_base + right_stride > b.len() {
-                    trap(arena, "tensor matmul inner dimension mismatch");
-                }
-                let mut cells = vec![0_u128; matrix_cells];
-                for i in 0..rows {
-                    for kk in 0..inner {
-                        let factor = a[left_base + (i * inner + kk) as usize];
-                        for j in 0..columns {
-                            let rhs = if vector_rhs {
-                                b[right_base + kk as usize]
-                            } else {
-                                b[right_base + (kk * columns + j) as usize]
-                            };
-                            let product = factor.checked_mul(rhs).unwrap_or_else(|| overflow());
-                            let next = cells[(i * columns + j) as usize]
-                                .checked_add(product)
-                                .unwrap_or_else(|| overflow());
-                            if next > u128::from(u64::MAX) {
-                                overflow();
-                            }
-                            cells[(i * columns + j) as usize] = next;
-                        }
-                    }
-                }
-                out.extend(cells.into_iter().map(|value| Value::UInt(value as u64)));
-            }
-            out
-        } else {
-            let a: Vec<i128> = l_values
-                .iter()
-                .map(|value| value_as_int(arena, value))
-                .collect();
-            let b: Vec<i128> = r_values
-                .iter()
-                .map(|value| value_as_int(arena, value))
-                .collect();
-            let left_stride = (rows * inner) as usize;
-            let right_stride = if vector_rhs {
-                inner as usize
-            } else {
-                (inner * columns) as usize
-            };
-            let mut out = Vec::with_capacity(matrix_cells * matrices as usize);
-            for batch in 0..matrices {
-                let left_base = batch as usize * left_stride;
-                let rhs_batch = (batch / trailing_repeat.max(1)) as usize;
-                let right_base = rhs_batch * right_stride;
-                if right_base + right_stride > b.len() {
-                    trap(arena, "tensor matmul inner dimension mismatch");
-                }
-                let mut cells = vec![0_i128; matrix_cells];
-                for i in 0..rows {
-                    for kk in 0..inner {
-                        let factor = a[left_base + (i * inner + kk) as usize];
-                        for j in 0..columns {
-                            let rhs = if vector_rhs {
-                                b[right_base + kk as usize]
-                            } else {
-                                b[right_base + (kk * columns + j) as usize]
-                            };
-                            let product = factor.checked_mul(rhs).unwrap_or_else(|| overflow());
-                            let next = cells[(i * columns + j) as usize]
-                                .checked_add(product)
-                                .unwrap_or_else(|| overflow());
-                            if !(i128::from(i64::MIN)..=i128::from(i64::MAX)).contains(&next) {
-                                overflow();
-                            }
-                            cells[(i * columns + j) as usize] = next;
-                        }
-                    }
-                }
-                out.extend(
-                    cells
-                        .into_iter()
-                        .map(|exact| lift_result_value(arena, kind_code, None, Some(exact))),
-                );
-            }
-            out
-        };
-        let mut shape = l_shape[..l_shape.len() - 2].to_vec();
-        if vector_rhs {
-            shape.push(rows);
-        } else {
-            shape.push(rows);
-            shape.push(columns);
-        }
+        let shape = plan.output_shape(&l_shape);
         let tensor = lift_result_tensor(arena, data, kind, shape);
         tensor_handle(state, &tensor)
     })
 }
+
+#[cfg(test)]
+#[path = "clif_device_lift_test.rs"]
+mod clif_device_lift_test;
