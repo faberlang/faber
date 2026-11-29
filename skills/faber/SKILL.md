@@ -266,21 +266,23 @@ main {
 The stable core:
 
 ```bash
-faber check <file-or-package>        # full check; prints ok or diagnostics; exit 65 on error
+faber check [path]                   # full check (defaults to `.`); prints ok or diagnostics; exit 65 on error
 cat file.fab | faber check -         # stdin, import-free sources only; reads en unless frontmatter says otherwise
-faber run <file-or-package>          # Cranelift JIT by default (`faber run -` is not supported; see the run routes below). The MIR interpreter exists only in a build with cargo feature `interpreter`; without it `--device interpreter` is refused by name
-faber -c '+++ toml
+faber run [path]                     # Cranelift JIT by default (defaults to `.`; `faber run -` is not supported). The MIR interpreter exists only in a build with cargo feature `interpreter`; without it `--device interpreter` is refused by name
+faber --device interpreter -c '+++ toml
 locale = "en"
 
 +++ faber
-main { print 1 }'                    # one-liner through the runner (reads en unless the frontmatter says otherwise)
-faber test <file-or-package>       # test cases on the Cranelift JIT, one process per case: a file's `+++ faber test` section, test-only `.fab` files, and `.proba` files alike; `--device cpu` runs kernels on a CPU device session
+main { print 1 }'                    # one-liner through the MIR interpreter (reads en unless the frontmatter says otherwise)
+faber test [path]                    # test cases on the Cranelift JIT (defaults to `.`; `--json` for JSON report; `--device cpu [--partitions N]` runs kernels on a CPU device session)
 faber debug parse <file>             # parse-only AST JSON (`faber debug lex|hir|mir|cli-ir` and `faber emit` likewise)
-faber init <dir>                     # scaffold: faber.toml ([package], [paths], [build] kind = "bin") + src/main.fab
+faber init [dir]                     # scaffold (defaults to `.`): faber.toml ([package], [paths], [build] kind = "bin") + src/main.fab
 faber doctor                         # resolved library home and per-library availability (`norma:*` is embedded in the binary)
+faber library check <name>           # check a named library's interface graph from the library home
+faber library verify [path]          # verify a library's target binding manifest (defaults to `.`)
 faber explain --list                 # glyph / keyword / grammar-term reference
 faber explain fn                     # a term in the reader's locale (`faber explain --locale la functio`)
-faber format <path> --width 100      # opt-in wrapping (`[format] width = N`); unwrapped without either
+faber format [path] --width 100      # opt-in wrapping (`[format] width = N`); unwrapped without either
 ```
 
 `faber format <path>` is report-only: it writes nothing and exits `1` when

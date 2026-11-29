@@ -330,16 +330,17 @@ Toolchain & Runtime:
 
 {options}{after-help}";
 
-/// Root parser for the `faber` binary; parsing does not dispatch a command.
-///
-/// Root arguments conflict with subcommands. Clap still permits neither form, so the dispatcher
-/// rejects a request with both `eval_source` and `command` absent. Help and version are handled by
-/// the CLI exit adapter before command dispatch.
+// Root parser for the `faber` binary; parsing does not dispatch a command.
+//
+// Root arguments conflict with subcommands. Clap still permits neither form, so the dispatcher
+// rejects a request with both `eval_source` and `command` absent. Help and version are handled by
+// the CLI exit adapter before command dispatch.
 #[derive(Parser, Debug)]
 #[command(
     name = "faber",
     bin_name = "faber",
     about = "Faber project and package tool",
+    long_about = "Faber project and package tool.\n\nBuild, check, test, format, and run Faber packages and single-file programs.",
     help_template = ROOT_HELP_TEMPLATE,
     after_long_help = FABER_AFTER_HELP,
     args_conflicts_with_subcommands = true,

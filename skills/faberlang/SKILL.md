@@ -199,8 +199,8 @@ Every source file is assigned its reader `LocalePack` before lexing, per file:
 an explicit override (`check --locale`, `convert --from`) wins, then the file's
 frontmatter `locale`, then the package manifest, then the product default `en`.
 `faber convert --to <LOCALE>` selects only the target pack and never becomes
-the source pack of an untagged input. `faber format`/`convert` and the two
-codemods are report-only by default; `--write` applies changed files only.
+the source pack of an untagged input. `faber format` and `faber convert` are
+report-only by default; `--write` applies changed files only.
 Summary lines go to stdout; exit 0 means clean, 1 means drift, 64 means usage
 error, and refusals use their classified nonzero status. Package selection
 lives in

@@ -9,6 +9,21 @@ fn cli_long_help_includes_llm_guidance_and_output_contract() {
     assert!(help.contains("Output contract"));
     assert!(help.contains("faber init"));
     assert!(help.contains("faber explain"));
+    assert!(help.contains("faber library check"));
+    assert!(help.contains("faber test --json"));
+    assert!(help.contains("clif-jit"));
+    assert!(
+        !help.contains("Root parser for the"),
+        "internal Rust docstring must not leak into faber --help:\n{help}"
+    );
+    assert!(
+        !help.contains("it never compiles"),
+        "stale interpreter-only claim must not appear in faber --help:\n{help}"
+    );
+    assert!(
+        !help.contains("faber test . --device interpreter"),
+        "refused test interpreter command must not appear in faber --help:\n{help}"
+    );
 }
 
 #[test]
