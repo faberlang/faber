@@ -220,32 +220,6 @@ struct FieldSpec {
     nested_def: Option<radix_hir::DefId>,
 }
 
-/// Resolve a direct `Type::Struct` or `Type::Record` into its byte layout.
-///
-/// The top-level type is not alias-unwrapped; field types and bounded-array element types
-/// are. Field `MirType` layout hints are ignored in favor of semantic type classification.
-/// Class fields resolve recursively; a nested genus cycle is refused. Structural-record
-/// fields are laid out from `RecordLeafSchema` and need the context's interner. The result
-/// owns its rows and borrows nothing from `ctx`; the context is unchanged. Cumulative field
-/// arithmetic is checked and overflow returns `TooLarge`.
-/// `struct_field_order` must list each genus instance field exactly once, with matching map
-/// entries; duplicate names are packed repeatedly and extra map entries are ignored rather
-/// than diagnosed. An absent generic-parameter row is treated like an empty one. The genus
-/// path requires no interner lookup and does not attach the returned layout to the context's
-/// layout table.
-///
-/// # Errors
-/// Returns a whole-record refusal for a non-struct, opaque/generic/empty record, or missing
-/// genus field facts. A structural record without an interner is refused `RecordNeedsInterner`;
-/// one whose schema cannot be established is refused `RecordSchema`. Otherwise returns the
-/// first field refusal in field order. Optional or nullable genus field flags take precedence
-/// over field classification. Packing can return `TooLarge`; an oversized individual bounded
-/// array instead returns `UnsupportedField`.
-///
-/// # Panics
-/// Panics if a referenced type or index ID is outside the context's arenas. Padding/offset
-/// overflow can also panic when arithmetic overflow checks are enabled. Callers must supply
-/// consistent declaration metadata and terminating alias chains.
 /// Whether `ty` resolves (through aliases) to a nominal class (`Type::Struct`).
 #[must_use]
 pub fn is_struct_type(ty: MirType, ctx: &MirValidationContext<'_>) -> bool {
@@ -285,7 +259,32 @@ pub fn resolve_struct_uniform_layout(
     resolve_struct_layout_selected(ty, ctx, Some(selected))
 }
 
-/// Resolve a nominal genus or structural record into its packed byte layout.
+/// Resolve a direct `Type::Struct` or `Type::Record` into its byte layout.
+///
+/// The top-level type is not alias-unwrapped; field types and bounded-array element types
+/// are. Field `MirType` layout hints are ignored in favor of semantic type classification.
+/// Class fields resolve recursively; a nested genus cycle is refused. Structural-record
+/// fields are laid out from `RecordLeafSchema` and need the context's interner. The result
+/// owns its rows and borrows nothing from `ctx`; the context is unchanged. Cumulative field
+/// arithmetic is checked and overflow returns `TooLarge`.
+/// `struct_field_order` must list each genus instance field exactly once, with matching map
+/// entries; duplicate names are packed repeatedly and extra map entries are ignored rather
+/// than diagnosed. An absent generic-parameter row is treated like an empty one. The genus
+/// path requires no interner lookup and does not attach the returned layout to the context's
+/// layout table.
+///
+/// # Errors
+/// Returns a whole-record refusal for a non-struct, opaque/generic/empty record, or missing
+/// genus field facts. A structural record without an interner is refused `RecordNeedsInterner`;
+/// one whose schema cannot be established is refused `RecordSchema`. Otherwise returns the
+/// first field refusal in field order. Optional or nullable genus field flags take precedence
+/// over field classification. Packing can return `TooLarge`; an oversized individual bounded
+/// array instead returns `UnsupportedField`.
+///
+/// # Panics
+/// Panics if a referenced type or index ID is outside the context's arenas. Padding/offset
+/// overflow can also panic when arithmetic overflow checks are enabled. Callers must supply
+/// consistent declaration metadata and terminating alias chains.
 pub fn resolve_struct_layout(
     ty: MirType,
     ctx: &MirValidationContext<'_>,

@@ -2019,3 +2019,32 @@ fn parameter_intersection_witness_refuses_without_a_single_parameter() {
     ));
     assert!(bindings.is_empty());
 }
+
+#[test]
+fn intersection_witness_refuses_invalid_member_sets() {
+    let mut types = TypeTable::new();
+    let text = types.primitive(Primitive::Textus);
+    let boolean = types.primitive(Primitive::Bivalens);
+    let number = types.primitive(Primitive::Numerus);
+    let param = types.intern(Type::Param(Symbol(314)));
+    let other_param = types.intern(Type::Param(Symbol(315)));
+    let actual = types.intern(Type::Intersection(vec![text, boolean, number]));
+    let no_leftover = types.intern(Type::Intersection(vec![text]));
+    let mut bindings = MirGenericBindings::default();
+
+    for (expected, operand) in [
+        (vec![text, boolean], actual),            // no parameter
+        (vec![param, other_param, text], actual), // two parameters
+        (vec![param, boolean], no_leftover),      // concrete member not carried
+        (vec![param, text], actual),              // multiple leftovers
+        (vec![param, text], no_leftover),         // no leftover
+    ] {
+        assert!(!try_bind_intersection_witness(
+            &types,
+            &expected,
+            operand,
+            &mut bindings
+        ));
+        assert!(bindings.is_empty());
+    }
+}
