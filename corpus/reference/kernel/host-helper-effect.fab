@@ -1,0 +1,28 @@
++++ toml
+term = "host-helper-effect"
+kind = "kernel"
+grammar = ["fab_file", "program", "statement", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "redde_stmt", "nota_stmt", "call_expr", "expression"]
+category = "kernel"
+canonical = false
+summary = "A transitive host-effect helper remains callable outside device code."
+syntax = "return wrapper(x)"
+related = ["nucleum", "nota"]
+locale = "en"
+no_expected = "declaration-only"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn noisy(f32 x) → f32 {
+    print x
+    return x
+}
+
+fn wrapper(f32 x) → f32 {
+    return noisy(x)
+}
+
+fn host(f32 x) → f32 {
+    return wrapper(x)
+}
