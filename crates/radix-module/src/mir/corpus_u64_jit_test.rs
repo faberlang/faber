@@ -101,6 +101,7 @@ fn u64_corpus_neighbors_execute_clif_jit() {
         "type/u8/mixed-width-range.fab",
         "operator-group/u64-mut-call-writeback/u64-mut-call-writeback.fab",
         "operator-group/numerus/wrapping-store-rule.fab",
+        "smoke/sinistrata/u64-shift-high-bit.fab",
     ];
 
     for case in cases {
