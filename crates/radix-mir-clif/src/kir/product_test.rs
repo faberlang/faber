@@ -443,6 +443,15 @@ fn native_gemm_rejects_unsupported_layouts() {
     let RoutineOp::Gemm { m, .. } = &mut call.op;
     *m = Size::lit(1);
     assert!(!super::native_gemm_layout(&call));
+
+    let mut renamed = program;
+    let radix_kir::StageWork::Routine(call) = &mut renamed.stages[0].work else {
+        panic!("routine")
+    };
+    call.name = "other.gemm".into();
+    let mut target = Target::cranelift();
+    target.routines = radix_kir::target::accelerate_routines();
+    validate(&renamed, &target).expect("renamed routine is valid");
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -459,6 +468,17 @@ fn native_gemm_non_macos_refuses_by_name() {
     assert!(matches!(
         super::compile_lane_stage(&program, &target, 1),
         Err(radix_kir::printer::PrintError::NotImplemented { .. })
+    ));
+    let mut renamed = program.clone();
+    let radix_kir::StageWork::Routine(call) = &mut renamed.stages[0].work else {
+        panic!("routine")
+    };
+    call.name = "other.gemm".into();
+    validate(&renamed, &target).expect("renamed routine is valid");
+    assert!(matches!(
+        super::compile_lane_stage(&renamed, &target, 0),
+        Err(radix_kir::printer::PrintError::RoutineStage { stage: 1, routine, .. })
+            if routine == "other.gemm"
     ));
 }
 
