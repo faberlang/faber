@@ -120,3 +120,39 @@ fn host_lane_descriptor_round_trips_modes_and_threshold() {
         );
     }
 }
+
+#[test]
+fn host_lane_capture_modes_require_matching_parameter_and_storage() {
+    use crate::{
+        MirHostLaneCaptureMode as Mode, MirLocalId, MirOperand, MirParamMode, MirPlace, MirTempId,
+        MirValueId,
+    };
+
+    let operands = [
+        MirOperand::Place(MirPlace::local(MirLocalId(0))),
+        MirOperand::Temp(MirTempId(0)),
+        MirOperand::Value(MirValueId(0)),
+        MirOperand::Constant(MirConstant::Int(1)),
+    ];
+    for (mode, param, expected) in [
+        (Mode::Owned, MirParamMode::Owned, [true, true, true, true]),
+        (Mode::Ref, MirParamMode::Ref, [true, false, false, false]),
+        (
+            Mode::MutRef,
+            MirParamMode::MutRef,
+            [true, false, false, false],
+        ),
+    ] {
+        assert_eq!(mode.parameter_mode(), param);
+        for (operand, allowed) in operands.iter().zip(expected) {
+            assert_eq!(mode.accepts_operand(operand), allowed);
+        }
+        for forbidden in [
+            MirParamMode::Move,
+            MirParamMode::Lane,
+            MirParamMode::LaneInherited,
+        ] {
+            assert_ne!(mode.parameter_mode(), forbidden);
+        }
+    }
+}

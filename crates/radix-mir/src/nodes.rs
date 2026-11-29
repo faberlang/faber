@@ -1276,6 +1276,28 @@ pub enum MirHostLaneCaptureMode {
     MutRef,
 }
 
+impl MirHostLaneCaptureMode {
+    /// Parameter access posture required for this capture.
+    #[must_use]
+    pub fn parameter_mode(self) -> MirParamMode {
+        match self {
+            Self::Owned => MirParamMode::Owned,
+            Self::Ref => MirParamMode::Ref,
+            Self::MutRef => MirParamMode::MutRef,
+        }
+    }
+
+    /// Whether the operand has the storage form required by this capture.
+    /// Type compatibility and the validity of a place are checked separately.
+    #[must_use]
+    pub fn accepts_operand(self, operand: &MirOperand) -> bool {
+        match self {
+            Self::Owned => true,
+            Self::Ref | Self::MutRef => matches!(operand, MirOperand::Place(_)),
+        }
+    }
+}
+
 /// Descriptor for a synchronous host lane launch.
 ///
 /// The future runtime call supplies an i64 extent followed by the captures in
