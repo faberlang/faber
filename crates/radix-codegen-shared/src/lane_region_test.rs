@@ -509,6 +509,62 @@ fn loop_followed_by_grid_reduction_requires_two_regions() {
 }
 
 #[test]
+fn two_lane_grids_are_refused_with_or_without_a_cross_grid_read() {
+    let first_span = Span::new(1, 5);
+    let second_span = Span::new(10, 15);
+    let intermediate = DefId(100);
+    for reads_intermediate in [true, false] {
+        let mut first = iteration(80, HirIteraMode::Ex, Some(1), first_span);
+        let HirExpressionKind::Itera { body, .. } = &mut first.kind else {
+            unreachable!()
+        };
+        body.statements.push(statement(
+            81,
+            HirStatementKind::Expr(expression(
+                82,
+                HirExpressionKind::Assign(
+                    Box::new(expression(
+                        83,
+                        HirExpressionKind::Path(intermediate),
+                        first_span,
+                    )),
+                    Box::new(expression(84, HirExpressionKind::Vacua, first_span)),
+                ),
+                first_span,
+            )),
+            first_span,
+        ));
+        let mut second = iteration(85, HirIteraMode::Ex, Some(1), second_span);
+        let HirExpressionKind::Itera { iter, .. } = &mut second.kind else {
+            unreachable!()
+        };
+        *iter = Box::new(expression(
+            86,
+            HirExpressionKind::Path(if reads_intermediate {
+                intermediate
+            } else {
+                DefId(101)
+            }),
+            second_span,
+        ));
+        let input = block(
+            vec![
+                statement(87, HirStatementKind::Expr(first), first_span),
+                statement(88, HirStatementKind::Expr(second), second_span),
+            ],
+            None,
+        );
+        assert_eq!(
+            select_lane_region(&input),
+            Err(LaneRegionError::SecondRegion {
+                first_span,
+                second_span
+            })
+        );
+    }
+}
+
+#[test]
 fn post_loop_rules_are_unchanged() {
     let loop_expr = iteration(40, HirIteraMode::Ex, Some(1), Span::new(1, 2));
     let input = block(
