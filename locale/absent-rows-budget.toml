@@ -104,10 +104,21 @@
 # 2026-11-29: +4 each for reduction binder PARSE022 and SEM010 rows.
 # 2026-11-29: +2 each for CODEGEN001.issues.mir_wasm_binary_encode_failed (message +
 # help); en/la carry it, translated packs budget the absent translation.
+# 2026-11-29: +4 each for SEM016.issues.matrix_conversion_shape_mismatch and
+# SEM016.issues.matrix_conversion_requires_shaped_arrow (message + help each); en/la
+# gained them with the linked-Wasm artifact plans without a budget bump, so the +4
+# reduction binder entry above landed on numbers already 4 short of this debt.
+# 2026-11-29: +14 each for later en/la rows:
+# CODEGEN001.issues.unsupported_mir_lowering_reduction_binder_conversion_prelude_not_yet,
+# CODEGEN001.issues.rust_reduction_prelude_unsupported_not_yet,
+# SEM010.issues.pure_capture_mutation_forbidden,
+# SEM011.issues.slice_view_size_required, SEM011.issues.slice_view_size_not_static,
+# SEM011.issues.slice_view_requires_byte_list, SEM011.issues.slice_view_target_unsupported
+# (message + help each); en/la carry them, translated packs budget the absent translation.
 [budget]
-ar = 995
-hi = 996
-"th-TH" = 996
-vi = 997
-"zh-Hans" = 1002
-"zh-Hant" = 1004
+ar = 1013
+hi = 1014
+"th-TH" = 1014
+vi = 1015
+"zh-Hans" = 1020
+"zh-Hant" = 1022
