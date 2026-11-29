@@ -3636,6 +3636,22 @@ pub struct HirPresentation {
     /// and the explicit normalization emits the keyword head for every
     /// kernel. Decl ids of functions and methods of this unit.
     pub kernel_head_defs: Vec<DefId>,
+
+    /// Ordered prelude witnesses, one record per `Reduction` whose prelude is
+    /// nonempty. Empty-prelude reductions have no record. The prelude is
+    /// synthesized conversion metadata, so its statement order is presentation
+    /// data that the reduction node also carries; this sidecar pins the exact
+    /// ordered `Local` statement identities a consumer may re-emit.
+    pub reduction_preludes: Vec<HirReductionPrelude>,
+}
+
+/// The ordered prelude statements of one reduction, keyed by its expression id.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HirReductionPrelude {
+    /// The `Reduction` expression that owns this prelude.
+    pub reduction: HirId,
+    /// Prelude statement ids in semantic order. A valid prelude is all `Local`.
+    pub locals: Vec<HirId>,
 }
 
 /// One scan head conversion's hidden source binder and body-local presentation witness.

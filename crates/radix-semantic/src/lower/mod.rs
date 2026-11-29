@@ -447,6 +447,7 @@ impl<'a> Lowerer<'a> {
                 scan_binder_conversions: Vec::new(),
                 range_coordinates: Vec::new(),
                 kernel_head_defs: Vec::new(),
+                reduction_preludes: Vec::new(),
                 test_hooks: Vec::new(),
                 region: None,
             },

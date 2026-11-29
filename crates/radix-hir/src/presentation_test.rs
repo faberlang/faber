@@ -96,6 +96,7 @@ fn sample_presentation() -> HirPresentation {
         scan_binder_conversions: Vec::new(),
         range_coordinates: Vec::new(),
         kernel_head_defs: Vec::new(),
+        reduction_preludes: Vec::new(),
         function_modifier_bindings: Vec::new(),
         test_hooks: Vec::new(),
         region: None,

@@ -137,6 +137,13 @@ fn reduction_node_round_trips_through_fhir_validation() {
         panic!("stub artifact must contain a function");
     };
     function.body = Some(body);
+    artifact
+        .presentation
+        .reduction_preludes
+        .push(radix_hir::HirReductionPrelude {
+            reduction: HirId(2),
+            locals: vec![HirId(10)],
+        });
 
     let bytes = crate::decode::encode(&artifact).expect("encode Reduction artifact");
     let decoded = crate::decode::decode(&bytes).expect("validate Reduction artifact");
@@ -180,10 +187,12 @@ fn reduction_node_round_trips_through_fhir_validation() {
     };
     *binding = Some((radix_types::DefId(146), radix_lexer::Symbol(1)));
     *raw_binding = Some((radix_types::DefId(147), radix_lexer::Symbol(1)));
+    prelude[0].id = HirId(21);
     let HirStatementKind::Local(local) = &mut prelude[0].kind else {
         unreachable!()
     };
     local.def_id = radix_types::DefId(146);
+    local.init.as_mut().unwrap().id = HirId(22);
     local.init.as_mut().unwrap().kind = HirExpressionKind::Path(radix_types::DefId(147));
     let HirStatementKind::Redde(Some(value)) = &mut body.as_mut().unwrap().statements[0].kind
     else {
@@ -201,8 +210,74 @@ fn reduction_node_round_trips_through_fhir_validation() {
         unreachable!()
     };
     *filter = Some(Box::new(nested));
+    artifact
+        .presentation
+        .reduction_preludes
+        .push(radix_hir::HirReductionPrelude {
+            reduction: HirId(20),
+            locals: vec![HirId(21)],
+        });
     let bytes = crate::encode(&artifact).unwrap();
     crate::decode(&bytes).expect("nested filter reduction must validate");
+
+    // A witness omitted for a reduction nested in a filter is rejected on the wire.
+    let mut missing_nested = artifact.clone();
+    missing_nested
+        .presentation
+        .reduction_preludes
+        .retain(|witness| witness.reduction != HirId(20));
+    let bytes = crate::encode(&missing_nested).unwrap();
+    assert!(matches!(
+        crate::decode(&bytes),
+        Err(crate::HirArtifactError::InvalidPresentation {
+            issue: "missing_reduction_prelude_witness",
+            anchor: 20,
+            ..
+        })
+    ));
+
+    // A second witness for the same nested filter reduction is rejected.
+    let mut duplicate_nested = artifact.clone();
+    let nested_witness = duplicate_nested
+        .presentation
+        .reduction_preludes
+        .iter()
+        .find(|witness| witness.reduction == HirId(20))
+        .cloned()
+        .expect("nested witness must exist");
+    duplicate_nested
+        .presentation
+        .reduction_preludes
+        .push(nested_witness);
+    let bytes = crate::encode(&duplicate_nested).unwrap();
+    assert!(matches!(
+        crate::decode(&bytes),
+        Err(crate::HirArtifactError::InvalidPresentation {
+            issue: "duplicate_reduction_prelude_witness",
+            anchor: 20,
+            ..
+        })
+    ));
+
+    // A nested witness whose owner names an expression inside the filter, not the
+    // reduction, is rejected.
+    let mut expression_owner = artifact.clone();
+    expression_owner
+        .presentation
+        .reduction_preludes
+        .iter_mut()
+        .find(|witness| witness.reduction == HirId(20))
+        .expect("nested witness must exist")
+        .reduction = HirId(22);
+    let bytes = crate::encode(&expression_owner).unwrap();
+    assert!(matches!(
+        crate::decode(&bytes),
+        Err(crate::HirArtifactError::InvalidPresentation {
+            issue: "reduction_prelude_witness_owner_not_reduction",
+            anchor: 22,
+            ..
+        })
+    ));
 
     // The same serialized tree can live exclusively in a test hook.
     let mut hook_artifact = artifact.clone();
@@ -230,6 +305,67 @@ fn reduction_node_round_trips_through_fhir_validation() {
         });
     let bytes = crate::encode(&hook_artifact).unwrap();
     crate::decode(&bytes).expect("test hook reduction must validate");
+
+    // A witness omitted for a reduction that lives only in a test hook body is
+    // rejected: the required-witness check must reach serialized test hooks.
+    let mut hook_missing = hook_artifact.clone();
+    hook_missing
+        .presentation
+        .reduction_preludes
+        .retain(|witness| witness.reduction != HirId(20));
+    let bytes = crate::encode(&hook_missing).unwrap();
+    assert!(matches!(
+        crate::decode(&bytes),
+        Err(crate::HirArtifactError::InvalidPresentation {
+            issue: "missing_reduction_prelude_witness",
+            anchor: 20,
+            ..
+        })
+    ));
+
+    // A second witness for a reduction owned by a test hook body is rejected.
+    let mut hook_duplicate = hook_artifact.clone();
+    let hook_witness = hook_duplicate
+        .presentation
+        .reduction_preludes
+        .iter()
+        .find(|witness| witness.reduction == HirId(20))
+        .cloned()
+        .expect("nested witness must exist");
+    hook_duplicate
+        .presentation
+        .reduction_preludes
+        .push(hook_witness);
+    let bytes = crate::encode(&hook_duplicate).unwrap();
+    assert!(matches!(
+        crate::decode(&bytes),
+        Err(crate::HirArtifactError::InvalidPresentation {
+            issue: "duplicate_reduction_prelude_witness",
+            anchor: 20,
+            ..
+        })
+    ));
+
+    // A witness whose owner names an expression inside the test hook body, not a
+    // reduction, is rejected there too.
+    let mut hook_expression_owner = hook_artifact.clone();
+    hook_expression_owner
+        .presentation
+        .reduction_preludes
+        .iter_mut()
+        .find(|witness| witness.reduction == HirId(20))
+        .expect("nested witness must exist")
+        .reduction = HirId(22);
+    let bytes = crate::encode(&hook_expression_owner).unwrap();
+    assert!(matches!(
+        crate::decode(&bytes),
+        Err(crate::HirArtifactError::InvalidPresentation {
+            issue: "reduction_prelude_witness_owner_not_reduction",
+            anchor: 22,
+            ..
+        })
+    ));
+
     let HirStatementKind::Expr(hook_expr) =
         &mut hook_artifact.presentation.test_hooks[0].body.statements[0].kind
     else {
@@ -283,6 +419,370 @@ fn reduction_node_round_trips_through_fhir_validation() {
             index: 999,
             ..
         })
+    ));
+}
+
+#[test]
+fn reduction_prelude_witness_covers_round_trips_and_malformed_wire() {
+    use radix_hir::{
+        HirBlock, HirExpression, HirExpressionKind, HirId, HirLiteral, HirLocal, HirLocalSize,
+        HirReductionOp, HirStatement, HirStatementKind,
+    };
+    use radix_types::{DefId, Primitive, TypeTable};
+
+    fn base_artifact(with_prelude: bool) -> HirArtifact {
+        let mut artifact = stub_artifact();
+        let types = TypeTable::new();
+        let number_type = types.primitive(Primitive::Numerus);
+        artifact.types = types.snapshot();
+        let prelude = if with_prelude {
+            vec![HirStatement {
+                id: HirId(10),
+                kind: HirStatementKind::Local(HirLocal {
+                    def_id: DefId(46),
+                    name: radix_lexer::Symbol(1),
+                    ty: Some(number_type),
+                    init: Some(HirExpression {
+                        id: HirId(11),
+                        kind: HirExpressionKind::Path(DefId(47)),
+                        ty: Some(number_type),
+                        span: Span::default(),
+                    }),
+                    mutable: false,
+                    is_await: false,
+                    runtime_provided: false,
+                    await_store: None,
+                    size: HirLocalSize::None,
+                }),
+                span: Span::default(),
+            }]
+        } else {
+            Vec::new()
+        };
+        let expression = HirExpression {
+            id: HirId(2),
+            kind: HirExpressionKind::Reduction {
+                op: HirReductionOp::Sum,
+                source: Box::new(HirExpression {
+                    id: HirId(3),
+                    kind: HirExpressionKind::Literal(HirLiteral::Int(1)),
+                    ty: Some(number_type),
+                    span: Span::default(),
+                }),
+                lockstep: Vec::new(),
+                coordinates: Vec::new(),
+                walk_coordinates: Vec::new(),
+                group: None,
+                filum: false,
+                binding: Some((DefId(46), radix_lexer::Symbol(1))),
+                filter: None,
+                body: Some(HirBlock::simple(
+                    vec![HirStatement {
+                        id: HirId(12),
+                        kind: HirStatementKind::Redde(Some(HirExpression {
+                            id: HirId(13),
+                            kind: HirExpressionKind::Path(DefId(46)),
+                            ty: Some(number_type),
+                            span: Span::default(),
+                        })),
+                        span: Span::default(),
+                    }],
+                    None,
+                    Span::default(),
+                )),
+                identity: None,
+                mutable: false,
+                prelude,
+                raw_binding: with_prelude.then_some((DefId(47), radix_lexer::Symbol(1))),
+            },
+            ty: Some(number_type),
+            span: Span::default(),
+        };
+        let radix_hir::HirItemKind::Function(function) = &mut artifact.hir.items[0].kind else {
+            panic!("stub artifact must contain a function");
+        };
+        function.body = Some(HirBlock::simple(
+            vec![HirStatement {
+                id: HirId(1),
+                kind: HirStatementKind::Expr(expression),
+                span: Span::default(),
+            }],
+            None,
+            Span::default(),
+        ));
+        if with_prelude {
+            artifact
+                .presentation
+                .reduction_preludes
+                .push(radix_hir::HirReductionPrelude {
+                    reduction: HirId(2),
+                    locals: vec![HirId(10)],
+                });
+        }
+        artifact
+    }
+
+    fn decode_error(artifact: &HirArtifact) -> crate::HirArtifactError {
+        let bytes = crate::encode(artifact).expect("encode adversarial artifact");
+        crate::decode(&bytes).expect_err("adversarial artifact must be refused")
+    }
+
+    fn has_issue(error: &crate::HirArtifactError, expected: &str) -> bool {
+        matches!(error, crate::HirArtifactError::InvalidPresentation { issue, .. } if *issue == expected)
+    }
+
+    // Empty and nonempty preludes survive both codecs.
+    for with_prelude in [false, true] {
+        let artifact = base_artifact(with_prelude);
+        let postcard = crate::encode(&artifact).expect("postcard encode");
+        let decoded = crate::decode(&postcard).expect("postcard decode");
+        assert_eq!(
+            decoded.presentation.reduction_preludes,
+            artifact.presentation.reduction_preludes
+        );
+        let msgpack = crate::msgpack::encode_msgpack(&artifact).expect("msgpack encode");
+        let decoded = crate::msgpack::decode_msgpack(&msgpack).expect("msgpack decode");
+        assert_eq!(
+            decoded.presentation.reduction_preludes,
+            artifact.presentation.reduction_preludes
+        );
+    }
+
+    // Old-schema artifacts are refused rather than reinterpreted.
+    let mut old = base_artifact(true);
+    old.schema_version = SCHEMA_VERSION - 1;
+    assert!(matches!(
+        decode_error(&old),
+        crate::HirArtifactError::UnsupportedSchemaVersion { found, expected }
+            if found == SCHEMA_VERSION - 1 && expected == SCHEMA_VERSION
+    ));
+
+    // Missing and extra witnesses.
+    let mut missing = base_artifact(true);
+    missing.presentation.reduction_preludes.clear();
+    assert!(has_issue(
+        &decode_error(&missing),
+        "missing_reduction_prelude_witness"
+    ));
+    let mut extra = base_artifact(false);
+    extra
+        .presentation
+        .reduction_preludes
+        .push(radix_hir::HirReductionPrelude {
+            reduction: HirId(2),
+            locals: Vec::new(),
+        });
+    assert!(has_issue(
+        &decode_error(&extra),
+        "reduction_prelude_witness_empty_prelude"
+    ));
+
+    // Duplicate witness owners, wrong owner kind, and owner collisions.
+    let mut duplicate = base_artifact(true);
+    duplicate
+        .presentation
+        .reduction_preludes
+        .push(radix_hir::HirReductionPrelude {
+            reduction: HirId(2),
+            locals: vec![HirId(10)],
+        });
+    assert!(has_issue(
+        &decode_error(&duplicate),
+        "duplicate_reduction_prelude_witness"
+    ));
+    let mut wrong_owner = base_artifact(true);
+    wrong_owner.presentation.reduction_preludes[0].reduction = HirId(3);
+    assert!(has_issue(
+        &decode_error(&wrong_owner),
+        "reduction_prelude_witness_owner_not_reduction"
+    ));
+    let mut owner_collision = base_artifact(true);
+    let radix_hir::HirItemKind::Function(function) = &mut owner_collision.hir.items[0].kind else {
+        unreachable!()
+    };
+    let HirStatementKind::Expr(outer) = &mut function.body.as_mut().unwrap().statements[0].kind
+    else {
+        unreachable!()
+    };
+    outer.id = HirId(1);
+    owner_collision.presentation.reduction_preludes[0].reduction = HirId(1);
+    assert!(has_issue(
+        &decode_error(&owner_collision),
+        "reduction_prelude_witness_owner_collision"
+    ));
+
+    let mut expression_collision = base_artifact(true);
+    let radix_hir::HirItemKind::Function(function) = &mut expression_collision.hir.items[0].kind
+    else {
+        unreachable!()
+    };
+    let HirStatementKind::Expr(outer) = &mut function.body.as_mut().unwrap().statements[0].kind
+    else {
+        unreachable!()
+    };
+    outer.id = HirId(3);
+    expression_collision.presentation.reduction_preludes[0].reduction = HirId(3);
+    assert!(has_issue(
+        &decode_error(&expression_collision),
+        "reduction_prelude_witness_owner_collision"
+    ));
+    let mut reduction_collision = base_artifact(true);
+    let radix_hir::HirItemKind::Function(function) = &mut reduction_collision.hir.items[0].kind
+    else {
+        unreachable!()
+    };
+    let HirStatementKind::Expr(outer) = &mut function.body.as_mut().unwrap().statements[0].kind
+    else {
+        unreachable!()
+    };
+    let mut twin = outer.clone();
+    twin.id = HirId(2);
+    let HirExpressionKind::Reduction { filter, .. } = &mut outer.kind else {
+        unreachable!()
+    };
+    *filter = Some(Box::new(twin));
+    assert!(has_issue(
+        &decode_error(&reduction_collision),
+        "reduction_prelude_witness_owner_collision"
+    ));
+
+    // A later empty-prelude reduction with the same id must not shadow the earlier nonempty
+    // one: the required witness is still reported missing, and a witness naming the repeated
+    // owner is refused rather than accepted against whichever occurrence was recorded last.
+    let mut shadowed = base_artifact(true);
+    let radix_hir::HirItemKind::Function(function) = &mut shadowed.hir.items[0].kind else {
+        unreachable!()
+    };
+    let HirStatementKind::Expr(outer) = &mut function.body.as_mut().unwrap().statements[0].kind
+    else {
+        unreachable!()
+    };
+    let mut empty_twin = outer.clone();
+    let HirExpressionKind::Reduction {
+        prelude,
+        raw_binding,
+        ..
+    } = &mut empty_twin.kind
+    else {
+        unreachable!()
+    };
+    prelude.clear();
+    *raw_binding = None;
+    let HirExpressionKind::Reduction { filter, .. } = &mut outer.kind else {
+        unreachable!()
+    };
+    *filter = Some(Box::new(empty_twin));
+    assert!(has_issue(
+        &decode_error(&shadowed),
+        "reduction_prelude_witness_owner_collision"
+    ));
+    shadowed.presentation.reduction_preludes.clear();
+    assert!(has_issue(
+        &decode_error(&shadowed),
+        "missing_reduction_prelude_witness"
+    ));
+
+    // Duplicate and colliding local statement ids, and wrong ordered coverage.
+    let mut duplicate_local = base_artifact(true);
+    duplicate_local.presentation.reduction_preludes[0].locals = vec![HirId(10), HirId(10)];
+    assert!(has_issue(
+        &decode_error(&duplicate_local),
+        "duplicate_reduction_prelude_local"
+    ));
+    let mut local_collision = base_artifact(true);
+    let radix_hir::HirItemKind::Function(function) = &mut local_collision.hir.items[0].kind else {
+        unreachable!()
+    };
+    let HirStatementKind::Expr(outer) = &mut function.body.as_mut().unwrap().statements[0].kind
+    else {
+        unreachable!()
+    };
+    let HirExpressionKind::Reduction { prelude, .. } = &mut outer.kind else {
+        unreachable!()
+    };
+    prelude[0].id = HirId(11);
+    local_collision.presentation.reduction_preludes[0].locals = vec![HirId(11)];
+    assert!(has_issue(
+        &decode_error(&local_collision),
+        "reduction_prelude_local_collision"
+    ));
+    let mut wrong_order = base_artifact(true);
+    wrong_order.presentation.reduction_preludes[0].locals = Vec::new();
+    assert!(has_issue(
+        &decode_error(&wrong_order),
+        "reduction_prelude_witness_mismatch"
+    ));
+
+    // Raw-binding and prelude-shape invariants.
+    let mut no_raw = base_artifact(true);
+    let radix_hir::HirItemKind::Function(function) = &mut no_raw.hir.items[0].kind else {
+        unreachable!()
+    };
+    let HirStatementKind::Expr(outer) = &mut function.body.as_mut().unwrap().statements[0].kind
+    else {
+        unreachable!()
+    };
+    let HirExpressionKind::Reduction { raw_binding, .. } = &mut outer.kind else {
+        unreachable!()
+    };
+    *raw_binding = None;
+    assert!(has_issue(
+        &decode_error(&no_raw),
+        "reduction_prelude_requires_raw_binding"
+    ));
+    let mut aliased_raw = base_artifact(true);
+    let radix_hir::HirItemKind::Function(function) = &mut aliased_raw.hir.items[0].kind else {
+        unreachable!()
+    };
+    let HirStatementKind::Expr(outer) = &mut function.body.as_mut().unwrap().statements[0].kind
+    else {
+        unreachable!()
+    };
+    let HirExpressionKind::Reduction { raw_binding, .. } = &mut outer.kind else {
+        unreachable!()
+    };
+    *raw_binding = Some((DefId(46), radix_lexer::Symbol(1)));
+    assert!(has_issue(
+        &decode_error(&aliased_raw),
+        "reduction_prelude_raw_binding_aliases_authored"
+    ));
+    let mut uninitialized = base_artifact(true);
+    let radix_hir::HirItemKind::Function(function) = &mut uninitialized.hir.items[0].kind else {
+        unreachable!()
+    };
+    let HirStatementKind::Expr(outer) = &mut function.body.as_mut().unwrap().statements[0].kind
+    else {
+        unreachable!()
+    };
+    let HirExpressionKind::Reduction { prelude, .. } = &mut outer.kind else {
+        unreachable!()
+    };
+    let HirStatementKind::Local(local) = &mut prelude[0].kind else {
+        unreachable!()
+    };
+    local.init = None;
+    assert!(has_issue(
+        &decode_error(&uninitialized),
+        "reduction_prelude_requires_initialized_local"
+    ));
+    let mut final_binder = base_artifact(true);
+    let radix_hir::HirItemKind::Function(function) = &mut final_binder.hir.items[0].kind else {
+        unreachable!()
+    };
+    let HirStatementKind::Expr(outer) = &mut function.body.as_mut().unwrap().statements[0].kind
+    else {
+        unreachable!()
+    };
+    let HirExpressionKind::Reduction { prelude, .. } = &mut outer.kind else {
+        unreachable!()
+    };
+    let HirStatementKind::Local(local) = &mut prelude[0].kind else {
+        unreachable!()
+    };
+    local.def_id = DefId(48);
+    assert!(has_issue(
+        &decode_error(&final_binder),
+        "reduction_prelude_requires_authored_final_binder"
     ));
 }
 

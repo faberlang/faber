@@ -945,6 +945,100 @@ fn collect_hir_registry(artifact: &HirArtifact) -> FxHashSet<radix_hir::HirId> {
     )
 }
 
+/// Occurrence-aware inventory used only by the reduction-prelude witness checks.
+///
+/// The general registry is a membership set, so it cannot tell one occurrence from two. This
+/// inventory counts every serialized item, statement, and expression id across the module and
+/// its test-hook bodies, and records each `Reduction`'s prelude shape in visit order. Unrelated
+/// duplicate ids are left alone; only ids named by a witness are required to occur exactly once.
+/// Reduction facts are kept per occurrence rather than keyed by id, so a later empty-prelude
+/// reduction cannot hide an earlier nonempty one that still requires a witness.
+#[derive(Default)]
+struct ReductionWitnessInventory {
+    occurrences: FxHashMap<radix_hir::HirId, usize>,
+    reductions: Vec<(radix_hir::HirId, ReductionPreludeFacts)>,
+}
+
+/// One reduction's prelude facts, independent of the sidecar witness record.
+struct ReductionPreludeFacts {
+    prelude: Vec<ReductionPreludeStatement>,
+    binding: Option<radix_types::DefId>,
+    raw_binding: Option<radix_types::DefId>,
+    has_body: bool,
+}
+
+/// One prelude statement's identity, local definition, and initialization state.
+struct ReductionPreludeStatement {
+    id: radix_hir::HirId,
+    local: Option<(radix_types::DefId, bool)>,
+}
+
+impl ReductionWitnessInventory {
+    /// Count one serialized node occurrence.
+    fn record(&mut self, id: radix_hir::HirId) {
+        *self.occurrences.entry(id).or_insert(0) += 1;
+    }
+
+    /// Every reduction occurrence recorded for `id`, in visit order. Multiplicity is kept, so
+    /// one call can see a repeated id instead of only the last facts stored for it.
+    fn reductions_named(
+        &self,
+        id: radix_hir::HirId,
+    ) -> impl Iterator<Item = &ReductionPreludeFacts> {
+        self.reductions
+            .iter()
+            .filter(move |(owner, _)| *owner == id)
+            .map(|(_, facts)| facts)
+    }
+}
+
+impl radix_hir::visit::HirVisitor for ReductionWitnessInventory {
+    fn visit_item(&mut self, item: &radix_hir::HirItem) {
+        self.record(item.id);
+        radix_hir::visit::walk_item(self, item);
+    }
+
+    fn visit_stmt(&mut self, stmt: &radix_hir::HirStatement) {
+        self.record(stmt.id);
+        radix_hir::visit::walk_stmt(self, stmt);
+    }
+
+    fn visit_expr(&mut self, expr: &radix_hir::HirExpression) {
+        self.record(expr.id);
+        if let radix_hir::HirExpressionKind::Reduction {
+            prelude,
+            binding,
+            raw_binding,
+            body,
+            ..
+        } = &expr.kind
+        {
+            let prelude = prelude
+                .iter()
+                .map(|stmt| ReductionPreludeStatement {
+                    id: stmt.id,
+                    local: match &stmt.kind {
+                        radix_hir::HirStatementKind::Local(local) => {
+                            Some((local.def_id, local.init.is_some()))
+                        }
+                        _ => None,
+                    },
+                })
+                .collect();
+            self.reductions.push((
+                expr.id,
+                ReductionPreludeFacts {
+                    prelude,
+                    binding: binding.map(|(id, _)| id),
+                    raw_binding: raw_binding.map(|(id, _)| id),
+                    has_body: body.is_some(),
+                },
+            ));
+        }
+        radix_hir::visit::walk_expr(self, expr);
+    }
+}
+
 /// Gather sparse node membership for the module and additional serialized blocks.
 ///
 /// Items, nested statements, and expressions all contribute IDs. Blocks and
@@ -3004,6 +3098,7 @@ pub(crate) fn validate_referential_integrity(
             checks.check_def(binding.local)?;
         }
         validate_presentation_attachments(presentation, &owner_ids, checks)?;
+        validate_reduction_preludes(artifact, presentation, checks)?;
         validate_implied_range_starts(artifact, checks)?;
 
         validate_presentation_structural_ends(presentation)?;
@@ -4186,6 +4281,134 @@ pub(crate) fn validate_referential_integrity(
         if let Some(backward) = &entry.backward {
             checks.check_symbol(backward.companion_name)?;
             checks.check_companion_def(backward.companion_def_id)?;
+        }
+    }
+
+    Ok(())
+}
+
+/// Check reduction-prelude witnesses against the serialized reduction trees.
+///
+/// There is exactly one witness for every nonempty-prelude `Reduction` and none for an empty
+/// prelude. A witness owner must name a reduction that occurs once; each listed statement must
+/// be that reduction's prelude `Local`, occur once, and appear in stored order. Only ids named by
+/// a witness are required to be unique, so unrelated duplicate ids elsewhere are not rejected.
+/// Nonempty preludes must carry an authored binder, a term body, a distinct raw-element binder,
+/// initialized local statements, and a final local that defines the authored binder.
+fn validate_reduction_preludes(
+    artifact: &HirArtifact,
+    presentation: &radix_hir::HirPresentation,
+    checks: &IntegrityChecks<'_>,
+) -> Result<(), HirArtifactError> {
+    use radix_hir::visit::HirVisitor;
+
+    let mut inventory = ReductionWitnessInventory::default();
+    inventory.visit_program(&artifact.hir);
+    for hook in &presentation.test_hooks {
+        inventory.visit_block(&hook.body);
+    }
+
+    let invalid =
+        |issue: &'static str, anchor: u32| HirArtifactError::InvalidPresentation { issue, anchor };
+    let mut witnessed = FxHashSet::default();
+    for witness in &presentation.reduction_preludes {
+        checks.check_hir(witness.reduction)?;
+        let mut occurrences = inventory.reductions_named(witness.reduction);
+        let Some(facts) = occurrences.next() else {
+            return Err(invalid(
+                "reduction_prelude_witness_owner_not_reduction",
+                witness.reduction.0,
+            ));
+        };
+        // A repeated owner id is ambiguous even when every occurrence has a nonempty prelude.
+        if occurrences.next().is_some() {
+            return Err(invalid(
+                "reduction_prelude_witness_owner_collision",
+                witness.reduction.0,
+            ));
+        }
+        if facts.prelude.is_empty() {
+            return Err(invalid(
+                "reduction_prelude_witness_empty_prelude",
+                witness.reduction.0,
+            ));
+        }
+        if !witnessed.insert(witness.reduction) {
+            return Err(invalid(
+                "duplicate_reduction_prelude_witness",
+                witness.reduction.0,
+            ));
+        }
+        if inventory.occurrences.get(&witness.reduction).copied() != Some(1) {
+            return Err(invalid(
+                "reduction_prelude_witness_owner_collision",
+                witness.reduction.0,
+            ));
+        }
+        let expected: Vec<_> = facts.prelude.iter().map(|stmt| stmt.id).collect();
+        let mut locals = FxHashSet::default();
+        for id in &witness.locals {
+            checks.check_hir(*id)?;
+            if !locals.insert(*id) {
+                return Err(invalid("duplicate_reduction_prelude_local", id.0));
+            }
+            if inventory.occurrences.get(id).copied() != Some(1) {
+                return Err(invalid("reduction_prelude_local_collision", id.0));
+            }
+        }
+        if witness.locals != expected {
+            return Err(invalid(
+                "reduction_prelude_witness_mismatch",
+                witness.reduction.0,
+            ));
+        }
+    }
+
+    for (reduction, facts) in &inventory.reductions {
+        if facts.prelude.is_empty() {
+            continue;
+        }
+        if !witnessed.contains(reduction) {
+            return Err(invalid("missing_reduction_prelude_witness", reduction.0));
+        }
+        if facts.binding.is_none() || !facts.has_body {
+            return Err(invalid("reduction_prelude_requires_term", reduction.0));
+        }
+        let Some(raw) = facts.raw_binding else {
+            return Err(invalid(
+                "reduction_prelude_requires_raw_binding",
+                reduction.0,
+            ));
+        };
+        if facts.binding == Some(raw) {
+            return Err(invalid(
+                "reduction_prelude_raw_binding_aliases_authored",
+                reduction.0,
+            ));
+        }
+        for stmt in &facts.prelude {
+            let Some((def_id, initialized)) = stmt.local else {
+                return Err(invalid(
+                    "reduction_prelude_requires_local_statement",
+                    stmt.id.0,
+                ));
+            };
+            if !initialized {
+                return Err(invalid(
+                    "reduction_prelude_requires_initialized_local",
+                    stmt.id.0,
+                ));
+            }
+            checks.check_def(def_id)?;
+        }
+        let Some((final_def, _)) = facts.prelude.last().and_then(|stmt| stmt.local) else {
+            continue;
+        };
+        if facts.binding != Some(final_def) {
+            return Err(invalid(
+                "reduction_prelude_requires_authored_final_binder",
+                reduction.0,
+            ));
         }
     }
 
