@@ -10,7 +10,8 @@ use crate::lane_kernel::{
     LANE_WINDOW_REFUSAL,
 };
 use crate::test_support::{
-    emitted, inline, program, rejected, run_c_with_exact_host_chunks, run_c_with_worker_count,
+    emitted, inline, program, rejected, rejected_construct, run_c_with_exact_host_chunks,
+    run_c_with_worker_count,
 };
 use radix_codegen_shared::HostWorkerCount;
 use std::num::NonZeroU32;
@@ -880,5 +881,40 @@ main {
         run_c_with_worker_count(source, workers(2)),
         "10.0\n",
         "grid kernels are unchanged"
+    );
+}
+
+#[test]
+fn lane_region_needs_the_directive_and_names_its_lane_parameter() {
+    // The writing lane kernel from the positive run above, as a translation unit:
+    // with the `lane` directive it selects the chunk-pool lane region and names
+    // the chunk callback's lane parameter `linear`.
+    const BODY: &str = "
+@ public
+kernel lanes(mut tensor<f32, [4]> out) → void {
+    for from out at [i] thread lane let x { out[[i]] ← x + 1.0 }
+}
+main {
+    mut tensor<f32, [4]> out ← tf32[4] {}
+    for range 0 ‥ 4 let i { out[[i]] ← (i + 1) ↦ f32 }
+    lanes(mut out)
+}
+";
+    let code = program("lane-region-with", &inline(BODY));
+    assert!(code.contains("faber_lane_launch("), "{code}");
+    assert!(code.contains("faber_lane_chunk_"), "{code}");
+    assert!(
+        code.contains("for (size_t linear = lo; linear < hi; linear++)"),
+        "the chunk callback names its lane parameter `linear`:\n{code}"
+    );
+
+    // The same kernel body without the directive has no verified C execution
+    // plan: it keeps the named refusal instead of a lane region.
+    assert_eq!(
+        rejected_construct(
+            "lane-region-without",
+            &inline(&BODY.replace(" thread lane", "")),
+        ),
+        "kernel without a verified C grid-reduction execution plan"
     );
 }
