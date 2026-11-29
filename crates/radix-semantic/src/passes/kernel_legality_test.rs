@@ -995,3 +995,33 @@ functio bad(u32 idx) → f32 {
         &[("family", "lista")],
     );
 }
+
+#[test]
+fn unbounded_loop_is_refused_in_kernels() {
+    expect_kernel_error(
+        r"
+@ nucleum
+@ publica
+functio bad(in tensor<f32, [4]> out) → vacuum {
+    itera ∞ sit i {
+        si i ≥ 4 ergo rumpe
+    }
+}
+",
+        "nucleum_unbounded_loop",
+        &[],
+    );
+    expect_kernel_error(
+        r"
+@ nucleum
+@ publica
+functio bad_range(in tensor<f32, [4]> out) → vacuum {
+    itera ab 0 ‥ ∞ sit i {
+        si i ≥ 4 ergo rumpe
+    }
+}
+",
+        "nucleum_unbounded_loop",
+        &[],
+    );
+}

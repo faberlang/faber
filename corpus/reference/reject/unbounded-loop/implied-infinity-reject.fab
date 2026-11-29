@@ -1,0 +1,22 @@
++++ toml
+locale = "en"
+term = "unbounded-implied-range-reject"
+kind = "reject"
+category = "loop"
+grammar = ["itera_stmt", "itera_clause", "implied_range"]
+canonical = false
+summary = "`for exclusive ∞` is refused; write `for ∞`."
+no_expected = "rejects"
+diagnostics = ["PARSE001:implied_range_infinity_refused"]
+
+[case.expect]
+check_only = true
+
++++ faber
+main {
+    for exclusive ∞ let i {
+        if i ≡ 2 {
+            break
+        }
+    }
+}

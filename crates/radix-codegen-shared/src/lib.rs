@@ -88,6 +88,7 @@ pub mod terminates;
 pub mod text_literal;
 /// Unbounded integer carrier and literal rejection checks.
 pub mod unbounded_gate;
+mod unbounded_range_gate;
 /// Shared construction of target-specific unsupported-form errors.
 pub mod unsupported;
 /// Multi-word (`w1`–`w32` / `verba<magnitudo N>`) admission checks.
@@ -504,6 +505,8 @@ pub use tensor_lift_gate::{
 };
 /// Unbounded-integer rejection, owned by [`unbounded_gate`].
 pub use unbounded_gate::{big_literal_unsupported, reject_unbounded_integer};
+/// Unbounded range loop admission, owned by [`unbounded_range_gate`].
+pub use unbounded_range_gate::reject_unbounded_range_loop;
 /// Recovery-expression checks, owned by [`validation`].
 pub use validation::{find_error_expr_in_program, reject_hir_errors};
 /// Multi-word type admission, owned by [`words_gate`].

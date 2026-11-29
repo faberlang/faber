@@ -876,6 +876,7 @@ impl Parser {
     /// GRAMMAR: `implied_range := ('ante' | 'usque') additive_expr ('per' additive_expr)?`.
     /// The synthesized zero has an empty source span at the range word so authored
     /// diagnostics still point at the word and HIR can verify the presentation marker.
+    /// `∞` / `-∞` are refused here: unbounded zero-start loops are spelled `for ∞`.
     pub(super) fn parse_implied_range(&mut self, tight: bool) -> Result<Expr, ParseError> {
         let word_span = self.current_span();
         let Some(kind) = self.parse_range_kind() else {
@@ -887,7 +888,74 @@ impl Parser {
             kind: ExprKind::Literal(Literal::Int(0)),
             span: zero_span,
         };
-        self.parse_range_tail(zero, Some(kind), tight, true)
+        let expr = self.parse_range_tail(zero, Some(kind), tight, true)?;
+        if let ExprKind::Intervallum(range) = &expr.kind
+            && Self::is_infinity_bound(&range.end)
+        {
+            self.errors.push(
+                ParseError::structured(ParseErrorKind::Expected, word_span.merge(range.end.span))
+                    .with_arg("issue", "implied_range_infinity_refused"),
+            );
+        }
+        Ok(expr)
+    }
+
+    /// Parse an unbounded zero-start loop head `∞ [per <step>]`.
+    ///
+    /// GRAMMAR: `unbounded_range := '∞' ('per' additive_expr)?`.
+    /// Lowers to the same `Intervallum` shape as `0 ‥ ∞` with `implied_start: true`
+    /// so `radix-hir-faber` preserves `for ∞` verbatim.
+    pub(super) fn parse_unbounded_range(&mut self, tight: bool) -> Result<Expr, ParseError> {
+        let inf_span = self.current_span();
+        if !self.eat(&TokenKind::Infinity) {
+            return Err(self.expected_expression_error("range_start_required"));
+        }
+        let zero_span = Span::new(inf_span.start, inf_span.start);
+        let zero = Expr {
+            id: self.next_id(),
+            kind: ExprKind::Literal(Literal::Int(0)),
+            span: zero_span,
+        };
+        let end = Expr {
+            id: self.next_id(),
+            kind: ExprKind::Literal(Literal::Infinity),
+            span: inf_span,
+        };
+        let step = if self.eat_keyword_ident(TokenKind::Per) {
+            let bound = if tight {
+                self.parse_unary_inner()?
+            } else {
+                self.parse_range_bound()?
+            };
+            Some(Box::new(bound))
+        } else {
+            None
+        };
+        let span = inf_span.merge(self.previous_span());
+        let id = self.next_id();
+        Ok(Expr {
+            id,
+            kind: ExprKind::Intervallum(IntervallumExpr {
+                start: Box::new(zero),
+                implied_start: true,
+                end: Box::new(end),
+                step,
+                kind: RangeKind::Exclusive,
+            }),
+            span,
+        })
+    }
+
+    /// Recognize syntactic `∞` or `-∞` range bounds.
+    fn is_infinity_bound(expr: &Expr) -> bool {
+        match &expr.kind {
+            ExprKind::Literal(Literal::Infinity) => true,
+            ExprKind::Unary(unary) => {
+                matches!(unary.op, UnOp::Neg)
+                    && matches!(unary.operand.kind, ExprKind::Literal(Literal::Infinity))
+            }
+            _ => false,
+        }
     }
 
     /// Parse the shared endpoint and optional-step tail for a range.

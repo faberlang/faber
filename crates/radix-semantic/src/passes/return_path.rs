@@ -341,6 +341,11 @@ fn expr_terminates(
             None => !contains_rumpe_block(body),
         },
         HirExpressionKind::Dum(cond, body) => is_literal_true(cond) && !contains_rumpe_block(body),
+        HirExpressionKind::Itera { iter, body, .. }
+            if radix_hir::is_unbounded_intervallum(iter) =>
+        {
+            !contains_rumpe_block(body)
+        }
         // Both paths are required even if the body cannot throw. This pass
         // does not prove catch reachability or infer a return from a catch's
         // tail value, so a fallthrough catch prevents this classification.

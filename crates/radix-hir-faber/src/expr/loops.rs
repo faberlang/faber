@@ -61,7 +61,7 @@ pub(super) fn implied_range_parts(
 }
 
 impl crate::FaberCodegen<'_> {
-    /// Emit `fac [modifier] { ... } dum cond` or `dum verum { ... }`.
+    /// Emit `fac [modifier] { ... } dum cond` or `itera ∞ { ... }`.
     pub(super) fn write_loop_expr<S: KeywordSurface>(
         &self,
         block: &HirBlock,
@@ -89,9 +89,8 @@ impl crate::FaberCodegen<'_> {
             self.write_expr_env(cond, env, writer);
             return;
         }
-        writer.write(env.surface.contextual_keyword("dum"));
-        writer.write(" ");
-        writer.write(env.surface.contextual_keyword("verum"));
+        writer.write(env.surface.keyword(TokenKind::Itera));
+        writer.write(" ∞");
         writer.writeln(" {");
         writer.indented(|writer| {
             self.write_block(block, env.names, env.surface, writer);
@@ -446,12 +445,18 @@ impl crate::FaberCodegen<'_> {
         env: &EmitEnv<'_, S>,
         writer: &mut CodeWriter,
     ) {
-        writer.write(env.surface.contextual_keyword(match kind {
-            HirRangeKind::Exclusive => "ante",
-            HirRangeKind::Inclusive => "usque",
-        }));
-        writer.write(" ");
-        self.write_expr_prec_env(end, bound_prec, env, writer);
+        if radix_hir::unbounded_range_direction(end)
+            == Some(radix_hir::HirUnboundedRangeDirection::Ascending)
+        {
+            writer.write("∞");
+        } else {
+            writer.write(env.surface.contextual_keyword(match kind {
+                HirRangeKind::Exclusive => "ante",
+                HirRangeKind::Inclusive => "usque",
+            }));
+            writer.write(" ");
+            self.write_expr_prec_env(end, bound_prec, env, writer);
+        }
         if let Some(step) = step {
             writer.write(" ");
             writer.write(env.surface.contextual_keyword("per"));

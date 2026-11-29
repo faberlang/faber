@@ -38,6 +38,10 @@ const ISSUE_INTERVALLUM_LONGITUDO_BOUND: &str = "intervallum_longitudo_bound";
 const ISSUE_RANGE_OPERAND_TYPE_MISMATCH: &str = "range_operand_type_mismatch";
 /// Issue key for a membership operand outside the interval-bound representations.
 const ISSUE_RANGE_OPERAND_MUST_BE_NUMERIC: &str = "range_operand_must_be_numeric";
+/// Issue key for an unbounded `±∞` range appearing outside a direct `itera` loop head.
+const ISSUE_UNBOUNDED_RANGE_OUTSIDE_LOOP: &str = "unbounded_range_outside_loop";
+/// Issue key for an inclusive (`…`) range paired with an unbounded `±∞` endpoint.
+const ISSUE_UNBOUNDED_RANGE_INCLUSIVE_REFUSED: &str = "unbounded_range_inclusive_refused";
 
 impl TypeChecker<'_> {
     /// Check an expression at a site that consumes an inline interval's step.
@@ -65,6 +69,112 @@ impl TypeChecker<'_> {
         ty
     }
 
+    /// Check an expression at a direct `itera` range-loop head where both dynamic
+    /// steps and unbounded `±∞` endpoints are admitted.
+    pub fn check_expr_allowing_unbounded_intervallum(
+        &mut self,
+        expr: &mut HirExpression,
+    ) -> TypeId {
+        if !matches!(expr.kind, HirExpressionKind::Intervallum { .. }) {
+            return self.check_expr(expr);
+        }
+
+        let prev_step = self.allow_intervallum_step;
+        let prev_unbounded = self.allow_unbounded_intervallum;
+        self.allow_intervallum_step = true;
+        self.allow_unbounded_intervallum = true;
+        let ty = self.check_expr(expr);
+        self.allow_intervallum_step = prev_step;
+        self.allow_unbounded_intervallum = prev_unbounded;
+        ty
+    }
+
+    /// Check an unbounded `start ‥ ±∞ [per step]` interval expression.
+    fn check_unbounded_intervallum_expr(
+        &mut self,
+        start: &mut HirExpression,
+        end: &mut HirExpression,
+        step: &mut Option<Box<HirExpression>>,
+        kind: radix_hir::HirRangeKind,
+        span: radix_lexer::Span,
+        allowed: bool,
+    ) -> TypeId {
+        if !allowed {
+            self.error_issue(
+                SemanticErrorKind::TypeMismatch,
+                ISSUE_UNBOUNDED_RANGE_OUTSIDE_LOOP,
+                span,
+            );
+        }
+        if matches!(kind, radix_hir::HirRangeKind::Inclusive) {
+            self.error_issue(
+                SemanticErrorKind::TypeMismatch,
+                ISSUE_UNBOUNDED_RANGE_INCLUSIVE_REFUSED,
+                span,
+            );
+        }
+
+        let start_ty = self.check_expr(start);
+        let resolved_start = self.resolve_inferred_type(start_ty);
+        let bound = if resolved_start == self.error_type {
+            self.error_type
+        } else if self.is_infer(resolved_start) {
+            let number = self.number_type();
+            self.unify_assign_issue(
+                start_ty,
+                number,
+                start.span,
+                ISSUE_INTERVALLUM_BOUND_REQUIRED,
+            );
+            number
+        } else if crate::passes::resolve::is_integer_intervallum_bound(self.types, resolved_start)
+            || self.is_integer_param_type(resolved_start)
+        {
+            resolved_start
+        } else {
+            self.invalid_operand_types(ISSUE_INTERVALLUM_BOUND_REQUIRED, start.span);
+            self.error_type
+        };
+
+        if let Some(step_expr) = step {
+            let step_ty = self.check_expr(step_expr);
+            let resolved_step = self.resolve_inferred_type(step_ty);
+            if self.is_infer(resolved_step) {
+                let number = self.number_type();
+                self.unify_assign_issue(
+                    step_ty,
+                    number,
+                    step_expr.span,
+                    ISSUE_RANGE_STEP_MUST_BE_NUMERIC,
+                );
+            } else if resolved_step != self.error_type
+                && !self.is_integer(resolved_step)
+                && !self.is_integer_param_type(resolved_step)
+            {
+                self.invalid_operand_types(ISSUE_RANGE_STEP_MUST_BE_NUMERIC, step_expr.span);
+            }
+            if constant_step_is_not_positive(step_expr) {
+                self.error_issue(
+                    SemanticErrorKind::OperandTypesInvalid,
+                    ISSUE_RANGE_STEP_NOT_POSITIVE,
+                    step_expr.span,
+                );
+            }
+        }
+
+        self.allow_unbounded_intervallum = allowed;
+        if bound == self.error_type {
+            return self.error_type;
+        }
+        // Stamp the integer carrier onto the syntactic `±∞` endpoint so every HIR
+        // node carries a resolved type id.
+        end.ty = Some(bound);
+        if let HirExpressionKind::Unary(_, inner) = &mut end.kind {
+            inner.ty = Some(bound);
+        }
+        self.types.intervallum(bound)
+    }
+
     /// Check interval children and synthesize an interval type in this arena.
     ///
     /// `step == None` denotes the implicit unit stride. An unresolved bound or
@@ -88,8 +198,23 @@ impl TypeChecker<'_> {
         end: &mut HirExpression,
         step: &mut Option<Box<HirExpression>>,
         implied_start: bool,
+        kind: radix_hir::HirRangeKind,
         span: radix_lexer::Span,
     ) -> TypeId {
+        // Consume root loop-head admission immediately so nested intervals in
+        // `start`, `end`, or `step` of either finite or unbounded loop heads
+        // are checked as ordinary runtime range values.
+        let allow_unbounded = std::mem::take(&mut self.allow_unbounded_intervallum);
+        if radix_hir::unbounded_range_direction(end).is_some() {
+            return self.check_unbounded_intervallum_expr(
+                start,
+                end,
+                step,
+                kind,
+                span,
+                allow_unbounded,
+            );
+        }
         let mut start_ty = self.check_expr(start);
         let mut end_ty = self.check_expr(end);
         // A constant endpoint beside a `signed I` / `unsigned U` endpoint adopts the

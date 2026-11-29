@@ -219,6 +219,44 @@ fn an_equal_endpoint_range_ascends() {
     assert_eq!(reads(&range_loop("4…4"), "i"), vec![Some(within(4, 4))]);
 }
 
+#[test]
+fn unbounded_range_loops_seed_half_bounded_binder_facts() {
+    let ascending_zero =
+        "functio f() → vacuum {\n    itera ∞ sit i {\n        sit _ x ← i\n    }\n}\n";
+    let reads_zero = reads(ascending_zero, "i");
+    assert_eq!(reads_zero.len(), 1);
+    assert_eq!(
+        reads_zero[0]
+            .as_ref()
+            .and_then(|r| r.lo.as_ref())
+            .map(|e| &e.key),
+        Some(&BoundKey::Const(0))
+    );
+    assert!(reads_zero[0].as_ref().is_some_and(|r| r.hi.is_none()));
+
+    let ascending = reads(&range_loop("5‥∞"), "i");
+    assert_eq!(ascending.len(), 1);
+    assert_eq!(
+        ascending[0]
+            .as_ref()
+            .and_then(|r| r.lo.as_ref())
+            .map(|e| &e.key),
+        Some(&BoundKey::Const(5))
+    );
+    assert!(ascending[0].as_ref().is_some_and(|r| r.hi.is_none()));
+
+    let descending = reads(&range_loop("10‥-∞"), "i");
+    assert_eq!(descending.len(), 1);
+    assert!(descending[0].as_ref().is_some_and(|r| r.lo.is_none()));
+    assert_eq!(
+        descending[0]
+            .as_ref()
+            .and_then(|r| r.hi.as_ref())
+            .map(|e| &e.key),
+        Some(&BoundKey::Const(10))
+    );
+}
+
 // ── implied-zero loops ─────────────────────────────────────────────────────
 
 fn implied_loop(clause: &str) -> String {
@@ -784,4 +822,32 @@ fn a_length_read_does_not_end_facts_but_another_method_does() {
         "`longitudo` only reads: {seen:?}"
     );
     assert_eq!(seen[3], None, "`appende` writes: {seen:?}");
+}
+
+#[test]
+fn unbounded_range_nested_inside_finite_loop_head_is_refused() {
+    for head in [
+        "itera ab take(0 ‥ ∞) ‥ 5 sit i { nota i }",
+        "itera ab 0 ‥ take(0 ‥ ∞) sit i { nota i }",
+        "itera ab 0 ‥ 5 per take(0 ‥ ∞) sit i { nota i }",
+        "itera ante take(0 ‥ ∞) sit i { nota i }",
+    ] {
+        let source = format!(
+            "functio take(intervallum<numerus> r) → numerus {{ redde 1 }}\nincipit {{\n    {head}\n}}"
+        );
+        let result = crate::test_support::analyze_source_la(&source);
+        assert!(result.is_err(), "{head} should reject");
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .any(|d| d.issue() == Some("unbounded_range_outside_loop")),
+            "{head}: expected unbounded_range_outside_loop, got {:?}",
+            result
+                .diagnostics
+                .iter()
+                .map(|d| (d.kind, d.issue()))
+                .collect::<Vec<_>>()
+        );
+    }
 }

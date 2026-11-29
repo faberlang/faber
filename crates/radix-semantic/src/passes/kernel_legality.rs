@@ -134,6 +134,9 @@ pub const ISSUE_RAW_LANE_ID_PARAM: &str = "nucleum_raw_lane_id_param";
 /// non-native integer tensor (`mut tensor<uK|iK, …>`), which shares 32-bit
 /// storage words across adjacent lanes.
 pub const ISSUE_PACKED_TENSOR_WRITE: &str = "nucleum_packed_tensor_write_unsupported";
+/// A kernel, kernel helper, or device region contains an unbounded `∞` loop
+/// (`for ∞` or `for range start ‥ ±∞`), which is host-only.
+pub const ISSUE_UNBOUNDED_LOOP: &str = "nucleum_unbounded_loop";
 /// Warning issue for the legacy positional lane ABI: a non-value-returning kernel with at
 /// least three parameters ends in `u32`, not named as a raw builtin. This signature heuristic
 /// recommends `filum`; a trailing `u32` in other signatures is an ordinary input.

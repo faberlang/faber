@@ -1070,6 +1070,9 @@ fn semantic_invalid_operand_types_help(args: &[DiagnosticArg]) -> Option<String>
         "nucleum_packed_tensor_write_unsupported" => Some(
             "read bit-packed tensors in kernels and write output to a native-width tensor such as u8, i32, or f32".to_owned(),
         ),
+        "nucleum_unbounded_loop" => Some(
+            "use a bounded range loop (`for exclusive n` or `for range lo ‥ hi`) inside kernels and device regions".to_owned(),
+        ),
         "integer_operands_required" => Some("use integer operands for this operator".to_owned()),
         "instans_ordering_operands_required" => Some("compare instans values with instans values".to_owned()),
         "json_duplicate_key" => Some("remove or rename the duplicate JSON object key".to_owned()),

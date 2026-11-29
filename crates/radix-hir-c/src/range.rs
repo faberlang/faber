@@ -621,7 +621,197 @@ impl Emitter<'_> {
         body: &HirBlock,
         mutable: bool,
     ) -> Result<(), CodegenError> {
+        if let HirExpressionKind::Intervallum {
+            start, end, step, ..
+        } = &iter.kind
+            && let Some(direction) = radix_hir::unbounded_range_direction(end)
+        {
+            return self.unbounded_range_loop(
+                out,
+                binding,
+                iter,
+                start,
+                step.as_deref(),
+                direction,
+                body,
+                mutable,
+            );
+        }
         self.range_product(out, &[iter], &[binding], body, mutable)
+    }
+
+    /// Emit an unbounded host range loop (`for ∞ [step k] [let i]` or `for range start ‥ ±∞`).
+    #[allow(clippy::too_many_arguments)]
+    fn unbounded_range_loop(
+        &mut self,
+        out: &mut String,
+        binding: (DefId, Symbol),
+        iter: &HirExpression,
+        start: &HirExpression,
+        step: Option<&HirExpression>,
+        direction: radix_hir::HirUnboundedRangeDirection,
+        body: &HirBlock,
+        mutable: bool,
+    ) -> Result<(), CodegenError> {
+        let track_counter = block_uses_def(body, binding.0);
+        let magnus = [Some(start), step]
+            .into_iter()
+            .flatten()
+            .filter_map(|expression| expression.ty)
+            .any(|ty| matches!(classify(self.type_view(), ty), Ok(Ty::Inf)))
+            || iter.ty.is_some_and(|ty| {
+                matches!(
+                    self.type_view().get(ty),
+                    radix_types::Type::Intervallum(bound, _)
+                        if matches!(classify(self.type_view(), *bound), Ok(Ty::Inf))
+                )
+            });
+        self.support.need(Helper::Types);
+        self.support.need(Helper::Add);
+        self.support.need(Helper::Sub);
+        self.support.need_bool();
+        let base = self.depth;
+        self.line(out, "{");
+        self.depth = base + 1;
+        let n = self.temps;
+        self.temps += 1;
+        let start_raw = format!("faber_a{n}");
+        self.range_bound(out, start, &start_raw, magnus)?;
+        let start_name = if self.frame.is_some() {
+            format!("faber_g->{start_raw}")
+        } else {
+            start_raw
+        };
+        let step_name = match step {
+            Some(step_expr) => {
+                let step_raw = format!("faber_s{n}");
+                self.range_bound(out, step_expr, &step_raw, magnus)?;
+                let name = if self.frame.is_some() {
+                    format!("faber_g->{step_raw}")
+                } else {
+                    step_raw
+                };
+                self.support.need(Helper::Trap);
+                if magnus {
+                    self.support.need(Helper::Magnus);
+                    self.line(
+                        out,
+                        &format!(
+                            "if (!(faber_magnus_cmp({name}, (faber_magnus){{0}}) > 0)) {{ {abort}; }}",
+                            abort = crate::trap::c_abort_lit(
+                                "range step must be positive",
+                                radix_runtime_contract::trap::TrapKind::ProgramLogic,
+                            )
+                        ),
+                    );
+                } else {
+                    self.line(
+                        out,
+                        &format!(
+                            "if (!({name} > 0)) {{ {abort}; }}",
+                            abort = crate::trap::c_abort_lit(
+                                "range step must be positive",
+                                radix_runtime_contract::trap::TrapKind::ProgramLogic,
+                            )
+                        ),
+                    );
+                }
+                name
+            }
+            None if magnus && track_counter => {
+                self.support.need(Helper::Magnus);
+                let step_raw = format!("faber_s{n}");
+                let held = self.hold(Ty::Inf, &step_raw, true)?;
+                self.line(out, &format!("{held} = faber_magnus_from_i64(faber_a, 1);"));
+                if self.frame.is_some() { held } else { step_raw }
+            }
+            None => "1".to_owned(),
+        };
+        if !track_counter {
+            self.line(out, &format!("(void){start_name};"));
+            self.line(out, "for (;;) {");
+            self.depth = base + 2;
+            self.loops += 1;
+            self.block(out, body)?;
+            self.loops -= 1;
+            self.depth = base + 1;
+            self.line(out, "}");
+            self.depth = base;
+            self.line(out, "}");
+            return Ok(());
+        }
+        let counter_raw = format!("faber_i{n}");
+        let (counter, counter_init) = if magnus {
+            let held = self.hold(Ty::Inf, &counter_raw, true)?;
+            if self.frame.is_some() {
+                (held.clone(), held)
+            } else {
+                (counter_raw, held)
+            }
+        } else if self.frame.is_some() {
+            let held = self.hold_c_type("faber_i128", &counter_raw);
+            (held.clone(), held)
+        } else {
+            (counter_raw.clone(), format!("faber_i128 {counter_raw}"))
+        };
+        let update = if magnus {
+            let fn_name = match direction {
+                radix_hir::HirUnboundedRangeDirection::Ascending => "faber_magnus_add",
+                radix_hir::HirUnboundedRangeDirection::Descending => "faber_magnus_sub",
+            };
+            format!("{counter} = {fn_name}(faber_a, {counter}, {step_name})")
+        } else {
+            let fn_name = match direction {
+                radix_hir::HirUnboundedRangeDirection::Ascending => "faber_add",
+                radix_hir::HirUnboundedRangeDirection::Descending => "faber_sub",
+            };
+            format!("{counter} = {fn_name}({counter}, (faber_i128){step_name})")
+        };
+        self.line(
+            out,
+            &format!("for ({counter_init} = {start_name}; ; {update}) {{"),
+        );
+        self.depth = base + 2;
+        let (bind_def, bind_sym) = binding;
+        let Some(kind) = self.names.binding_kind(bind_def) else {
+            return Err(unsupported(
+                "loop binding the name catalog does not classify",
+            ));
+        };
+        let raw = self.names.resolve_symbol(bind_sym);
+        let c_name = self.scope.claim(&prefixed_binding_name(kind, raw));
+        let local = if magnus {
+            self.support.need(Helper::Magnus);
+            let held = self.hold(Ty::Inf, &c_name, mutable)?;
+            self.line(out, &format!("{held} = {counter};"));
+            Local {
+                name: if self.frame.is_some() { held } else { c_name },
+                ty: Ty::Inf,
+                constant: None,
+            }
+        } else {
+            self.support.need_ints();
+            self.support.need(Helper::StoreI64);
+            let held = self.hold(Ty::Int, &c_name, mutable)?;
+            self.line(
+                out,
+                &format!("{held} = faber_store_i64({counter}, \"range binding\");"),
+            );
+            Local {
+                name: if self.frame.is_some() { held } else { c_name },
+                ty: Ty::Int,
+                constant: None,
+            }
+        };
+        self.locals.insert(bind_def, local);
+        self.loops += 1;
+        self.block(out, body)?;
+        self.loops -= 1;
+        self.depth = base + 1;
+        self.line(out, "}");
+        self.depth = base;
+        self.line(out, "}");
+        Ok(())
     }
 
     /// Emit one range loop with a backend-generated per-element value action instead of a
@@ -1142,4 +1332,29 @@ impl Emitter<'_> {
             constant: None,
         })
     }
+}
+
+fn block_uses_def(block: &HirBlock, target: DefId) -> bool {
+    struct DefUseFinder {
+        target: DefId,
+        found: bool,
+    }
+    impl radix_hir::visit::HirVisitor for DefUseFinder {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            if self.found {
+                return;
+            }
+            if matches!(expr.kind, HirExpressionKind::Path(def_id) if def_id == self.target) {
+                self.found = true;
+                return;
+            }
+            radix_hir::visit::walk_expr(self, expr);
+        }
+    }
+    let mut finder = DefUseFinder {
+        target,
+        found: false,
+    };
+    radix_hir::visit::walk_block(&mut finder, block);
+    finder.found
 }

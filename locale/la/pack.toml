@@ -576,6 +576,10 @@ help = "write `{replacement}` as the range operator"
 message = "`{keyword}` extra caput iterationis initium expressum requirit"
 help = "scribe intervallum plenum ut `0 … terminus`, aut utere verbo post `itera`"
 
+[diagnostics.PARSE001.issues.implied_range_infinity_refused]
+message = "`ante` et `usque` terminum `∞` accipere non possunt"
+help = "scribe `itera ∞` pro iteratione infinita a zero, aut `itera ab initium ‥ ∞`"
+
 [diagnostics.PARSE001.issues.equality_non_missing_est]
 message = "expected '{est}' after '{non}' in equality expression"
 help = "write identity negation as non est"
@@ -6498,6 +6502,10 @@ help = "sententiam divide ut membrum classis utrumque separatim nominetur"
 message = "`{reducta}` cum statu translato in scopo {target} non sustinetur"
 help = "hic scopus emissorem reductionis cum statu translato nondum habet"
 
+[diagnostics.CODEGEN001.issues.unbounded_range_loop_target_unsupported_not_yet]
+message = "iteratio intervalli infiniti in scopo {target} non sustinetur"
+help = "hic scopus emissorem iterationis infinitae nondum habet"
+
 [diagnostics.SEM011.issues.sermo_resource_target_unsupported]
 message = "native resource leases are not implemented for this target"
 help = "execute resource scopes with the runner or generated Rust"
@@ -6805,6 +6813,18 @@ help = "valorem ut parametrum trade aut `{liber}` remove"
 message = "clausura `{purus}` ligamen e ambitu includente mutare non potest"
 help = "ligamen proprium clausurae muta, valorem ut parametrum trade, aut `{purus}` remove"
 
+[diagnostics.SEM010.issues.unbounded_range_outside_loop]
+message = "intervallum infinitum cum `∞` solum directe in capite `itera` hospitis licet"
+help = "scribe `itera ∞` aut `itera ab initium ‥ ∞` in codice hospitis, aut terminos finitos adhibe"
+
+[diagnostics.SEM010.issues.unbounded_range_inclusive_refused]
+message = "intervallum infinitum operatore incluso `…` cum `∞` uti non potest"
+help = "scribe `‥` (`itera ab initium ‥ ∞`) aut `itera ∞`"
+
+[diagnostics.SEM010.issues.unbounded_range_thread_refused]
+message = "iteratio infinita `∞` executionem parallelam `filum` adhibere non potest"
+help = "adhibe terminum finitum pro `filum`, aut iterationem infinitam sequenter in hospite curre"
+
 [diagnostics.SEM008.issues.nucleum_int_not_allowed]
 message = "nucleum '{numerus}' ({site}) adhibere non potest; numeri integri in nucleo latitudinem expressam requirunt"
 help = "scribe i32 aut i64"
@@ -6812,6 +6832,10 @@ help = "scribe i32 aut i64"
 [diagnostics.SEM008.issues.nucleum_packed_tensor_write_unsupported]
 message = "nucleum in tensorem condensatum `mut tensor<{type}, …>` ({site}) scribere non potest; fila parallela verba 32-bit communicant"
 help = "lege tensores condensatos in nucleis et in tensorem latitudinis nativae (ut u8, i32, aut f32) scribe"
+
+[diagnostics.SEM008.issues.nucleum_unbounded_loop]
+message = "iteratio infinita `∞` in nucleo aut regione machinae non licet"
+help = "adhibe iterationem finitam in nucleo, aut iterationem infinitam in codicem hospitis move"
 
 [diagnostics.WARN040]
 message = "hoc expresse in nucleo signa"

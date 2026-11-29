@@ -318,9 +318,11 @@ impl Parser {
             }
         } else {
             loop {
-                let implied_range_clause = self.check_keyword_ident(TokenKind::Ante)
-                    || self.check_keyword_ident(TokenKind::Usque);
-                let mode = if implied_range_clause {
+                let unbounded_range_clause = self.check(&TokenKind::Infinity);
+                let implied_range_clause = !unbounded_range_clause
+                    && (self.check_keyword_ident(TokenKind::Ante)
+                        || self.check_keyword_ident(TokenKind::Usque));
+                let mode = if unbounded_range_clause || implied_range_clause {
                     IteraMode::Ab
                 } else if self.eat_keyword_ident(TokenKind::Ex) {
                     IteraMode::Ex
@@ -343,7 +345,9 @@ impl Parser {
                     )
                     .with_arg("issue", "itera_bare_comma_source"));
                 };
-                let first_source = if implied_range_clause {
+                let first_source = if unbounded_range_clause {
+                    self.parse_unbounded_range(false)?
+                } else if implied_range_clause {
                     self.parse_implied_range(false)?
                 } else {
                     self.parse_itera_source()?

@@ -15,6 +15,9 @@ impl FunctionBuilder<'_> {
     /// carrier from bounds. Mutable binders copy the counter; continue increments, break exits.
     /// Failed bound/step/identity lowering stops before constructing the loop body.
     pub(super) fn lower_range_itera(&mut self, range: &RangeIteraLowering<'_>) -> Option<RangeIteraOutcome> {
+        if let Some(direction) = radix_hir::unbounded_range_direction(range.end) {
+            return self.lower_unbounded_range_itera(range, direction);
+        }
         let index_ty = range
             .body
             .zip(range.binding)
@@ -222,6 +225,170 @@ impl FunctionBuilder<'_> {
 
         self.switch_to(after_id);
         Some(RangeIteraOutcome { identity })
+    }
+
+    /// Lower an unbounded host range loop (`for ∞ [step k] [let i]` or `for range start ‥ ±∞`).
+    ///
+    /// Evaluates `start` and any explicit `step` once at entry (trapping nonpositive steps),
+    /// then loops without an upper-bound test. `continue` jumps to the increment block; `break`
+    /// exits to `after_id`. When no body statement reads the binder, the counter is not
+    /// incremented so binderless `for ∞ { … }` never overflows.
+    fn lower_unbounded_range_itera(
+        &mut self,
+        range: &RangeIteraLowering<'_>,
+        direction: radix_hir::HirUnboundedRangeDirection,
+    ) -> Option<RangeIteraOutcome> {
+        let Some(body) = range.body else {
+            self.errors
+                .push(MirError::unsupported(range.span, "unbounded range walk without a body"));
+            return None;
+        };
+        let index_ty = range
+            .binding
+            .and_then(|binding| coordinate_type(body, binding))
+            .map_or_else(|| self.range_index_ty(&[Some(range.start), range.step]), MirType::semantic);
+        let bivalens = MirType::semantic(self.types.primitive(Primitive::Bivalens));
+
+        let index = self.next_local_id();
+        self.locals.push(MirLocalDecl {
+            id: index,
+            name: if range.mutable { None } else { range.name },
+            ty: index_ty,
+            mutable: true,
+            span: range.span,
+        });
+        let binder = match (range.binding, range.name) {
+            (Some(binding), Some(name)) => {
+                let binder = self.range_binder_local(index, range.mutable, name, index_ty, range.span);
+                self.bindings
+                    .insert(binding, LocalBinding { local: binder, ty: index_ty });
+                Some(binder)
+            }
+            (None, None) => None,
+            _ => {
+                self.errors
+                    .push(MirError::unsupported(range.span, "range walk with incomplete binder metadata"));
+                return None;
+            }
+        };
+
+        self.lower_expr_to_destination(range.start, MirPlace::local(index), index_ty)?;
+        if !self.current_is_open() {
+            return None;
+        }
+
+        let step_operand = match range.step {
+            Some(step_expr) => {
+                let step_local = self.next_local_id();
+                self.locals.push(MirLocalDecl {
+                    id: step_local,
+                    name: None,
+                    ty: index_ty,
+                    mutable: false,
+                    span: step_expr.span,
+                });
+                self.lower_expr_to_destination(step_expr, MirPlace::local(step_local), index_ty)?;
+                if !self.current_is_open() {
+                    return None;
+                }
+                let proven_positive = radix_semantic::passes::const_int_value(step_expr).is_some_and(|value| value > 0);
+                if !proven_positive {
+                    let positive = self.binary_temp(
+                        MirBinOp::Gt,
+                        MirOperand::Place(MirPlace::local(step_local)),
+                        MirOperand::Constant(MirConstant::Int(0)),
+                        bivalens,
+                        step_expr.span,
+                    );
+                    let ok_id = self.fresh_block(range.span);
+                    let trap_id = self.fresh_block(step_expr.span);
+                    self.terminate_current(
+                        MirTerminatorKind::Branch { condition: positive, then_block: ok_id, else_block: trap_id },
+                        step_expr.span,
+                    );
+                    self.switch_to(trap_id);
+                    let message =
+                        MirOperand::Constant(MirConstant::String(self.context.diagnostic_range_step_not_positive));
+                    let numquam = MirType::semantic(self.types.primitive(Primitive::Numquam));
+                    self.append_stmt(MirStatement {
+                        kind: MirStatementKind::RuntimeCall {
+                            destination: None,
+                            call: MirRuntimeCall {
+                                intrinsic: MirIntrinsic::Panic,
+                                args: vec![message],
+                                return_ty: numquam,
+                            },
+                        },
+                        span: step_expr.span,
+                    });
+                    self.terminate_current(MirTerminatorKind::Unreachable, step_expr.span);
+                    self.switch_to(ok_id);
+                }
+                MirOperand::Place(MirPlace::local(step_local))
+            }
+            None => MirOperand::Constant(MirConstant::Int(1)),
+        };
+
+        let track_counter = range.binding.is_some_and(|binding| {
+            block_reads_def(body, binding) || range.filter.is_some_and(|f| expr_reads_def(f, binding))
+        });
+
+        let body_id = self.fresh_block(body.span);
+        let increment_id = self.fresh_block(range.span);
+        let after_id = self.fresh_block(range.span);
+        self.terminate_current(MirTerminatorKind::Goto(body_id), range.span);
+
+        self.breakables.push(BreakableContext {
+            perge_target: Some(increment_id),
+            rumpe_target: after_id,
+            rumpe_used: false,
+            resource_depth: self.resource_scopes.len(),
+            hir_id: range.hir_id,
+        });
+        self.switch_to(body_id);
+        if track_counter && let Some(binder) = binder {
+            self.copy_range_binder(binder, index, index_ty, range.span);
+        }
+        if let Some(filter) = range.filter {
+            let cond = self.lower_expr_value(filter)?;
+            if self.current_is_open() {
+                let body_eval_id = self.fresh_block(body.span);
+                self.terminate_current(
+                    MirTerminatorKind::Branch { condition: cond, then_block: body_eval_id, else_block: increment_id },
+                    filter.span,
+                );
+                self.switch_to(body_eval_id);
+            }
+        }
+        if self.current_is_open() {
+            self.visit_block(body);
+        }
+        let loop_rumpe_used = self.breakables.pop().is_some_and(|ctx| ctx.rumpe_used);
+        self.terminate_open_current(MirTerminatorKind::Goto(increment_id), range.span);
+
+        self.switch_to(increment_id);
+        if track_counter {
+            let op = match direction {
+                radix_hir::HirUnboundedRangeDirection::Ascending => MirBinOp::Add,
+                radix_hir::HirUnboundedRangeDirection::Descending => MirBinOp::Sub,
+            };
+            let next = self.binary_temp(
+                op,
+                MirOperand::Place(MirPlace::local(index)),
+                step_operand,
+                index_ty,
+                range.span,
+            );
+            self.assign(MirPlace::local(index), next, index_ty, range.span);
+        }
+        self.terminate_current(MirTerminatorKind::Goto(body_id), range.span);
+
+        if loop_rumpe_used {
+            self.switch_to(after_id);
+        } else {
+            self.seal_unreachable(after_id, range.span);
+        }
+        Some(RangeIteraOutcome { identity: None })
     }
 
     /// Lower a nonempty Cartesian range product, first range outermost.
@@ -1280,4 +1447,50 @@ pub(super) struct RangeAdmission {
     pub(super) ascending: bool,
     pub(super) body: MirBlockId,
     pub(super) exit: MirBlockId,
+}
+
+/// Whether `block` references `target` in any expression path.
+fn block_reads_def(block: &HirBlock, target: DefId) -> bool {
+    struct Finder {
+        target: DefId,
+        found: bool,
+    }
+    impl HirVisitor for Finder {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            if self.found {
+                return;
+            }
+            if matches!(expr.kind, HirExpressionKind::Path(def_id) if def_id == self.target) {
+                self.found = true;
+                return;
+            }
+            radix_hir::visit::walk_expr(self, expr);
+        }
+    }
+    let mut finder = Finder { target, found: false };
+    radix_hir::visit::walk_block(&mut finder, block);
+    finder.found
+}
+
+/// Whether `expr` references `target` in any expression path.
+fn expr_reads_def(expr: &HirExpression, target: DefId) -> bool {
+    struct Finder {
+        target: DefId,
+        found: bool,
+    }
+    impl HirVisitor for Finder {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            if self.found {
+                return;
+            }
+            if matches!(expr.kind, HirExpressionKind::Path(def_id) if def_id == self.target) {
+                self.found = true;
+                return;
+            }
+            radix_hir::visit::walk_expr(self, expr);
+        }
+    }
+    let mut finder = Finder { target, found: false };
+    radix_hir::visit::walk_expr(&mut finder, expr);
+    finder.found
 }

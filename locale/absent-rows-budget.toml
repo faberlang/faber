@@ -117,10 +117,13 @@
 # (message + help each); en/la carry them, translated packs budget the absent translation.
 # 2026-11-29: +4 each for readonly SEM010 parameter and mutation diagnostics
 # (message + help each); en/la carry them, translated packs budget them.
+# 2026-11-29: +12 each for unbounded host loop diagnostics (PARSE001.implied_range_infinity_refused,
+# SEM008.nucleum_unbounded_loop, SEM010.unbounded_range_{outside_loop,inclusive_refused,thread_refused},
+# CODEGEN001.unbounded_range_loop_target_unsupported_not_yet; message + help each); en/la carry them.
 [budget]
-ar = 1017
-hi = 1018
-"th-TH" = 1018
-vi = 1019
-"zh-Hans" = 1024
-"zh-Hant" = 1026
+ar = 1029
+hi = 1030
+"th-TH" = 1030
+vi = 1031
+"zh-Hans" = 1036
+"zh-Hant" = 1038

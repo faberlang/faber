@@ -58,6 +58,7 @@ pub mod test_support;
 #[cfg(all(test, feature = "mir-clif"))]
 #[path = "corpus_u64_jit_test.rs"]
 mod corpus_u64_jit_test;
+
 #[cfg(test)]
 #[path = "float_literal_receiver_test.rs"]
 mod float_literal_receiver_test;
@@ -67,6 +68,9 @@ mod integer_literal_method_test;
 #[cfg(test)]
 #[path = "itera_destructure_test.rs"]
 mod itera_destructure_tests;
+#[cfg(test)]
+#[path = "unbounded_loop_test.rs"]
+mod unbounded_loop_test;
 
 #[cfg(test)]
 #[path = "bounded_itera_test.rs"]

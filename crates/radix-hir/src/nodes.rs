@@ -3033,6 +3033,41 @@ pub enum HirRangeKind {
     Inclusive,
 }
 
+/// Direction of an unbounded range endpoint (`∞` or `-∞`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HirUnboundedRangeDirection {
+    /// Ascending without upper bound (`∞`).
+    Ascending,
+
+    /// Descending without lower bound (`-∞`).
+    Descending,
+}
+
+/// Classify a range endpoint expression as an unbounded infinity sentinel.
+#[must_use]
+pub fn unbounded_range_direction(end: &HirExpression) -> Option<HirUnboundedRangeDirection> {
+    match &end.kind {
+        HirExpressionKind::Literal(HirLiteral::Infinity) => {
+            Some(HirUnboundedRangeDirection::Ascending)
+        }
+        HirExpressionKind::Unary(HirUnOp::Neg, inner)
+            if matches!(inner.kind, HirExpressionKind::Literal(HirLiteral::Infinity)) =>
+        {
+            Some(HirUnboundedRangeDirection::Descending)
+        }
+        _ => None,
+    }
+}
+
+/// Whether `expr` is an `Intervallum` with an unbounded (`∞` or `-∞`) endpoint.
+#[must_use]
+pub fn is_unbounded_intervallum(expr: &HirExpression) -> bool {
+    matches!(
+        &expr.kind,
+        HirExpressionKind::Intervallum { end, .. } if unbounded_range_direction(end).is_some()
+    )
+}
+
 /// Literal values preserved directly in HIR.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum HirLiteral {

@@ -32,7 +32,7 @@ use super::kernel_legality::{
     ISSUE_PACKED_TENSOR_WRITE, ISSUE_POSITIONAL_LANE_PARAM, ISSUE_PRIVATE_HOST_CALL,
     ISSUE_RANGED_FLOAT_NOT_BUILT, ISSUE_RAW_LANE_ID, ISSUE_RAW_LANE_ID_PARAM, ISSUE_RECOVERY,
     ISSUE_SATURATING_FLOAT_NOT_BUILT, ISSUE_TYPED_ERROR_CHANNEL, ISSUE_UNBOUNDED_LIST_SIZE,
-    ISSUE_WORKGROUP, Sink,
+    ISSUE_UNBOUNDED_LOOP, ISSUE_WORKGROUP, Sink,
 };
 use super::kernel_legality_types::{
     FAMILY_ATOMIC, FAMILY_INT, FAMILY_RANGED_FLOAT, FAMILY_SATURATING_FLOAT,
@@ -625,6 +625,10 @@ impl HirVisitor for KernelWalk<'_, '_> {
             }
             HirExpressionKind::Path(def_id) if self.env.facts.module_consts.contains(def_id) => {
                 self.check_value(expr);
+            }
+            HirExpressionKind::Itera { iter, .. } if radix_hir::is_unbounded_intervallum(iter) => {
+                self.sink.report(ISSUE_UNBOUNDED_LOOP, expr.span, &[]);
+                self.walk_quiet(expr);
             }
             HirExpressionKind::Assign(target, _)
             | HirExpressionKind::ConversioAssign { target, .. } => {

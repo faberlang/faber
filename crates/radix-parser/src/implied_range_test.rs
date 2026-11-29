@@ -244,3 +244,39 @@ main {
     );
     assert!(result.success(), "{:?}", result.errors);
 }
+
+#[test]
+fn unbounded_loop_heads_parse_and_implied_infinity_is_refused() {
+    for source in [
+        "for ∞ { }",
+        "for ∞ let i { }",
+        "for ∞ step 2 let i { }",
+        "for range 5 ‥ ∞ let i { }",
+        "for range 10 ‥ -∞ step 3 let i { }",
+    ] {
+        let result = parse_en(source);
+        assert!(result.success(), "{source}: {:?}", result.errors);
+        let program = result.program.as_ref().expect("program");
+        let StmtKind::Itera(loop_stmt) = &program.statements[0].kind else {
+            panic!("expected loop statement for `{source}`");
+        };
+        let ExprKind::Intervallum(range) = &loop_stmt.clauses[0].sources[0].kind else {
+            panic!("expected interval source for `{source}`");
+        };
+        let expect_implied = !source.contains("range ");
+        assert_eq!(range.implied_start, expect_implied, "{source}");
+    }
+
+    for source in [
+        "for exclusive ∞ let i { }",
+        "for inclusive ∞ let i { }",
+        "for exclusive -∞ let i { }",
+    ] {
+        let result = parse_en(source);
+        assert!(
+            issue(&result, "issue", "implied_range_infinity_refused"),
+            "{source}: {:?}",
+            result.errors
+        );
+    }
+}

@@ -1,0 +1,266 @@
+//! End-to-end MIR/CLIF JIT, reject-corpus, Faber roundtrip, and target-gate
+//! verification for host unbounded loops (`for ∞`, `for range start ‥ ±∞`).
+
+use crate::Output;
+use crate::codegen::Target;
+use crate::driver::{Config, ModuleCompileRequest, Session, compile};
+
+fn strip_stdout_section(fixture: &str) -> (String, String) {
+    let (head, rest) = fixture
+        .split_once("+++ faber\n")
+        .expect("fixture has faber section");
+    let (body, expected) = match rest.split_once("+++ text stdout\n") {
+        Some((body, expected)) => (body, expected.trim().to_owned()),
+        None => (rest, String::new()),
+    };
+    (format!("{head}+++ faber\n{body}"), expected)
+}
+
+#[cfg(feature = "mir-clif")]
+fn run_clif_jit(source: &str) -> (i32, Vec<String>, Vec<String>) {
+    use std::ffi::c_void;
+    use std::sync::Mutex;
+
+    static TRAPS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    static UNSUPPORTED: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+
+    extern "C" fn boundary(_: *const c_void) {}
+    extern "C" fn tokens(
+        _: *const c_void,
+        _: *const u8,
+        _: i64,
+        _: *const u8,
+        _: i64,
+        _: *const u8,
+        _: i64,
+        _: *const u8,
+        _: i64,
+    ) {
+    }
+    unsafe extern "C" fn trap(suffix: *const u8, length: i64) {
+        // SAFETY: the runtime hands a live suffix slice; the test records its text.
+        let text = unsafe { std::slice::from_raw_parts(suffix, length.max(0) as usize) };
+        TRAPS
+            .lock()
+            .unwrap()
+            .push(String::from_utf8_lossy(text).into_owned());
+    }
+    unsafe extern "C" fn print_int(arena: *mut Vec<String>, _: i32, value: i64) {
+        // SAFETY: the test passes a live output vector as the arena for this invocation.
+        unsafe { &mut *arena }.push(value.to_string());
+    }
+    unsafe extern "C" fn unsupported() {
+        UNSUPPORTED.lock().unwrap().push("runtime symbol");
+    }
+
+    TRAPS.lock().unwrap().clear();
+    UNSUPPORTED.lock().unwrap().clear();
+    let symbols = radix_mir_clif::abi::RUNTIME_SYMBOLS
+        .iter()
+        .map(|symbol| {
+            (
+                symbol.name,
+                match symbol.name {
+                    "__faber_clif_v1_call_enter" | "__faber_clif_v1_call_leave" => boundary as *const u8,
+                    "__faber_clif_v1_set_display_tokens" => tokens as *const u8,
+                    "__faber_clif_v1_print_i64" => print_int as *const u8,
+                    "__faber_clif_v1_trap" => trap as *const u8,
+                    _ => unsupported as *const u8,
+                },
+            )
+        })
+        .collect();
+    let session = Session::new(
+        Config::default()
+            .with_target(Target::MirClif)
+            .with_latin_locale()
+            .with_dev_locale_root()
+            .with_clif_engine(crate::ClifEngine::Jit(crate::ClifRuntimeTable::new(symbols))),
+    );
+    let result = compile(&session, "unbounded-loop.fab", source, ModuleCompileRequest::default());
+    assert!(result.success(), "clif compile failed: {:?}", result.diagnostics);
+    let Some(Output::ClifJit(output)) = result.output else {
+        panic!("expected ClifJit output");
+    };
+    let mut printed = Vec::<String>::new();
+    // SAFETY: the JIT image stays alive and callbacks write into this live vector.
+    let status = unsafe { (output.program.incipit())((&raw mut printed).cast()) };
+    assert!(
+        UNSUPPORTED.lock().unwrap().is_empty(),
+        "unexpected runtime symbol calls: {:?}",
+        UNSUPPORTED.lock().unwrap()
+    );
+    let traps = TRAPS.lock().unwrap().clone();
+    (status, printed, traps)
+}
+
+#[cfg(feature = "mir-clif")]
+#[test]
+fn unbounded_loop_corpus_executes_under_clif_jit() {
+    let path = format!(
+        "{}/../../corpus/reference/concept/unbounded-loop-en/unbounded-loop-en.fab",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let fixture = std::fs::read_to_string(&path).expect("unbounded-loop-en.fab unreadable");
+    let (source, expected) = strip_stdout_section(&fixture);
+    let (status, printed, traps) = run_clif_jit(&source);
+    assert_eq!(status, 0);
+    assert!(traps.is_empty(), "unexpected traps: {traps:?}");
+    assert_eq!(printed.join("\n"), expected);
+}
+
+#[test]
+fn unbounded_loop_dynamic_step_lowers_positive_step_trap_in_mir() {
+    let source = r#"+++ toml
+locale = "en"
++++ faber
+fn bad_step() → int {
+    return 0
+}
+main {
+    for ∞ step bad_step() let i {
+        print i
+        break
+    }
+}
+"#;
+    let session = Session::new(
+        Config::default()
+            .with_target(Target::HirFaber)
+            .with_latin_locale()
+            .with_dev_locale_root(),
+    );
+    let unit = crate::driver::analyze_source(
+        &session,
+        "unbounded-step-trap.fab",
+        source,
+        crate::driver::AnalyzeRequest::default(),
+    )
+    .expect("source analyzes");
+    let lowered = crate::mir::lower_analyzed_unit(unit.application_view(), crate::mir::MirLoweringOptions::default())
+        .expect("MIR lowers");
+    let dumped = crate::mir::dump_program(lowered.validated.program());
+    assert!(
+        dumped.contains("runtime panic(") && dumped.contains("unreachable"),
+        "expected positive step panic guard in MIR:\n{dumped}"
+    );
+    let has_step_message = lowered.validated.program().functions.iter().any(|func| {
+        func.blocks.iter().any(|block| {
+            block.statements.iter().any(|stmt| {
+                matches!(
+                    &stmt.kind,
+                    radix_mir::MirStatementKind::RuntimeCall { call, .. }
+                        if call.args.iter().any(|arg| {
+                            matches!(
+                                arg,
+                                radix_mir::MirOperand::Constant(radix_mir::MirConstant::String(sym))
+                                    if lowered.interner.resolve(*sym) == "range step must be positive"
+                            )
+                        })
+                )
+            })
+        })
+    });
+    assert!(
+        has_step_message,
+        "expected 'range step must be positive' panic operand in MIR:\n{dumped}"
+    );
+}
+
+#[test]
+fn unbounded_loop_reject_corpus_emits_expected_diagnostics() {
+    let cases = [
+        ("reject/unbounded-loop/kernel-reject.fab", "SEM008", "nucleum_unbounded_loop"),
+        (
+            "reject/unbounded-loop/outside-loop-reject.fab",
+            "SEM010",
+            "unbounded_range_outside_loop",
+        ),
+        (
+            "reject/unbounded-loop/inclusive-reject.fab",
+            "SEM010",
+            "unbounded_range_inclusive_refused",
+        ),
+        (
+            "reject/unbounded-loop/implied-infinity-reject.fab",
+            "PARSE001",
+            "implied_range_infinity_refused",
+        ),
+    ];
+    let session = Session::new(
+        Config::default()
+            .with_target(Target::HirFaber)
+            .with_latin_locale()
+            .with_dev_locale_root(),
+    );
+    for (rel, code, issue) in cases {
+        let path = format!("{}/../../corpus/reference/{rel}", env!("CARGO_MANIFEST_DIR"));
+        let source = std::fs::read_to_string(&path).unwrap_or_else(|_| panic!("{rel} unreadable"));
+        let result = compile(&session, rel, &source, ModuleCompileRequest::default());
+        assert!(!result.success(), "{rel} should fail compilation");
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .any(|d| d.code == Some(code) && d.issue() == Some(issue)),
+            "{rel}: expected ({code}, {issue}), got {:?}",
+            result
+                .diagnostics
+                .iter()
+                .map(|d| (d.code, d.issue()))
+                .collect::<Vec<_>>()
+        );
+    }
+}
+
+#[test]
+fn unbounded_loop_roundtrips_faber_and_refuses_secondary_targets() {
+    let path = format!(
+        "{}/../../corpus/reference/concept/unbounded-loop-en/unbounded-loop-en.fab",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let fixture = std::fs::read_to_string(&path).expect("unbounded-loop-en.fab unreadable");
+    let (source, _) = strip_stdout_section(&fixture);
+
+    let faber_session = Session::new(
+        Config::default()
+            .with_target(Target::HirFaber)
+            .with_latin_locale()
+            .with_dev_locale_root(),
+    );
+    let faber_res = compile(
+        &faber_session,
+        "unbounded-loop-en.fab",
+        &source,
+        ModuleCompileRequest::default(),
+    );
+    assert!(faber_res.success(), "faber emit failed: {:?}", faber_res.diagnostics);
+    let Some(Output::Faber(out)) = faber_res.output else {
+        panic!("expected Faber output");
+    };
+    assert!(out.code.contains("itera ∞ {"), "{}", out.code);
+    assert!(out.code.contains("itera ∞ sit i {"), "{}", out.code);
+    assert!(out.code.contains("itera ∞ per 2 sit i {"), "{}", out.code);
+    assert!(out.code.contains("itera ab 5 ‥ ∞ sit i {"), "{}", out.code);
+    assert!(out.code.contains("itera ab 10 ‥ -∞ per 3 sit i {"), "{}", out.code);
+
+    let ts_session = Session::new(
+        Config::default()
+            .with_target(Target::HirTypeScript)
+            .with_latin_locale()
+            .with_dev_locale_root(),
+    );
+    let ts_res = compile(&ts_session, "unbounded-loop-en.fab", &source, ModuleCompileRequest::default());
+    assert!(!ts_res.success(), "TypeScript target should refuse unbounded loops");
+    assert!(
+        ts_res.diagnostics.iter().any(|d| {
+            d.code == Some("CODEGEN001") && d.issue() == Some("unbounded_range_loop_target_unsupported_not_yet")
+        }),
+        "expected CODEGEN001/unbounded_range_loop_target_unsupported_not_yet, got {:?}",
+        ts_res
+            .diagnostics
+            .iter()
+            .map(|d| (d.code, d.issue()))
+            .collect::<Vec<_>>()
+    );
+}

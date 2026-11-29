@@ -779,6 +779,10 @@ help = "split the statement so each class member is named separately"
 message = "carried-state `{reducta}` is not supported on the {target} target"
 help = "this target has no carried-state reduction emitter yet"
 
+[diagnostics.CODEGEN001.issues.unbounded_range_loop_target_unsupported_not_yet]
+message = "unbounded range loop is not supported on the {target} target"
+help = "this target has no unbounded range loop emitter yet"
+
 [diagnostics.PARSE000]
 message = "lexer error while parsing"
 help = "fix the lexer error first; parsing continues from clean tokens"
@@ -919,6 +923,10 @@ help = "write `{replacement}` as the range operator"
 [diagnostics.PARSE001.issues.range_start_required]
 message = "`{keyword}` needs an explicit start outside a loop head"
 help = "write a complete range such as `0 … bound`, or use the word after `for`"
+
+[diagnostics.PARSE001.issues.implied_range_infinity_refused]
+message = "`exclusive` and `inclusive` cannot take `∞` as a bound"
+help = "write `for ∞` for a zero-start unbounded loop, or `for range start ‥ ∞` with an explicit start"
 
 [diagnostics.PARSE001.issues.equality_non_missing_est]
 message = "expected '{est}' after '{non}' in equality expression"
@@ -7391,6 +7399,18 @@ help = "return an integer key from the grouping expression"
 message = "bounded ASCII values wider than one character need an explicit text conversion"
 help = "convert the value explicitly with `↦ string` before passing it to a text parameter"
 
+[diagnostics.SEM010.issues.unbounded_range_outside_loop]
+message = "unbounded range with `∞` is only allowed directly in a host `for` loop head"
+help = "write `for ∞` or `for range start ‥ ∞` on a host loop, or use finite bounds for a range value"
+
+[diagnostics.SEM010.issues.unbounded_range_inclusive_refused]
+message = "unbounded range cannot use inclusive `…` with `∞`"
+help = "write half-open `‥` (`for range start ‥ ∞`) or `for ∞`"
+
+[diagnostics.SEM010.issues.unbounded_range_thread_refused]
+message = "unbounded `∞` loop cannot use `thread` parallel execution"
+help = "use a finite range bound for `thread` loops, or run the unbounded loop sequentially on the host"
+
 [diagnostics.SEM008.issues.nucleum_int_not_allowed]
 message = "a kernel cannot use '{numerus}' ({site}); kernel integers need an explicit width"
 help = "write i32 or i64"
@@ -7398,6 +7418,10 @@ help = "write i32 or i64"
 [diagnostics.SEM008.issues.nucleum_packed_tensor_write_unsupported]
 message = "a kernel cannot write to bit-packed tensor `mut tensor<{type}, …>` ({site}); parallel lanes share 32-bit storage words"
 help = "read bit-packed tensors in kernels and write output to a native-width tensor such as u8, i32, or f32"
+
+[diagnostics.SEM008.issues.nucleum_unbounded_loop]
+message = "an unbounded `∞` loop is not allowed inside a kernel or device region"
+help = "use a finite bounded `for` loop inside kernels, or move the unbounded loop to host code"
 
 [diagnostics.WARN040]
 message = "type this explicitly in a kernel"

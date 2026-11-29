@@ -30,6 +30,15 @@ fn assert_rejects(source: &str) {
     );
 }
 
+fn assert_accepts(source: &str) {
+    let result = crate::test_support::analyze_source_la(source);
+    assert!(
+        result.is_ok(),
+        "expected semantic acceptance, got {:?}",
+        diagnostic_facts(&result.diagnostics)
+    );
+}
+
 #[test]
 fn rejects_missing_return_on_fallthrough() {
     // The canonical DEFER-011 program: passes `check` today, fails rustc.
@@ -260,6 +269,36 @@ fn rejects_try_while_true_with_break_in_body() {
             fac {
                 rumpe
             } dum verum
+        }",
+    );
+}
+
+#[test]
+fn accepts_unbounded_for_loop_without_break() {
+    assert_accepts(
+        "functio f() → numerus {
+            itera ∞ sit i {
+                si i ≡ 5 ergo redde i
+            }
+        }",
+    );
+    assert_accepts(
+        "functio g() → numerus {
+            itera ab 5 ‥ ∞ sit i {
+                si i ≡ 9 ergo redde i
+            }
+        }",
+    );
+}
+
+#[test]
+fn rejects_unbounded_for_loop_with_break() {
+    assert_rejects(
+        "functio f() → numerus {
+            itera ∞ sit i {
+                si i ≡ 5 ergo rumpe
+                redde i
+            }
         }",
     );
 }

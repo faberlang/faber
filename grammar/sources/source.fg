@@ -323,7 +323,7 @@ glyph = "∞"
 codepoint = "U+221E"
 unicode_name = "INFINITY"
 role = "literal"
-claiming_slots = ["literal"]
+claiming_slots = ["literal", "unbounded_range"]
 
 [[glyphs]]
 glyph = "∧"
@@ -1522,8 +1522,9 @@ dum_stmt  := 'dum' expression (block_stmt | ergo_joint statement) cape_clause?
 # every iterated value is discarded, and any written binder opens with `sit` or
 # `varia`. `de` remains unary; range-source joins are refused by name.
 itera_stmt  := 'itera' (itera_clause (',' itera_clause)* | 'de' expression) apud_clause? filum_clause? (('varia' | 'sit') itera_binding)? ('si' expression)* (block_stmt | ergo_joint statement) cape_clause?
-itera_clause := ('ex' | 'ab') expression ('cum' expression)* | implied_range ('cum' (implied_range | expression))*
+itera_clause := ('ex' | 'ab') expression ('cum' expression)* | implied_range ('cum' (implied_range | expression))* | unbounded_range
 implied_range := ('ante' | 'usque') additive_expr ('per' additive_expr)?
+unbounded_range := '∞' ('per' additive_expr)?
 # Per the 2026-11-26 ruling on #2173: a named loop-head binder may carry a
 # conversion tail by reusing `conversio_expr` (`let j ↦ f32`, meaning a hidden
 # binder plus a leading `↦` local at the top of the body). Pattern and name-hole

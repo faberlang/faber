@@ -883,3 +883,110 @@ fn nested_empty_implied_range_does_not_enter_inner_source() {
     let source = "fn inner() → int { print 10\n return 2 }\nfn invalid() → int { return 0 }\nmain {\n for inclusive -1, exclusive inner() step invalid() let i, j { print i, j }\n print 20\n}";
     assert_eq!(run_c(source), "20\n");
 }
+
+#[test]
+fn unbounded_loops_execute_and_enforce_positive_step() {
+    let source = r#"
+fn start_once() → int {
+    print "start"
+    return 5
+}
+fn step_once() → int {
+    print "step"
+    return 2
+}
+main {
+    mut int n ← 0
+    for ∞ {
+        n ← n + 1
+        if n ≡ 3 {
+            break
+        }
+    }
+    print n
+    for ∞ let i {
+        if i ≡ 1 {
+            continue
+        }
+        print i
+        if i ≡ 3 {
+            break
+        }
+    }
+    for ∞ step step_once() let j {
+        print j
+        if j ≥ 4 {
+            break
+        }
+    }
+    for range start_once() ‥ ∞ let k {
+        print k
+        if k ≡ 7 {
+            break
+        }
+    }
+    for range 10 ‥ -∞ step 3 let d {
+        print d
+        if d ≤ 4 {
+            break
+        }
+    }
+}
+"#;
+    assert_eq!(
+        run_c(source),
+        "3\n0\n2\n3\nstep\n0\n2\n4\nstart\n5\n6\n7\n10\n7\n4\n"
+    );
+
+    let invalid = "fn bad_step() → int { return 0 }\nmain {\n    for ∞ step bad_step() let i {\n        print i\n        break\n    }\n}";
+    let run = crate::test_support::run_c_output(&emitted(invalid));
+    assert!(!run.status.success());
+    assert!(
+        String::from_utf8_lossy(&run.stderr).contains("range step must be positive"),
+        "stderr: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+
+    // A binderless unbounded loop starting at i64::MAX must not allocate or
+    // advance a counter (which would overflow on the second iteration).
+    let max_start_binderless = r#"
+fn start_max() → int {
+    print "entered"
+    return 9223372036854775807
+}
+main {
+    mut int ticks ← 0
+    for range start_max() ‥ ∞ {
+        ticks ← ticks + 1
+        if ticks ≡ 3 {
+            break
+        }
+    }
+    print ticks
+}
+"#;
+    assert_eq!(run_c(max_start_binderless), "entered\n3\n");
+
+    let binderless_bad_step = r#"
+fn start_once() → int {
+    print "entered"
+    return 9223372036854775807
+}
+fn bad_step() → int {
+    return 0
+}
+main {
+    for range start_once() ‥ ∞ step bad_step() {
+        break
+    }
+}
+"#;
+    let binderless_run = crate::test_support::run_c_output(&emitted(binderless_bad_step));
+    assert!(!binderless_run.status.success());
+    assert_eq!(String::from_utf8_lossy(&binderless_run.stdout), "entered\n");
+    assert!(
+        String::from_utf8_lossy(&binderless_run.stderr).contains("range step must be positive"),
+        "stderr: {}",
+        String::from_utf8_lossy(&binderless_run.stderr)
+    );
+}

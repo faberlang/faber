@@ -733,3 +733,99 @@ fn implied_range_groups_bounds_for_the_head_grammar() {
         "{additive_loop}"
     );
 }
+
+#[test]
+fn unbounded_loops_preserve_shorthand_and_explicit_start_forms() {
+    let types = TypeTable::new();
+    let mut interner = Interner::new();
+    let i = interner.intern("i");
+    let names = FxHashMap::default();
+    let codegen = FaberCodegen::new(&types, &interner);
+    let render = |expr: &HirExpression| {
+        let mut writer = CodeWriter::new();
+        codegen.write_expr(expr, &names, &EnglishSurface, &mut writer);
+        writer.finish()
+    };
+    let lit_int = |id: u32, value: u64| HirExpression {
+        id: HirId(id),
+        kind: HirExpressionKind::Literal(HirLiteral::Int(value)),
+        ty: None,
+        span: Span::default(),
+    };
+
+    let make_unbounded = |implied_start: bool, start: u64, descending: bool, step: Option<u64>| {
+        let end = if descending {
+            HirExpression {
+                id: HirId(40),
+                kind: HirExpressionKind::Unary(
+                    radix_hir::HirUnOp::Neg,
+                    Box::new(HirExpression {
+                        id: HirId(41),
+                        kind: HirExpressionKind::Literal(HirLiteral::Infinity),
+                        ty: None,
+                        span: Span::default(),
+                    }),
+                ),
+                ty: None,
+                span: Span::default(),
+            }
+        } else {
+            HirExpression {
+                id: HirId(40),
+                kind: HirExpressionKind::Literal(HirLiteral::Infinity),
+                ty: None,
+                span: Span::default(),
+            }
+        };
+        HirExpression {
+            id: HirId(42),
+            kind: HirExpressionKind::Intervallum {
+                start: Box::new(lit_int(43, start)),
+                end: Box::new(end),
+                step: step.map(|s| Box::new(lit_int(44, s))),
+                implied_start,
+                kind: HirRangeKind::Exclusive,
+            },
+            ty: None,
+            span: Span::default(),
+        }
+    };
+
+    let shorthand = render(&loop_expr(50, make_unbounded(true, 0, false, None), i));
+    assert!(shorthand.contains("for ∞ let i {"), "{shorthand}");
+
+    let stepped = render(&loop_expr(51, make_unbounded(true, 0, false, Some(2)), i));
+    assert!(stepped.contains("for ∞ step 2 let i {"), "{stepped}");
+
+    let explicit_up = render(&loop_expr(52, make_unbounded(false, 5, false, None), i));
+    assert!(
+        explicit_up.contains("for range 5 ‥ ∞ let i {"),
+        "{explicit_up}"
+    );
+
+    let explicit_down = render(&loop_expr(53, make_unbounded(false, 10, true, Some(3)), i));
+    assert!(
+        explicit_down.contains("for range 10 ‥ -∞ step 3 let i {"),
+        "{explicit_down}"
+    );
+
+    let plain_loop = HirExpression {
+        id: HirId(54),
+        kind: HirExpressionKind::Loop(HirBlock::simple(
+            vec![HirStatement {
+                id: HirId(55),
+                kind: HirStatementKind::Rumpe,
+                span: Span::default(),
+            }],
+            None,
+            Span::default(),
+        )),
+        ty: None,
+        span: Span::default(),
+    };
+    let rendered_loop = render(&plain_loop);
+    assert!(
+        rendered_loop.starts_with("for ∞ {"),
+        "plain HIR Loop should emit as `for ∞`: {rendered_loop}"
+    );
+}

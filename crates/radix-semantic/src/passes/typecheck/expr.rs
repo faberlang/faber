@@ -1512,8 +1512,8 @@ impl TypeChecker<'_> {
                 end,
                 step,
                 implied_start,
-                ..
-            } => self.check_intervallum_expr(start, end, step, *implied_start, expr.span),
+                kind,
+            } => self.check_intervallum_expr(start, end, step, *implied_start, *kind, expr.span),
             HirExpressionKind::Assign(target, value) => self.check_assign(target, value),
             HirExpressionKind::Marked {
                 marker,
@@ -2177,7 +2177,7 @@ impl TypeChecker<'_> {
             self.enum_iteration_source_type(iter)
         };
         let iter_ty = if matches!(mode, radix_hir::HirIteraMode::Ab) {
-            self.check_expr_allowing_direct_intervallum_step(iter)
+            self.check_expr_allowing_unbounded_intervallum(iter)
         } else if let Some(ty) = enum_source_ty {
             iter.ty = Some(ty);
             ty
@@ -2274,7 +2274,14 @@ impl TypeChecker<'_> {
             && (!coordinate_bindings.is_empty() || in_comma_head);
         if matches!(mode, radix_hir::HirIteraMode::Ab) {
             super::range::check_range_extent_binder_shadowing(self, iter, binding_name);
-            if lane_domain
+            let is_unbounded = radix_hir::is_unbounded_intervallum(iter);
+            if lane_domain && is_unbounded {
+                self.error_issue(
+                    SemanticErrorKind::TypeMismatch,
+                    "unbounded_range_thread_refused",
+                    iter.span,
+                );
+            } else if lane_domain
                 && matches!(&iter.kind, HirExpressionKind::Intervallum { .. })
                 && !is_zero_origin_unstepped
             {

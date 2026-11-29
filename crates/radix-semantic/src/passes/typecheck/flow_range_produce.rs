@@ -838,6 +838,20 @@ impl TypeChecker<'_> {
         else {
             return None;
         };
+        if let Some(direction) = radix_hir::unbounded_range_direction(end) {
+            let start = self.range_of_expr(start);
+            let interval = match direction {
+                radix_hir::HirUnboundedRangeDirection::Ascending => IntRange {
+                    lo: lower_through(false, start.lo.as_ref()),
+                    hi: None,
+                },
+                radix_hir::HirUnboundedRangeDirection::Descending => IntRange {
+                    lo: None,
+                    hi: lower_through(false, start.hi.as_ref()),
+                },
+            };
+            return Some(interval.normalized()).filter(|range| !range.is_unbounded());
+        }
         let (start, end) = (self.range_of_expr(start), self.range_of_expr(end));
         let inclusive = matches!(kind, HirRangeKind::Inclusive);
         let ascending = IntRange {

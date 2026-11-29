@@ -864,6 +864,10 @@ pub(crate) struct TypeChecker<'a> {
     /// Whether the current interval expression may carry a `per` step.
     pub allow_intervallum_step: bool,
 
+    /// Whether the current root interval expression may use an unbounded `±∞` endpoint
+    /// (admitted only in direct host `itera` loop heads).
+    pub allow_unbounded_intervallum: bool,
+
     /// Monotonic counter for fresh inference variables within this checker.
     pub next_infer: u32,
 
@@ -1320,6 +1324,7 @@ impl<'a> TypeChecker<'a> {
             inferred_return: None,
             allow_inferred_return: false,
             allow_intervallum_step: false,
+            allow_unbounded_intervallum: false,
             next_infer: 0,
             trap_error_flow: false,
             infer_ids: FxHashMap::default(),

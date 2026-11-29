@@ -1,0 +1,92 @@
++++ toml
+locale = "en"
+term = "unbounded-loop-en"
+kind = "concept"
+category = "loop"
+grammar = ["itera_stmt", "itera_clause", "unbounded_range", "range_expr", "range_tail"]
+canonical = true
+summary = "Host unbounded loops use `for ∞` or `for range start ‥ ±∞` with optional step and counter binder."
+syntax = "for ∞ [step k] [let i] { … } | for range start ‥ ∞ [step k] [let i] { … }"
+related = ["itera", "range", "∞"]
+
++++ faber
+fn find_first_multiple(int base) → int {
+    for ∞ let i {
+        if i ≻ 0 and i % base ≡ 0 {
+            return i
+        }
+    }
+}
+
+main {
+    # Binderless unbounded loop
+    mut int count ← 0
+
+    for ∞ {
+        count ← count + 1
+
+        if count ≡ 3 {
+            break
+        }
+    }
+
+    print count
+
+    # Zero-start unbounded loop with counter and continue
+    for ∞ let i {
+        if i ≡ 1 {
+            continue
+        }
+
+        print i
+
+        if i ≡ 3 {
+            break
+        }
+    }
+
+    # Stepped zero-start unbounded loop
+    for ∞ step 2 let i {
+        print i
+
+        if i ≥ 4 {
+            break
+        }
+    }
+
+    # Explicit-start ascending and descending unbounded loops
+    for range 5 ‥ ∞ let i {
+        print i
+
+        if i ≡ 7 {
+            break
+        }
+    }
+
+    for range 10 ‥ -∞ step 3 let i {
+        print i
+
+        if i ≤ 4 {
+            break
+        }
+    }
+
+    # Return-path proof: unbounded loop with no break does not fall through
+    print find_first_multiple(7)
+}
+
++++ text stdout
+3
+0
+2
+3
+0
+2
+4
+5
+6
+7
+10
+7
+4
+7
