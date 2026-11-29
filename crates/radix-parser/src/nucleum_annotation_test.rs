@@ -132,21 +132,18 @@ enum AnnotationKindSnapshot {
 
 fn assert_retired_fragment(source: &str, spelling: &str) {
     let result = parse_program_la(source);
-    let error = result
-        .errors
-        .iter()
-        .find(|error| {
-            error
-                .args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == "nucleum_fragment_mode_retired")
-        })
-        .unwrap_or_else(|| {
-            panic!(
-                "expected retired-fragment diagnostic, got {:?}",
-                result.errors
-            )
-        });
+    let error = result.errors.first().unwrap_or_else(|| {
+        panic!(
+            "expected retired-fragment diagnostic, got {:?}",
+            result.errors
+        )
+    });
+    assert!(
+        error
+            .args
+            .iter()
+            .any(|arg| { arg.name == "issue" && arg.value == "nucleum_fragment_mode_retired" })
+    );
     assert_eq!(error.kind, ParseErrorKind::AnnotationInvalid);
     assert_eq!(error.span, span_for(source, spelling));
     assert!(
@@ -310,6 +307,7 @@ fn a_tier_beside_retired_fragment_reports_the_retirement_issue() {
     for source in [
         "@ nucleum fragment laxus\nfunctio k() → vacuum { }\n",
         "@ nucleum laxus fragment\nfunctio k() → vacuum { }\n",
+        "@ nucleum intutus fragment\nfunctio k() → vacuum { }\n",
     ] {
         assert_retired_fragment(source, "fragment");
     }

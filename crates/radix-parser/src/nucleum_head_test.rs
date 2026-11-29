@@ -110,16 +110,13 @@ fn kernel_head_rejects_fragment_mode_at_its_keyword() {
         "nucleum k(f32 x) intutus fragment → vacuum { }\n",
     ] {
         let result = parse_program_la(source);
-        let error = result
-            .errors
-            .iter()
-            .find(|error| {
-                error
-                    .args
-                    .iter()
-                    .any(|arg| arg.name == "issue" && arg.value == "nucleum_fragment_mode_retired")
-            })
-            .expect("retired fragment diagnostic");
+        let error = result.errors.first().expect("retired fragment diagnostic");
+        assert!(
+            error
+                .args
+                .iter()
+                .any(|arg| { arg.name == "issue" && arg.value == "nucleum_fragment_mode_retired" })
+        );
         assert_eq!(error.kind, ParseErrorKind::AnnotationInvalid);
         assert_eq!(error.span, span_for(source, "fragment"));
         assert!(
