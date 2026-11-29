@@ -435,7 +435,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
     }
 }
 
-fn decode_component_bytes(chunk: &[u8], format: FloatFormat, big_endian: bool) -> f64 {
+pub(super) fn decode_component_bytes(chunk: &[u8], format: FloatFormat, big_endian: bool) -> f64 {
     let mut raw: u64 = 0;
     if big_endian {
         for &byte in chunk {
@@ -449,7 +449,12 @@ fn decode_component_bytes(chunk: &[u8], format: FloatFormat, big_endian: bool) -
     format.decode_to_f64(raw)
 }
 
-fn encode_component_bytes(value: f64, format: FloatFormat, big_endian: bool, out: &mut Vec<u8>) {
+pub(super) fn encode_component_bytes(
+    value: f64,
+    format: FloatFormat,
+    big_endian: bool,
+    out: &mut Vec<u8>,
+) {
     let raw = format.encode_f64(value);
     let comp_bytes = usize::from(format.total_bits()) / 8;
     if big_endian {

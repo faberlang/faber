@@ -107,6 +107,88 @@ fn tensor_u8_bytes_without_hint() {
     }
 }
 
+#[test]
+fn complex_tensor_byte_images_and_lengths() {
+    for (width, le, be) in [
+        (
+            NumericWidth::F16,
+            vec![0x00, 0x3c, 0x00, 0xc0],
+            vec![0x3c, 0x00, 0xc0, 0x00],
+        ),
+        (
+            NumericWidth::F32,
+            vec![0, 0, 0x80, 0x3f, 0, 0, 0, 0xc0],
+            vec![0x3f, 0x80, 0, 0, 0xc0, 0, 0, 0],
+        ),
+        (
+            NumericWidth::F64,
+            vec![0, 0, 0, 0, 0, 0, 0xf0, 0x3f, 0, 0, 0, 0, 0, 0, 0, 0xc0],
+            vec![0x3f, 0xf0, 0, 0, 0, 0, 0, 0, 0xc0, 0, 0, 0, 0, 0, 0, 0],
+        ),
+    ] {
+        let mut types = TypeTable::new();
+        let component = types.sized_numeric(Primitive::Fractus, width);
+        let element = types.intern(radix_types::Type::Complex(component));
+        let dim = types.intern_index(IndexExpr::Literal(1));
+        let shape = types.intern_index(IndexExpr::Tuple(vec![dim]));
+        let target = types.tensor_with_shape(element, shape);
+        let mut interner = Interner::new();
+        let le_hint = interner.intern("le");
+        let be_hint = interner.intern("be");
+        let context = MirValidationContext::new(&types);
+        let program = MirProgram::new();
+        let mut host = crate::host::BufferHost::default();
+        let mut runner = crate::Runner::new(&program, &context, &types, &interner, &mut host);
+        for (input, hint, other_hint, expected) in
+            [(&le, le_hint, be_hint, &be), (&be, be_hint, le_hint, &le)]
+        {
+            let decoded = runner
+                .convert_octeti_to_tensor(
+                    input.clone(),
+                    target,
+                    None,
+                    &[hint],
+                    None,
+                    Span::default(),
+                )
+                .unwrap();
+            let tensor = tensor(decoded);
+            let values = tensor.borrow().logical_values().unwrap();
+            assert!(
+                matches!(values.as_slice(), [Value::Complex(re, im)] if *re == 1.0 && *im == -2.0)
+            );
+            let encoded = runner
+                .convert_tensor_to_octeti(&tensor.borrow(), target, &[other_hint], Span::default())
+                .unwrap();
+            assert!(matches!(encoded, Value::Octeti(ref bytes) if bytes == expected));
+            assert!(
+                runner
+                    .convert_octeti_to_tensor(
+                        input[..input.len() - 1].to_vec(),
+                        target,
+                        None,
+                        &[hint],
+                        None,
+                        Span::default()
+                    )
+                    .is_err()
+            );
+            assert!(
+                runner
+                    .convert_octeti_to_tensor(
+                        input.clone(),
+                        target,
+                        None,
+                        &[],
+                        None,
+                        Span::default()
+                    )
+                    .is_err()
+            );
+        }
+    }
+}
+
 // --- record (fixed-layout struct) elements --------------------
 //
 // A neutral 34-byte record: an `f16` head and 32 `i8` slots, the same shape any

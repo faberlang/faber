@@ -6,8 +6,9 @@
 //! target dimensions take precedence over that shape. Decoding requires exactly the shape product
 //! times the element byte width and produces a contiguous row-major tensor; encoding walks logical
 //! tensor order, including views. Dense numeric kinds avoid per-element `Value` storage; small
-//! signed integers and `u16` use boxed values. Fixed-layout struct decoding retains the owned
-//! little-endian row image, including padding, using field/layout metadata from the validation
+//! signed integers, `u16`, and complex elements use boxed values. Complex byte images contain
+//! independently endian-encoded real and imaginary components; boxed storage is not a native ABI.
+//! Fixed-layout struct decoding retains the owned little-endian row image, including padding, using field/layout metadata from the validation
 //! context. Struct encoding is not implemented here.
 //!
 //! Invalid lengths are recoverable conversion errors; unsupported types, missing hints/layouts or
@@ -18,6 +19,7 @@
 //! for the destination. There is no direct file or process I/O here. See `scalar_octeti.rs` for
 //! scalar encoding and `dense.rs` for typed storage and record layout resolution.
 
+use super::complex::{decode_component_bytes, encode_component_bytes};
 use crate::dense::{DenseKind, DenseStorage, RecordLayout, dense_kind_of_type, packed_int_of_type};
 use crate::value::{TensorValue, Value};
 use crate::{Host, Runner, RunnerError};
@@ -30,7 +32,7 @@ use radix_mir_values::decode_dense_tensor;
 use radix_mir_values::decode_packed_tensor;
 use radix_mir_values::decode_vec;
 use radix_runtime_contract::trap::text as trap_text;
-use radix_types::{NumericWidth, Type, TypeId, effective_width};
+use radix_types::{FloatFormat, NumericWidth, Type, TypeId, effective_width};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -78,6 +80,8 @@ enum Element {
     Dense(DenseKind),
     /// Decode into individual integer `Value` carriers.
     Boxed(BoxedElement),
+    /// Complex values use two independently encoded float components.
+    Complex(FloatFormat),
 }
 
 impl Element {
@@ -86,6 +90,7 @@ impl Element {
         match self {
             Self::Dense(kind) => kind.width(),
             Self::Boxed(element) => element.width(),
+            Self::Complex(format) => (format.total_bits() as usize / 8) * 2,
         }
     }
 }
@@ -198,6 +203,29 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             Element::Dense(kind) => {
                 decode_dense_tensor(bytes, kind, matches!(endian, EndianHint::Be), shape).map_err(
                     |_| RunnerError::internal(span, "tensor shape has unrepresentable strides"),
+                )?
+            }
+            Element::Complex(format) => {
+                let width = element.width() / 2;
+                let values = bytes
+                    .chunks_exact(width * 2)
+                    .map(|chunk| {
+                        Value::Complex(
+                            decode_component_bytes(
+                                &chunk[..width],
+                                format,
+                                matches!(endian, EndianHint::Be),
+                            ),
+                            decode_component_bytes(
+                                &chunk[width..],
+                                format,
+                                matches!(endian, EndianHint::Be),
+                            ),
+                        )
+                    })
+                    .collect();
+                TensorValue::try_contiguous_typed(DenseStorage::Values(values), shape).ok_or_else(
+                    || RunnerError::internal(span, "tensor shape has unrepresentable strides"),
                 )?
             }
             Element::Boxed(element) => {
@@ -377,6 +405,17 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         };
         let mut bytes = Vec::with_capacity(values.len() * width);
         for value in &values {
+            if let Element::Complex(format) = &element {
+                let Value::Complex(re, im) = value else {
+                    return Err(RunnerError::internal(
+                        span,
+                        "tensor list<b8> conversio met a non-complex element",
+                    ));
+                };
+                encode_component_bytes(*re, *format, matches!(endian, EndianHint::Be), &mut bytes);
+                encode_component_bytes(*im, *format, matches!(endian, EndianHint::Be), &mut bytes);
+                continue;
+            }
             let bits: u64 = match (value, float) {
                 (Value::Float(v), Some(true)) => u64::from(crate::round_f64_to_f32(*v).to_bits()),
                 (Value::Float(v), Some(false)) => v.to_bits(),
@@ -401,8 +440,13 @@ impl<H: Host + ?Sized> Runner<'_, H> {
     ///
     /// Native dense kinds cover `u8`, 32-/64-bit integers, and `f32`/`f64`; `i8`, `i16`, and `u16`
     /// need boxed carriers. No strategy is supplied for half floats, decimals, or `inf`.
-    /// Structs are handled separately on input and have no corresponding output strategy here.
+    /// Byte-aligned complex float components use boxed values. Structs are handled separately
+    /// on input and have no corresponding output strategy here.
     fn octeti_tensor_element(&self, element_ty: TypeId) -> Option<Element> {
+        if let Some(format) = self.types.complex_float_format(element_ty) {
+            let bits = format.total_bits();
+            return (bits > 0 && bits <= 64 && bits % 8 == 0).then_some(Element::Complex(format));
+        }
         match dense_kind_of_type(self.types, element_ty) {
             Some(DenseKind::Bool) => None,
             Some(kind) => Some(Element::Dense(kind)),
