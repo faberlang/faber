@@ -1477,6 +1477,31 @@ fn run_round_trip_check(binary: &std::path::Path, package: &std::path::Path) -> 
         .collect()
 }
 
+#[test]
+fn extrema_glyph_convert() {
+    use super::super::format::{converted_source_for_write, format_session};
+    use radix::module::driver::faber_format::test_gate::assert_canonical_reparses_with;
+    use radix::module::driver::{reemit_faber, split_frontmatter};
+
+    let path = Path::new("extrema.fab");
+    let source = "+++\nlocale = \"en\"\n+++\nfn clamp(f32 x, f32 lo, f32 hi) → f32 { return x ⊔ lo ⊓ hi }\nfn grouped(f32 a, f32 b, f32 c) → f32 { return a ⊓ (b ⊔ c) * 2.0 }\n";
+    let mut current = source.to_owned();
+    for target in ["la", "en"] {
+        let session = format_session(path, None, &current).expect("source session");
+        let pack =
+            faber_cli::package::embedded_conversion_locale_pack(target).expect("target pack");
+        let result = reemit_faber(&session, &pack, "extrema.fab", &current);
+        assert!(result.success(), "conversion: {:?}", result.diagnostics);
+        let code = result.output.expect("converted output").code;
+        current =
+            converted_source_for_write(path, &current, &code, target).expect("write pipeline");
+        assert!(current.contains("x ⊔ lo ⊓ hi"), "{current}");
+        assert!(current.contains("a ⊓ (b ⊔ c) * 2.0"), "{current}");
+        let body = split_frontmatter(&current).expect("split").body;
+        assert_canonical_reparses_with(body, "extrema conversion", Some(&pack)).expect("reparse");
+    }
+}
+
 /// Conversion retains suite hooks in the target locale rather than treating them as lost HIR.
 #[test]
 fn convert_preserves_suite_hooks() {

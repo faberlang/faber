@@ -68,6 +68,21 @@ pub(crate) fn code_only(code: &str) -> String {
 }
 
 #[test]
+fn extrema_glyph_format() {
+    let dir = tempfile::tempdir().expect("fixture directory");
+    let path = dir.path().join("extrema.fab");
+    let source = "+++\nlocale = \"en\"\n+++\nfn clamp(f32 x, f32 lo, f32 hi) → f32 { return x ⊔ lo ⊓ hi }\nfn grouped(f32 a, f32 b, f32 c) → f32 { return a ⊓ (b ⊔ c) * 2.0 }\n";
+    fs::write(&path, source).expect("write source");
+    let formatted = canonical_cli_pipeline(&path);
+    assert!(formatted.contains("x ⊔ lo ⊓ hi"), "{formatted}");
+    assert!(formatted.contains("a ⊓ (b ⊔ c) * 2.0"), "{formatted}");
+    let body = split_frontmatter(&formatted).expect("split").body;
+    assert_canonical_reparses_with(body, "extrema format", Some(&english_pack())).expect("reparse");
+    fs::write(&path, &formatted).expect("write formatted source");
+    assert_eq!(formatted, canonical_cli_pipeline(&path));
+}
+
+#[test]
 fn canonical_format_preserves_batch_and_legacy_all_spelling() {
     let root = tempfile::tempdir().expect("create format fixture root");
     let path = root.path().join("fac-modifiers.fab");
