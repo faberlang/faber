@@ -16,7 +16,7 @@
 //!
 //! The fixture tests below pin the surface behaviors themselves: keyword-head
 //! preservation, annotation-head preservation, explicit normalization
-//! (tiers, fragments, methods, stacked annotations), per-target emit parity,
+//! (tiers, methods, stacked annotations), per-target emit parity,
 //! and convert round trips in every locale.
 //!
 //! Standalone files are checked in file mode; package members are checked by
@@ -32,7 +32,7 @@ use std::process::Command;
 use std::sync::Mutex;
 
 const FAMILY_WORDS: [&str; 2] = ["kernel", "nucleum"];
-const MODE_WORDS: [&str; 5] = ["relaxed", "unsafe", "laxus", "intutus", "fragment"];
+const MODE_WORDS: [&str; 4] = ["relaxed", "unsafe", "laxus", "intutus"];
 const FN_HEAD_WORDS: [&str; 2] = ["fn", "functio"];
 const MODIFIER_WORDS: [&str; 12] = [
     "errata",
@@ -116,8 +116,6 @@ fn marker_on_line(trimmed: &str) -> Option<Result<(String, Option<String>), ()>>
         };
         let mode = match braced[..body_end].trim() {
             "" => None,
-            "fragment = verum" | "fragment = true" => Some("fragment".to_owned()),
-            "fragment = falsum" | "fragment = false" => None,
             _ => return Some(Err(())),
         };
         let after = braced[body_end + 1..].trim();
@@ -138,6 +136,19 @@ fn marker_on_line(trimmed: &str) -> Option<Result<(String, Option<String>), ()>>
         return Some(Ok(((*family).to_owned(), Some(word.to_owned()))));
     }
     Some(Err(()))
+}
+
+#[test]
+fn retired_fragment_markers_are_not_normalized() {
+    assert_eq!(marker_on_line("@ kernel fragment"), Some(Err(())));
+    assert_eq!(
+        marker_on_line("@ nucleum { fragment = verum }"),
+        Some(Err(()))
+    );
+    assert_eq!(
+        marker_on_line("@ kernel relaxed"),
+        Some(Ok(("kernel".into(), Some("relaxed".into()))))
+    );
 }
 
 /// The line index of the `fn`/`functio` head the marker at `marker_line`
@@ -845,19 +856,6 @@ kernel soften(f32 x) relaxed → f32 {
 }
 ";
 
-/// Fragment mode in both spellings: a fragment kernel is a shader entry and
-/// carries an empty body.
-const FRAGMENT_ANNOTATION: &str = "\
-@ kernel fragment
-fn shade() → void {
-}
-";
-
-const FRAGMENT_HEAD: &str = "\
-kernel shade() fragment → void {
-}
-";
-
 fn write_fixture(dir: &TempDir, name: &str, source: &str) -> PathBuf {
     let path = dir.join(name);
     fs::write(&path, source).expect("write fixture");
@@ -916,15 +914,14 @@ fn annotation_head_format_preserves_annotation_head() {
 }
 
 /// The explicit normalization rewrites annotation-form kernels to the
-/// keyword head — plain, tiered, fragment, under a stacked annotation, and
+/// keyword head — plain, tiered, under a stacked annotation, and
 /// as a genus method — while ordinary formatting leaves them authored.
 #[cfg(feature = "hir-faber")]
 #[test]
 fn explicit_normalization_rewrites_annotation_kernels_to_keyword_heads() {
-    let cases: [(&str, &str, &str); 4] = [
+    let cases: [(&str, &str, &str); 3] = [
         ("plain", SCALAR_ANNOTATION, SCALAR_HEAD),
         ("tier", TIER_ANNOTATION, TIER_HEAD),
-        ("fragment", FRAGMENT_ANNOTATION, FRAGMENT_HEAD),
         (
             "stacked",
             // Canonical marker-first stack: the keyword head fronts its

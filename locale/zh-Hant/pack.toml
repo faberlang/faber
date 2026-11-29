@@ -818,10 +818,6 @@ help = "寫 `{laxus}` 或 `{intutus}`，或什麼都不寫以使用預設層級"
 message = "`{name}` 不是 kernel 層級"
 help = "層級為 `{laxus}` 和 `{intutus}`；什麼都不寫則為預設層級"
 
-[diagnostics.PARSE018.issues.nucleum_tier_on_fragment]
-message = "`@ {nucleum} {fragment}` 不接受層級"
-help = "fragment 沿用組合它的 kernel 的層級；請把層級寫在那個 kernel 上"
-
 [diagnostics.PARSE018.issues.nucleum_tier_non_kernel]
 message = "kernel 層級需要 kernel 函式"
 help = "把層級寫在 `@ {nucleum}` 函式宣告上，或刪除它"

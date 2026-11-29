@@ -774,10 +774,6 @@ help = "เขียน `{laxus}` หรือ `{intutus}` อย่างใด
 message = "`{name}` ไม่ใช่ระดับของเคอร์เนล"
 help = "ระดับที่มีคือ `{laxus}` และ `{intutus}` ไม่เขียนเพื่อใช้ระดับเริ่มต้น"
 
-[diagnostics.PARSE018.issues.nucleum_tier_on_fragment]
-message = "`@ {nucleum} {fragment}` ไม่รับระดับ"
-help = "ส่วนย่อยใช้ระดับของเคอร์เนลที่นำไปประกอบ ให้ใส่ระดับที่เคอร์เนลนั้น"
-
 [diagnostics.PARSE018.issues.nucleum_tier_non_kernel]
 message = "ระดับเคอร์เนลต้องใช้กับฟังก์ชันเคอร์เนล"
 help = "เขียนระดับที่การประกาศฟังก์ชัน `@ {nucleum}` หรือลบออก"

@@ -1357,10 +1357,6 @@ help = "write `{laxus}` or `{intutus}`, or neither for the default tier"
 message = "`{name}` is not a kernel tier"
 help = "the tiers are `{laxus}` and `{intutus}`; write neither for the default tier"
 
-[diagnostics.PARSE018.issues.nucleum_tier_on_fragment]
-message = "a `@ {nucleum} {fragment}` takes no tier"
-help = "a fragment uses the tier of the kernel that composes it; put the tier on that kernel"
-
 [diagnostics.PARSE018.issues.nucleum_tier_non_kernel]
 message = "a kernel tier needs a kernel function"
 help = "write the tier on an `@ {nucleum}` function declaration, or remove it"

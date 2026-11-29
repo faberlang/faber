@@ -113,7 +113,7 @@ fn a_bad_tier_refuses_by_name() {
         (
             "fragment",
             "@ kernel fragment unsafe",
-            "PARSE018:nucleum_tier_on_fragment",
+            "PARSE018:nucleum_fragment_mode_retired",
         ),
     ] {
         let file = dir.join(format!("{label}.fab"));

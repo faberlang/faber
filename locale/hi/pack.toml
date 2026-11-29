@@ -774,10 +774,6 @@ help = "`{laxus}` या `{intutus}` लिखें, या डिफ़ॉल�
 message = "`{name}` कर्नेल का स्तर नहीं है"
 help = "स्तर `{laxus}` और `{intutus}` हैं; डिफ़ॉल्ट स्तर के लिए कुछ न लिखें"
 
-[diagnostics.PARSE018.issues.nucleum_tier_on_fragment]
-message = "`@ {nucleum} {fragment}` कोई स्तर नहीं लेता"
-help = "खंड उस कर्नेल का स्तर अपनाता है जो उसे जोड़ता है; स्तर उसी कर्नेल पर लिखें"
-
 [diagnostics.PARSE018.issues.nucleum_tier_non_kernel]
 message = "कर्नेल स्तर के लिए कर्नेल फ़ंक्शन चाहिए"
 help = "स्तर को `@ {nucleum}` फ़ंक्शन घोषणा पर लिखें, या हटा दें"

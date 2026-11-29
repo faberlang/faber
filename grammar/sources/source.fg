@@ -120,7 +120,7 @@ glyph = "="
 codepoint = "U+003D"
 unicode_name = "EQUALS SIGN"
 role = "assignment"
-claiming_slots = ["annotation_field", "enum_member", "field_decl", "field_init", "fixum_decl", "ut_field", "nomen_field", "ex_field", "visibilitas_field", "omnia_field", "nucleum_field", "typus_decl"]
+claiming_slots = ["annotation_field", "enum_member", "field_decl", "field_init", "fixum_decl", "ut_field", "nomen_field", "ex_field", "visibilitas_field", "omnia_field", "typus_decl"]
 
 [[glyphs]]
 glyph = ">"

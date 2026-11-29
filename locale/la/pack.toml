@@ -1017,10 +1017,6 @@ help = "scribe `{laxus}` aut `{intutus}`, aut neutrum pro gradu communi"
 message = "`{name}` non est gradus nuclei"
 help = "gradus sunt `{laxus}` et `{intutus}`; neutrum scribe pro gradu communi"
 
-[diagnostics.PARSE018.issues.nucleum_tier_on_fragment]
-message = "`@ {nucleum} {fragment}` gradum non accipit"
-help = "fragmentum gradum nuclei componentis sequitur; gradum in nucleo pone"
-
 [diagnostics.PARSE018.issues.nucleum_tier_non_kernel]
 message = "gradus nuclei functionem nuclei requirit"
 help = "gradum in declaratione functionis `@ {nucleum}` scribe, aut remove"

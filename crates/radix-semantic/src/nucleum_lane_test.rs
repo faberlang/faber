@@ -41,9 +41,10 @@ fn sugar_lane_binding_is_removed() {
 }
 
 #[test]
-fn fragment_sugar_lane_binding_is_removed() {
+fn fragment_sugar_is_refused_before_lane_binding() {
     let source = "@ nucleum fragment lane \"pos\"\nfunctio k() → vacuum { redde }\n";
-    assert_eq!(removed_name(source).as_deref(), Some("pos"));
+    assert!(issues(source).contains(&"nucleum_fragment_mode_retired".to_owned()));
+    assert_eq!(removed_name(source), None);
 }
 
 #[test]
@@ -53,9 +54,10 @@ fn braced_lane_binding_is_removed() {
 }
 
 #[test]
-fn braced_lane_binding_after_fragment_is_removed() {
+fn braced_fragment_is_refused_before_lane_binding() {
     let source = "@ nucleum { fragment = verum, lane = \"pos\" }\nfunctio k() → vacuum { redde }\n";
-    assert_eq!(removed_name(source).as_deref(), Some("pos"));
+    assert!(issues(source).contains(&"nucleum_fragment_mode_retired".to_owned()));
+    assert_eq!(removed_name(source), None);
 }
 
 #[test]

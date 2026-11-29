@@ -806,10 +806,6 @@ help = "viết `{laxus}` hoặc `{intutus}`, hoặc không viết gì để dùn
 message = "`{name}` không phải là mức của kernel"
 help = "các mức là `{laxus}` và `{intutus}`; không viết gì để dùng mức mặc định"
 
-[diagnostics.PARSE018.issues.nucleum_tier_on_fragment]
-message = "`@ {nucleum} {fragment}` không nhận mức"
-help = "mảnh dùng mức của kernel ghép nó; hãy đặt mức trên kernel đó"
-
 [diagnostics.PARSE018.issues.nucleum_tier_non_kernel]
 message = "mức kernel cần một hàm kernel"
 help = "viết mức trên khai báo hàm `@ {nucleum}`, hoặc xóa nó"

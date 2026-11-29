@@ -774,10 +774,6 @@ help = "اكتب `{laxus}` أو `{intutus}`، أو لا تكتب شيئا للم
 message = "`{name}` ليس مستوى للنواة"
 help = "المستويان هما `{laxus}` و`{intutus}`؛ لا تكتب شيئا للمستوى الافتراضي"
 
-[diagnostics.PARSE018.issues.nucleum_tier_on_fragment]
-message = "لا يقبل `@ {nucleum} {fragment}` مستوى"
-help = "يتبع الجزء مستوى النواة التي تركبه؛ ضع المستوى على تلك النواة"
-
 [diagnostics.PARSE018.issues.nucleum_tier_non_kernel]
 message = "يتطلب مستوى النواة دالة نواة"
 help = "اكتب المستوى على إعلان دالة `@ {nucleum}`، أو احذفه"
