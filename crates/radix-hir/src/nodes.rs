@@ -2476,8 +2476,10 @@ pub enum HirExpressionKind {
         /// Named coordinates of the source, from the `apud` clause.
         coordinates: Vec<(DefId, Symbol)>,
 
-        /// Synthetic walk coordinates filled by typecheck when no `apud` was authored;
-        /// empty until the lockstep typecheck lands.
+        /// Synthetic walk coordinates filled by typecheck: for a lockstep reduction
+        /// with no authored `apud`, one coordinate identity per source rank. Target
+        /// qualification gives each identity a distinct `__reducta_coord_*` spelling
+        /// and merges them into `coordinates`.
         walk_coordinates: Vec<(DefId, Symbol)>,
 
         /// Grouping key, when the reduction is grouped.
