@@ -2232,7 +2232,8 @@ fn equals_actual_reports_label_bind_distinction() {
 
 #[test]
 fn extrema_glyph_retired_reports_each_site_and_recovers() {
-    let result = parse_program_la("sit _ value ← a ⤒ b ⊓ c ⤓ d ⤒ e");
+    let source = "sit _ value ← a ⤒ b ⊓ c ⤓ d ⤒ e";
+    let result = parse_program_la(source);
     let errors: Vec<_> = result
         .errors
         .iter()
@@ -2243,9 +2244,17 @@ fn extrema_glyph_retired_reports_each_site_and_recovers() {
         })
         .collect();
     assert_eq!(errors.len(), 3, "{:?}", result.errors);
-    for (error, (glyph, replacement)) in errors.iter().zip([("⤒", "⊔"), ("⤓", "⊓"), ("⤒", "⊔")])
+    let offsets: Vec<_> = source.match_indices(['⤒', '⤓']).map(|(i, _)| i).collect();
+    for ((error, (glyph, replacement)), offset) in errors
+        .iter()
+        .zip([("⤒", "⊔"), ("⤓", "⊓"), ("⤒", "⊔")])
+        .zip(offsets)
     {
         assert_eq!(error.kind, ParseErrorKind::ExpressionInvalid);
+        assert_eq!(
+            error.span,
+            Span::new(offset as u32, (offset + glyph.len()) as u32)
+        );
         for (name, value) in [("glyph", glyph), ("replacement", replacement)] {
             assert!(
                 error
@@ -2267,4 +2276,12 @@ fn extrema_glyph_retired_reports_each_site_and_recovers() {
         panic!("expected binary lhs")
     };
     assert_eq!(inner.op, BinOp::Minimum);
+    let ExprKind::Binary(canonical_min) = &inner.lhs.kind else {
+        panic!("expected canonical minimum lhs")
+    };
+    assert_eq!(canonical_min.op, BinOp::Minimum);
+    let ExprKind::Binary(retired_max) = &canonical_min.lhs.kind else {
+        panic!("expected retired maximum lhs")
+    };
+    assert_eq!(retired_max.op, BinOp::Maximum);
 }
