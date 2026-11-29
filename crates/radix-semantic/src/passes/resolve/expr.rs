@@ -1,0 +1,1050 @@
+//! Expression, member, variant, and `est` type-test target resolution.
+//!
+//! Walks value expressions in the current lexical environment, recording builtin/marker
+//! shadow decisions and checking known enum paths, variant constructions, and strict
+//! imported spelling surfaces. Expression types and receiver-dependent member lookup
+//! remain in HIR lowering and typechecking.
+
+use crate::{
+    BareVariantLookup, QualifiedVariantPathLookup, Resolver, ScopeKind, SemanticError,
+    SemanticErrorKind, SymbolKind,
+};
+use radix_hir::DefId;
+use radix_lexer::Interner;
+use radix_syntax::{ClausuraBody, ConversioTarget, Expr, ExprKind, TypeExpr, TypeExprKind};
+
+use super::pattern::{resolve_deep_qualified_variant_path, resolve_two_segment_variant_path};
+use super::stmt::{
+    define_symbol, fac_scope_kind, record_iuncta_labels_for_name, resolve_block,
+    resolve_carried_reducta_clauses, resolve_catch_binding, resolve_conversio_tail,
+};
+use super::suggestions::undefined_identifier_error;
+use super::type_expr::{is_builtin_type, resolve_conversion_target_type, resolve_type_expr};
+use super::{
+    ISSUE_EST_VALUE_RHS, ISSUE_MATH_WORD_SHADOWED, ISSUE_NAME_NOT_VALUE, ISSUE_NAME_NOT_VARIANT,
+    ISSUE_NAMESPACE_MISSING_EXPORT, ISSUE_UNKNOWN_VARIANT, ISSUE_VARIANT_AMBIGUOUS,
+};
+
+/// Collect the identifier segments of a nested member chain
+/// (`a.b.c` → `[a, b, c]`). Returns `None` when any step is not a plain
+/// identifier (index, call, and optional-chain steps are not variant paths).
+pub(super) fn member_segments(
+    member: &radix_syntax::MemberExpr,
+) -> Option<Vec<radix_lexer::Symbol>> {
+    let mut segments = Vec::new();
+    segments.push(member.member.name);
+    let mut object = member.object.as_ref();
+    loop {
+        match &object.kind {
+            ExprKind::Ident(ident) => {
+                segments.push(ident.name);
+                break;
+            }
+            ExprKind::Member(inner) => {
+                segments.push(inner.member.name);
+                object = inner.object.as_ref();
+            }
+            _ => return None,
+        }
+    }
+    segments.reverse();
+    Some(segments)
+}
+
+/// Whether `expr` is exactly a bare name resolving to an `ordo` definition.
+///
+/// `itera ex Color` names the enum's member series, so it is the one place a
+/// type-kind name stands in expression position without the ordinary
+/// `name_not_value` rejection.
+pub(super) fn is_enum_iteration_source(resolver: &Resolver, expr: &Expr) -> bool {
+    let ExprKind::Ident(ident) = &expr.kind else {
+        return false;
+    };
+    resolver
+        .lookup(ident.name)
+        .and_then(|def_id| resolver.get_symbol(def_id))
+        .is_some_and(|symbol| symbol.kind == SymbolKind::Enum)
+}
+
+/// Build the shadowed-math-word refusal for the prefix form of a binding-named word.
+///
+/// Operand and call uses resolve to the binding; only the prefix operator is refused.
+/// Only value-name bindings (variables, parameters, constants, functions,
+/// imports) and index parameters refuse; type-kind names keep the existing
+/// `name_not_value` refusal. The binding's location travels as span args; the
+/// `SemanticError` carries no secondary span.
+fn math_word_shadow_error(
+    resolver: &Resolver,
+    interner: &Interner,
+    span: radix_lexer::Span,
+    key: &'static str,
+    def_id: DefId,
+) -> Option<SemanticError> {
+    let symbol = resolver.get_symbol(def_id)?;
+    if !symbol.kind.is_value_name() && symbol.kind != SymbolKind::IndexParam {
+        return None;
+    }
+    let binding_kind = match symbol.kind {
+        SymbolKind::Param => "parameter",
+        SymbolKind::Function | SymbolKind::Method => "function",
+        SymbolKind::Module => "import",
+        SymbolKind::Lane => "lane",
+        SymbolKind::Field => "field",
+        SymbolKind::Variant => "variant",
+        _ => "variable",
+    };
+    let word_symbol = resolver.math_word_symbol(key)?;
+    let word = interner.resolve(word_symbol);
+    Some(
+        SemanticError::structured(SemanticErrorKind::VariableUndefined, span)
+            .with_arg("issue", ISSUE_MATH_WORD_SHADOWED)
+            .with_arg("word", word)
+            .with_arg("binding", interner.resolve(symbol.name))
+            .with_arg("binding_kind", binding_kind)
+            .with_arg("binding_start", symbol.span.start.to_string())
+            .with_arg("binding_end", symbol.span.end.to_string()),
+    )
+}
+
+/// Walk value expressions, recording lexical failures and builtin-shadow decisions.
+///
+/// Member suffixes generally need receiver types and are deferred to typecheck;
+/// known enum paths and strict imported surfaces are checked here. Closure/static
+/// initializer bodies create function contexts, while collection-body bindings are
+/// scoped after their sources. AST nodes are not rewritten by this traversal.
+pub(super) fn resolve_expr(
+    resolver: &mut Resolver,
+    interner: &Interner,
+    expr: &Expr,
+    errors: &mut Vec<SemanticError>,
+) {
+    match &expr.kind {
+        ExprKind::Ident(ident) => resolve_ident_expr(resolver, interner, ident, errors),
+        ExprKind::Literal(_) | ExprKind::Ego(_) | ExprKind::Insere(_) => {}
+        // A value-literal keyword is the fallback when no same-named value
+        // binding is live; a binding in scope wins and lowering emits its
+        // name load. Function-kind bindings stay callable but do not shadow.
+        ExprKind::KeywordLiteral(keyword) => {
+            record_shadowed_marker(resolver, expr.id, keyword.ident.name);
+        }
+        ExprKind::Binary(binary) => {
+            resolve_expr(resolver, interner, &binary.lhs, errors);
+            resolve_expr(resolver, interner, &binary.rhs, errors);
+        }
+        ExprKind::Unary(unary) => resolve_unary_expr(resolver, interner, expr.span, unary, errors),
+        ExprKind::Ternary(ternary) => {
+            resolve_expr(resolver, interner, &ternary.cond, errors);
+            resolve_expr(resolver, interner, &ternary.then, errors);
+            resolve_expr(resolver, interner, &ternary.else_, errors);
+        }
+        ExprKind::Call(call) => resolve_call_expr(resolver, interner, call, errors),
+        ExprKind::Member(member) => resolve_member_expr(resolver, interner, member, true, errors),
+        ExprKind::Index(index) => {
+            resolve_expr(resolver, interner, &index.object, errors);
+            resolve_expr(resolver, interner, &index.index, errors);
+        }
+        ExprKind::Gradient(gradient) => {
+            resolve_expr(resolver, interner, &gradient.call, errors);
+            for selector in &gradient.selectors {
+                resolve_expr(resolver, interner, selector, errors);
+            }
+        }
+        ExprKind::OptionalChain(chain) => {
+            resolve_optional_chain_expr(resolver, interner, chain, errors);
+        }
+        ExprKind::NonNull(non_null) => resolve_non_null_expr(resolver, interner, non_null, errors),
+        ExprKind::Assign(assign) => {
+            resolve_expr(resolver, interner, &assign.target, errors);
+            resolve_expr(resolver, interner, &assign.value, errors);
+        }
+        ExprKind::Verte(verte) => {
+            resolve_expr(resolver, interner, &verte.expr, errors);
+            resolve_type_expr(resolver, interner, &verte.ty, errors);
+        }
+        ExprKind::Finge(finge) => resolve_finge_expr(resolver, interner, finge, errors),
+        ExprKind::Clausura(clausura) => resolve_clausura_expr(resolver, interner, clausura, errors),
+        ExprKind::Reducta(reducta) => resolve_reducta_expr(resolver, interner, reducta, errors),
+        ExprKind::CarriedReducta(carried) => {
+            resolve_expr(resolver, interner, &carried.init, errors);
+            resolve_carried_reducta_clauses(resolver, interner, carried, 0, errors);
+        }
+        ExprKind::Scan(scan) => resolve_scan_expr(resolver, interner, scan, errors),
+        ExprKind::Sort(sort) => resolve_sort_expr(resolver, interner, sort, errors),
+        ExprKind::Cede(cede) => resolve_expr(resolver, interner, &cede.expr, errors),
+        ExprKind::Array(array) => resolve_array_expr(resolver, interner, array, errors),
+        ExprKind::Object(object) => resolve_object_expr(resolver, interner, object, errors),
+        ExprKind::Intervallum(range) => resolve_intervallum_expr(resolver, interner, range, errors),
+        ExprKind::Conversio(conversio) => {
+            resolve_conversio_expr(resolver, interner, conversio, errors);
+        }
+        ExprKind::Scriptum(scriptum) => {
+            record_shadowed_builtin(resolver, expr.id, scriptum.symbol);
+            for arg in &scriptum.args {
+                resolve_expr(resolver, interner, arg, errors);
+            }
+        }
+        ExprKind::Lege(lege) => record_shadowed_builtin(resolver, expr.id, lege.symbol),
+        ExprKind::Ad(ad_expr) => {
+            if let Some(opener) = &ad_expr.opener {
+                resolve_expr(resolver, interner, opener, errors);
+            }
+        }
+        // The parser claims marker spellings before lexical bindings are known.
+        // Lowering needs a node-keyed decision to recover a winning value load.
+        // Functions are excluded for a bare marker, but remain callable above.
+        ExprKind::Vacua(ident) => record_shadowed_marker(resolver, expr.id, ident.name),
+        // A static initializer body owns its return context; returns and loop
+        // control must not accidentally target an enclosing source function.
+        ExprKind::Praefixum(praefixum) => {
+            resolver.enter_scope(ScopeKind::Function);
+            resolve_block(resolver, interner, &praefixum.body, errors);
+            resolver.exit_scope();
+        }
+        ExprKind::Paren(inner) => resolve_expr(resolver, interner, inner, errors),
+        ExprKind::TypeCheck(check) => {
+            resolve_expr(resolver, interner, &check.expr, errors);
+            resolve_est_type_target(resolver, interner, &check.ty, errors);
+        }
+        ExprKind::Iuncta(tuple) => {
+            for ty in &tuple.type_args {
+                resolve_type_expr(resolver, interner, ty, errors);
+            }
+            for element in &tuple.elements {
+                resolve_expr(resolver, interner, element, errors);
+            }
+        }
+        ExprKind::Format(format) => resolve_expr(resolver, interner, &format.value, errors),
+        // A constructor's claimed surface is a type expression, not a value
+        // name; extents therefore use the same lookup rules as annotations.
+        ExprKind::Construct(ty) => resolve_type_expr(resolver, interner, ty, errors),
+        ExprKind::CopyInto(copy_into) => {
+            resolve_expr(resolver, interner, &copy_into.target, errors);
+            resolve_expr(resolver, interner, &copy_into.value, errors);
+        }
+        // Capturing an alternate exit does not introduce a function or loop
+        // context; lexical visibility still follows an ordinary block.
+        ExprKind::Trap(trap) => resolve_block(resolver, interner, &trap.body, errors),
+        ExprKind::CallDefault(call_default) => {
+            resolve_expr(resolver, interner, &call_default.call, errors);
+            resolve_expr(resolver, interner, &call_default.default, errors);
+        }
+    }
+}
+
+/// Resolve a bare identifier in expression position, permitting unique bare union variants.
+fn resolve_ident_expr(
+    resolver: &Resolver,
+    interner: &Interner,
+    ident: &radix_syntax::Ident,
+    errors: &mut Vec<SemanticError>,
+) {
+    let Some(def_id) = resolver.lookup(ident.name) else {
+        // Bare names may still name a union variant. When exactly one
+        // union defines the name the reference is valid; two or more is
+        // an explicit ambiguity, never a silent pick.
+        match resolver.lookup_variant_bare(ident.name) {
+            BareVariantLookup::Single(_) => {}
+            BareVariantLookup::Ambiguous { .. } => {
+                errors.push(
+                    SemanticError::structured(SemanticErrorKind::VariableUndefined, ident.span)
+                        .with_arg("issue", ISSUE_VARIANT_AMBIGUOUS),
+                );
+            }
+            BareVariantLookup::None => {
+                errors.push(undefined_identifier_error(resolver, interner, ident));
+            }
+        }
+        return;
+    };
+    // Type-kind names (structs, enums, interfaces, type aliases, type
+    // params, schemas) must not be accepted in expression position.
+    // A size param (`magnitudo`) is the one exception: it names a
+    // read-only integer value as well as a compile-time index term.
+    if let Some(symbol) = resolver.get_symbol(def_id)
+        && !symbol.kind.is_value_name()
+        && symbol.kind != SymbolKind::IndexParam
+    {
+        errors.push(
+            SemanticError::structured(SemanticErrorKind::VariableUndefined, ident.span)
+                .with_arg("issue", ISSUE_NAME_NOT_VALUE),
+        );
+    }
+}
+
+/// Resolve a unary operator expression, diagnosing shadowed prefix math words.
+fn resolve_unary_expr(
+    resolver: &mut Resolver,
+    interner: &Interner,
+    expr_span: radix_lexer::Span,
+    unary: &radix_syntax::UnaryExpr,
+    errors: &mut Vec<SemanticError>,
+) {
+    // A prefix word whose spelling is a live binding is refused; the
+    // error spans the word alone, and the operand still resolves.
+    if let radix_syntax::UnOp::MathWord(key) = unary.op
+        && let Some(word_symbol) = resolver.math_word_symbol(key)
+        && let Some(def_id) = resolver.lookup(word_symbol)
+    {
+        let word_len = interner.resolve(word_symbol).len() as u32;
+        let span = radix_lexer::Span {
+            start: expr_span.start,
+            end: expr_span.start + word_len,
+        };
+        if let Some(error) = math_word_shadow_error(resolver, interner, span, key, def_id) {
+            errors.push(error);
+        }
+    }
+    resolve_expr(resolver, interner, &unary.operand, errors);
+}
+
+/// Resolve a call callee (preserving marker/struct-base rules) and all arguments.
+fn resolve_call_expr(
+    resolver: &mut Resolver,
+    interner: &Interner,
+    call: &radix_syntax::CallExpr,
+    errors: &mut Vec<SemanticError>,
+) {
+    // A parser-claimed marker is only a fallback when no value binding
+    // wins. A call also admits a same-named function: `vacua()` can call
+    // that function while a bare `vacua` remains the empty marker.
+    if let ExprKind::Vacua(ident) = &call.callee.kind {
+        record_shadowed_builtin(resolver, call.callee.id, ident.name);
+    } else if let ExprKind::Member(callee) = &call.callee.kind {
+        // A call through a type name (`Tab.f()`) is not a static read.
+        resolve_member_expr(resolver, interner, callee, false, errors);
+    } else {
+        resolve_expr(resolver, interner, &call.callee, errors);
+    }
+    for arg in &call.args {
+        resolve_expr(resolver, interner, &arg.value, errors);
+    }
+}
+
+/// Resolve an optional-chaining receiver and step payload.
+fn resolve_optional_chain_expr(
+    resolver: &mut Resolver,
+    interner: &Interner,
+    chain: &radix_syntax::OptionalChainExpr,
+    errors: &mut Vec<SemanticError>,
+) {
+    resolve_expr(resolver, interner, &chain.object, errors);
+    match &chain.chain {
+        radix_syntax::OptionalChainKind::Member(_) => {}
+        radix_syntax::OptionalChainKind::Index(index) => {
+            resolve_expr(resolver, interner, index, errors);
+        }
+        radix_syntax::OptionalChainKind::Call(args) => {
+            for arg in args {
+                resolve_expr(resolver, interner, &arg.value, errors);
+            }
+        }
+    }
+}
+
+/// Resolve a non-null assertion receiver and step payload.
+fn resolve_non_null_expr(
+    resolver: &mut Resolver,
+    interner: &Interner,
+    non_null: &radix_syntax::NonNullExpr,
+    errors: &mut Vec<SemanticError>,
+) {
+    resolve_expr(resolver, interner, &non_null.object, errors);
+    match &non_null.chain {
+        radix_syntax::NonNullKind::Member(_) => {}
+        radix_syntax::NonNullKind::Index(index) => {
+            resolve_expr(resolver, interner, index, errors);
+        }
+        radix_syntax::NonNullKind::Call(args) => {
+            for arg in args {
+                resolve_expr(resolver, interner, &arg.value, errors);
+            }
+        }
+    }
+}
+
+/// Resolve a `finge` variant constructor, its field values, and optional cast type.
+fn resolve_finge_expr(
+    resolver: &mut Resolver,
+    interner: &Interner,
+    finge: &radix_syntax::FingeExpr,
+    errors: &mut Vec<SemanticError>,
+) {
+    resolve_variant_path(resolver, &finge.variant, errors);
+    for field in &finge.fields {
+        resolve_expr(resolver, interner, &field.value, errors);
+    }
+    if let Some(cast) = &finge.cast {
+        resolve_type_expr(resolver, interner, cast, errors);
+    }
+}
+
+/// Resolve a closure's parameters, return/error annotations, and body in a function scope.
+fn resolve_clausura_expr(
+    resolver: &mut Resolver,
+    interner: &Interner,
+    clausura: &radix_syntax::ClausuraExpr,
+    errors: &mut Vec<SemanticError>,
+) {
+    resolver.enter_scope(ScopeKind::Function);
+    for param in &clausura.params {
+        resolve_type_expr(resolver, interner, &param.ty, errors);
+        if interner.resolve(param.name.name) != "?" {
+            define_symbol(
+                resolver,
+                param.name.name,
+                param.name.span,
+                SymbolKind::Param,
+                false,
+                errors,
+            );
+            record_iuncta_labels_for_name(resolver, interner, param.name.name, &param.ty);
+        }
+    }
+    if let Some(ret) = &clausura.ret {
+        resolve_type_expr(resolver, interner, ret, errors);
+    }
+    if let Some(err) = &clausura.err {
+        resolve_type_expr(resolver, interner, err, errors);
+    }
+    match &clausura.body {
+        ClausuraBody::Expr(expr) => resolve_expr(resolver, interner, expr, errors),
+        ClausuraBody::Block(block) => resolve_block(resolver, interner, block, errors),
+        ClausuraBody::Fac(stmt) => {
+            resolver.enter_scope(fac_scope_kind(stmt));
+            resolve_block(resolver, interner, &stmt.body, errors);
+            resolver.exit_scope();
+            if let Some(catch) = &stmt.catch {
+                resolve_catch_binding(resolver, interner, catch, errors);
+            }
+            if let Some(cond) = &stmt.while_ {
+                resolve_expr(resolver, interner, cond, errors);
+            }
+        }
+    }
+    resolver.exit_scope();
+}
+
+/// Resolve a reduction expression's sources, coordinates, binders, filters, and body.
+fn resolve_reducta_expr(
+    resolver: &mut Resolver,
+    interner: &Interner,
+    reducta: &radix_syntax::ReductaExpr,
+    errors: &mut Vec<SemanticError>,
+) {
+    resolve_expr(resolver, interner, &reducta.source, errors);
+    for source in &reducta.lockstep {
+        resolve_expr(resolver, interner, source, errors);
+    }
+    if let Some(identity) = &reducta.identity {
+        resolve_expr(resolver, interner, identity, errors);
+    }
+    resolver.enter_scope(ScopeKind::Block);
+    for coordinate in &reducta.apud {
+        define_symbol(
+            resolver,
+            coordinate.name,
+            coordinate.span,
+            SymbolKind::Local,
+            false,
+            errors,
+        );
+    }
+    if let Some(group) = &reducta.group {
+        resolve_expr(resolver, interner, group, errors);
+    }
+    // Lockstep conversion preludes are not supported yet.
+    for tail in reducta.lockstep_binding_conversions.iter().flatten() {
+        errors.push(
+            SemanticError::structured(SemanticErrorKind::TypeMismatch, tail.span)
+                .with_arg("issue", "reducta_binder_conversio_unsupported"),
+        );
+    }
+    let mutable = reducta.mutability == radix_syntax::AstMutability::Mutable;
+    // The `filum` word is a directive, not a binding: it defines no
+    // symbol, so a body reference to it stays an unknown identifier.
+    if let Some(binding) = &reducta.binding {
+        if let Some(tail) = &reducta.binding_conversion {
+            resolve_conversio_tail(resolver, interner, tail, errors);
+        }
+        define_symbol(
+            resolver,
+            binding.name,
+            binding.span,
+            SymbolKind::Local,
+            mutable,
+            errors,
+        );
+    }
+    for (index, binding) in reducta.lockstep_bindings.iter().enumerate() {
+        if let Some(tail) = reducta
+            .lockstep_binding_conversions
+            .get(index)
+            .and_then(Option::as_ref)
+        {
+            resolve_conversio_tail(resolver, interner, tail, errors);
+        }
+        define_symbol(
+            resolver,
+            binding.name,
+            binding.span,
+            SymbolKind::Local,
+            mutable,
+            errors,
+        );
+    }
+    for filter in &reducta.filters {
+        resolve_expr(resolver, interner, filter, errors);
+    }
+    if let Some(body) = &reducta.body {
+        resolve_block(resolver, interner, body, errors);
+    }
+    resolver.exit_scope();
+}
+
+/// Resolve a prefix-scan expression's source, coordinates, binder, and body.
+fn resolve_scan_expr(
+    resolver: &mut Resolver,
+    interner: &Interner,
+    scan: &radix_syntax::ScanExpr,
+    errors: &mut Vec<SemanticError>,
+) {
+    resolve_expr(resolver, interner, &scan.source, errors);
+    resolver.enter_scope(ScopeKind::Block);
+    for coordinate in &scan.apud {
+        define_symbol(
+            resolver,
+            coordinate.name,
+            coordinate.span,
+            SymbolKind::Local,
+            false,
+            errors,
+        );
+    }
+    if let Some(group) = &scan.group {
+        resolve_expr(resolver, interner, group, errors);
+    }
+    if let Some(tail) = &scan.binding_conversion {
+        resolve_conversio_tail(resolver, interner, tail, errors);
+    }
+    // The `filum` word is a directive, not a binding. The conversion
+    // tail resolves before the body binder is introduced.
+    define_symbol(
+        resolver,
+        scan.binding.name,
+        scan.binding.span,
+        SymbolKind::Local,
+        false,
+        errors,
+    );
+    resolve_block(resolver, interner, &scan.body, errors);
+    resolver.exit_scope();
+}
+
+/// Resolve a sort expression's source, optional key binder, and comparator body.
+fn resolve_sort_expr(
+    resolver: &mut Resolver,
+    interner: &Interner,
+    sort: &radix_syntax::SortExpr,
+    errors: &mut Vec<SemanticError>,
+) {
+    resolve_expr(resolver, interner, &sort.source, errors);
+    resolver.enter_scope(ScopeKind::Block);
+    if let Some(binding) = &sort.binding {
+        define_symbol(
+            resolver,
+            binding.name,
+            binding.span,
+            SymbolKind::Local,
+            sort.mutability == radix_syntax::AstMutability::Mutable,
+            errors,
+        );
+    }
+    if let Some(body) = &sort.body {
+        resolve_block(resolver, interner, body, errors);
+    }
+    resolver.exit_scope();
+}
+
+/// Resolve array literal expressions and spreads.
+fn resolve_array_expr(
+    resolver: &mut Resolver,
+    interner: &Interner,
+    array: &radix_syntax::ArrayExpr,
+    errors: &mut Vec<SemanticError>,
+) {
+    for element in &array.elements {
+        match element {
+            radix_syntax::ArrayElement::Expr(expr) | radix_syntax::ArrayElement::Spread(expr) => {
+                resolve_expr(resolver, interner, expr, errors);
+            }
+            radix_syntax::ArrayElement::Infer(_) => {}
+        }
+    }
+}
+
+/// Resolve object literal computed keys, spreads, and field values.
+fn resolve_object_expr(
+    resolver: &mut Resolver,
+    interner: &Interner,
+    object: &radix_syntax::ObjectExpr,
+    errors: &mut Vec<SemanticError>,
+) {
+    for field in &object.fields {
+        match &field.key {
+            radix_syntax::ObjectKey::Computed(expr) | radix_syntax::ObjectKey::Spread(expr) => {
+                resolve_expr(resolver, interner, expr, errors);
+            }
+            _ => {}
+        }
+        if let Some(value) = &field.value {
+            resolve_expr(resolver, interner, value, errors);
+        }
+    }
+}
+
+/// Resolve an interval expression's start, end, and optional step.
+fn resolve_intervallum_expr(
+    resolver: &mut Resolver,
+    interner: &Interner,
+    range: &radix_syntax::IntervallumExpr,
+    errors: &mut Vec<SemanticError>,
+) {
+    resolve_expr(resolver, interner, &range.start, errors);
+    resolve_expr(resolver, interner, &range.end, errors);
+    if let Some(step) = &range.step {
+        resolve_expr(resolver, interner, step, errors);
+    }
+}
+
+/// Resolve a conversion expression's operand, target type, and optional recovery expression.
+fn resolve_conversio_expr(
+    resolver: &mut Resolver,
+    interner: &Interner,
+    conversio: &radix_syntax::ConversioExpr,
+    errors: &mut Vec<SemanticError>,
+) {
+    resolve_expr(resolver, interner, &conversio.expr, errors);
+    // Conversion targets use type-position lookup; a `via` formatting
+    // hint is not part of this traversal and must not be mistaken for a
+    // lexical type name.
+    let ConversioTarget::Explicit(ty) = &conversio.target;
+    resolve_conversion_target_type(resolver, interner, ty, errors);
+    if let Some(recovery) = &conversio.recovery {
+        resolve_expr(resolver, interner, recovery, errors);
+    }
+}
+
+/// Preserve a visible value's precedence over a parser-claimed builtin spelling.
+///
+/// The node-to-definition record survives scope exit. `lower_shadowed_builtin` uses its
+/// presence as the decision, then resolves the spelling in lowering's local environment;
+/// the AST resolver's local definition ID is not copied into a HIR path. No record means
+/// this helper leaves the builtin fallback available; it does not validate that builtin.
+fn record_shadowed_builtin(
+    resolver: &mut Resolver,
+    node: radix_syntax::NodeId,
+    name: radix_lexer::Symbol,
+) {
+    let Some(def_id) = resolver.lookup(name) else {
+        return;
+    };
+    if resolver
+        .get_symbol(def_id)
+        .is_some_and(|symbol| !symbol.kind.is_value_name())
+    {
+        return;
+    }
+    resolver.record_shadowed_builtin(node, def_id);
+}
+
+/// Record a marker shadow only when the visible value is not function-kind.
+///
+/// This is a symbol-kind test, not a callable-type test: locals, parameters, and
+/// constants can win even if their eventual value type is a function. Selective
+/// import members also retain their collected local kind here. An absent name
+/// or a non-value/function-kind symbol leaves lowering's marker fallback intact.
+fn record_shadowed_marker(
+    resolver: &mut Resolver,
+    node: radix_syntax::NodeId,
+    name: radix_lexer::Symbol,
+) {
+    let Some(def_id) = resolver.lookup(name) else {
+        return;
+    };
+    if resolver
+        .get_symbol(def_id)
+        .is_some_and(|symbol| !symbol.kind.is_value_name() || symbol.kind == SymbolKind::Function)
+    {
+        return;
+    }
+    resolver.record_shadowed_builtin(node, def_id);
+}
+
+/// The enum-variant definition an `est` right-hand side names, if any.
+///
+/// An `est`/`non est` target denotes a type, not an ordinary value path. A
+/// variant can denote its member type without appearing in the nominal type
+/// namespace. Resolution and HIR lowering share this classification: a bare
+/// name must identify one variant, a two-segment path can name a local enum
+/// member, and a longer qualified path must resolve through an imported module.
+/// Type arguments or any other type-expression shape yield `None`, as do
+/// missing, ambiguous, or unrecognized variant paths. This only classifies the
+/// target; it does not check the tested value's type, inspect the outer access/
+/// nullable flags, or record a namespace-use mark. The returned identity belongs
+/// to the resolver's variant index, not to an interned type arena.
+pub(crate) fn est_target_variant(resolver: &Resolver, ty: &TypeExpr) -> Option<DefId> {
+    match &ty.kind {
+        TypeExprKind::Named(name, params) if params.is_empty() => {
+            resolver.lookup_variant_bare(name.name).def_id()
+        }
+        TypeExprKind::Qualified(path, params) if params.is_empty() && path.len() == 2 => {
+            let parent = resolver.lookup(path[0].name)?;
+            if resolver
+                .get_symbol(parent)
+                .is_some_and(|symbol| symbol.kind == SymbolKind::Enum)
+            {
+                resolver.variant_child(parent, path[1].name)
+            } else {
+                None
+            }
+        }
+        TypeExprKind::Qualified(path, params) if path.len() >= 3 && params.is_empty() => {
+            match resolver
+                .qualified_variant_path(&path.iter().map(|ident| ident.name).collect::<Vec<_>>())
+            {
+                QualifiedVariantPathLookup::Variant(def_id) => Some(def_id),
+                QualifiedVariantPathLookup::NotQualified
+                | QualifiedVariantPathLookup::UnknownVariant => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Resolve the type-test target of `est` / `non est`, not a value comparison.
+///
+/// The right-hand side is always a type, so this is ordinary type resolution
+/// with one addition and one subtraction. An enum-variant target (`r est M`)
+/// is legal — it tests the variant's member type. A name that resolves to a
+/// value — a declared constant, or the `verum`/`falsum` literals — is rejected
+/// by name: value comparison belongs to the equality family.
+fn resolve_est_type_target(
+    resolver: &mut Resolver,
+    interner: &Interner,
+    ty: &TypeExpr,
+    errors: &mut Vec<SemanticError>,
+) {
+    if let TypeExprKind::Named(name, params) = &ty.kind
+        && params.is_empty()
+        && resolver.is_value_class_surface(name.name)
+    {
+        return;
+    }
+    if est_target_variant(resolver, ty).is_some() {
+        return;
+    }
+    let handled = match &ty.kind {
+        TypeExprKind::Named(name, params) if params.is_empty() => {
+            check_est_named_value_target(resolver, interner, name, errors)
+        }
+        TypeExprKind::Qualified(path, params) if params.is_empty() => {
+            check_est_qualified_value_target(resolver, path, errors)
+        }
+        _ => false,
+    };
+    if !handled {
+        resolve_type_expr(resolver, interner, ty, errors);
+    }
+}
+
+/// Reject bare value names, boolean literals, or ambiguous variants on `est` RHS.
+///
+/// Returns `true` when this helper emitted a specific diagnostic and ordinary
+/// type-expression resolution should be skipped.
+fn check_est_named_value_target(
+    resolver: &Resolver,
+    interner: &Interner,
+    name: &radix_syntax::Ident,
+    errors: &mut Vec<SemanticError>,
+) -> bool {
+    let source = interner.resolve(name.name);
+    if is_builtin_type(source)
+        || resolver.lookup_type(name.name).is_some()
+        || resolver.lookup_selective_import_type(name.name).is_some()
+    {
+        return false;
+    }
+    // `verum` / `falsum` are boolean literal keywords, never types.
+    if matches!(
+        radix_lexer::lookup_keyword_spec(source).and_then(|spec| spec.token_kind.clone()),
+        Some(radix_lexer::TokenKind::Verum | radix_lexer::TokenKind::Falsum)
+    ) {
+        errors.push(est_value_rhs_error(name.span));
+        return true;
+    }
+    if let Some(def_id) = resolver.lookup(name.name) {
+        if resolver
+            .get_symbol(def_id)
+            .is_some_and(|symbol| symbol.kind.is_value_name())
+        {
+            errors.push(est_value_rhs_error(name.span));
+            return true;
+        }
+        return false;
+    }
+    if matches!(
+        resolver.lookup_variant_bare(name.name),
+        BareVariantLookup::Ambiguous { .. }
+    ) {
+        errors.push(
+            SemanticError::structured(SemanticErrorKind::VariableUndefined, name.span)
+                .with_arg("issue", ISSUE_VARIANT_AMBIGUOUS),
+        );
+        return true;
+    }
+    false
+}
+
+/// Reject an imported constant or function used as an `est` type-test target.
+fn check_est_qualified_value_target(
+    resolver: &Resolver,
+    path: &[radix_syntax::Ident],
+    errors: &mut Vec<SemanticError>,
+) -> bool {
+    let Some((namespace, member)) = path.first().zip(path.last()) else {
+        return false;
+    };
+    if !resolver.namespace_exports_member(namespace.name, member.name) {
+        return false;
+    }
+    let exports_value = resolver
+        .namespace_file_const(namespace.name, member.name)
+        .is_some()
+        || resolver
+            .namespace_file_function(namespace.name, member.name)
+            .is_some();
+    if exports_value {
+        errors.push(est_value_rhs_error(member.span));
+        return true;
+    }
+    false
+}
+
+/// Construct the type-test diagnostic for a value used as the right-hand target.
+fn est_value_rhs_error(span: radix_lexer::Span) -> SemanticError {
+    SemanticError::structured(SemanticErrorKind::OperandTypesInvalid, span)
+        .with_arg("issue", ISSUE_EST_VALUE_RHS)
+}
+
+/// Resolve a member expression.
+///
+/// Receiver-dependent field/method membership is not checked here. For a module receiver,
+/// only a strict imported spelling surface can reject the suffix at this point; accepting
+/// a spelling does not prove export existence, visibility, callability, or availability.
+///
+/// `allow_struct_base` lets a genus name stand as the base of a read
+/// (`Tab.Z`): this walk does not consult field metadata, so typecheck decides from
+/// the field's modifier whether the member is a static field and diagnoses misuse.
+/// A call callee passes `false` and keeps `name_not_value`.
+fn resolve_member_expr(
+    resolver: &mut Resolver,
+    interner: &Interner,
+    expr: &radix_syntax::MemberExpr,
+    allow_struct_base: bool,
+    errors: &mut Vec<SemanticError>,
+) {
+    // Enum-variant paths (e.g. `Color.rubrum`) must be accepted in
+    // expression position even though the bare enum name is not a
+    // value. Mirror the HIR `lower_membrum` logic.
+    if let ExprKind::Ident(base) = &expr.object.kind
+        && resolve_enum_variant_member(resolver, base, &expr.member, errors)
+    {
+        return;
+    }
+    // A value read through an import binding (`module.NAME`, `module.Tab.Z`) is
+    // a use of the import, even when later folding or lowering drops the
+    // namespace path from the HIR.
+    if let ExprKind::Ident(base) = &expr.object.kind
+        && let Some(def_id) = resolver.lookup(base.name)
+        && resolver
+            .get_symbol(def_id)
+            .is_some_and(|symbol| symbol.kind == SymbolKind::Module)
+    {
+        resolver.mark_namespace_used(base.name);
+    }
+    if allow_struct_base
+        && let ExprKind::Ident(base) = &expr.object.kind
+        && let Some(def_id) = resolver.lookup(base.name)
+        && resolver
+            .get_symbol(def_id)
+            .is_some_and(|symbol| symbol.kind == SymbolKind::Struct)
+    {
+        return;
+    }
+    resolve_expr(resolver, interner, &expr.object, errors);
+    // Strict library-pack surfaces are total for the library they
+    // define: only the listed surface spellings resolve at the source
+    // boundary. Post-HIR canonical lookups could resolve the installed
+    // member, so reject the non-listed spelling here (SEM010).
+    if let ExprKind::Ident(base) = &expr.object.kind
+        && let Some(def_id) = resolver.lookup(base.name)
+        && let Some(symbol) = resolver.get_symbol(def_id)
+        && symbol.kind == SymbolKind::Module
+        && !resolver.namespace_member_surface_valid(symbol.name, expr.member.name)
+    {
+        errors.push(
+            SemanticError::structured(SemanticErrorKind::MemberUndefined, expr.member.span)
+                .with_arg("issue", ISSUE_NAMESPACE_MISSING_EXPORT)
+                .with_arg("member", interner.resolve(expr.member.name).to_owned()),
+        );
+    }
+}
+
+/// Handle a member whose bare receiver resolves to an enum definition.
+///
+/// Returns true once the receiver is known to be an enum, even on a rejected
+/// suffix, to avoid a second generic `name_not_value` error for that receiver.
+/// False means ordinary member resolution must continue. A matching child wins
+/// before bare-name ambiguity or wrong-kind suffix diagnostics are considered.
+fn resolve_enum_variant_member(
+    resolver: &mut Resolver,
+    enum_ident: &radix_syntax::Ident,
+    variant_ident: &radix_syntax::Ident,
+    errors: &mut Vec<SemanticError>,
+) -> bool {
+    let Some(enum_def) = resolver.lookup(enum_ident.name) else {
+        return false;
+    };
+    let Some(enum_symbol) = resolver.get_symbol(enum_def) else {
+        return false;
+    };
+    if enum_symbol.kind != SymbolKind::Enum {
+        return false;
+    }
+
+    if resolver
+        .variant_child(enum_def, variant_ident.name)
+        .is_some()
+    {
+        return true;
+    }
+
+    // `A.X` where the suffix is not one of A's variants: if the bare name is
+    // a variant of several unions, the ambiguity is the honest diagnostic;
+    // otherwise fall back to the existing bare-table + unknown-variant path.
+    if matches!(
+        resolver.lookup_variant_bare(variant_ident.name),
+        BareVariantLookup::Ambiguous { .. }
+    ) {
+        errors.push(
+            SemanticError::structured(SemanticErrorKind::VariableUndefined, variant_ident.span)
+                .with_arg("issue", ISSUE_VARIANT_AMBIGUOUS),
+        );
+        return true;
+    }
+
+    let Some(variant_def) = resolver.lookup(variant_ident.name) else {
+        errors.push(
+            SemanticError::structured(SemanticErrorKind::VariableUndefined, variant_ident.span)
+                .with_arg("issue", ISSUE_UNKNOWN_VARIANT),
+        );
+        return true;
+    };
+    let Some(variant_symbol) = resolver.get_symbol(variant_def) else {
+        errors.push(
+            SemanticError::structured(SemanticErrorKind::VariableUndefined, variant_ident.span)
+                .with_arg("issue", ISSUE_UNKNOWN_VARIANT),
+        );
+        return true;
+    };
+    if variant_symbol.kind != SymbolKind::Variant {
+        errors.push(
+            SemanticError::structured(SemanticErrorKind::VariableUndefined, variant_ident.span)
+                .with_arg("issue", ISSUE_NAME_NOT_VARIANT),
+        );
+        return true;
+    }
+    errors.push(
+        SemanticError::structured(SemanticErrorKind::VariableUndefined, variant_ident.span)
+            .with_arg("issue", ISSUE_UNKNOWN_VARIANT),
+    );
+    true
+}
+
+/// Resolve the variant path of a `finge` construction.
+///
+/// A single-segment path (`finge Bonum { … }`) uses lexical lookup, then the bare
+/// variant index when no lexical binding exists. A two-segment path such as
+/// `finge Exitus.Bonum { … }` first tries the named enum/union parent; otherwise
+/// `resolve_variant_path_without_enum_parent` owns the imported-path and suffix fallback.
+/// A path with leading segments (`finge a.A.X { … }`) must resolve its qualifier:
+/// a qualified imported parent uses the imported union's parent link, and an
+/// unrecognized prefix fails closed. `missing.A.X` must never silently select local `A.X`.
+fn resolve_variant_path(
+    resolver: &mut Resolver,
+    path: &[radix_syntax::Ident],
+    errors: &mut Vec<SemanticError>,
+) {
+    let Some((last, init)) = path.split_last() else {
+        return;
+    };
+    if path.len() == 1 {
+        return resolve_variant_ident(resolver, last, errors);
+    }
+    if path.len() >= 3 {
+        resolve_deep_qualified_variant_path(resolver, path, last, errors);
+        return;
+    }
+    let Some(parent) = init.last() else {
+        return;
+    };
+    resolve_two_segment_variant_path(resolver, path, parent, last, errors);
+}
+
+/// Resolve a bare variant without treating arbitrary visible values as constructors.
+///
+/// The lexical binding wins when present and must have variant kind. Otherwise a
+/// single per-parent variant candidate is accepted; ambiguity is diagnosed rather
+/// than choosing whichever declaration was registered first.
+pub(super) fn resolve_variant_ident(
+    resolver: &mut Resolver,
+    ident: &radix_syntax::Ident,
+    errors: &mut Vec<SemanticError>,
+) {
+    let Some(def_id) = resolver.lookup(ident.name) else {
+        // Variants no longer occupy the bare scope table: consult the
+        // per-union namespace. Exactly one defining union resolves; two or
+        // more is an explicit ambiguity, never a silent pick.
+        match resolver.lookup_variant_bare(ident.name) {
+            BareVariantLookup::Single(_) => return,
+            BareVariantLookup::Ambiguous { .. } => {
+                errors.push(
+                    SemanticError::structured(SemanticErrorKind::VariableUndefined, ident.span)
+                        .with_arg("issue", ISSUE_VARIANT_AMBIGUOUS),
+                );
+                return;
+            }
+            BareVariantLookup::None => {}
+        }
+        errors.push(
+            SemanticError::structured(SemanticErrorKind::VariableUndefined, ident.span)
+                .with_arg("issue", ISSUE_UNKNOWN_VARIANT),
+        );
+        return;
+    };
+
+    let Some(symbol) = resolver.get_symbol(def_id) else {
+        errors.push(
+            SemanticError::structured(SemanticErrorKind::VariableUndefined, ident.span)
+                .with_arg("issue", ISSUE_UNKNOWN_VARIANT),
+        );
+        return;
+    };
+
+    if symbol.kind != SymbolKind::Variant {
+        errors.push(
+            SemanticError::structured(SemanticErrorKind::VariableUndefined, ident.span)
+                .with_arg("issue", ISSUE_NAME_NOT_VARIANT),
+        );
+    }
+}

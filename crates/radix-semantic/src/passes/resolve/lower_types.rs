@@ -1,0 +1,953 @@
+//! Declaration-type lowering for aliases, named generic defaults, and schemas.
+//!
+//! Unlike [`super::type_expr`], which only checks names and explicit marker forms,
+//! this submodule interns semantic `TypeId` values in `TypeTable` so type aliases reach
+//! a fixed point and generic descriptors and schema columns carry concrete types before
+//! HIR lowering begins. Named-head dispatch lives in [`super::named_types`].
+
+use crate::numeric_width::WidthLowerIssue;
+use crate::{
+    CollectionKind, FuncSig, GenericParamDescriptor, GenericParamSort, IndexExpr, ParamType,
+    Primitive, Resolver, SchemaColumnDef, SchemaDef, ScopeKind, SemanticError, SemanticErrorKind,
+    SemanticGenericParamDefault, SemanticParamMode, SymbolKind, Type, TypeId, TypeTable,
+};
+use radix_hir::DefId;
+use radix_lexer::Interner;
+use radix_syntax::{
+    FiguraExpr, GenericArgExpr, Program, StmtKind, TypeExpr, TypeExprKind, TypeParam,
+};
+
+use super::named_types::{lower_applied_arg, lower_named_type};
+use super::stmt::define_generic_param;
+use super::{
+    ISSUE_ATOMIC_ELEMENT, ISSUE_EMPTY_INTERSECTION_TYPE, ISSUE_EMPTY_QUALIFIED_TYPE_PATH,
+    ISSUE_EMPTY_UNION_TYPE, ISSUE_FIGURA_ARITHMETIC_INVALID, ISSUE_FIGURA_NOT_INDEX_PARAM,
+    ISSUE_FIGURA_TYPE_PARAM_IN_INDEX, ISSUE_FIGURA_UNKNOWN_INDEX,
+    ISSUE_INTERSECTION_PRIMITIVE_OPERAND, ISSUE_INVALID_PRECISION_MARKER,
+    ISSUE_MATRIX_SHAPE_TWO_DIM, ISSUE_MISSING_TYPE_ALIAS_SYMBOL, ISSUE_PRECISION_MARKER_SHAPE,
+    ISSUE_QUALIFIED_TYPE_MIDDLE_NOT_NAMESPACE, ISSUE_QUALIFIED_TYPE_NOT_EXPORTED,
+    ISSUE_QUALIFIED_TYPE_PREFIX_NOT_NAMESPACE, ISSUE_SCHEMA_DUPLICATE_SOURCE,
+    ISSUE_SCHEMA_DUPLICATE_VISIBLE, ISSUE_SCHEMA_NESTED_COLUMN, ISSUE_SCHEMA_UNKNOWN_TYPE,
+    ISSUE_SPARSA_ELEMENT_NON_NUMERIC, ISSUE_TYPE_ALIAS_CYCLE, ISSUE_UNION_ONLY_NIHIL,
+    ISSUE_UNKNOWN_NAMESPACE, ISSUE_UNKNOWN_QUALIFIED_TYPE, ISSUE_UNKNOWN_TYPE_LOWERING,
+    ISSUE_VECTOR_WIDTH_SINGLE_DIM, lowering_collection_arity_error, lowering_error,
+};
+
+/// A borrowed top-level alias body paired with the definition reserved by collection.
+///
+/// Keeping the identity separate from the body avoids name lookup changing the target
+/// when generic parameter scopes are recreated during fixed-point attempts.
+pub(super) struct AliasEntry<'a> {
+    /// Resolver-local alias identity whose symbol receives the lowered body type.
+    pub(super) def_id: DefId,
+    /// Parameters reintroduced for each attempt; an empty slice is nongeneric.
+    pub(super) type_params: &'a [TypeParam],
+    /// Unchanged AST body, borrowed for the duration of resolution.
+    pub(super) ty: &'a TypeExpr,
+    /// Declaration anchor used if the collected alias symbol is missing.
+    pub(super) span: radix_lexer::Span,
+}
+
+/// Internal declaration-type failure, separated from its eventual diagnostic span.
+///
+/// Only `UnboundAlias` is recoverable by another fixed-point iteration. Helpers can
+/// intern partial types before returning any of these errors; there is no rollback.
+pub(super) enum TypeLowerError {
+    /// An alias symbol exists but its `ty` is still `None`; defer its dependents.
+    UnboundAlias,
+    /// Terminal failure identified by a stable diagnostic issue string.
+    Issue(&'static str),
+    /// Terminal failure needing one additional machine-readable diagnostic argument.
+    IssueWithArg {
+        /// Diagnostic issue identity, not localized prose.
+        issue: &'static str,
+        /// Argument key expected by the diagnostic catalog.
+        name: &'static str,
+        /// Static argument value, such as an arithmetic failure reason.
+        value: &'static str,
+    },
+    /// Out-of-range words/pages count.
+    CountRange { issue: &'static str, count: u64 },
+    /// Argument-count failure whose issue depends on the collection family.
+    CollectionArity(CollectionKind),
+}
+
+/// Register declaration-ordered generic sorts and defaults after alias lowering.
+///
+/// Each collected alias/class/interface/union identity gets a descriptor row,
+/// empty for nongeneric declarations. All parameters are in scope while type
+/// defaults lower; size defaults retain their literal value. `default: None`
+/// means either no authored default or a failed default accompanied by an error.
+/// Constraints are stored as `Any` here, not proved from the written bounds.
+/// HIR lowering consumes these rows when binding explicit arguments and defaults.
+pub(super) fn register_named_generic_descriptors(
+    program: &Program,
+    resolver: &mut Resolver,
+    interner: &Interner,
+    types: &mut TypeTable,
+    errors: &mut Vec<SemanticError>,
+) {
+    for stmt in &program.statements {
+        let Some((name, params)) = super::named_type_decl_params(&stmt.kind) else {
+            continue;
+        };
+        let Some(def_id) = resolver.lookup(name.name) else {
+            continue;
+        };
+
+        resolver.enter_scope(ScopeKind::Module);
+        for param in params {
+            define_generic_param(resolver, param, errors);
+        }
+        let descriptors: Vec<GenericParamDescriptor> = params
+            .iter()
+            .map(|param| lower_generic_param_descriptor(param, resolver, interner, types, errors))
+            .collect();
+        resolver.exit_scope();
+        resolver.register_generic_param_descriptors(def_id, descriptors);
+    }
+}
+
+/// Lower one generic parameter's sort and optional default into a descriptor row.
+fn lower_generic_param_descriptor(
+    param: &TypeParam,
+    resolver: &Resolver,
+    interner: &Interner,
+    types: &mut TypeTable,
+    errors: &mut Vec<SemanticError>,
+) -> GenericParamDescriptor {
+    let default = match &param.default {
+        Some(radix_syntax::GenericParamDefault::Typus(ty)) => {
+            match lower_type_expr(ty, resolver, interner, types) {
+                Ok(default) => Some(SemanticGenericParamDefault::Typus(default)),
+                Err(error) => {
+                    record_type_lowering_error(&error, ty.span, errors);
+                    None
+                }
+            }
+        }
+        Some(radix_syntax::GenericParamDefault::Magnitudo { value, .. }) => {
+            Some(SemanticGenericParamDefault::Magnitudo(*value))
+        }
+        Some(radix_syntax::GenericParamDefault::Via(member, _)) => {
+            Some(SemanticGenericParamDefault::Via(member.name))
+        }
+        None => None,
+    };
+    GenericParamDescriptor {
+        name: param.name.name,
+        sort: match param.kind {
+            radix_syntax::GenericParamKind::Typus => GenericParamSort::Typus,
+            radix_syntax::GenericParamKind::Magnitudo => GenericParamSort::Magnitudo,
+            radix_syntax::GenericParamKind::Via => GenericParamSort::Via,
+        },
+        constraint: crate::TypeParamConstraint::Any,
+        default,
+    }
+}
+
+/// Report a nonrecoverable type-lowering result at its enclosing source site.
+///
+/// Unlike alias fixed-point lowering, callers here cannot defer dependencies, so
+/// `UnboundAlias` becomes an alias-cycle issue. Extra reason arguments and
+/// collection-specific arity keys are preserved.
+fn record_type_lowering_error(
+    error: &TypeLowerError,
+    span: radix_lexer::Span,
+    errors: &mut Vec<SemanticError>,
+) {
+    match error {
+        TypeLowerError::UnboundAlias => errors.push(lowering_error(ISSUE_TYPE_ALIAS_CYCLE, span)),
+        TypeLowerError::Issue(issue) => errors.push(lowering_error(issue, span)),
+        TypeLowerError::IssueWithArg { issue, name, value } => errors.push(
+            SemanticError::structured(SemanticErrorKind::LoweringError, span)
+                .with_arg("issue", *issue)
+                .with_arg(name, *value),
+        ),
+        TypeLowerError::CountRange { issue, count } => errors.push(
+            SemanticError::structured(SemanticErrorKind::OperandTypesInvalid, span)
+                .with_arg("issue", *issue)
+                .with_arg("count", count.to_string()),
+        ),
+        TypeLowerError::CollectionArity(collection) => {
+            errors.push(lowering_collection_arity_error(*collection, span));
+        }
+    }
+}
+
+/// Lower top-level alias bodies until all are consumed or dependency progress stops.
+///
+/// An alias with an untyped alias dependency is retried in a fresh generic scope.
+/// Other failures emit diagnostics and install `vacuum` when the symbol exists,
+/// so dependent aliases do not misleadingly appear cyclic. If an entire round
+/// makes no progress, every remaining body gets a circular-dependency diagnostic;
+/// this can include aliases depending on a cycle, not only members of the cycle.
+/// Allocated types/scopes are retained even for failed or deferred attempts.
+pub(super) fn resolve_alias_types(
+    aliases: &[AliasEntry<'_>],
+    resolver: &mut Resolver,
+    interner: &Interner,
+    types: &mut TypeTable,
+    errors: &mut Vec<SemanticError>,
+) {
+    let mut pending: Vec<&AliasEntry<'_>> = aliases.iter().collect();
+
+    // Alias symbols must carry concrete TypeIds before HIR/typecheck consume
+    // them. A simple fixed point is enough because unresolved aliases are the
+    // only recoverable dependency failure from `lower_type_expr`.
+    while !pending.is_empty() {
+        let mut next_pending = Vec::new();
+        let mut progress = false;
+
+        for alias in pending {
+            if try_lower_alias_entry(alias, resolver, interner, types, errors) {
+                progress = true;
+            } else {
+                next_pending.push(alias);
+            }
+        }
+
+        if !progress {
+            for alias in next_pending {
+                errors.push(
+                    SemanticError::structured(SemanticErrorKind::CircularDependency, alias.ty.span)
+                        .with_arg("issue", ISSUE_TYPE_ALIAS_CYCLE),
+                );
+            }
+            break;
+        }
+
+        pending = next_pending;
+    }
+}
+
+/// Attempt to lower one alias body; returns `false` only when deferred on an unbound alias.
+fn try_lower_alias_entry(
+    alias: &AliasEntry<'_>,
+    resolver: &mut Resolver,
+    interner: &Interner,
+    types: &mut TypeTable,
+    errors: &mut Vec<SemanticError>,
+) -> bool {
+    // The AST walk's generic scope has already exited. Recreate it for
+    // each attempt so body references find this alias's parameters,
+    // rather than an outer declaration with the same spelling. The
+    // interned Param/IndexExpr::Param retains the parameter's Symbol.
+    resolver.enter_scope(ScopeKind::Module);
+    for param in alias.type_params {
+        define_generic_param(resolver, param, errors);
+    }
+    let lowered = lower_type_expr(alias.ty, resolver, interner, types);
+    resolver.exit_scope();
+
+    match lowered {
+        Ok(type_id) => {
+            if let Some(symbol) = resolver.get_symbol_mut(alias.def_id) {
+                symbol.ty = Some(type_id);
+            } else {
+                errors.push(lowering_error(ISSUE_MISSING_TYPE_ALIAS_SYMBOL, alias.span));
+            }
+            true
+        }
+        Err(TypeLowerError::UnboundAlias) => false,
+        Err(error) => {
+            record_type_lowering_error(&error, alias.ty.span, errors);
+            // Mark this alias as consumed (placeholder type) so
+            // dependent aliases do not keep deferring and produce a
+            // false CircularDependency error in a later iteration.
+            if let Some(symbol) = resolver.get_symbol_mut(alias.def_id) {
+                symbol.ty = Some(types.primitive(Primitive::Vacuum));
+            }
+            true
+        }
+    }
+}
+
+/// Resolve relational schema declarations and build their ordered metadata.
+///
+/// Runs after alias lowering, using schema identities reserved by collection.
+/// Rows preserve source order and contain visible/source names, a shared-arena
+/// type, a required flag, and a zero-based order. The source name defaults to
+/// the visible name when no column source alias is written. Duplicate visible
+/// or source names are diagnosed but still included in the stored rows.
+///
+/// Column type-lowering failures become `schema_unknown_type`, except for
+/// words/pages count range errors, and use a `Type::Error` recovery row. Direct schema carriers produce
+/// `schema_nested_column`; `is_schema_type` does not unwrap aliases, options,
+/// or applications. `required` is false only for an outer `Type::Option`, so
+/// this is a representation check, not a general nullability analysis. Missing
+/// collected schema names are skipped. No database/catalog connection is made.
+pub(super) fn resolve_schema_decls(
+    program: &Program,
+    resolver: &mut Resolver,
+    interner: &Interner,
+    types: &mut TypeTable,
+    errors: &mut Vec<SemanticError>,
+) {
+    for stmt in &program.statements {
+        let StmtKind::Schema(decl) = &stmt.kind else {
+            continue;
+        };
+        let Some(def_id) = resolver.lookup(decl.name.name) else {
+            // Collection normally reserves this identity. Without it, recovery
+            // cannot attach schema metadata to a declaration.
+            continue;
+        };
+
+        let mut seen = SeenSchemaColumnNames::default();
+        let columns = decl
+            .columns
+            .iter()
+            .enumerate()
+            .map(|(order, column)| {
+                resolve_schema_column(order, column, &mut seen, resolver, interner, types, errors)
+            })
+            .collect();
+
+        resolver.register_schema(
+            def_id,
+            SchemaDef {
+                name: decl.name.name,
+                columns,
+            },
+        );
+    }
+}
+
+/// Per-schema duplicate tracking for visible and source column names.
+#[derive(Default)]
+struct SeenSchemaColumnNames {
+    visible: handroll::FxHashSet<radix_lexer::Symbol>,
+    source: handroll::FxHashSet<radix_lexer::Symbol>,
+}
+
+/// Validate and lower one relational schema column into its ordered metadata row.
+fn resolve_schema_column(
+    order: usize,
+    column: &radix_syntax::SchemaColumn,
+    seen: &mut SeenSchemaColumnNames,
+    resolver: &Resolver,
+    interner: &Interner,
+    types: &mut TypeTable,
+    errors: &mut Vec<SemanticError>,
+) -> SchemaColumnDef {
+    if !seen.visible.insert(column.name.name) {
+        errors.push(
+            SemanticError::structured(SemanticErrorKind::DefinitionDuplicate, column.span)
+                .with_arg("issue", ISSUE_SCHEMA_DUPLICATE_VISIBLE)
+                .with_arg("column", interner.resolve(column.name.name)),
+        );
+    }
+
+    // Identity mapping when no alias row: two visible names must not
+    // collapse to one source name.
+    let source = column
+        .source_alias
+        .as_ref()
+        .map_or(column.name.name, |alias| alias.name);
+    if !seen.source.insert(source) {
+        errors.push(
+            SemanticError::structured(SemanticErrorKind::DefinitionDuplicate, column.span)
+                .with_arg("issue", ISSUE_SCHEMA_DUPLICATE_SOURCE)
+                .with_arg("column", interner.resolve(column.name.name))
+                .with_arg("source", interner.resolve(source)),
+        );
+    }
+
+    // Faber type contract: lower through the existing type resolver so
+    // `T ∪ nihil` spells nullability. Every failure to establish the
+    // column type in the type namespace raises the pinned
+    // `schema_unknown_type` issue (or a count range diagnostic) and interns the recovery sentinel so
+    // the ordered metadata stays complete.
+    let ty = match lower_type_expr(&column.ty, resolver, interner, types) {
+        Ok(ty) => ty,
+        Err(error @ TypeLowerError::CountRange { .. }) => {
+            record_type_lowering_error(&error, column.ty.span, errors);
+            types.intern(Type::Error)
+        }
+        Err(
+            TypeLowerError::UnboundAlias
+            | TypeLowerError::Issue(_)
+            | TypeLowerError::IssueWithArg { .. }
+            | TypeLowerError::CollectionArity(_),
+        ) => {
+            errors.push(
+                SemanticError::structured(SemanticErrorKind::TypeUndefined, column.ty.span)
+                    .with_arg("issue", ISSUE_SCHEMA_UNKNOWN_TYPE)
+                    .with_arg("column", interner.resolve(column.name.name)),
+            );
+            types.intern(Type::Error)
+        }
+    };
+
+    if is_schema_type(types, ty, resolver) {
+        errors.push(
+            SemanticError::structured(SemanticErrorKind::LoweringError, column.span)
+                .with_arg("issue", ISSUE_SCHEMA_NESTED_COLUMN)
+                .with_arg("column", interner.resolve(column.name.name)),
+        );
+    }
+
+    // Required/nullability derived from `T ∪ nihil` in the type
+    // position: nullable columns lower to `Type::Option(_)`.
+    let required = !matches!(types.get(ty), Type::Option(_));
+    SchemaColumnDef {
+        name: column.name.name,
+        source,
+        ty,
+        required,
+        order,
+    }
+}
+
+/// Return whether `ty` names a relational schema (as opposed to a genus) in
+/// the type arena: the schema carrier is the declared-type intern slot, and
+/// the resolver symbol kind is the disambiguator. Only a direct `Type::Struct`
+/// is recognized; wrapped carriers and aliases return false.
+fn is_schema_type(types: &TypeTable, ty: TypeId, resolver: &Resolver) -> bool {
+    if let Type::Struct(def_id) = types.get(ty) {
+        return matches!(
+            resolver.get_symbol(*def_id).map(|symbol| symbol.kind),
+            Some(SymbolKind::Schema)
+        );
+    }
+    false
+}
+
+/// Intern a declaration type with ordinary non-parameter access-marker rules.
+///
+/// Used for alias bodies, defaults, and schema columns rather than expression
+/// inference. IDs belong to `types`. A failure can leave interned partial types;
+/// an untyped alias dependency is distinguished so the alias driver can retry.
+pub(super) fn lower_type_expr(
+    ty: &TypeExpr,
+    resolver: &Resolver,
+    interner: &Interner,
+    types: &mut TypeTable,
+) -> Result<TypeId, TypeLowerError> {
+    lower_type_expr_with_context(ty, resolver, interner, types, false)
+}
+
+/// Lower a function-type parameter, permitting scalar shared/mutable references.
+///
+/// The exception applies to this parameter's outer marker, not recursively to
+/// nested type arguments. Its caller separately records the parameter mode.
+fn lower_parameter_type_expr(
+    ty: &TypeExpr,
+    resolver: &Resolver,
+    interner: &Interner,
+    types: &mut TypeTable,
+) -> Result<TypeId, TypeLowerError> {
+    lower_type_expr_with_context(ty, resolver, interner, types, true)
+}
+
+/// Lower source type structure, then its outer access marker and nullable wrapper.
+///
+/// `allow_scalar_ref_mut` admits only scalar `de`/`in` at the current node, as
+/// needed by function-type parameters. Nested lowering normally resets that flag.
+/// Inference types use the source start offset as their variable identity; this
+/// routine does not solve those holes or check assignability. Empty unions and
+/// intersections are errors; unions separate direct `nihil` into an option wrapper.
+/// Normalization compares semantic member equality but does not recursively flatten
+/// compound members here. Function types get no generic parameters, no optional/default
+/// parameters, and synchronous, nongenerator flags; an absent error type stays `None`.
+fn lower_type_expr_with_context(
+    ty: &TypeExpr,
+    resolver: &Resolver,
+    interner: &Interner,
+    types: &mut TypeTable,
+    allow_scalar_ref_mut: bool,
+) -> Result<TypeId, TypeLowerError> {
+    // This is intentionally narrower than full typechecking: it interns the
+    // declared shape of a type expression so aliases have stable TypeIds, but
+    // assignability and expression typing remain HIR-phase responsibilities.
+    let base_ty = match &ty.kind {
+        TypeExprKind::Infer | TypeExprKind::FieldListHole => {
+            types.intern(Type::Infer(crate::InferVar(ty.span.start)))
+        }
+        TypeExprKind::UnionHole => types.intern(Type::InferUnion(crate::InferVar(ty.span.start))),
+        TypeExprKind::Tensor(elem, figura) => {
+            lower_tensor_type_expr(elem, figura, resolver, interner, types)?
+        }
+        TypeExprKind::Vector(elem, figura) => {
+            lower_vector_type_expr(elem, figura, resolver, interner, types)?
+        }
+        TypeExprKind::Matrix(elem, figura) => {
+            lower_matrix_type_expr(elem, figura, resolver, interner, types)?
+        }
+        TypeExprKind::Sparsa(elem, figura) => {
+            lower_sparsa_type_expr(elem, figura, resolver, interner, types)?
+        }
+        TypeExprKind::ParamFloat { sign, exp, mant } => {
+            lower_param_float_type_expr(sign.as_deref(), exp, mant, ty.span, resolver, types)?
+        }
+        TypeExprKind::Atomic(elem) => lower_atomic_type_expr(elem, resolver, interner, types)?,
+        TypeExprKind::PromissumFailable(success, alternate) => {
+            let success = lower_type_expr(success, resolver, interner, types)?;
+            let alternate = lower_type_expr(alternate, resolver, interner, types)?;
+            types.promissum_failable(success, alternate)
+        }
+        TypeExprKind::Named(name, params) => {
+            lower_named_type(name, params, resolver, interner, types)?
+        }
+        TypeExprKind::Qualified(path, params) => {
+            lower_qualified_type(path, params, resolver, interner, types)?
+        }
+        TypeExprKind::Func(func) => lower_func_type_expr(func, resolver, interner, types)?,
+        TypeExprKind::Intersection(members) => {
+            lower_intersection_type_expr(members, resolver, interner, types)?
+        }
+        TypeExprKind::Union(members) => lower_union_type_expr(members, resolver, interner, types)?,
+    };
+
+    apply_type_modifiers(base_ty, ty, allow_scalar_ref_mut, types)
+}
+
+/// Lower a function type signature with parameter access modes and optional error type.
+fn lower_func_type_expr(
+    func: &radix_syntax::FuncTypeExpr,
+    resolver: &Resolver,
+    interner: &Interner,
+    types: &mut TypeTable,
+) -> Result<TypeId, TypeLowerError> {
+    let mut params = Vec::with_capacity(func.params.len());
+    for param in &func.params {
+        let ty = lower_parameter_type_expr(param, resolver, interner, types)?;
+        let mode = param
+            .mode
+            .map_or(SemanticParamMode::Owned, |mode| match mode {
+                radix_syntax::TypeMode::De => SemanticParamMode::Ref,
+                radix_syntax::TypeMode::In => SemanticParamMode::MutRef,
+                radix_syntax::TypeMode::Own | radix_syntax::TypeMode::Copy => {
+                    SemanticParamMode::Owned
+                }
+            });
+        params.push(ParamType {
+            ty,
+            mode,
+            optional: false,
+            sponte: false,
+        });
+    }
+    let ret = lower_type_expr(&func.ret, resolver, interner, types)?;
+    let err = func
+        .err
+        .as_ref()
+        .map(|err| lower_type_expr(err, resolver, interner, types))
+        .transpose()?;
+    Ok(types.function(FuncSig {
+        type_params: Vec::new(),
+        params,
+        ret,
+        err,
+        is_async: false,
+        is_generator: false,
+        is_free: func.is_free,
+        is_pure: func.is_pure,
+    }))
+}
+
+/// Lower and canonicalize an intersection type, rejecting empty sets and primitive operands.
+fn lower_intersection_type_expr(
+    members: &[TypeExpr],
+    resolver: &Resolver,
+    interner: &Interner,
+    types: &mut TypeTable,
+) -> Result<TypeId, TypeLowerError> {
+    // Reject direct primitive operands, then canonicalize like the HIR
+    // type lowerer: adjacent equality dedup needs a semantic sort key,
+    // and a singleton must keep the member's identity rather than a wrapper.
+    if members.is_empty() {
+        return Err(TypeLowerError::Issue(ISSUE_EMPTY_INTERSECTION_TYPE));
+    }
+    let mut cleaned: Vec<TypeId> = Vec::with_capacity(members.len());
+    for member in members {
+        let lowered = lower_type_expr(member, resolver, interner, types)?;
+        if matches!(types.get(lowered), Type::Primitive(_)) {
+            return Err(TypeLowerError::Issue(ISSUE_INTERSECTION_PRIMITIVE_OPERAND));
+        }
+        cleaned.push(lowered);
+    }
+    cleaned.sort_by_key(|id| (types.union_member_sort_key(*id).0, id.0));
+    cleaned.dedup_by(|a, b| types.equals(*a, *b));
+    if cleaned.len() == 1 {
+        Ok(cleaned[0])
+    } else {
+        Ok(types.intern(Type::Intersection(cleaned)))
+    }
+}
+
+/// Lower and canonicalize a union type, factoring `nihil` into an outer `Type::Option`.
+fn lower_union_type_expr(
+    members: &[TypeExpr],
+    resolver: &Resolver,
+    interner: &Interner,
+    types: &mut TypeTable,
+) -> Result<TypeId, TypeLowerError> {
+    if members.is_empty() {
+        return Err(TypeLowerError::Issue(ISSUE_EMPTY_UNION_TYPE));
+    }
+
+    // Collect → sort → adjacent dedup (O(n log n + n·equals)) instead
+    // of O(n²) pairwise is_distinct_union_member scans.
+    //
+    // The sort key must cluster `equals`-true members
+    // (union_member_sort_key): a `typus` alias and the type it resolves
+    // to are distinct arena entries whose raw TypeId ordinals need not
+    // be adjacent — an unrelated member listed between them survives
+    // dedup_by(equals), so the union carries a redundant member and two
+    // spellings of the same union no longer resolve to equal types.
+    let mut cleaned: Vec<TypeId> = Vec::with_capacity(members.len());
+    let mut had_nihil = false;
+
+    for member in members {
+        let lowered = lower_type_expr(member, resolver, interner, types)?;
+        if let Type::Primitive(Primitive::Nihil) = types.get(lowered) {
+            had_nihil = true;
+            continue;
+        }
+        cleaned.push(lowered);
+    }
+
+    cleaned.sort_by_key(|id| (types.union_member_sort_key(*id).0, id.0));
+    cleaned.dedup_by(|a, b| types.equals(*a, *b));
+
+    if cleaned.is_empty() {
+        return Err(TypeLowerError::Issue(ISSUE_UNION_ONLY_NIHIL));
+    }
+
+    let base = if cleaned.len() == 1 {
+        cleaned[0]
+    } else {
+        types.intern(Type::Union(cleaned))
+    };
+    Ok(if had_nihil { types.option(base) } else { base })
+}
+
+/// Apply outer access-mode and nullable wrappers after lowering the inner type expression.
+fn apply_type_modifiers(
+    mut ty_id: TypeId,
+    ty: &TypeExpr,
+    allow_scalar_ref_mut: bool,
+    types: &mut TypeTable,
+) -> Result<TypeId, TypeLowerError> {
+    if let Some(mode) = ty.mode {
+        let marker = crate::access_marker_from_type_mode(mode);
+        if types.is_scalar_for_access_marker(ty_id)
+            && !(allow_scalar_ref_mut
+                && matches!(
+                    mode,
+                    radix_syntax::TypeMode::De | radix_syntax::TypeMode::In
+                ))
+        {
+            return Err(TypeLowerError::Issue(crate::ISSUE_SCALAR_ACCESS_MARKER));
+        }
+        ty_id = types.access_marker(marker, ty_id);
+    }
+
+    if ty.nullable {
+        ty_id = types.option(ty_id);
+    }
+
+    Ok(ty_id)
+}
+
+/// Map residual shared-helper messages to issue identity.
+///
+/// Width-family helpers report typed `WidthLowerIssue` values, so this
+/// handles only helpers that still cross the phase boundary as message
+/// constants (figura, matrix, vector, atomic) or instans precision prose.
+/// Unrecognized messages become `unknown_type_lowering_error`; their wording
+/// is not copied into the diagnostic identity. Arithmetic reasons retain a
+/// separate named argument rather than being flattened into localized text.
+pub(super) fn type_lower_error_from_message(message: &str) -> TypeLowerError {
+    if let Some(reason) = crate::figura::figura_arithmetic_reason(message) {
+        return TypeLowerError::IssueWithArg {
+            issue: ISSUE_FIGURA_ARITHMETIC_INVALID,
+            name: "reason",
+            value: reason,
+        };
+    }
+    let issue = match message {
+        crate::FIGURA_NOT_INDEX_PARAM_MSG => ISSUE_FIGURA_NOT_INDEX_PARAM,
+        crate::FIGURA_TYPE_PARAM_IN_INDEX_MSG => ISSUE_FIGURA_TYPE_PARAM_IN_INDEX,
+        crate::FIGURA_UNKNOWN_INDEX_MSG => ISSUE_FIGURA_UNKNOWN_INDEX,
+        WidthLowerIssue::RANGED_LIST_BOUND_NOT_CONSTANT => {
+            WidthLowerIssue::RANGED_LIST_BOUND_NOT_CONSTANT
+        }
+        WidthLowerIssue::RANGED_LIST_EMPTY => WidthLowerIssue::RANGED_LIST_EMPTY,
+        WidthLowerIssue::RANGED_LIST_BOUND_NEGATIVE => WidthLowerIssue::RANGED_LIST_BOUND_NEGATIVE,
+        crate::MATRIX_SHAPE_TWO_DIM_MSG => ISSUE_MATRIX_SHAPE_TWO_DIM,
+        crate::ATOMIC_ELEMENT_MSG => ISSUE_ATOMIC_ELEMENT,
+        crate::VECTOR_WIDTH_SINGLE_DIM_MSG => ISSUE_VECTOR_WIDTH_SINGLE_DIM,
+        "instans accepts at most one precision marker" => "instans_precision_params",
+        "instans accepts only ms, us, or ns as a precision marker" => {
+            ISSUE_INVALID_PRECISION_MARKER
+        }
+        "precision marker must be a bare spelling such as ms or us" => ISSUE_PRECISION_MARKER_SHAPE,
+        _ => ISSUE_UNKNOWN_TYPE_LOWERING,
+    };
+    TypeLowerError::Issue(issue)
+}
+
+/// Reject an unbounded integer tensor-family element: it has no fixed device layout.
+fn reject_unbounded_element(types: &TypeTable, elem_ty: TypeId) -> Result<(), TypeLowerError> {
+    if crate::numeric_width::is_unbounded_integer_type(types, elem_ty) {
+        return Err(TypeLowerError::Issue(
+            crate::numeric_width::TENSOR_ELEMENT_UNBOUNDED_ISSUE,
+        ));
+    }
+    Ok(())
+}
+
+/// Whether an interned index is static enough to appear in a parameterized binary float format.
+fn is_static_param_float_index(types: &TypeTable, id: radix_types::IndexId) -> bool {
+    match types.get_index(id) {
+        IndexExpr::Literal(_) | IndexExpr::Param(_) => true,
+        IndexExpr::Affine { base, .. } => is_static_param_float_index(types, *base),
+        IndexExpr::Divide { numerator, .. } => is_static_param_float_index(types, *numerator),
+        IndexExpr::Runtime(_)
+        | IndexExpr::Tuple(_)
+        | IndexExpr::LengthRange { .. }
+        | IndexExpr::Infer(_)
+        | IndexExpr::Unspecified => false,
+    }
+}
+
+/// Validate and lower `float[E, M]` or `float[S, E, M]` into `Type::SizedNumeric` (when
+/// concrete) or `Type::SymbolicFloat` (when symbolic over `size` parameters).
+pub(crate) fn validate_param_float_indices(
+    sign: radix_types::IndexId,
+    exp: radix_types::IndexId,
+    mant: radix_types::IndexId,
+    types: &mut TypeTable,
+) -> Result<TypeId, &'static str> {
+    if !is_static_param_float_index(types, sign)
+        || !is_static_param_float_index(types, exp)
+        || !is_static_param_float_index(types, mant)
+    {
+        return Err(WidthLowerIssue::PARAM_FLOAT_EXTENT_NOT_STATIC);
+    }
+    let sign_lit = match types.get_index(sign) {
+        IndexExpr::Literal(v) => Some(*v),
+        _ => None,
+    };
+    let exp_lit = match types.get_index(exp) {
+        IndexExpr::Literal(v) => Some(*v),
+        _ => None,
+    };
+    let mant_lit = match types.get_index(mant) {
+        IndexExpr::Literal(v) => Some(*v),
+        _ => None,
+    };
+    if let Some(s) = sign_lit
+        && s > 1
+    {
+        return Err(WidthLowerIssue::PARAM_FLOAT_INVALID_FORMAT);
+    }
+    if let Some(e) = exp_lit
+        && (e < 1 || e > u64::from(radix_types::FloatFormat::MAX_EXP_BITS))
+    {
+        return Err(WidthLowerIssue::PARAM_FLOAT_INVALID_FORMAT);
+    }
+    if let Some(m) = mant_lit
+        && m > u64::from(radix_types::FloatFormat::MAX_MANT_BITS)
+    {
+        return Err(WidthLowerIssue::PARAM_FLOAT_INVALID_FORMAT);
+    }
+    if let (Some(s), Some(e), Some(m)) = (sign_lit, exp_lit, mant_lit) {
+        let signed = s == 1;
+        let (Ok(exp_bits), Ok(mant_bits)) = (u8::try_from(e), u8::try_from(m)) else {
+            return Err(WidthLowerIssue::PARAM_FLOAT_INVALID_FORMAT);
+        };
+        let width = radix_types::NumericWidth::float_bits(signed, exp_bits, mant_bits)
+            .ok_or(WidthLowerIssue::PARAM_FLOAT_INVALID_FORMAT)?;
+        return Ok(types.sized_numeric(Primitive::Fractus, width));
+    }
+    if let (Some(e), Some(m)) = (exp_lit, mant_lit)
+        && m >= 1
+        && e < 2
+    {
+        return Err(WidthLowerIssue::PARAM_FLOAT_INVALID_FORMAT);
+    }
+    Ok(types.symbolic_float(sign, exp, mant))
+}
+
+fn lower_param_float_type_expr(
+    sign: Option<&radix_syntax::FiguraExpr>,
+    exp: &radix_syntax::FiguraExpr,
+    mant: &radix_syntax::FiguraExpr,
+    _span: radix_lexer::Span,
+    resolver: &Resolver,
+    types: &mut TypeTable,
+) -> Result<TypeId, TypeLowerError> {
+    let sign_id = match sign {
+        Some(dim) => {
+            crate::lower_figura_expr(dim, resolver, types).map_err(type_lower_error_from_message)?
+        }
+        None => types.intern_index(IndexExpr::Literal(1)),
+    };
+    let exp_id =
+        crate::lower_figura_expr(exp, resolver, types).map_err(type_lower_error_from_message)?;
+    let mant_id =
+        crate::lower_figura_expr(mant, resolver, types).map_err(type_lower_error_from_message)?;
+    validate_param_float_indices(sign_id, exp_id, mant_id, types).map_err(TypeLowerError::Issue)
+}
+
+/// Lower a tensor's element and extent into the shared type/index arenas.
+///
+/// Unbounded integer elements are rejected before shape lowering. Shape errors
+/// retain their structured issue/reason through the shared-message adapter.
+fn lower_tensor_type_expr(
+    elem: &TypeExpr,
+    figura: &radix_syntax::FiguraExpr,
+    resolver: &Resolver,
+    interner: &Interner,
+    types: &mut TypeTable,
+) -> Result<TypeId, TypeLowerError> {
+    let elem_ty = lower_type_expr(elem, resolver, interner, types)?;
+    reject_unbounded_element(types, elem_ty)?;
+    let shape =
+        crate::lower_figura_expr(figura, resolver, types).map_err(type_lower_error_from_message)?;
+    Ok(types.tensor_with_shape(elem_ty, shape))
+}
+
+/// Lower a vector element and a single lane-count extent.
+///
+/// Rejects unbounded integers and delegates width-form validation to the shared
+/// vector helper; this does not independently prove target-specific vector support.
+fn lower_vector_type_expr(
+    elem: &TypeExpr,
+    width: &FiguraExpr,
+    resolver: &Resolver,
+    interner: &Interner,
+    types: &mut TypeTable,
+) -> Result<TypeId, TypeLowerError> {
+    let elem_ty = lower_type_expr(elem, resolver, interner, types)?;
+    reject_unbounded_element(types, elem_ty)?;
+    let width_id = crate::lower_vector_width_expr(width, resolver, types)
+        .map_err(|error| type_lower_error_from_message(error.message))?;
+    Ok(types.vector_with_width(elem_ty, width_id))
+}
+
+/// Lower a matrix element and its two-dimensional shape through the shared helper.
+///
+/// Unbounded integer elements and invalid shape forms are reported as type-lowering
+/// errors; partial element/index internings are not rolled back.
+fn lower_matrix_type_expr(
+    elem: &TypeExpr,
+    shape: &FiguraExpr,
+    resolver: &Resolver,
+    interner: &Interner,
+    types: &mut TypeTable,
+) -> Result<TypeId, TypeLowerError> {
+    let elem_ty = lower_type_expr(elem, resolver, interner, types)?;
+    reject_unbounded_element(types, elem_ty)?;
+    let shape_id = crate::lower_matrix_shape_expr(shape, resolver, types)
+        .map_err(type_lower_error_from_message)?;
+    Ok(types.matrix_with_shape(elem_ty, shape_id))
+}
+
+/// Lower a sparse tensor with a fixed-width numeric element and a resolved extent.
+///
+/// Unlike the general tensor helper, this path explicitly checks numeric element
+/// membership in addition to rejecting unbounded integers.
+fn lower_sparsa_type_expr(
+    elem: &TypeExpr,
+    figura: &radix_syntax::FiguraExpr,
+    resolver: &Resolver,
+    interner: &Interner,
+    types: &mut TypeTable,
+) -> Result<TypeId, TypeLowerError> {
+    let elem_ty = lower_type_expr(elem, resolver, interner, types)?;
+    reject_unbounded_element(types, elem_ty)?;
+    if !crate::numeric_width::is_tensor_numeric_element(types, elem_ty) {
+        return Err(TypeLowerError::Issue(ISSUE_SPARSA_ELEMENT_NON_NUMERIC));
+    }
+    let shape =
+        crate::lower_figura_expr(figura, resolver, types).map_err(type_lower_error_from_message)?;
+    Ok(types.sparsa_with_shape(elem_ty, shape))
+}
+
+/// Intern an atomic only when the lowered element passes the shared atomic predicate.
+///
+/// An element lowering failure propagates unchanged; a disallowed element gets
+/// the atomic-element issue rather than a generic unknown-type error.
+fn lower_atomic_type_expr(
+    elem: &TypeExpr,
+    resolver: &Resolver,
+    interner: &Interner,
+    types: &mut TypeTable,
+) -> Result<TypeId, TypeLowerError> {
+    let elem_ty = lower_type_expr(elem, resolver, interner, types)?;
+    if !crate::is_atomic_element_type(types, elem_ty) {
+        return Err(TypeLowerError::Issue(ISSUE_ATOMIC_ELEMENT));
+    }
+    Ok(types.atomic(elem_ty))
+}
+
+/// Lower an exported imported type, optionally retaining written applied arguments.
+///
+/// Requires a parser-shaped path with at least two segments; an empty path returns
+/// an issue, while a singleton violates the middle-segment slicing precondition.
+/// As in the lexical checker, middle names are checked as module bindings and the
+/// first/last pair selects the imported type. No external module is loaded, and
+/// this immutable-resolver helper does not itself mark the namespace used.
+fn lower_qualified_type(
+    path: &[radix_syntax::Ident],
+    params: &[GenericArgExpr],
+    resolver: &Resolver,
+    interner: &Interner,
+    types: &mut TypeTable,
+) -> Result<TypeId, TypeLowerError> {
+    let Some((namespace, type_name)) = path.first().zip(path.last()) else {
+        return Err(TypeLowerError::Issue(ISSUE_EMPTY_QUALIFIED_TYPE_PATH));
+    };
+    // Middle segments (indices 1..len-1) must be Module-kind bindings, not
+    // just successful lookups.
+    for segment in &path[1..path.len().saturating_sub(1)] {
+        let Some(def_id) = resolver.lookup(segment.name) else {
+            return Err(TypeLowerError::Issue(ISSUE_UNKNOWN_NAMESPACE));
+        };
+        if !matches!(
+            resolver.get_symbol(def_id).map(|symbol| symbol.kind),
+            Some(SymbolKind::Module)
+        ) {
+            return Err(TypeLowerError::Issue(
+                ISSUE_QUALIFIED_TYPE_MIDDLE_NOT_NAMESPACE,
+            ));
+        }
+    }
+    let Some(namespace_def_id) = resolver.lookup(namespace.name) else {
+        return Err(TypeLowerError::Issue(ISSUE_UNKNOWN_NAMESPACE));
+    };
+    if !matches!(
+        resolver
+            .get_symbol(namespace_def_id)
+            .map(|symbol| symbol.kind),
+        Some(SymbolKind::Module)
+    ) {
+        return Err(TypeLowerError::Issue(
+            ISSUE_QUALIFIED_TYPE_PREFIX_NOT_NAMESPACE,
+        ));
+    }
+    if !resolver.namespace_exports_member(namespace.name, type_name.name) {
+        if let Some(issue) =
+            resolver.namespace_member_rejection_issue(namespace.name, type_name.name)
+        {
+            return Err(TypeLowerError::Issue(issue));
+        }
+        return Err(TypeLowerError::Issue(ISSUE_QUALIFIED_TYPE_NOT_EXPORTED));
+    }
+    if let Some(type_id) = resolver.namespace_file_type(namespace.name, type_name.name) {
+        if params.is_empty() {
+            return Ok(type_id);
+        }
+        let args = params
+            .iter()
+            .map(|param| lower_applied_arg(param, resolver, interner, types))
+            .collect::<Result<Vec<_>, _>>()?;
+        return Ok(types.intern(Type::Applied(type_id, args)));
+    }
+    Err(TypeLowerError::Issue(ISSUE_UNKNOWN_QUALIFIED_TYPE))
+}
