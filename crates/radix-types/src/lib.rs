@@ -43,6 +43,8 @@ pub mod numeric_range;
 pub mod numeric_width;
 /// Ordering capability classification for semantic types.
 pub mod ordering;
+/// Constraint storage for policy inference.
+pub mod policy_inference;
 /// Static source-identified record leaf selection and typed projection contracts.
 pub mod record_projection;
 mod schema;
