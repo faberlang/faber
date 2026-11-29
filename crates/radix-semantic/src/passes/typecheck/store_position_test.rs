@@ -141,6 +141,30 @@ fn word_ring_marks_nested_arithmetic_through_bitwise_operators() {
 }
 
 #[test]
+fn word_ring_marks_arithmetic_under_complement_and_negation() {
+    for operator in ["¬", "-"] {
+        let source = format!(
+            "incipit {{\nsit modulus<u8> a ← 200\nsit modulus<u8> b ← 100\nsit modulus<u8> r ← {operator}(a + b)\nnota r\n}}\n"
+        );
+        let result = test_support::analyze_ok_la(&source);
+        let mut collector = Collector::default();
+        walk_program(&mut collector, result.hir.as_ref().expect("hir"));
+        let sum_ty = collector
+            .binary_ops
+            .iter()
+            .find_map(|(op, ty)| (*op == HirBinOp::Add).then_some(*ty).flatten())
+            .expect("sum has a type");
+        assert!(
+            matches!(
+                result.types.get(sum_ty),
+                Type::ModularWord(NumericWidth::U8)
+            ),
+            "operator {operator}"
+        );
+    }
+}
+
+#[test]
 fn word_ring_skips_the_read_left_operand_of_division_and_right_shift() {
     let division = "incipit {\nsit modulus<u8> a ← 200\nsit modulus<u8> b ← 100\nsit modulus<u8> avg ← (a + b) / 2\nnota avg\n}\n";
     let result = test_support::analyze_ok_la(division);
