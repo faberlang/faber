@@ -55,6 +55,9 @@ mod wgsl_text;
 /// Compile-probe and raw MIR/ABI fixture builders for this crate's own tests.
 pub mod test_support;
 
+#[cfg(all(test, feature = "mir-clif"))]
+#[path = "corpus_u64_jit_test.rs"]
+mod corpus_u64_jit_test;
 #[cfg(test)]
 #[path = "float_literal_receiver_test.rs"]
 mod float_literal_receiver_test;
