@@ -227,6 +227,22 @@ impl Resolver {
                     | FileExportKind::Const(..)
                     | FileExportKind::Function(_) => continue,
                 };
+                if let Some(flags) = interface.comparable_type_params.get(member) {
+                    match &imported {
+                        ImportedFileExport::Struct(strukt) => {
+                            self.imported_comparable_nominals
+                                .insert(strukt.def_id, flags.clone());
+                        }
+                        ImportedFileExport::Type(ImportedFileType {
+                            def_id: Some(def_id),
+                            ..
+                        }) => {
+                            self.imported_comparable_nominals
+                                .insert(*def_id, flags.clone());
+                        }
+                        ImportedFileExport::Type(_) | ImportedFileExport::Function(..) => {}
+                    }
+                }
                 for projected_member in projected_members {
                     exports.insert(interner.intern(&projected_member), imported.clone());
                 }
@@ -246,6 +262,8 @@ impl Resolver {
                     eligibility_contracts: FxHashMap::default(),
                     field_walk_templates: FxHashMap::default(),
                     air_callables: FxHashSet::default(),
+                    comparable_functions: FxHashMap::default(),
+                    function_param_names: FxHashMap::default(),
                 },
             );
         }
@@ -475,6 +493,13 @@ impl Resolver {
                             (!requirements.is_empty()).then(|| self.fresh_builtin_def_id());
                         let gates = interface.unavailable.get(member);
                         let is_air = interface.air_callables.contains(member);
+                        let comparable_flags = interface.comparable_type_params.get(member);
+                        let param_names = interface.function_param_names.get(member).map(|names| {
+                            names
+                                .iter()
+                                .map(|name| interner.intern(name))
+                                .collect::<Vec<_>>()
+                        });
                         let field_walk_template =
                             interface.field_walk_templates.get(member).map(|opt| {
                                 opt.as_ref()
@@ -496,6 +521,12 @@ impl Resolver {
                             }
                             if is_air {
                                 imported.air_callables.insert(member);
+                            }
+                            if let Some(flags) = comparable_flags {
+                                imported.comparable_functions.insert(member, flags.clone());
+                            }
+                            if let Some(names) = &param_names {
+                                imported.function_param_names.insert(member, names.clone());
                             }
                             if let Some(gates) = gates {
                                 imported.unavailable.insert(member, gates.clone());
@@ -2463,6 +2494,49 @@ impl Resolver {
     ///
     /// Returns only nonempty lists, in unspecified export order. Struct methods are provided by
     /// `imported_file_structs` instead; aliases and consts without nominal definitions are omitted.
+    #[must_use]
+    pub fn imported_comparable_nominals(&self) -> &FxHashMap<DefId, Vec<bool>> {
+        &self.imported_comparable_nominals
+    }
+
+    #[must_use]
+    pub fn namespace_file_function_comparable_canonical(
+        &self,
+        namespace: LexSymbol,
+        member: LexSymbol,
+    ) -> Option<&[bool]> {
+        let interface = self.file_interfaces.get(&namespace)?;
+        interface
+            .comparable_functions
+            .get(&member)
+            .or_else(|| {
+                interface
+                    .canonical_exports
+                    .get(&member)
+                    .and_then(|primary| interface.comparable_functions.get(primary))
+            })
+            .map(Vec::as_slice)
+    }
+
+    #[must_use]
+    pub fn namespace_file_function_param_names_canonical(
+        &self,
+        namespace: LexSymbol,
+        member: LexSymbol,
+    ) -> Option<&[LexSymbol]> {
+        let interface = self.file_interfaces.get(&namespace)?;
+        interface
+            .function_param_names
+            .get(&member)
+            .or_else(|| {
+                interface
+                    .canonical_exports
+                    .get(&member)
+                    .and_then(|primary| interface.function_param_names.get(primary))
+            })
+            .map(Vec::as_slice)
+    }
+
     #[must_use]
     pub fn imported_file_interfaces(&self) -> Vec<(DefId, Vec<ImportedFileInterfaceMethod>)> {
         self.file_interfaces

@@ -96,6 +96,8 @@ fn import_unit(hir_name: &str, hir_alias: Option<&str>, binding: &str, decoy: bo
             routes: BTreeMap::new(),
             field_walk_templates: Default::default(),
             air_callables: Default::default(),
+            comparable_type_params: Default::default(),
+            function_param_names: Default::default(),
         },
     )]);
     resolver
@@ -176,6 +178,8 @@ fn selective_constant_is_recorded_under_its_import_binding() {
             routes: BTreeMap::new(),
             field_walk_templates: Default::default(),
             air_callables: Default::default(),
+            comparable_type_params: Default::default(),
+            function_param_names: Default::default(),
         },
     )]);
     resolver

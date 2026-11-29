@@ -44,7 +44,7 @@ use radix_module::hir::{
 use radix_module::semantic::passes::visibility_annotation::hir_member_visibility;
 use radix_module::semantic::{FuncSig, ParamType, SemanticParamMode, Type};
 use radix_module::syntax::MemberVisibility;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Caller-supplied provenance for portable nominal and annotation-contract identities.
 ///
@@ -256,7 +256,120 @@ pub fn extract_file_interface_with_identity(
     )
     .map_err(|err| interface_error(file_label, "@ ad route", &err))?;
 
+    interface.comparable_type_params =
+        collect_exported_comparable_type_params(analysis, &public_exports);
+    interface.function_param_names =
+        collect_exported_function_param_names(analysis, &public_exports);
+
     Ok(interface)
+}
+
+fn collect_exported_comparable_type_params(
+    analysis: &AnalyzedModule,
+    public_exports: &BTreeSet<&String>,
+) -> BTreeMap<String, Vec<bool>> {
+    let mut imported = radix_module::hir::comparable_keys::ImportedComparableParams {
+        nominals: analysis.resolver.imported_comparable_nominals().clone(),
+        ..Default::default()
+    };
+    for item in &analysis.hir.items {
+        let radix_module::hir::HirItemKind::Import(import) = &item.kind else {
+            continue;
+        };
+        if import.selective {
+            for import_item in &import.items {
+                if let Some(flags) = analysis
+                    .resolver
+                    .namespace_file_function_comparable_canonical(import.path, import_item.name)
+                {
+                    imported.nominals.insert(import_item.def_id, flags.to_vec());
+                }
+                if let Some(names) = analysis
+                    .resolver
+                    .namespace_file_function_param_names_canonical(import.path, import_item.name)
+                {
+                    imported
+                        .def_func_param_names
+                        .insert(import_item.def_id, names.to_vec());
+                }
+            }
+            continue;
+        }
+        let Some(ns_sym) = analysis.resolver.get_symbol(item.def_id) else {
+            continue;
+        };
+        if ns_sym.kind != radix_module::semantic::SymbolKind::Module {
+            continue;
+        }
+        for member in analysis.resolver.namespace_file_export_names(ns_sym.name) {
+            if let Some(flags) = analysis
+                .resolver
+                .namespace_file_function_comparable_canonical(ns_sym.name, member)
+            {
+                imported.funcs.insert((item.def_id, member), flags.to_vec());
+            }
+            if let Some(names) = analysis
+                .resolver
+                .namespace_file_function_param_names_canonical(ns_sym.name, member)
+            {
+                imported
+                    .ns_func_param_names
+                    .insert((item.def_id, member), names.to_vec());
+            }
+        }
+    }
+    let comparable_map = radix_module::hir::comparable_keys::collect_comparable_type_params(
+        &analysis.hir,
+        &analysis.types,
+        &imported,
+    );
+    let mut out = BTreeMap::new();
+    for item in &analysis.hir.items {
+        let name_sym = match &item.kind {
+            radix_module::hir::HirItemKind::Function(func) => func.name,
+            radix_module::hir::HirItemKind::Struct(strukt) => strukt.name,
+            radix_module::hir::HirItemKind::Enum(enum_item) => enum_item.name,
+            radix_module::hir::HirItemKind::Interface(iface) => iface.name,
+            radix_module::hir::HirItemKind::TypeAlias(alias) => alias.name,
+            _ => continue,
+        };
+        let name = analysis.interner.resolve(name_sym).to_owned();
+        if !public_exports.contains(&name) {
+            continue;
+        }
+        if let Some(flags) = comparable_map.get(&item.def_id)
+            && flags.iter().any(|flag| *flag)
+        {
+            out.insert(name, flags.clone());
+        }
+    }
+    out
+}
+
+fn collect_exported_function_param_names(
+    analysis: &AnalyzedModule,
+    public_exports: &BTreeSet<&String>,
+) -> BTreeMap<String, Vec<String>> {
+    let mut out = BTreeMap::new();
+    for item in &analysis.hir.items {
+        let radix_module::hir::HirItemKind::Function(func) = &item.kind else {
+            continue;
+        };
+        if func.params.is_empty() {
+            continue;
+        }
+        let name = analysis.interner.resolve(func.name).to_owned();
+        if !public_exports.contains(&name) {
+            continue;
+        }
+        let param_names = func
+            .params
+            .iter()
+            .map(|param| analysis.interner.resolve(param.name).to_owned())
+            .collect();
+        out.insert(name, param_names);
+    }
+    out
 }
 
 /// Populate selected named declarations, keeping member visibility and availability for importers.

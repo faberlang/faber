@@ -1043,6 +1043,66 @@ fn generate_go_from_analyzed(
         reads.found
     }
 
+    fn go_imported_comparable_params(
+        analysis: &dyn CodegenAnalysis,
+        hir: &HirModule,
+    ) -> radix_hir::comparable_keys::ImportedComparableParams {
+        let mut imported = radix_hir::comparable_keys::ImportedComparableParams {
+            nominals: analysis.resolver().imported_comparable_nominals().clone(),
+            ..Default::default()
+        };
+        for item in &hir.items {
+            let crate::hir::HirItemKind::Import(import) = &item.kind else {
+                continue;
+            };
+            if import.selective {
+                for import_item in &import.items {
+                    if let Some(flags) = analysis
+                        .resolver()
+                        .namespace_file_function_comparable_canonical(import.path, import_item.name)
+                    {
+                        imported.nominals.insert(import_item.def_id, flags.to_vec());
+                    }
+                    if let Some(names) = analysis
+                        .resolver()
+                        .namespace_file_function_param_names_canonical(import.path, import_item.name)
+                    {
+                        imported
+                            .def_func_param_names
+                            .insert(import_item.def_id, names.to_vec());
+                    }
+                }
+                continue;
+            }
+            let Some(namespace) = analysis.resolver().get_symbol(item.def_id) else {
+                continue;
+            };
+            if namespace.kind != crate::semantic::SymbolKind::Module {
+                continue;
+            }
+            for member in analysis
+                .resolver()
+                .namespace_file_export_names(namespace.name)
+            {
+                if let Some(flags) = analysis
+                    .resolver()
+                    .namespace_file_function_comparable_canonical(namespace.name, member)
+                {
+                    imported.funcs.insert((item.def_id, member), flags.to_vec());
+                }
+                if let Some(names) = analysis
+                    .resolver()
+                    .namespace_file_function_param_names_canonical(namespace.name, member)
+                {
+                    imported
+                        .ns_func_param_names
+                        .insert((item.def_id, member), names.to_vec());
+                }
+            }
+        }
+        imported
+    }
+
     let mut r#gen = go::GoCodegen::new(hir, analysis.types(), analysis.interner());
     if let Some(prefix) = private_nominal_prefix {
         r#gen.set_private_nominal_prefix(prefix, hir);
@@ -1085,6 +1145,12 @@ fn generate_go_from_analyzed(
     }
     r#gen.set_imported_static_fields(statics);
     r#gen.set_imported_structs(imported_structs);
+    let imported_comparable = go_imported_comparable_params(analysis, hir);
+    r#gen.set_imported_comparable_params(imported_comparable.nominals, imported_comparable.funcs);
+    r#gen.set_imported_function_param_names(
+        imported_comparable.ns_func_param_names,
+        imported_comparable.def_func_param_names,
+    );
     let output = r#gen.generate(hir, analysis.types(), analysis.interner())?;
     // WHY: a module with a lowered lane launch names `faberGeneratedWorkerCount`,
     // so it always carries the declaration (the runtime default when the

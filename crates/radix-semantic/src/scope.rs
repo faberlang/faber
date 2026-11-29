@@ -380,6 +380,10 @@ pub struct ImportedFileInterface {
     /// Exported functions assigned to `RadixLane::Air`.
     air_callables: FxHashSet<LexSymbol>,
     eligibility_contracts: FxHashMap<LexSymbol, InterfaceEligibilityContract>,
+    /// Precomputed `comparable` typus-parameter flags for exported generic functions.
+    comparable_functions: FxHashMap<LexSymbol, Vec<bool>>,
+    /// Declared parameter names for exported functions.
+    function_param_names: FxHashMap<LexSymbol, Vec<LexSymbol>>,
 }
 
 /// Remapped contract for a single imported file export.
@@ -1136,6 +1140,7 @@ pub struct Resolver {
     unavailable_bindings: FxHashMap<DefId, Vec<InterfaceUnavailable>>,
     /// Declaration parameter names of imported implendum exports.
     imported_contract_type_params: FxHashMap<DefId, Vec<LexSymbol>>,
+    imported_comparable_nominals: FxHashMap<DefId, Vec<bool>>,
     /// Declaration parameter names of imported generic enum exports, keyed by
     /// the consumer enum `DefId`. Variant payload fields reference these names,
     /// so construction needs them to substitute applied witnesses.
@@ -1215,6 +1220,7 @@ impl Resolver {
             selective_air_callables: FxHashMap::default(),
             unavailable_bindings: FxHashMap::default(),
             imported_contract_type_params: FxHashMap::default(),
+            imported_comparable_nominals: FxHashMap::default(),
             imported_enum_type_params: FxHashMap::default(),
             imported_contract_roles: FxHashMap::default(),
         }
@@ -3098,6 +3104,8 @@ impl Resolver {
                     ImportedFileInterface {
                         exports,
                         tensor_edge_policy_requirements: FxHashMap::default(),
+                        comparable_functions: FxHashMap::default(),
+                        function_param_names: FxHashMap::default(),
                         canonical_exports,
                         strict_members: false,
                         identity,

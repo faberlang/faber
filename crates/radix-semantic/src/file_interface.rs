@@ -74,6 +74,11 @@ pub struct FileInterface {
     pub field_walk_templates: BTreeMap<String, Option<InterfaceFieldWalkTemplate>>,
     /// Consumer-visible and canonical names of exported functions assigned to `RadixLane::Air`.
     pub air_callables: BTreeSet<String>,
+    /// Precomputed `comparable` typus-parameter flags for exported generic
+    /// declarations (nominals and functions), keyed by export name.
+    pub comparable_type_params: BTreeMap<String, Vec<bool>>,
+    /// Declared parameter names for exported functions, keyed by export name.
+    pub function_param_names: BTreeMap<String, Vec<String>>,
 }
 
 impl FileInterface {

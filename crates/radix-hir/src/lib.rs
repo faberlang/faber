@@ -26,6 +26,7 @@
 //! public paths keep one spelling.
 
 pub mod capture;
+pub mod comparable_keys;
 pub mod failable;
 mod nodes;
 #[cfg(test)]
