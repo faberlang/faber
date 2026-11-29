@@ -192,7 +192,8 @@ fn monomorphization_budget_boundary_refuses_the_1025th_key() {
 /// Later merges folded rank-one and shared-operand matrix products, which
 /// removed several helper instances, so these workloads no longer cross the
 /// old 64-key cap; the 70-key budget tests above carry that proof, and the
-/// measured counts stay printed here so further drift stays visible.
+/// measured merged-package totals stay printed here so further drift stays
+/// visible; they are not separate per-pass admission counts.
 #[test]
 fn monomorphization_muon_workloads() {
     let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -212,7 +213,7 @@ fn monomorphization_muon_workloads() {
         let keys = published_key_count(&entry, &["1".to_owned()]).unwrap_or_else(|errors| {
             panic!("restored {name} workload must compile under the shared budget: {errors:?}")
         });
-        println!("{name}: {keys} published generic keys");
+        println!("{name}: {keys} total published generic keys");
         assert!(
             keys >= 60,
             "the unfused helper set must keep its breadth; expected at least 60 keys, got {keys}"
