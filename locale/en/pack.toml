@@ -2697,8 +2697,8 @@ message = "a `via` policy argument cannot appear in a type position"
 help = "supply a type argument here, or pass `<via ...>` only for a declared `via` parameter"
 
 [diagnostics.SEM008.issues.reducta_lockstep_unsupported]
-message = "lockstep reduction lowering is not implemented"
-help = "Reduce one source for now; a head that joins sources with `{et}` has no lowering yet."
+message = "this lockstep reduction shape is not supported by the selected target"
+help = "Use a plain integer-range lockstep head on Haskell or COBOL, or remove `with` and reduce one source at a time."
 
 [diagnostics.SEM008.issues.reducta_carry_not_lowered]
 message = "carried-state reduction lowering is not implemented"

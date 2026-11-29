@@ -2306,8 +2306,8 @@ message = "argumentum `via` in loco typi apparere non potest"
 help = "da typum hic, aut scribe `<via ...>` solum pro parametro `via` declarato"
 
 [diagnostics.SEM008.issues.reducta_lockstep_unsupported]
-message = "demissio reductionis lockstep nondum effecta est"
-help = "Unum fontem nunc reduc; caput quod fontes `{et}` iungit demissionem nondum habet."
+message = "haec forma reductionis lockstep in hoc scopo non sustinetur"
+help = "Caput simplex cum intervallis integris lockstep in scopo Haskell vel COBOL utere, aut fontes separatim reduc."
 
 [diagnostics.SEM008.issues.reducta_carry_not_lowered]
 message = "demissio reductionis cum statu translato nondum effecta est"

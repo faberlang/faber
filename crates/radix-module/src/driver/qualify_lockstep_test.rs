@@ -6,7 +6,7 @@ use crate::hir::visit::HirVisitor;
 use crate::hir::{HirBlock, HirExpression, HirExpressionKind, HirId, HirStatement, HirStatementKind};
 use radix_hir::HirReductionLockstep;
 use radix_lexer::{Span, Symbol};
-use radix_types::{DefId, IndexExpr, Primitive, Type};
+use radix_types::{DefId, IndexExpr, NumericWidth, Primitive, Type};
 
 const FIRST: DefId = DefId(301);
 const SECOND: DefId = DefId(302);
@@ -262,9 +262,9 @@ fn authored_range_lockstep_reaches_qualification() {
             let mut unit = analyze_source(&Session::new(analysis_cfg), "ranges.fab", source, AnalyzeRequest::default())
                 .unwrap_or_else(|errors| panic!("{source}: {errors:?}"));
             assert_eq!(lockstep_count(&unit), 1);
-            if target == Target::HirHaskell {
-                // The Haskell emitter lowers the plain range shape: qualification
-                // admits it and the authored lockstep head stays in the HIR.
+            if matches!(target, Target::HirHaskell | Target::HirCobol) {
+                // Haskell and COBOL lower plain range walks; COBOL's qualification
+                // check additionally verifies the emitter's result/operator subset.
                 qualify_for_target(&mut unit, &cfg, "ranges.fab", source)
                     .unwrap_or_else(|errors| panic!("{target:?}: {source}: {errors:?}"));
                 assert_eq!(lockstep_count(&unit), 1, "{target:?} keeps the authored head");
@@ -277,6 +277,142 @@ fn authored_range_lockstep_reaches_qualification() {
             assert_eq!(errors[0].args.len(), 1);
             assert_eq!(errors[0].args[0].name, "issue");
             assert_eq!(errors[0].args[0].value, "reducta_lockstep_unsupported");
+        }
+    }
+}
+
+#[test]
+fn cobol_range_lockstep_refuses_unsupported_results_identity_and_metadata() {
+    let source = "main { print reduce via max exclusive 2 with exclusive 2 let i with j { return i + j } }";
+    for refusal in [
+        "identity",
+        "walk-coordinate",
+        "range-variable",
+        "lockstep-range-variable",
+    ] {
+        let mut unit = analyze_source(
+            &Session::new(
+                Config::default()
+                    .with_dev_locale_root()
+                    .with_target(Target::HirFaber),
+            ),
+            "unsupported.fab",
+            source,
+            AnalyzeRequest::default(),
+        )
+        .expect("analyze supported baseline");
+        let HirStatementKind::Expr(print) = &mut unit.hir.entry.as_mut().unwrap().statements[0].kind else {
+            panic!("print statement")
+        };
+        let HirExpressionKind::Scribe(_, args) = &mut print.kind else {
+            panic!("print expression")
+        };
+        let HirExpressionKind::Reduction {
+            source: range_source_expr,
+            lockstep,
+            binding,
+            identity,
+            walk_coordinates,
+            ..
+        } = &mut args[0].kind
+        else {
+            panic!("reduction")
+        };
+        if refusal == "identity" {
+            let integer = unit.types.primitive(Primitive::Numerus);
+            *identity = Some(Box::new(HirExpression {
+                id: HirId(901),
+                kind: HirExpressionKind::Literal(radix_hir::HirLiteral::Int(0)),
+                ty: Some(integer),
+                span: Span::default(),
+            }));
+        } else if refusal == "walk-coordinate" {
+            walk_coordinates.push(binding.expect("range binder"));
+        } else if refusal == "range-variable" {
+            range_source_expr.kind = HirExpressionKind::Path(DefId(999));
+        } else {
+            lockstep[0].source.kind = HirExpressionKind::Path(DefId(999));
+        }
+        let errors = qualify_for_target(
+            &mut unit,
+            &Config::default()
+                .with_dev_locale_root()
+                .with_target(Target::HirCobol),
+            "unsupported.fab",
+            source,
+        )
+        .expect_err("unsupported metadata must remain refused");
+        assert_eq!(errors[0].code, Some("SEM008"));
+        assert_eq!(errors[0].issue(), Some("reducta_lockstep_unsupported"));
+    }
+
+    let float_source = "main { print reduce via sum exclusive 2 with exclusive 2 let i with j { return 1.5 } }";
+    let mut unit = analyze_source(
+        &Session::new(
+            Config::default()
+                .with_dev_locale_root()
+                .with_target(Target::HirFaber),
+        ),
+        "unsupported_result.fab",
+        float_source,
+        AnalyzeRequest::default(),
+    )
+    .expect("analyze float reduction");
+    let errors = qualify_for_target(
+        &mut unit,
+        &Config::default()
+            .with_dev_locale_root()
+            .with_target(Target::HirCobol),
+        "unsupported_result.fab",
+        float_source,
+    )
+    .expect_err("unsupported result cell must be refused before emission");
+    assert_eq!(errors[0].issue(), Some("reducta_lockstep_unsupported"));
+}
+
+#[test]
+fn cobol_optional_lockstep_extrema_require_trapping_integer_payloads() {
+    let source = "main { print reduce via max exclusive 2 with exclusive 2 let i with j { return i + j } }";
+    for (name, payload_type, supported) in [
+        ("trapping", Type::SizedNumeric(Primitive::Numerus, NumericWidth::I32), true),
+        ("modular", Type::ModularWord(NumericWidth::U8), false),
+        ("saturating", Type::SaturatingWord(NumericWidth::U8), false),
+    ] {
+        let mut unit = analyze_source(
+            &Session::new(
+                Config::default()
+                    .with_dev_locale_root()
+                    .with_target(Target::HirFaber),
+            ),
+            "optional_result.fab",
+            source,
+            AnalyzeRequest::default(),
+        )
+        .expect("analyze optional extrema baseline");
+        let payload = unit.types.intern(payload_type);
+        let result = unit.types.intern(Type::Option(payload));
+        let HirStatementKind::Expr(print) = &mut unit.hir.entry.as_mut().unwrap().statements[0].kind else {
+            panic!("print statement")
+        };
+        let HirExpressionKind::Scribe(_, args) = &mut print.kind else {
+            panic!("print expression")
+        };
+        args[0].ty = Some(result);
+
+        let qualified = qualify_for_target(
+            &mut unit,
+            &Config::default()
+                .with_dev_locale_root()
+                .with_target(Target::HirCobol),
+            "optional_result.fab",
+            source,
+        );
+        if supported {
+            qualified.unwrap_or_else(|errors| panic!("{name} payload should be supported: {errors:?}"));
+        } else {
+            let errors = qualified.expect_err("non-trapping optional payload must be refused");
+            assert_eq!(errors[0].code, Some("SEM008"), "{name}");
+            assert_eq!(errors[0].issue(), Some("reducta_lockstep_unsupported"), "{name}");
         }
     }
 }

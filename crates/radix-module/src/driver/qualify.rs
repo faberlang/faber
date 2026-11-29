@@ -193,7 +193,7 @@ pub fn qualify_for_target(
         return Ok(());
     }
     crate::semantic::passes::reduction_lockstep_desugar::desugar(&mut unit.hir, &mut unit.types, &mut unit.interner);
-    if let Some(error) = qualify_lockstep::find(&unit.hir, target) {
+    if let Some(error) = qualify_lockstep::find(&unit.hir, target, &unit.types) {
         return Err(vec![Diagnostic::from_semantic_error(name, body, &error)]);
     }
     // Float folding precedes execution so the scratch evaluation view sees the same folded

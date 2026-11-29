@@ -1,29 +1,90 @@
-//! Qualification refusal for lockstep reductions that no lowering implements.
+//! Qualification refusal for lockstep reductions that a target cannot lower.
 //!
 //! Authored `et` clauses can join sources onto a reduction head, and the analyzed HIR keeps
 //! them as `lockstep` entries. Supported tensor heads are desugared before this scan;
-//! remaining heads are refused by name, except the plain range shape the Haskell emitter
-//! lowers. Faber re-emission and the FHIR artifact return before this check. The visitor
+//! remaining heads are refused by name except plain range forms supported by Haskell and
+//! COBOL. Faber re-emission and the FHIR artifact return before this check. The visitor
 //! reads the module without mutation, loading, or I/O and reports the first offending
 //! reduction in walk order.
 
 use crate::codegen::Target;
 use crate::hir::visit::{HirVisitor, walk_expr};
-use crate::hir::{HirExpression, HirExpressionKind, HirModule};
+use crate::hir::{HirBlock, HirExpression, HirExpressionKind, HirModule, HirStatementKind};
 use crate::semantic::{SemanticError, SemanticErrorKind};
+use radix_types::{NumericWidth, Primitive, SemanticMutability, Type, TypeId, TypeTable};
 
 /// Visitor that reports the first reduction carrying lockstep sources no lowering accepts.
-struct LockstepScan {
+struct LockstepScan<'a> {
     target: Target,
+    types: &'a TypeTable,
     found: Option<SemanticError>,
 }
 
-impl HirVisitor for LockstepScan {
+fn cobol_integer_cell(types: &TypeTable, ty: TypeId) -> bool {
+    match types.get(ty) {
+        Type::Primitive(Primitive::Numerus) => true,
+        Type::SizedNumeric(Primitive::Numerus, width) => *width != NumericWidth::D64,
+        Type::SaturatingWord(_) => true,
+        Type::ModularWord(width) => !matches!(width, NumericWidth::I64 | NumericWidth::U64 | NumericWidth::D64),
+        Type::Alias(_, inner)
+        | Type::Ref(SemanticMutability::Immutable | SemanticMutability::Own | SemanticMutability::Copy, inner) => {
+            cobol_integer_cell(types, *inner)
+        }
+        _ => false,
+    }
+}
+
+fn cobol_trapping_integer_cell(types: &TypeTable, ty: TypeId) -> bool {
+    match types.get(ty) {
+        Type::Primitive(Primitive::Numerus) => true,
+        Type::SizedNumeric(Primitive::Numerus, width) => *width != NumericWidth::D64,
+        Type::Alias(_, inner)
+        | Type::Ref(SemanticMutability::Immutable | SemanticMutability::Own | SemanticMutability::Copy, inner) => {
+            cobol_trapping_integer_cell(types, *inner)
+        }
+        _ => false,
+    }
+}
+
+fn range_source(types: &TypeTable, expr: &HirExpression) -> bool {
+    let Some(ty) = expr.ty else { return false };
+    let Type::Intervallum(bound, _) = types.get(ty) else {
+        return false;
+    };
+    cobol_integer_cell(types, *bound)
+}
+
+fn single_term(body: &HirBlock) -> bool {
+    matches!((body.statements.as_slice(), body.expr.as_deref()), ([], Some(_)))
+        || matches!((body.statements.as_slice(), body.expr.as_deref()), ([statement], None) if matches!(statement.kind, HirStatementKind::Redde(Some(_))))
+}
+
+fn cobol_result_supported(types: &TypeTable, op: radix_hir::HirReductionOp, ty: TypeId) -> bool {
+    if let Type::Alias(_, inner) = types.get(ty) {
+        return cobol_result_supported(types, op, *inner);
+    }
+    if matches!(op, radix_hir::HirReductionOp::All | radix_hir::HirReductionOp::Any) {
+        return matches!(types.get(ty), Type::Primitive(Primitive::Bivalens));
+    }
+    if matches!(types.get(ty), Type::Primitive(Primitive::Bivalens)) {
+        return false;
+    }
+    if let Type::Option(payload) = types.get(ty) {
+        return matches!(
+            op,
+            radix_hir::HirReductionOp::Max | radix_hir::HirReductionOp::Min | radix_hir::HirReductionOp::First
+        ) && cobol_trapping_integer_cell(types, *payload);
+    }
+    cobol_integer_cell(types, ty)
+}
+
+impl HirVisitor for LockstepScan<'_> {
     fn visit_expr(&mut self, expr: &HirExpression) {
         if self.found.is_some() {
             return;
         }
         if let HirExpressionKind::Reduction {
+            op,
             source,
             lockstep,
             coordinates,
@@ -31,25 +92,68 @@ impl HirVisitor for LockstepScan {
             group,
             filum,
             binding,
+            filter,
             body,
+            identity,
+            mutable,
             ..
         } = &expr.kind
             && !lockstep.is_empty()
         {
-            // The Haskell emitter lowers only the plain shape: every source is a
-            // range and the head binds a written body item. An accepted head keeps
-            // being walked, so a nested unsupported lockstep still refuses.
-            let supported = self.target == Target::HirHaskell
-                && binding.is_some()
-                && body.is_some()
-                && coordinates.is_empty()
-                && walk_coordinates.is_empty()
-                && group.is_none()
-                && !*filum
-                && matches!(source.kind, HirExpressionKind::Intervallum { .. })
+            let range_kinds = matches!(source.kind, HirExpressionKind::Intervallum { .. })
                 && lockstep
                     .iter()
                     .all(|joined| matches!(joined.source.kind, HirExpressionKind::Intervallum { .. }));
+            let supported = match self.target {
+                Target::HirHaskell => {
+                    binding.is_some()
+                        && body.is_some()
+                        && coordinates.is_empty()
+                        && walk_coordinates.is_empty()
+                        && group.is_none()
+                        && !*filum
+                        && range_kinds
+                }
+                Target::HirCobol => {
+                    let cobol_shape = binding.is_some()
+                        && body.as_ref().is_some_and(single_term)
+                        && coordinates.is_empty()
+                        && walk_coordinates.is_empty()
+                        && group.is_none()
+                        && !*filum
+                        && filter.is_none()
+                        && !*mutable
+                        && range_kinds
+                        && range_source(self.types, source)
+                        && lockstep
+                            .iter()
+                            .all(|joined| range_source(self.types, &joined.source));
+                    let result_supported = expr
+                        .ty
+                        .is_some_and(|ty| cobol_result_supported(self.types, *op, ty));
+                    let op_supported = matches!(
+                        op,
+                        radix_hir::HirReductionOp::Sum
+                            | radix_hir::HirReductionOp::Product
+                            | radix_hir::HirReductionOp::Count
+                            | radix_hir::HirReductionOp::All
+                            | radix_hir::HirReductionOp::Any
+                            | radix_hir::HirReductionOp::Max
+                            | radix_hir::HirReductionOp::Min
+                            | radix_hir::HirReductionOp::First
+                    );
+                    cobol_shape
+                        && op_supported
+                        && result_supported
+                        && !(matches!(
+                            op,
+                            radix_hir::HirReductionOp::Max
+                                | radix_hir::HirReductionOp::Min
+                                | radix_hir::HirReductionOp::First
+                        ) && identity.is_some())
+                }
+                _ => false,
+            };
             if !supported {
                 self.found = Some(
                     SemanticError::structured(SemanticErrorKind::LoweringError, expr.span)
@@ -58,6 +162,7 @@ impl HirVisitor for LockstepScan {
                 return;
             }
         }
+        // Accepted heads are still walked so nested unsupported lockstep refuses too.
         walk_expr(self, expr);
     }
 }
@@ -65,11 +170,10 @@ impl HirVisitor for LockstepScan {
 /// The first lockstep reduction in the module that no lowering accepts, as a named refusal;
 /// `None` when `target` lowers every lockstep head present.
 ///
-/// The module must be coherently analyzed; this check reads `lockstep` fields only and never
-/// resolves definitions or interned names. Walk order picks the reported site, not severity.
+/// The module and type table must be coherently analyzed. Walk order picks the reported site.
 #[must_use]
-pub fn find(hir: &HirModule, target: Target) -> Option<SemanticError> {
-    let mut scan = LockstepScan { target, found: None };
+pub fn find(hir: &HirModule, target: Target, types: &TypeTable) -> Option<SemanticError> {
+    let mut scan = LockstepScan { target, types, found: None };
     scan.visit_program(hir);
     scan.found
 }
