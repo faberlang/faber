@@ -2871,6 +2871,13 @@ fn bounded_buffer_peels_an_alias_and_one_access_marker() {
     let marked = types.reference(SemanticMutability::Immutable, bounded_queue);
     let alias_through_marker = types.intern(Type::Alias(DefId(702), marked));
     assert!(types.is_bounded_buffer(alias_through_marker));
+    let marked_alias = types.reference(SemanticMutability::Immutable, alias);
+    assert!(types.is_bounded_buffer(marked_alias));
+
+    let unbounded_queue = types.queue(int);
+    let unbounded_alias = types.intern(Type::Alias(DefId(703), unbounded_queue));
+    let marked_unbounded = types.reference(SemanticMutability::Immutable, unbounded_alias);
+    assert!(!types.is_bounded_buffer(marked_unbounded));
 }
 
 #[test]
