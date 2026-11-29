@@ -3122,7 +3122,8 @@ pub struct RadixLaneAnnotation {
 )]
 pub enum KernelTier {
     /// IEEE-correct float math with FMA contraction, reduction reordering and
-    /// published-bound transcendentals; unproven index checks stay.
+    /// published-bound transcendentals; unproven index checks stay. At every
+    /// tier, determinism governs float extremum zero ties and NaN payloads.
     #[default]
     Default,
     /// Adds approximate `/` and `sqrt`, fast transcendentals, flush-to-zero
