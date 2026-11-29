@@ -10,6 +10,40 @@ use crate::test_support::{
 };
 use radix_syntax::AnnotationKind;
 
+#[test]
+fn latin_retired_fragment_forms_keep_identity_and_span() {
+    for source in [
+        "nucleum helper() fragment { }\n",
+        "@ nucleum fragment\nfunctio helper() { }\n",
+        "@ nucleum { fragment = verum }\nfunctio helper() { }\n",
+        "@ nucleum { fragment = falsum }\nfunctio helper() { }\n",
+    ] {
+        let result = parse_program_la(source);
+        let error = result
+            .errors
+            .iter()
+            .find(|error| {
+                error.kind == ParseErrorKind::AnnotationInvalid
+                    && error.args.iter().any(|arg| {
+                        arg.name == "issue" && arg.value == "nucleum_fragment_mode_retired"
+                    })
+            })
+            .unwrap_or_else(|| {
+                panic!(
+                    "missing retirement diagnostic for {source:?}: {:?}",
+                    result.errors
+                )
+            });
+        assert_eq!(error.span, span_for(source, "fragment"));
+        assert!(
+            error
+                .args
+                .iter()
+                .any(|arg| arg.name == "keyword" && arg.value == "fragment")
+        );
+    }
+}
+
 fn first_annotation_kind(source: &str) -> AnnotationKindSnapshot {
     let result = parse_ok_la(source);
     let program = result.program.as_ref().expect("program");
