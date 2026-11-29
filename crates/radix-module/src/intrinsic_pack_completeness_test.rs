@@ -97,6 +97,17 @@ const EN_KEPT_IDENTITY: &[&str] = &[
     "bits",
     // keywords — proper name; the project's own spelling, kept by default.
     "radix",
+    // keywords — conversion policy words (`x ↦ T via Policy`) and their
+    // rounding-mode surfaces: settled C/protocol terms of art (#3174).
+    "le",
+    "be",
+    "hex",
+    "bin",
+    "oct",
+    "code",
+    "ceil",
+    "trunc",
+    "half_even",
     // types — English words and settled programming terms of art.
     "ascii",
     "regex",
@@ -110,6 +121,11 @@ const EN_KEPT_IDENTITY: &[&str] = &[
     "series",
     "census",
     "trapped",
+    // types — fault unions that keep the la registry spelling by design;
+    // only ConversioFault and ArithmeticaFault re-spell for readers.
+    "IndexFault",
+    "MapFault",
+    "RangeFault",
     // intrinsics — English words and verbs.
     "compare_exchange",
     "exchange",
@@ -156,6 +172,21 @@ const EN_KEPT_IDENTITY: &[&str] = &[
     "ln",
     "log10",
     "abs",
+    // intrinsics — base-2 exponential, shifted-log complement and hypot keep
+    // the standard math names as their surface (operator ruling 2026-10-31,
+    // #443): exp2, log2, expm1, log1p, hypot.
+    "exp2",
+    "log2",
+    "expm1",
+    "log1p",
+    "hypot",
+    // intrinsics — ASCII spellings of the ⊆/⊇ set-relation methods and the
+    // C math library helpers conj/ldexp: standard names with no settled
+    // replacement.
+    "subseteq",
+    "supseteq",
+    "conj",
+    "ldexp",
     // intrinsics — the scalar numeric family's canonical keys are the standard
     // math names (operator ruling 2026-11-25): sign, floor, round, ceiling,
     // truncate, power, clamp.

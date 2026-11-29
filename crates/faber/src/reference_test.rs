@@ -74,7 +74,7 @@ fn embedded_registry_loads_canonical_and_legacy_entries() {
     // Two extrema terms and their legacy redirects are included.
     // Pinned in the private workspace only: the public export strips private exempla.
     if crate::explain_test::private_workspace() {
-        assert_eq!(registry.entries().len(), 227);
+        assert_eq!(registry.entries().len(), 232);
     }
     assert!(registry.lookup("functio").is_some());
     assert!(matches!(registry.lookup("=="), Some(Lookup::Legacy { .. })));
