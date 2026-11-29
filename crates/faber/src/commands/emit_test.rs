@@ -546,3 +546,59 @@ fn rust_host_worker_direct_emit_preserves_selected_policy() {
         }
     }
 }
+
+#[cfg(feature = "hir-rust")]
+#[test]
+fn rust_host_worker_package_analysis_retry_preserves_policy() {
+    use radix::module::driver::HostWorkerCount;
+    let dir = tempfile::tempdir().expect("temp dir");
+    fixture(dir.path(), "consts.fab", CONSTS);
+    let consumer = fixture(
+        dir.path(),
+        "consumer.fab",
+        "+++\nlocale = \"en\"\n+++\n\nimport from \"./consts\" consts\n\nconst int G = comptime {\n    return consts.seven()\n}\n\nmain {\n    print G\n}\n",
+    );
+    let lane = fixture(
+        dir.path(),
+        "lanes.fab",
+        "+++\nlocale = \"la\"\n+++\n@ nucleum\n@ publica\nfunctio lane_host(varia tensor<f32, [4]> out, de tensor<f32, [4]> src) → vacuum {\n    itera ex src apud [i] filum lane sit value {\n        out[i] ← value\n    }\n}\n",
+    );
+    let source_command = emit_command(&consumer, Target::HirRust);
+    let pack = code_pack(&source_command);
+    let lane_command = emit_command(&lane, Target::HirRust);
+    for (policy, expected, forbidden) in [
+        (
+            Some(HostWorkerCount::Fixed(
+                std::num::NonZeroU32::new(1).unwrap(),
+            )),
+            "= 1usize; let ",
+            "available_parallelism()",
+        ),
+        (None, "available_parallelism()", "= 1usize; let "),
+    ] {
+        let refused = single_file_result(&source_command, pack.as_ref());
+        assert!(
+            issues(&refused)
+                .iter()
+                .any(|issue| issue == "praefixum_import_unavailable")
+        );
+        let retry = emit::PackageAnalysisRetry {
+            host_worker_count: policy,
+            ..emit::PackageAnalysisRetry::from(&lane_command)
+        };
+        let result = emit::retry_single_file_via_package_analysis(retry, None, refused);
+        let Some(radix::Output::Rust(output)) = result.output else {
+            panic!("expected Rust output: {:?}", result.diagnostics);
+        };
+        assert!(
+            output.code.contains(expected),
+            "missing policy: {}",
+            output.code
+        );
+        assert!(
+            !output.code.contains(forbidden),
+            "wrong policy: {}",
+            output.code
+        );
+    }
+}

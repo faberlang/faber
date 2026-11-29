@@ -1169,6 +1169,7 @@ fn check_target_refusals_with_routing(
                     target,
                     output_mode: OutputMode::Application,
                     module_name: None,
+                    host_worker_count: None,
                 },
                 code_pack.as_ref(),
                 result,

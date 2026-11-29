@@ -43,6 +43,8 @@ pub(super) struct PackageAnalysisRetry<'a> {
     pub output_mode: OutputMode,
     /// Explicit library-mode module name; `None` retains the driver's default naming policy.
     pub module_name: Option<&'a str>,
+    /// Explicit emitted-host worker policy, if selected.
+    pub host_worker_count: Option<radix::module::driver::HostWorkerCount>,
 }
 
 impl<'a> From<&'a EmitCommand> for PackageAnalysisRetry<'a> {
@@ -53,6 +55,7 @@ impl<'a> From<&'a EmitCommand> for PackageAnalysisRetry<'a> {
             target: command.target,
             output_mode: command.output_mode,
             module_name: command.module_name.as_deref(),
+            host_worker_count: None,
         }
     }
 }
@@ -477,7 +480,10 @@ pub(super) fn compile_regular_single_file_emit(
         result
     } else {
         retry_single_file_via_package_analysis(
-            PackageAnalysisRetry::from(command),
+            PackageAnalysisRetry {
+                host_worker_count,
+                ..PackageAnalysisRetry::from(command)
+            },
             code_pack,
             result,
         )
@@ -949,6 +955,10 @@ pub(super) fn package_analysis_config(
         .with_output_mode(retry.output_mode);
     let config = match retry.module_name {
         Some(name) => config.with_module_name(Some(name.to_owned())),
+        None => config,
+    };
+    let config = match retry.host_worker_count {
+        Some(count) => config.with_host_worker_count(count),
         None => config,
     };
     match code_pack {
