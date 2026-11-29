@@ -1,6 +1,41 @@
 use super::*;
 
 #[test]
+fn byte_list_view_reads_both_backings_without_owning_them() {
+    let arena = crate::test_arena_ptr();
+    let list = list_new_from(arena, &[(TAG_BITS, 195), (TAG_BITS, 191)]);
+    let text = text_new(arena, "ÿ".as_bytes());
+    let backing = unsafe { &*list };
+    let bytes = unsafe { text_bytes(text) };
+    for view in [ByteListView::List(backing), ByteListView::Text(bytes)] {
+        assert_eq!(view.len(), 2);
+        assert_eq!(view.get(0), Some(195));
+        assert_eq!(view.get(1), Some(191));
+        assert_eq!(view.get(-1), None);
+        assert_eq!(view.get(2), None);
+        assert_eq!(view.get(i64::MAX), None);
+        let copy = view.slice(arena, 1, i64::MAX);
+        assert_eq!(
+            unsafe { list_ref(copy) }.items.as_slice(),
+            &[(TAG_BITS, 191)]
+        );
+        let empty = view.slice(arena, 2, 1);
+        assert!(unsafe { list_ref(empty) }.items.as_slice().is_empty());
+    }
+    // Dropping the views leaves both original handles usable.
+    assert_eq!(unsafe { __faber_clif_v1_list_get(arena, list, 1) }, 191);
+    assert_eq!(unsafe { text_bytes(text) }, "ÿ".as_bytes());
+    let empty_list = list_new_from(arena, &[]);
+    for empty in [
+        ByteListView::Text(&[]),
+        ByteListView::List(unsafe { &*empty_list }),
+    ] {
+        assert_eq!(empty.len(), 0);
+        assert_eq!(empty.get(0), None);
+    }
+}
+
+#[test]
 fn inf_runtime_does_not_allow_possible_truncation() {
     assert!(!include_str!("inf.rs").contains("clippy::cast_possible_truncation"));
 }

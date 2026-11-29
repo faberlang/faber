@@ -522,6 +522,46 @@ pub struct List {
     items: ArenaBuf<(i32, i64)>,
 }
 
+/// Read-only view of either existing list cells or text bytes. This internal
+/// building block does not own either backing allocation.
+#[allow(dead_code)]
+enum ByteListView<'a> {
+    List(&'a List),
+    Text(&'a [u8]),
+}
+
+#[allow(dead_code)]
+impl ByteListView<'_> {
+    fn len(&self) -> usize {
+        match self {
+            Self::List(list) => list.items.len(),
+            Self::Text(bytes) => bytes.len(),
+        }
+    }
+
+    fn get(&self, index: i64) -> Option<i64> {
+        let index = usize::try_from(index).ok()?;
+        match self {
+            Self::List(list) => list.items.get(index).map(|(_, bits)| bits),
+            Self::Text(bytes) => bytes.get(index).copied().map(i64::from),
+        }
+    }
+
+    fn slice(&self, arena: *const Arena, start: i64, end: i64) -> *mut List {
+        let (start, end) = clamp_range(start, end, self.len());
+        match self {
+            Self::List(list) => list_new_from(arena, &list.items[start..end]),
+            Self::Text(bytes) => {
+                let mut items = ArenaBuf::with_capacity(arena, end - start);
+                for &byte in &bytes[start..end] {
+                    items.push(arena, (TAG_BITS, i64::from(byte)));
+                }
+                arena.put(List { items })
+            }
+        }
+    }
+}
+
 const TAG_INT: i32 = 0;
 const TAG_U64: i32 = 24;
 const TAG_FLOAT: i32 = 1;
