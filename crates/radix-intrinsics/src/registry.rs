@@ -1595,6 +1595,9 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         SameAsReceiver,
         CodegenOnly
     ),
+    // Matrix multiplication contracts the receiver's columns with the peer's rows, so
+    // neither argument nor result is the receiver type. Its specialized checker replaces
+    // these placeholder receiver recipes rather than admitting only a square product.
     intrinsic!(
         Matrix,
         "matmul",

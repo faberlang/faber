@@ -5,11 +5,37 @@
 //! and vector application (`applica`) with matching shapes, and reject shape
 //! mismatches or non-numeric element types with targeted diagnostics.
 
+use crate::SemanticError;
+use crate::test_support::analyze_source_la;
+
 fn accepts(source: &str) {
-    let result = crate::test_support::analyze_source_la(source);
+    let result = analyze_source_la(source);
     assert!(
         result.is_ok(),
         "expected typecheck ok: {:?}",
+        result.diagnostics
+    );
+}
+
+fn issue_of(err: &SemanticError) -> Option<&str> {
+    err.args
+        .iter()
+        .find(|arg| arg.name == "issue")
+        .map(|arg| arg.value.as_str())
+}
+
+fn rejects(source: &str, issue: &str) {
+    let result = analyze_source_la(source);
+    assert!(
+        !result.is_ok(),
+        "expected typecheck failure, but source was accepted:\n{source}"
+    );
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|err| err.is_error() && issue_of(err) == Some(issue)),
+        "expected issue `{issue}`, got: {:?}\n{source}",
         result.diagnostics
     );
 }
@@ -47,5 +73,40 @@ functio multiply(matrix<f32, [3, 2]> left, matrix<f32, [2, 4]> right) → matrix
     redde left.matmul(right)
 }
 ",
+    );
+}
+
+#[test]
+fn matrix_matmul_method_returns_symbolic_contraction() {
+    accepts(
+        r"
+functio multiply<magnitudo R, magnitudo K, magnitudo C>(matrix<f32, [R, K]> left, matrix<f32, [K, C]> right) → matrix<f32, [R, C]> {
+    redde left.matmul(right)
+}
+",
+    );
+}
+
+#[test]
+fn matrix_matmul_method_rejects_inner_dimension_mismatch() {
+    rejects(
+        r"
+functio multiply(matrix<f32, [3, 2]> left, matrix<f32, [4, 5]> right) → matrix<f32, [3, 5]> {
+    redde left.matmul(right)
+}
+",
+        "incompatible_tensor_index",
+    );
+}
+
+#[test]
+fn matrix_matmul_method_rejects_non_matrix_operand() {
+    rejects(
+        r"
+functio multiply(matrix<f32, [3, 2]> left) → matrix<f32, [3, 2]> {
+    redde left.matmul(1.0)
+}
+",
+        "argument_type_mismatch",
     );
 }
