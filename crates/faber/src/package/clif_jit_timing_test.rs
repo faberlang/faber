@@ -111,36 +111,41 @@ kind = "bin"
         stats,
         stats_reporter: None,
     };
-    std::fs::write(&entry, "main { print missing }\n").expect("source");
-    // Both --stats and --stats-file set the same routing.stats flag (`cli_test` pins that wiring).
-    let result = try_kernel_route(
-        KernelEntry::Default {
-            routing: &route(true),
-            note: false,
-        },
-        &entry,
-        &[],
-    );
-    let Err(DefaultDecline::Refused(diagnostics)) = result else {
-        panic!("stats must preserve preparation failure");
-    };
-    assert!(
-        diagnostics
-            .iter()
-            .any(|d| d.code == Some("SEM008") && d.issue() == Some("undefined_name")),
-        "{diagnostics:?}"
-    );
-    assert!(
-        try_kernel_route(
+    // Both a kernel-free package and a kernel package must preserve preparation errors.
+    for source in [
+        "main { print missing }\n",
+        "@ kernel\n@ public\nfn broken() → i32 { return missing }\nmain { print 0 }\n",
+    ] {
+        std::fs::write(&entry, source).expect("source");
+        let result = try_kernel_route(
             KernelEntry::Default {
-                routing: &route(false),
-                note: false
+                routing: &route(true),
+                note: false,
             },
             &entry,
-            &[]
-        )
-        .is_ok()
-    );
+            &[],
+        );
+        let Err(DefaultDecline::Refused(diagnostics)) = result else {
+            panic!("stats must preserve preparation failure");
+        };
+        assert!(
+            diagnostics
+                .iter()
+                .any(|d| d.code == Some("SEM008") && d.issue() == Some("undefined_name")),
+            "{diagnostics:?}"
+        );
+        assert!(
+            try_kernel_route(
+                KernelEntry::Default {
+                    routing: &route(false),
+                    note: false
+                },
+                &entry,
+                &[]
+            )
+            .is_ok()
+        );
+    }
 
     std::fs::write(&entry, "main { print 1 }\n").expect("source");
     assert!(matches!(
