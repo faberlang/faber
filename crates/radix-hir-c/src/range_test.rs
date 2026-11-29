@@ -1,6 +1,11 @@
 //! Range loops and the output kinds that share a statement position.
 
 use crate::test_support::{emitted, run_c};
+use radix_codegen_shared::{Codegen, CodegenError};
+use radix_hir::{
+    HirBlock, HirExpression, HirExpressionKind, HirId, HirLiteral, HirModule, HirStatement,
+    HirStatementKind,
+};
 
 #[test]
 fn an_inclusive_walk_to_the_cap_uses_the_checked_native_counter() {
@@ -132,7 +137,6 @@ fn presentation_free_range_callers() {
 
 #[test]
 fn implied_stepped_reduction_hir_traps_on_empty_walk() {
-    use radix_codegen_shared::Codegen;
     use radix_hir::{HirExpressionKind as E, HirStatementKind as S};
     use radix_module::driver::{AnalyzeRequest, Config, Session, analyze_source};
 
@@ -266,9 +270,364 @@ fn presentation_free_first_empty_range_evaluates_and_checks_step() {
     }
 }
 
-// Surface analysis currently refuses range lockstep. Build the same typed HIR
-// from an accepted nested walk without relaxing that frontend refusal.
-fn lockstep_from_nested(source: &str) -> String {
+// Surface analysis refuses range lockstep, and guarded heads have no accepted
+// spelling at all, so the heads below are built directly: range-bearing ones by
+// rewriting an accepted nested walk (the binders keep their analyzed names),
+// shape violations from bare HIR. Direct emitter tests check the output at
+// the refusal boundary rather than relying on generation discarding it.
+fn construct_of(error: &CodegenError) -> String {
+    error
+        .args
+        .iter()
+        .find(|arg| arg.name == "construct")
+        .map(|arg| arg.value.clone())
+        .expect("refusal carries a construct")
+}
+
+fn issue_of(error: &CodegenError) -> String {
+    error
+        .args
+        .iter()
+        .find(|arg| arg.name == "issue")
+        .map(|arg| arg.value.clone())
+        .expect("refusal carries an issue")
+}
+
+fn lockstep_refusal_from_nested(source: &str) -> CodegenError {
+    lockstep_from_nested(source).expect_err("a guarded lockstep head must be refused")
+}
+
+/// Build an `IteraLockstep` statement over the given sources with the asked
+/// binder and coordinate counts and generate it, expecting the refusal. The
+/// binders stay unresolved: every guarded shape is refused before emission.
+fn direct_lockstep_error(
+    sources: Vec<radix_hir::HirExpression>,
+    binder_count: usize,
+    coordinate_count: usize,
+) -> CodegenError {
+    use radix_hir::{HirExpressionKind as E, HirStatementKind as S};
+    use radix_lexer::{Interner, Span};
+    use radix_types::{Primitive, TypeTable};
+
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+    let numerus = types.primitive(Primitive::Numerus);
+    let _list = types.array(numerus);
+    let span = Span::default();
+    let mut bindings = Vec::new();
+    for index in 0..binder_count {
+        bindings.push((
+            radix_hir::DefId(index as u32 + 1),
+            interner.intern(&format!("b{index}")),
+        ));
+    }
+    let mut coordinates = Vec::new();
+    for index in 0..coordinate_count {
+        coordinates.push((
+            radix_hir::DefId(index as u32 + 91),
+            interner.intern(&format!("c{index}")),
+        ));
+    }
+    let statement = HirStatement {
+        id: HirId(40),
+        kind: S::Expr(HirExpression {
+            id: HirId(41),
+            kind: E::IteraLockstep {
+                sources,
+                coordinates,
+                bindings,
+                body: HirBlock::simple(Vec::new(), None, span),
+                mutable: false,
+            },
+            ty: Some(numerus),
+            span,
+        }),
+        span,
+    };
+    let hir = HirModule {
+        items: Vec::new(),
+        entry: Some(HirBlock::simple(vec![statement], None, span)),
+        entry_annotations: Vec::new(),
+        entry_args_name: None,
+        entry_is_async: false,
+    };
+    let codegen = crate::CCodegen::new(&hir, &interner);
+    let instances = crate::instance::InstanceTable::collect(&hir, &types).unwrap();
+    let function_instance_floor = 0;
+    let captured_cells = crate::closure::closure_captured_defs(&hir);
+    let arena = false;
+    use crate::{FxHashMap, FxHashSet, Namer, Returns, Support};
+    let mut emitter = crate::Emitter {
+        names: &codegen.names,
+        types: &types,
+        instances: &instances,
+        subst: None,
+        scope: Namer::program_scope(),
+        items_scope: Namer::program_scope(),
+        locals: FxHashMap::default(),
+        functions: FxHashMap::default(),
+        scalar_helpers: FxHashMap::default(),
+        generator_functions: hir
+            .items
+            .iter()
+            .filter_map(|item| match &item.kind {
+                radix_hir::HirItemKind::Function(function) if function.is_generator => {
+                    Some(item.def_id)
+                }
+                _ => None,
+            })
+            .collect(),
+        called: FxHashSet::default(),
+        current: None,
+        entry_args: None,
+        uses_args: false,
+        fac_exits: Vec::new(),
+        unbounded_literals: false,
+        support: Support::default(),
+        depth: 0,
+        loops: 0,
+        returns: Returns::Main,
+        temps: 0,
+        grid_reduction_seq: 0,
+        lane_kernel_seq: 0,
+        lane_store_log: None,
+        lane_slice_views: FxHashMap::default(),
+        lane_fault_class: None,
+        lane_kernel_helpers: Vec::new(),
+        arena,
+        genera: FxHashMap::default(),
+        genus_list_elements: FxHashSet::default(),
+        vectors: std::collections::BTreeSet::new(),
+        vector_shows: std::collections::BTreeSet::new(),
+        matrices: std::collections::BTreeSet::new(),
+        matrix_shows: std::collections::BTreeSet::new(),
+        shows: Vec::new(),
+        copies: Vec::new(),
+        generics: FxHashSet::default(),
+        generic_functions: FxHashMap::default(),
+        size_param_axes: FxHashMap::default(),
+        generic_instances: Vec::new(),
+        generic_instance_names: FxHashMap::default(),
+        function_substs: FxHashMap::default(),
+        pending_function_instances: Vec::new(),
+        function_instances: FxHashMap::default(),
+        next_function_instance: instances.next_free().saturating_sub(1),
+        function_instance_floor,
+        variants: FxHashMap::default(),
+        equals: Vec::new(),
+        ref_params: FxHashSet::default(),
+        closures: Vec::new(),
+        grid_reduction_helpers: Vec::new(),
+        thunks: Vec::new(),
+        thunk_names: FxHashMap::default(),
+        mutable_defs: FxHashSet::default(),
+        captured_cells,
+        text_literals: Vec::new(),
+        text_literal_index: FxHashMap::default(),
+        modular_mode: crate::expr::ModularMode::PreserveWide,
+        closure_seq: 0,
+        channels: Vec::new(),
+        channel_types: FxHashMap::default(),
+        channel_handlers: FxHashSet::default(),
+        imported_functions: codegen.imported_functions.clone(),
+        module_bindings: codegen.module_bindings.clone(),
+        exported_functions: codegen.exported_functions.clone(),
+        module_only: codegen.module_only,
+        package_mode: codegen.package_mode,
+        used_imports: Vec::new(),
+        used_import_names: FxHashSet::default(),
+        cli: codegen.cli.clone(),
+        discard_binding_exprs: codegen.discard_binding_exprs.clone(),
+        word_routes: codegen.word_routes.clone(),
+        cli_bindings: FxHashMap::default(),
+        cli_entry_var: None,
+        awaiting_async_function: None,
+        frame: None,
+        generator_frames: Vec::new(),
+    };
+    let mut out = String::from("sentinel");
+    let error = emitter
+        .statement(&mut out, &hir.entry.as_ref().unwrap().statements[0])
+        .expect_err("a guarded lockstep head must be refused");
+    assert_eq!(out, "sentinel");
+    error
+}
+
+fn direct_list_source(numerus: radix_types::TypeId, list: radix_types::TypeId) -> HirExpression {
+    let span = radix_lexer::Span::default();
+    HirExpression {
+        id: HirId(50),
+        kind: HirExpressionKind::Array(vec![radix_hir::HirArrayElement::Expr(HirExpression {
+            id: HirId(51),
+            kind: HirExpressionKind::Literal(HirLiteral::Int(7)),
+            ty: Some(numerus),
+            span,
+        })]),
+        ty: Some(list),
+        span,
+    }
+}
+
+fn direct_range_source(numerus: radix_types::TypeId) -> HirExpression {
+    let span = radix_lexer::Span::default();
+    let literal = |value: i64, id: HirId| HirExpression {
+        id,
+        kind: HirExpressionKind::Literal(HirLiteral::Int(value as u64)),
+        ty: Some(numerus),
+        span,
+    };
+    HirExpression {
+        id: HirId(52),
+        kind: HirExpressionKind::Intervallum {
+            start: Box::new(literal(0, HirId(53))),
+            end: Box::new(literal(2, HirId(54))),
+            step: None,
+            implied_start: true,
+            kind: radix_hir::HirRangeKind::Exclusive,
+        },
+        ty: Some(numerus),
+        span,
+    }
+}
+
+/// Implied ranges refuse before any source is evaluated or any walk output is
+/// opened: every bound and stride here prints when evaluated, and refusal
+/// abandons partial output, so none of it can appear.
+#[test]
+fn lockstep_implied_ranges_refuse_before_any_source_emits() {
+    let source = "fn bound() → int { print 10\n return 3 }\nfn stride() → int { print 20\n return 1 }\nfn other() → int { print 30\n return 2 }\nmain {\n for exclusive bound() step stride(), inclusive other() let i, j { print i, j }\n}";
+    let error = lockstep_refusal_from_nested(source);
+    assert_eq!(issue_of(&error), "c_target_unsupported_not_yet");
+    assert_eq!(construct_of(&error), "range lockstep");
+}
+
+/// A range whose stride would trap at runtime is refused at generation, before
+/// the stride expression is ever read or run.
+#[test]
+fn lockstep_refusal_precedes_the_range_stride_read() {
+    let source = "fn bad() → int { print 42\n return -1 }\nmain {\n for exclusive 0, range 0 … 3 step bad() let i, j { print i, j }\n}";
+    let error = lockstep_refusal_from_nested(source);
+    assert_eq!(construct_of(&error), "range lockstep");
+}
+
+/// A range after a list and a list after a range both refuse: the scan walks
+/// the whole head, so the position of the range never matters.
+#[test]
+fn lockstep_refuses_a_range_after_a_list_and_a_list_after_a_range() {
+    let range_after_list = "main {\n for from [10, 20], exclusive 2 let i, j { print i, j }\n}";
+    let error = lockstep_refusal_from_nested(range_after_list);
+    assert_eq!(construct_of(&error), "range lockstep");
+    let list_after_range = "main {\n for exclusive 2, from [10, 20] let i, j { print i, j }\n}";
+    let error = lockstep_refusal_from_nested(list_after_range);
+    assert_eq!(construct_of(&error), "range lockstep");
+}
+
+/// The whole head is scanned before any source is emitted: the later range is
+/// named instead of the earlier source that would fail its own emission.
+#[test]
+fn lockstep_refusal_precedes_an_earlier_failing_source() {
+    let mut types = radix_types::TypeTable::new();
+    let numerus = types.primitive(radix_types::Primitive::Numerus);
+    let span = radix_lexer::Span::default();
+    let await_source = HirExpression {
+        id: HirId(60),
+        kind: HirExpressionKind::Await(Box::new(HirExpression {
+            id: HirId(61),
+            kind: HirExpressionKind::Literal(HirLiteral::Int(9)),
+            ty: Some(numerus),
+            span,
+        })),
+        ty: Some(numerus),
+        span,
+    };
+    let error = direct_lockstep_error(vec![await_source, direct_range_source(numerus)], 2, 0);
+    assert_eq!(issue_of(&error), "c_target_unsupported_not_yet");
+    assert_eq!(construct_of(&error), "range lockstep");
+}
+
+/// An earlier list must not open the walk before a later range is refused.
+#[test]
+fn lockstep_refusal_leaves_output_unchanged_after_list_source() {
+    let mut types = radix_types::TypeTable::new();
+    let numerus = types.primitive(radix_types::Primitive::Numerus);
+    let list = types.array(numerus);
+    let error = direct_lockstep_error(
+        vec![
+            direct_list_source(numerus, list),
+            direct_range_source(numerus),
+        ],
+        2,
+        0,
+    );
+    assert_eq!(issue_of(&error), "c_target_unsupported_not_yet");
+    assert_eq!(construct_of(&error), "range lockstep");
+}
+
+/// Heads below two sources, and one that does not hold one binder per source,
+/// are refused as unsupported shapes before anything else runs.
+#[test]
+fn lockstep_refuses_heads_that_cannot_align() {
+    let mut types = radix_types::TypeTable::new();
+    let numerus = types.primitive(radix_types::Primitive::Numerus);
+    let list = types.array(numerus);
+    let shape = "lockstep iteration without at least two sources, one per binder";
+    let empty = direct_lockstep_error(Vec::new(), 0, 0);
+    assert_eq!(issue_of(&empty), "c_target_unsupported");
+    assert_eq!(construct_of(&empty), shape);
+    let single = direct_lockstep_error(vec![direct_list_source(numerus, list)], 1, 0);
+    assert_eq!(issue_of(&single), "c_target_unsupported");
+    assert_eq!(construct_of(&single), shape);
+    let mismatch = direct_lockstep_error(
+        vec![
+            direct_list_source(numerus, list),
+            direct_range_source(numerus),
+        ],
+        1,
+        0,
+    );
+    assert_eq!(construct_of(&mismatch), shape);
+}
+
+/// Several shared coordinates are an unsupported shape, named before the walk.
+#[test]
+fn lockstep_refuses_several_coordinates() {
+    let mut types = radix_types::TypeTable::new();
+    let numerus = types.primitive(radix_types::Primitive::Numerus);
+    let list = types.array(numerus);
+    let error = direct_lockstep_error(
+        vec![
+            direct_list_source(numerus, list),
+            direct_range_source(numerus),
+        ],
+        2,
+        2,
+    );
+    assert_eq!(issue_of(&error), "c_target_unsupported");
+    assert_eq!(
+        construct_of(&error),
+        "lockstep iteration with several coordinates"
+    );
+}
+
+#[test]
+fn lockstep_lists_still_walk_and_keep_coordinate() {
+    let source =
+        "main {\n for from [10, 20] with [30, 40] at [p] let i with j { print p, i, j }\n}";
+    assert_eq!(run_c(source), "0 10 30\n1 20 40\n");
+}
+
+/// A stored range reaches the head as a path whose type classifies as a
+/// range; the scan refuses it without evaluating the path.
+#[test]
+fn lockstep_typed_indirect_ranges_refuse() {
+    let source =
+        "main {\n let range<int> r ← 3 … 1\n for range r, from [1, 2] let i, j { print i, j }\n}";
+    let error = lockstep_refusal_from_nested(source);
+    assert_eq!(issue_of(&error), "c_target_unsupported_not_yet");
+    assert_eq!(construct_of(&error), "range lockstep");
+}
+
+fn lockstep_from_nested(source: &str) -> Result<String, CodegenError> {
     use radix_codegen_shared::Codegen;
     use radix_hir::{HirExpressionKind as E, HirStatementKind as S};
     use radix_module::driver::{AnalyzeRequest, Config, Session, analyze_source};
@@ -320,121 +679,55 @@ fn lockstep_from_nested(source: &str) -> String {
     };
     crate::CCodegen::new(&analyzed.hir, &analyzed.interner)
         .generate(&analyzed.hir, &analyzed.types, &analyzed.interner)
-        .unwrap()
-        .code
+        .map(|output| output.code)
 }
 
-#[test]
-fn lockstep_implied_ranges_hold_sources_and_walk_in_order() {
-    let source = "fn bound() → int { print 10\n return 3 }\nfn stride() → int { print 20\n return 1 }\nfn other() → int { print 30\n return 2 }\nmain {\n for exclusive bound() step stride(), inclusive other() let i, j { print i, j }\n}";
-    assert_eq!(
-        crate::test_support::run_c_code(&lockstep_from_nested(source)),
-        "10\n20\n30\n0 0\n1 1\n2 2\n"
-    );
+/// A well-formed list-only head still emits.
+fn lockstep_code_from_nested(source: &str) -> String {
+    lockstep_from_nested(source).expect("a well-formed list lockstep head must emit")
 }
 
+/// Dynamic list lengths defer to the walk guard, which aborts before the
+/// first body visit. The head is built by rewriting an accepted nested walk:
+/// joined literal lists of unequal element counts are refused at check time.
 #[test]
-fn lockstep_implied_empty_and_invalid_step() {
-    let source = "fn bound() → int { return -1 }\nmain {\n for exclusive bound(), inclusive bound() let i, j { print i, j }\n print 7\n}";
-    assert_eq!(
-        crate::test_support::run_c_code(&lockstep_from_nested(source)),
-        "7\n"
-    );
-    let invalid = "fn bound() → int { return -1 }\nfn stride() → int { return 0 }\nmain {\n for exclusive bound() step stride(), inclusive bound() let i, j { print i, j }\n}";
-    let run = crate::test_support::run_c_output(&lockstep_from_nested(invalid));
-    assert!(!run.status.success());
-    assert!(String::from_utf8_lossy(&run.stderr).contains("range step must be positive"));
-}
-
-#[test]
-fn lockstep_implied_mismatch_traps_before_body() {
-    let source = "fn bound() → int { return -1 }\nmain {\n for exclusive bound(), inclusive 0 let i, j { print i, j }\n}";
-    let run = crate::test_support::run_c_output(&lockstep_from_nested(source));
+fn lockstep_list_length_mismatch_traps_before_the_body() {
+    let source = "main {\n for from [1] { for from [1, 2] { print 7 } }\n print 9\n}";
+    let code = lockstep_code_from_nested(source);
+    let run = crate::test_support::run_c_output(&code);
     assert!(!run.status.success());
     assert!(
         String::from_utf8_lossy(&run.stderr).contains("iteration sources must have equal length")
     );
 }
 
+/// List sources evaluate left to right, once each, before the walk opens.
 #[test]
-fn lockstep_descending_range_and_list() {
-    let source = "main {\n for range 3 … 0 step 2, from [10, 20] let i, j { print i, j }\n}";
+fn lockstep_list_sources_evaluate_once_in_order() {
+    let source = "fn first() → list<int> { print 10\n return [1, 2] }\nfn second() → list<int> { print 20\n return [3, 4] }\nmain {\n for from first() let i { for from second() let j { print i, j } }\n}";
     assert_eq!(
-        crate::test_support::run_c_code(&lockstep_from_nested(source)),
-        "3 10\n1 20\n"
-    );
-    let reversed = "main {\n for from [10, 20], range 3 … 0 step 2 let i, j { print i, j }\n}";
-    assert_eq!(
-        crate::test_support::run_c_code(&lockstep_from_nested(reversed)),
-        "10 3\n20 1\n"
+        crate::test_support::run_c_code(&lockstep_code_from_nested(source)),
+        "10\n20\n1 3\n2 4\n"
     );
 }
 
+/// The second source appends to the first list while it is evaluated; every
+/// length is read only after all sources are held, so the walk aligns on the
+/// grown length instead of trapping on a stale one.
 #[test]
-fn lockstep_checks_later_step_before_length_mismatch() {
-    let source = "fn bad() → int { print 42\n return -1 }\nmain {\n for exclusive 0, range 0 … 3 step bad() let i, j { print i, j }\n}";
-    let run = crate::test_support::run_c_output(&lockstep_from_nested(source));
-    assert!(!run.status.success());
-    assert!(String::from_utf8_lossy(&run.stderr).contains("range step must be positive"));
-}
-
-#[test]
-fn lockstep_inclusive_limit_does_not_overflow() {
-    let source = "main {\n for range 9223372036854775806 … 9223372036854775807, inclusive 1 let i, j { print i, j }\n}";
+fn lockstep_reads_lengths_after_a_later_source_grows_an_earlier_list() {
+    let source = "fn grow(mut list<int> xs) → list<int> {\n xs.append(2)\n return [10, 20]\n}\nmain {\n mut list<int> left ← [1]\n for from left let i { for from grow(mut left) let j { print i, j } }\n}";
     assert_eq!(
-        crate::test_support::run_c_code(&lockstep_from_nested(source)),
-        "9223372036854775806 0\n9223372036854775807 1\n"
+        crate::test_support::run_c_code(&lockstep_code_from_nested(source)),
+        "1 10\n2 20\n"
     );
 }
 
+/// `continue` and `break` inside a list lockstep walk target the walk.
 #[test]
-fn lockstep_lists_still_walk_and_keep_coordinate() {
-    let source =
-        "main {\n for from [10, 20] with [30, 40] at [p] let i with j { print p, i, j }\n}";
-    assert_eq!(run_c(source), "0 10 30\n1 20 40\n");
-}
-
-#[test]
-fn lockstep_inclusive_zero_and_empty_exclusive_zero() {
-    let singleton = "main {\n for inclusive 0, inclusive 0 let i, j { print i, j }\n}";
-    assert_eq!(
-        crate::test_support::run_c_code(&lockstep_from_nested(singleton)),
-        "0 0\n"
-    );
-    let empty = "main {\n for exclusive 0, exclusive 0 let i, j { print i, j }\n print 7\n}";
-    assert_eq!(
-        crate::test_support::run_c_code(&lockstep_from_nested(empty)),
-        "7\n"
-    );
-}
-
-#[test]
-fn lockstep_compares_lengths_beyond_signed_integer_limit() {
-    let source = "main {\n for range -9223372036854775808 … 9223372036854775807, exclusive 0 let i, j { print i, j }\n}";
-    let run = crate::test_support::run_c_output(&lockstep_from_nested(source));
-    assert!(!run.status.success());
-    assert!(
-        String::from_utf8_lossy(&run.stderr).contains("iteration sources must have equal length")
-    );
-}
-
-#[test]
-fn lockstep_stored_range_retains_direction_and_endpoint() {
-    let source =
-        "main {\n let range<int> r ← 3 … 1\n for range r, inclusive 2 let i, j { print i, j }\n}";
-    assert_eq!(
-        crate::test_support::run_c_code(&lockstep_from_nested(source)),
-        "3 0\n2 1\n1 2\n"
-    );
-}
-
-#[test]
-fn lockstep_range_continue_and_break_target_the_walk() {
-    let source = "main {\n for exclusive 4, range 4 ‥ 0 let i, j {\n if i ≡ 1 { continue }\n if i ≡ 3 { break }\n print i, j\n }\n print 9\n}";
-    assert_eq!(
-        crate::test_support::run_c_code(&lockstep_from_nested(source)),
-        "0 4\n2 2\n9\n"
-    );
+fn lockstep_list_continue_and_break_target_the_walk() {
+    let source = "main {\n for from [10, 20, 30] with [1, 2, 3] let i with j {\n if i ≡ 10 { continue }\n if i ≡ 30 { break }\n print i, j\n }\n print 9\n}";
+    assert_eq!(run_c(source), "20 2\n9\n");
 }
 
 #[test]
@@ -502,15 +795,6 @@ fn implied_product_prepares_empty_axes_and_checks_later_stride() {
     let run = crate::test_support::run_c_output(&product_from_nested(invalid));
     assert!(!run.status.success());
     assert!(String::from_utf8_lossy(&run.stderr).contains("range step must be positive"));
-}
-
-#[test]
-fn lockstep_mixed_sources_evaluate_once_in_order() {
-    let source = "fn values() → list<int> { print 10\n return [7, 8] }\nfn bound() → int { print 20\n return 2 }\nfn stride() → int { print 30\n return 1 }\nmain {\n for from values(), exclusive bound() step stride() let x, i { print x, i }\n}";
-    assert_eq!(
-        crate::test_support::run_c_code(&lockstep_from_nested(source)),
-        "10\n20\n30\n7 0\n8 1\n"
-    );
 }
 
 #[test]

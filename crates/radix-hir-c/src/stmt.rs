@@ -1963,12 +1963,14 @@ impl Emitter<'_> {
         Ok(())
     }
 
-    /// Emit aligned list and finite integer-range iteration with one held source per binder.
+    /// Emit aligned list iteration with one held source per binder.
     ///
-    /// Requires a nonempty source list with equal binder count and at most one shared
-    /// index coordinate. Different source lengths abort before entering the loop.
-    /// Only initial lengths are compared; when the first source is a list, each turn
-    /// tests its current length. Shape stability remains an upstream obligation.
+    /// Requires at least two sources with equal binder count and at most one shared
+    /// index coordinate, and refuses every range source before the walk is opened:
+    /// the target has no aligned range walk, and a later range must not be caught
+    /// behind an already emitted list. Different source lengths abort before
+    /// entering the loop. Only initial lengths are compared; each turn tests the
+    /// first source's current length. Shape stability remains an upstream obligation.
     fn lockstep(
         &mut self,
         out: &mut String,
@@ -1978,73 +1980,60 @@ impl Emitter<'_> {
         body: &HirBlock,
         mutable: bool,
     ) -> Result<(), CodegenError> {
-        if sources.is_empty() || sources.len() != bindings.len() {
+        if sources.len() < 2 || sources.len() != bindings.len() {
             return Err(unsupported(
-                "lockstep iteration without one source per binder",
+                "lockstep iteration without at least two sources, one per binder",
             ));
         }
         if coordinates.len() > 1 {
-            return Err(not_yet("lockstep iteration with several coordinates"));
+            return Err(unsupported("lockstep iteration with several coordinates"));
         }
-        enum Source {
-            List(String, Ty),
-            Range(crate::range::Axis),
+        // Refuse every range source before the walk is opened or any source is
+        // evaluated, so an earlier list never emits behind a later range.
+        for source in sources {
+            if matches!(source.kind, HirExpressionKind::Intervallum { .. })
+                || source
+                    .ty
+                    .map(|ty| classify(self.type_view(), ty))
+                    .transpose()?
+                    == Some(Ty::Range)
+            {
+                return Err(not_yet("range lockstep"));
+            }
         }
         let coordinate = coordinates.first();
         self.support.need(Helper::Trap);
         self.support.need(Helper::Types);
-        self.support.need(Helper::Add);
-        self.support.need(Helper::Sub);
         self.support.need_bool();
         self.line(out, "{");
         self.depth += 1;
         let mut held = Vec::with_capacity(sources.len());
         let mut lengths = Vec::with_capacity(sources.len());
         for source in sources {
-            let is_range = matches!(source.kind, HirExpressionKind::Intervallum { .. })
-                || source
-                    .ty
-                    .map(|ty| classify(self.type_view(), ty))
-                    .transpose()?
-                    == Some(Ty::Range);
             let length = format!("faber_t{}", self.temps);
             self.temps += 1;
-            if is_range {
-                if self.frame.is_some() {
-                    return Err(not_yet("range lockstep in a generator"));
-                }
-                let axis = self.range_axis(out, source)?;
-                // Validate support before emitting the rest of the sources.
-                axis.lockstep_length()?;
-                held.push(Source::Range(axis));
-            } else {
-                let value = self.expr(source)?;
-                let Value::List(elem) = value.value else {
-                    return Err(not_yet("lockstep source that is not a list or range"));
-                };
-                let class = self.list_element_class(source.ty, elem)?;
-                let name = format!("faber_t{}", self.temps);
-                self.temps += 1;
-                self.line(
-                    out,
-                    &format!(
-                        "faber_list_{} *const {name} = {};",
-                        self.elem_suffix(elem)?,
-                        value.text
-                    ),
-                );
-                held.push(Source::List(name, class));
-            }
+            let value = self.expr(source)?;
+            let Value::List(elem) = value.value else {
+                return Err(not_yet("lockstep source that is not a list"));
+            };
+            let class = self.list_element_class(source.ty, elem)?;
+            let name = format!("faber_t{}", self.temps);
+            self.temps += 1;
+            self.line(
+                out,
+                &format!(
+                    "faber_list_{} *const {name} = {};",
+                    self.elem_suffix(elem)?,
+                    value.text
+                ),
+            );
+            held.push((name, class));
             lengths.push(length);
         }
         // A later source expression may mutate an earlier list. Read every length
         // only after all source entries have been evaluated.
-        for (source, length) in held.iter().zip(&lengths) {
-            let count = match source {
-                Source::List(name, _) => format!("{name}->len"),
-                Source::Range(axis) => axis.lockstep_length()?,
-            };
-            self.line(out, &format!("const faber_i128 {length} = {count};"));
+        for ((name, _), length) in held.iter().zip(&lengths) {
+            self.line(out, &format!("const faber_i128 {length} = {name}->len;"));
         }
         for length in &lengths[1..] {
             self.line(
@@ -2061,48 +2050,33 @@ impl Emitter<'_> {
         }
         let index = format!("faber_i{}", self.temps);
         self.temps += 1;
-        let limit = match &held[0] {
-            Source::List(name, _) => format!("{name}->len"),
-            Source::Range(_) => lengths[0].clone(),
-        };
+        let (first, _) = &held[0];
         self.line(
             out,
-            &format!("for (faber_i128 {index} = 0; {index} < {limit}; {index}++) {{"),
+            &format!("for (faber_i128 {index} = 0; {index} < {first}->len; {index}++) {{"),
         );
         self.depth += 1;
-        for (source, (binding, binding_name)) in held.iter().zip(bindings) {
-            match source {
-                Source::Range(axis) => {
-                    self.line(out, &axis.lockstep_counter(&index));
-                    let local = self.range_binder(out, axis, *binding, *binding_name, mutable)?;
-                    self.locals.insert(*binding, local);
-                    if mutable {
-                        self.mutable_defs.insert(*binding);
-                    }
-                }
-                Source::List(name, class) => {
-                    let Some(kind) = self.names.binding_kind(*binding) else {
-                        return Err(unsupported(
-                            "loop binding the name catalog does not classify",
-                        ));
-                    };
-                    let raw = self.names.resolve_symbol(*binding_name);
-                    let c_name = self.scope.claim(&prefixed_binding_name(kind, raw));
-                    self.need_class(*class);
-                    let declaration = self.declare(*class, &c_name, mutable)?;
-                    self.line(out, &format!("{declaration} = {name}->items[{index}];"));
-                    self.locals.insert(
-                        *binding,
-                        Local {
-                            name: c_name,
-                            ty: *class,
-                            constant: None,
-                        },
-                    );
-                    if mutable {
-                        self.mutable_defs.insert(*binding);
-                    }
-                }
+        for ((name, class), (binding, binding_name)) in held.iter().zip(bindings) {
+            let Some(kind) = self.names.binding_kind(*binding) else {
+                return Err(unsupported(
+                    "loop binding the name catalog does not classify",
+                ));
+            };
+            let raw = self.names.resolve_symbol(*binding_name);
+            let c_name = self.scope.claim(&prefixed_binding_name(kind, raw));
+            self.need_class(*class);
+            let declaration = self.declare(*class, &c_name, mutable)?;
+            self.line(out, &format!("{declaration} = {name}->items[{index}];"));
+            self.locals.insert(
+                *binding,
+                Local {
+                    name: c_name,
+                    ty: *class,
+                    constant: None,
+                },
+            );
+            if mutable {
+                self.mutable_defs.insert(*binding);
             }
         }
         if let Some((position, position_name)) = coordinate {
