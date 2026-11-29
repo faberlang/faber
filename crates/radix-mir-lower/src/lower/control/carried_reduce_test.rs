@@ -218,3 +218,52 @@ fn carried_reduce_lowers_inline_fold_without_closure_and_releases_on_stop() {
         "carried reduce edges must not release outer resource scopes: {released_operands:?}"
     );
 }
+
+/// A carried fold in a device body is refused by name at lowering: the device route cannot
+/// admit a loop whose body branches on device data, so it must not emit the inline host CFG.
+#[test]
+fn carried_reduce_is_refused_by_name_in_device_lowering() {
+    let types = TypeTable::new();
+    let numerus = types.primitive(Primitive::Numerus);
+    let carry_def = DefId(711);
+
+    // The refusal precedes nest inspection; a plain literal keeps this test about the device
+    // guard rather than about a particular carried body shape.
+    let nest = int_lit(50, 0, numerus);
+    let carried = HirExpression {
+        id: HirId(60),
+        kind: HirExpressionKind::CarriedReduce {
+            init: Box::new(int_lit(61, 0, numerus)),
+            carry: (carry_def, Symbol(60)),
+            state_ty: Some(numerus),
+            levels: 1,
+            nest: Box::new(nest),
+        },
+        ty: Some(numerus),
+        span: Span::default(),
+    };
+
+    let mut builder = FunctionBuilder::new(&types);
+    builder.device_role = Some(MirDeviceRole::Kernel);
+    builder.context.kernel_lowering = KernelLowering::Device;
+    let entry = builder.fresh_block(Span::default());
+    builder.switch_to(entry);
+
+    let result = builder.lower_carried_reduce_expr(&carried);
+    assert!(result.is_none(), "device carried reduce must not lower");
+    assert!(
+        builder
+            .errors
+            .iter()
+            .any(|error| error.issue == "unsupported_mir_lowering_reducta_carry_check_pending_not_yet"),
+        "expected the named carried-reduction refusal, got {:?}",
+        builder.errors
+    );
+    assert!(
+        builder
+            .blocks
+            .iter()
+            .all(|block| block.statements.is_empty()),
+        "the refusal must not emit a partial fold"
+    );
+}

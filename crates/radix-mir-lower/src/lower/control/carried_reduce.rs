@@ -82,6 +82,15 @@ impl FunctionBuilder<'_> {
             return None;
         };
         let span = expr.span;
+        // The device route has no carried-fold admission: its loop body branches on device
+        // data and the decomposition only follows compile-time control. Refuse by name before
+        // emitting the inline host CFG, so the missing device admission is identifiable at
+        // lowering instead of surfacing as a later generic decomposition refusal.
+        if self.is_device_lowering() {
+            self.errors
+                .push(MirError::not_yet(span, "reducta_carry_check_pending"));
+            return None;
+        }
         let Some(state_ty_id) = state_ty.or(expr.ty) else {
             self.errors
                 .push(MirError::missing_type(span, "carried reduction state"));
