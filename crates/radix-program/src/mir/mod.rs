@@ -976,6 +976,10 @@ mod const_member_lane_tests;
 #[path = "closure_env_link_test.rs"]
 mod closure_env_link_tests;
 
+#[cfg(all(test, feature = "interpreter"))]
+#[path = "library_option_chain_method_test.rs"]
+mod library_option_chain_method_tests;
+
 #[cfg(test)]
 #[path = "captured_runtime_size_test.rs"]
 mod captured_runtime_size_tests;

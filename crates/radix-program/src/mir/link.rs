@@ -1624,9 +1624,18 @@ pub(super) fn rewrite_analysis_namespace_calls(
     // Sink-into is intentionally retained as its own HIR operation so lowering can make a
     // failing write panic rather than expose the method's recoverable error. Carry the same
     // linked method targets ordinary calls use into the analyzed package identity record.
-    if let Some(package_identities) = analysis.package_import_identities.as_mut() {
-        package_identities.method_targets =
-            method_targets.get(unit_path).cloned().unwrap_or_default();
+    // Package analysis stamps identities for package units only, so a linked library unit's
+    // cached analysis arrives without a record and its `?.method()` lowering would otherwise
+    // see no targets. An installed default record is inert for every other consumer: its
+    // empty imports and module_segments gate all remaining reads.
+    if method_targets
+        .get(unit_path)
+        .is_some_and(|methods| !methods.is_empty())
+    {
+        analysis
+            .package_import_identities
+            .get_or_insert_with(Default::default)
+            .method_targets = method_targets.get(unit_path).cloned().unwrap_or_default();
     }
 
     // Imported enum variants already have caller-side nominal identities. Resolve their value
