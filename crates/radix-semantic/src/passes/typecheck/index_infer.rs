@@ -1296,6 +1296,7 @@ fn collect_value_parameter_extents(
                         check_type(*ty, seen_types, seen_indices, out);
                     }
                     radix_types::AppliedArg::Size(index) => check_index(*index, seen_indices, out),
+                    radix_types::AppliedArg::Via(_) => {}
                 }
             }
         }

@@ -1994,6 +1994,7 @@ pub(super) fn import_semantic_type_with_nominal(
                     radix_types::AppliedArg::Size(id) => radix_types::AppliedArg::Size(
                         import_index_expr_with_nominal(source, target, id, nominal),
                     ),
+                    radix_types::AppliedArg::Via(policy) => radix_types::AppliedArg::Via(policy),
                 })
                 .collect();
             target.intern(Type::Applied(base, args))

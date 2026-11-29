@@ -182,6 +182,7 @@ pub(crate) fn substitute_alias_params(
                         radix_types::AppliedArg::Type(substitute_alias_params(types, ty, vars))
                     }
                     radix_types::AppliedArg::Size(size) => radix_types::AppliedArg::Size(size),
+                    radix_types::AppliedArg::Via(policy) => radix_types::AppliedArg::Via(policy),
                 })
                 .collect();
             types.intern(Type::Applied(base, args))
@@ -389,6 +390,7 @@ pub fn freshen_alias_index_holes(types: &mut TypeTable, ty: TypeId) -> TypeId {
                     radix_types::AppliedArg::Size(size) => {
                         radix_types::AppliedArg::Size(freshen_index_holes(types, size))
                     }
+                    radix_types::AppliedArg::Via(policy) => radix_types::AppliedArg::Via(policy),
                 })
                 .collect();
             types.intern(Type::Applied(base, args))

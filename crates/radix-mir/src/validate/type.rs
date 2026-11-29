@@ -143,6 +143,7 @@ impl Validator<'_, '_> {
                         radix_types::AppliedArg::Size(index) => {
                             shapes.insert(*param, index);
                         }
+                        radix_types::AppliedArg::Via(_) => {}
                     }
                 }
                 self.instantiate_existing(raw_field_ty, &bindings, &shapes, span)

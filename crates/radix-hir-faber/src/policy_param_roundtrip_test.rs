@@ -1,0 +1,198 @@
+//! Source-to-HIR-to-Faber emission preserves `<via V>` policy generic parameters and call arguments.
+
+use crate::FaberCodegen;
+use crate::surface::{KeywordSurface, TypeBindingKind};
+use radix_hir::HirItemKind;
+use radix_lexer::{KeywordPack, TokenKind, lex_with_locale_pack};
+use radix_parser::parse;
+use radix_semantic::PassConfig;
+use radix_syntax::{GenericParamKind, StmtKind};
+use radix_types::Primitive;
+
+struct PolicyParamLocale {
+    english: bool,
+}
+
+impl KeywordPack for PolicyParamLocale {
+    fn pack_id(&self) -> &'static str {
+        if self.english { "en" } else { "la" }
+    }
+
+    fn keyword_token_kind(&self, _text: &str) -> Option<TokenKind> {
+        None
+    }
+
+    fn keyword_latin_key(&self, text: &str) -> Option<&str> {
+        if !self.english {
+            return None;
+        }
+        match text {
+            "fn" => Some("functio"),
+            "return" => Some("redde"),
+            "main" => Some("incipit"),
+            "let" => Some("sit"),
+            "via" => Some("via"),
+            _ => None,
+        }
+    }
+
+    fn type_latin_key(&self, text: &str) -> Option<&str> {
+        if self.english && text == "int" {
+            Some("numerus")
+        } else {
+            None
+        }
+    }
+
+    fn type_surfaces(&self) -> Vec<(String, String)> {
+        vec![(
+            "numerus".to_owned(),
+            if self.english { "int" } else { "numerus" }.to_owned(),
+        )]
+    }
+
+    fn keyword_suggestion(&self, _text: &str) -> Option<String> {
+        None
+    }
+}
+
+impl KeywordSurface for PolicyParamLocale {
+    fn keyword(&self, kind: TokenKind) -> &str {
+        match (self.english, kind) {
+            (true, TokenKind::Functio) => "fn",
+            (true, TokenKind::Redde) => "return",
+            (true, TokenKind::Incipit) => "main",
+            (true, TokenKind::Sit) => "let",
+            (false, TokenKind::Functio) => "functio",
+            (false, TokenKind::Redde) => "redde",
+            (false, TokenKind::Incipit) => "incipit",
+            (false, TokenKind::Sit) => "sit",
+            (_, TokenKind::Via) => "via",
+            _ => "keyword",
+        }
+    }
+
+    fn contextual_keyword(&self, latin_key: &'static str) -> &str {
+        if self.english {
+            match latin_key {
+                "functio" => "fn",
+                "redde" => "return",
+                "incipit" => "main",
+                "sit" => "let",
+                _ => latin_key,
+            }
+        } else {
+            latin_key
+        }
+    }
+
+    fn type_surface(&self, kind: TypeBindingKind) -> &str {
+        match kind {
+            TypeBindingKind::Primitive(Primitive::Numerus) => {
+                if self.english {
+                    "int"
+                } else {
+                    "numerus"
+                }
+            }
+            _ => "type",
+        }
+    }
+}
+
+fn assert_roundtrip(
+    source: &str,
+    locale: PolicyParamLocale,
+    expected_decl: &str,
+    expected_call: &str,
+) {
+    let mut parsed = parse(lex_with_locale_pack(source, &locale));
+    assert!(parsed.success(), "parse errors: {:?}", parsed.errors);
+    let program = parsed.program.take().expect("parsed program");
+    let mut interner = parsed.interner;
+    let mut config = PassConfig::base();
+    if locale.english {
+        config.locale_pack = Some(
+            radix_semantic::locale::LocalePack::from_toml_path(
+                radix_semantic::locale::workspace_locale_pack_path("en"),
+            )
+            .expect("load en pack"),
+        );
+    }
+    let analysis = radix_semantic::analyze(&program, &config, &mut interner);
+    assert!(
+        analysis.success(),
+        "analysis diagnostics: {:?}",
+        analysis.diagnostics
+    );
+    let hir = analysis.hir.as_ref().expect("analyzed HIR");
+    let HirItemKind::Function(function) = &hir.items[0].kind else {
+        panic!("expected function item");
+    };
+    assert_eq!(function.type_params[0].kind, GenericParamKind::Via);
+
+    let emitted = FaberCodegen::new(&analysis.types, &interner)
+        .generate(hir, &analysis.presentation, &locale)
+        .expect("policy-generic source re-emits")
+        .code;
+    assert!(
+        emitted.contains(expected_decl),
+        "expected {expected_decl:?} in:\n{emitted}"
+    );
+    assert!(
+        emitted.contains(expected_call),
+        "expected {expected_call:?} in:\n{emitted}"
+    );
+
+    let reparsed = parse(lex_with_locale_pack(&emitted, &locale));
+    assert!(
+        reparsed.success(),
+        "re-emitted source failed to parse: {:?}\n{emitted}",
+        reparsed.errors
+    );
+    let reparsed_program = reparsed.program.as_ref().expect("reparsed program");
+    let StmtKind::Func(func) = &reparsed_program.statements[0].kind else {
+        panic!("expected reparsed function");
+    };
+    assert_eq!(func.type_params[0].kind, GenericParamKind::Via);
+}
+
+#[test]
+fn roundtrips_policy_generic_declaration_and_call_in_english() {
+    assert_roundtrip(
+        r"fn tag<via V>(int x) → int {
+    return x
+}
+
+fn wrap<via W>(int x) → int {
+    return tag<via W>(x)
+}
+
+main {
+    let int y ← wrap<via max>(7)
+}",
+        PolicyParamLocale { english: true },
+        "fn tag<via V>",
+        "wrap<via max>(7)",
+    );
+}
+
+#[test]
+fn roundtrips_policy_generic_declaration_and_call_in_latin() {
+    assert_roundtrip(
+        r"functio tag<via V>(numerus x) → numerus {
+    redde x
+}
+
+functio wrap<via W>(numerus x) → numerus {
+    redde tag<via W>(x)
+}
+
+incipit {
+    sit numerus y ← wrap<via maxima>(7)
+}",
+        PolicyParamLocale { english: false },
+        "functio tag<via V>",
+        "wrap<via maxima>(7)",
+    );
+}

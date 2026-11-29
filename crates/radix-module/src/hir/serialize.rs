@@ -196,6 +196,7 @@ fn align_named_form_args(form: &mut radix_hir::HirTypeForm, applied: &[radix_typ
                     rebuilt.push(radix_hir::HirTypeFormArg::Size(*index));
                 }
             }
+            radix_types::AppliedArg::Via(_) => {}
         }
     }
     rebuilt.extend(authored);

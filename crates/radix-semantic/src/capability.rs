@@ -614,7 +614,7 @@ impl<'a> DerivedCapabilityQueries<'a> {
                 let mut out = vec![*base];
                 out.extend(args.iter().filter_map(|arg| match arg {
                     AppliedArg::Type(t) => Some(*t),
-                    AppliedArg::Size(_) => None,
+                    AppliedArg::Size(_) | AppliedArg::Via(_) => None,
                 }));
                 out
             }
@@ -1056,6 +1056,7 @@ impl<'a> DerivedCapabilityQueries<'a> {
                         AppliedArg::Type(inner) => {
                             self.solved_identity(*inner, visiting, identity)?;
                         }
+                        AppliedArg::Via(_) => {}
                     }
                 }
                 Ok(())

@@ -1168,11 +1168,14 @@ functio_decl     := 'functio' IDENTIFIER generic_params? '(' param_list ')' func
 kernel_decl   := annotation* 'nucleum' IDENTIFIER generic_params? '(' param_list ')' func_modifier* kernel_mode? return_clause? alternate_exit_clause? block_stmt
 kernel_mode   := 'laxus' | 'intutus'
 param_list    := (parameter (',' parameter)*)?
-generic_params := '<' (type_param_list (',' size_param_list)? | size_param_list) '>'
-# Type parameters come first and `magnitudo` size parameters after them: a type
-# parameter following a size parameter is `type_param_after_magnitudo`.
+generic_params := '<' (type_param_list (',' size_param_list)? (',' policy_param_list)? | size_param_list (',' policy_param_list)? | policy_param_list) '>'
+# Type parameters come first, `magnitudo` size parameters after them, and `via`
+# policy parameters last: a type parameter following a size parameter is
+# `type_param_after_magnitudo`, and a type or size parameter following a `via`
+# parameter is `generic_param_after_via`.
 type_param_list := generic_param (',' generic_param)*
 size_param_list := size_param (',' size_param)*
+policy_param_list := policy_param (',' policy_param)*
 generic_param  := float_param | signed_param | unsigned_param | bits_param | word_param | page_param | IDENTIFIER generic_bound? generic_type_default?
 # `fractus` is a [types] word, claimed here only when an IDENTIFIER follows;
 # `<float>` therefore remains a type parameter named `float` in the en surface.
@@ -1192,6 +1195,10 @@ word_param     := 'verbum' IDENTIFIER generic_type_default?
 # (`<page>` stays a parameter named `page`); a witness is `p1`..`p32` / `paginae<magnitudo N>`.
 page_param     := 'pagina' IDENTIFIER generic_type_default?
 size_param     := 'magnitudo' IDENTIFIER generic_size_default?
+# `via` is claimed here only when an IDENTIFIER follows (`<via>` stays an
+# ordinary type parameter named `via`). A policy parameter carries a compile-time
+# policy name bound at specialization and does not take an `=` default.
+policy_param   := 'via' IDENTIFIER
 # defaults are declaration-time facts; once one parameter defaults, every following parameter must default (`generic_default_not_trailing`)
 # `generic_bound` (D1.1-D1.3, C1): a type parameter may name the contracts its
 # witnesses must declare. Inside `<…>` the comma separates parameters, so
@@ -1212,14 +1219,17 @@ generic_bound := 'implet' contract_ref ('∩' contract_ref)*
 contract_ref := IDENTIFIER ('<' type_annotation (',' type_annotation)* '>')?
 generic_type_default := '=' type_annotation
 generic_size_default := '=' NATURAL
-# A call-site list is unambiguously an argument list, so each member is a type or
-# a size. A size is written behind the `size` marker (`take<size 2, size 2>(a)`,
-# `construct<int, size [4]>(xs)`), a spelled lift. The bare forms also parse (a
-# natural, a bracketed shape, a dimension term such as `n + 1` or `d / 2`) so the
-# checker can name the missing marker (`size_marker_required`), as it does for
-# `axis`. A bare name or `_` stays a type.
+# A call-site list is unambiguously an argument list, so each member is a type,
+# a size, or a `via` policy. A size is written behind the `size` marker
+# (`take<size 2, size 2>(a)`, `construct<int, size [4]>(xs)`), a spelled lift.
+# A policy is written behind `via` (`scatter<via sum>(...)`, `f<via V>(x)`).
+# The bare size forms also parse (a natural, a bracketed shape, a dimension term
+# such as `n + 1` or `d / 2`) so the checker can name the missing marker
+# (`size_marker_required`), as it does for `axis` and unmarked `via` policy
+# parameters (`via_marker_required`). A bare name or `_` stays a type.
 call_type_args  := '<' call_type_arg (',' call_type_arg)* '>'
-call_type_arg   := type_annotation | call_size_arg
+call_type_arg   := policy_arg | type_annotation | call_size_arg
+policy_arg      := 'via' IDENTIFIER
 call_size_arg   := NATURAL dimension_tail? | IDENTIFIER dimension_tail | spelled_lift | '[' figura_list? ']'
 dimension_tail  := ('/' NATURAL)+ (('+' | '-') NATURAL)* | (('+' | '-') NATURAL)+
 parameter    := 'ceteri'? 'axis'? type_annotation name_slot 'sponte'? ('ut' IDENTIFIER)? ('vel' expression)?
@@ -1438,7 +1448,7 @@ type_head       := IDENTIFIER | 'modulus'
 # is its own type (`width_type_sugar`); only the policy words `modulus`,
 # `saturatus` and `exactus` wrap a marker (`modulus<u32>`).
 type_arguments  := '<' type_argument (',' type_argument)* '>'
-type_argument   := labeled_type_argument | range_argument | sized_range_argument | spelled_lift | type_annotation | NATURAL | shape_suffix
+type_argument   := labeled_type_argument | policy_arg | range_argument | sized_range_argument | spelled_lift | type_annotation | NATURAL | shape_suffix
 # A lone spelled lift is a size argument: `list<int, size 3>`, `ascii<size 8>`,
 # `queue<T, size n>`, `tensor<f32, size 4>`; the `size` marker is mandatory for a
 # capacity or count (`capacity_needs_size`, `list_count_needs_size`). In a count

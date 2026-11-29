@@ -491,7 +491,7 @@ fn child_types(ty: &Type, out: &mut Vec<TypeId>) {
             out.push(*base);
             out.extend(args.iter().filter_map(|arg| match arg {
                 AppliedArg::Type(arg) => Some(*arg),
-                AppliedArg::Size(_) => None,
+                AppliedArg::Size(_) | AppliedArg::Via(_) => None,
             }));
         }
         _ => {}

@@ -813,6 +813,12 @@ fn validate_named_form(
                 // through `size_argument_kind`.
                 validate_size_arg(arg, expected, site, check_index)?;
             }
+            radix_types::AppliedArg::Via(
+                radix_types::GenericPolicyArg::Policy(sym)
+                | radix_types::GenericPolicyArg::Param(sym),
+            ) => {
+                check_symbol(sym)?;
+            }
         }
     }
     Ok(())
@@ -1315,10 +1321,22 @@ pub(super) fn generic_alias_body_matches(
                             radix_types::AppliedArg::Size(body),
                             radix_types::AppliedArg::Size(witness),
                         ) => body == witness,
-                        (radix_types::AppliedArg::Type(_), radix_types::AppliedArg::Size(_))
-                        | (radix_types::AppliedArg::Size(_), radix_types::AppliedArg::Type(_)) => {
-                            false
-                        }
+                        (
+                            radix_types::AppliedArg::Via(body),
+                            radix_types::AppliedArg::Via(witness),
+                        ) => body == witness,
+                        (
+                            radix_types::AppliedArg::Type(_),
+                            radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Via(_),
+                        )
+                        | (
+                            radix_types::AppliedArg::Size(_),
+                            radix_types::AppliedArg::Type(_) | radix_types::AppliedArg::Via(_),
+                        )
+                        | (
+                            radix_types::AppliedArg::Via(_),
+                            radix_types::AppliedArg::Type(_) | radix_types::AppliedArg::Size(_),
+                        ) => false,
                     })
         }
         (radix_types::Type::Record(body_fields), radix_types::Type::Record(witness_fields)) => {

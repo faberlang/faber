@@ -1387,6 +1387,14 @@ fn canonical_type_shape(analysis: &AnalyzedModule, type_id: TypeId, active: &mut
                     AppliedArg::Size(index) => {
                         crate::semantic::format_figura(*index, &analysis.types, &analysis.interner)
                     }
+                    AppliedArg::Via(policy) => match policy {
+                        radix_types::GenericPolicyArg::Policy(sym) => {
+                            format!("via:{}", analysis.interner.resolve(*sym))
+                        }
+                        radix_types::GenericPolicyArg::Param(sym) => {
+                            format!("via-param:{}", analysis.interner.resolve(*sym))
+                        }
+                    },
                 })
                 .collect::<Vec<_>>()
                 .join(",");

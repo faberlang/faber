@@ -1017,14 +1017,21 @@ impl PackageInstantiate<'_> {
         let mut type_args = Vec::new();
         let mut shape_args = Vec::new();
         for param in &params {
-            if param.is_shape {
-                let bound = shape_bindings.get(&param.name).copied()?;
-                let concrete =
-                    super::monomorphize::resolve_parent_shape_binding(self.types, bound, &MirShapeBindings::default())?;
-                shape_args.push(canonical_index(self.types, concrete));
-            } else {
-                let bound = type_bindings.get(&param.name).copied()?;
-                type_args.push(bound);
+            match param.kind {
+                radix_syntax::GenericParamKind::Magnitudo => {
+                    let bound = shape_bindings.get(&param.name).copied()?;
+                    let concrete = super::monomorphize::resolve_parent_shape_binding(
+                        self.types,
+                        bound,
+                        &MirShapeBindings::default(),
+                    )?;
+                    shape_args.push(canonical_index(self.types, concrete));
+                }
+                radix_syntax::GenericParamKind::Typus => {
+                    let bound = type_bindings.get(&param.name).copied()?;
+                    type_args.push(bound);
+                }
+                radix_syntax::GenericParamKind::Via => {}
             }
         }
         Some(MirMonomorphizationKey { source, type_args, shape_args })
@@ -1254,13 +1261,19 @@ impl PackageInstantiate<'_> {
         if explicit.is_empty() {
             return true;
         }
-        let type_params: Vec<_> = params.iter().filter(|param| !param.is_shape).collect();
-        let shape_params: Vec<_> = params.iter().filter(|param| param.is_shape).collect();
-        // Size markers encode literals, literal shapes, or caller-owned symbolic parameters.
-        // They must bind shape declarations rather than consume slots in the type-argument list.
+        let type_params: Vec<_> = params
+            .iter()
+            .filter(|param| param.kind == radix_syntax::GenericParamKind::Typus)
+            .collect();
+        let shape_params: Vec<_> = params
+            .iter()
+            .filter(|param| param.kind == radix_syntax::GenericParamKind::Magnitudo)
+            .collect();
+        // Size and policy markers must not consume slots in the type-argument list.
         let (type_args, size_args): (Vec<MirType>, Vec<MirType>) = explicit
             .iter()
             .copied()
+            .filter(|concrete| !self.explicit_arg_is_policy(*concrete))
             .partition(|concrete| !self.explicit_arg_is_size(*concrete));
         if !size_args.is_empty() {
             if size_args.len() != shape_params.len() {
@@ -1331,6 +1344,13 @@ impl PackageInstantiate<'_> {
     /// (`radix_types::parse_explicit_size`).
     fn explicit_arg_is_size(&self, concrete: MirType) -> bool {
         self.explicit_size_of(concrete).is_some()
+    }
+
+    fn explicit_arg_is_policy(&self, concrete: MirType) -> bool {
+        let Type::Param(sym) = self.types.get(concrete.semantic_id()) else {
+            return false;
+        };
+        radix_types::parse_explicit_policy(self.interner.resolve(*sym)).is_some()
     }
 
     /// Decode a size marker carried as a lowered `Type::Param`; ordinary types yield `None`.
@@ -1423,7 +1443,7 @@ impl PackageInstantiate<'_> {
             .collect::<Vec<_>>();
         let shape_params = params
             .iter()
-            .filter(|param| param.is_shape)
+            .filter(|param| param.kind == radix_syntax::GenericParamKind::Magnitudo)
             .collect::<Vec<_>>();
         let mut carriers = Vec::new();
         for (index, param) in shape_params.into_iter().enumerate() {
@@ -1546,52 +1566,55 @@ impl PackageInstantiate<'_> {
         let mut type_args = Vec::new();
         let mut shape_args = Vec::new();
         for param in params {
-            if param.is_shape {
-                let Some(bound) = shape_bindings.get(&param.name).copied() else {
-                    unresolved(self);
-                    return None;
-                };
-                let contains_runtime =
-                    super::index_contains_runtime_extent(self.types, bound, &mut FxHashSet::default());
-                let concrete = if contains_runtime {
-                    if runtime_extents_are_caller_formal_axes(self.types, bound, &mut FxHashSet::default()) {
-                        // Forwarded shapes already name the calling instance's formal axes.
-                        // Preserve them, as the unit monomorphizer does: replacing them with
-                        // the callee's formal witness would give callers with different
-                        // parameter slots instance signatures that mismatch their arguments.
-                        Some(bound)
-                    } else if param
-                        .runtime_witness
-                        .is_some_and(|witness| super::monomorphize::formal_witness_is_field_axis(self.types, witness))
-                    {
-                        // The size rides inside an aggregate argument (a size-generic class
-                        // field's tensor axis), so no formal-axis wildcard bridges the caller's
-                        // runtime origin to the callee's witness. Key by the caller's own
-                        // index, matching the unit monomorphizer: the instance parameter then
-                        // carries the same applied size as the argument it receives.
-                        Some(bound)
-                    } else {
-                        param.runtime_witness
-                    }
-                } else {
-                    super::monomorphize::resolve_parent_shape_binding(self.types, bound, parent_shapes)
-                };
-                let Some(concrete) = concrete else {
-                    if contains_runtime {
-                        self.errors
-                            .push(binding_error("runtime generic shape has no stable formal carrier witness"));
+            match param.kind {
+                radix_syntax::GenericParamKind::Magnitudo => {
+                    let Some(bound) = shape_bindings.get(&param.name).copied() else {
+                        unresolved(self);
                         return None;
-                    }
-                    unresolved(self);
-                    return None;
-                };
-                shape_args.push(canonical_index(self.types, concrete));
-            } else {
-                let Some(bound) = type_bindings.get(&param.name).copied() else {
-                    unresolved(self);
-                    return None;
-                };
-                type_args.push(bound);
+                    };
+                    let contains_runtime =
+                        super::index_contains_runtime_extent(self.types, bound, &mut FxHashSet::default());
+                    let concrete = if contains_runtime {
+                        if runtime_extents_are_caller_formal_axes(self.types, bound, &mut FxHashSet::default()) {
+                            // Forwarded shapes already name the calling instance's formal axes.
+                            // Preserve them, as the unit monomorphizer does: replacing them with
+                            // the callee's formal witness would give callers with different
+                            // parameter slots instance signatures that mismatch their arguments.
+                            Some(bound)
+                        } else if param.runtime_witness.is_some_and(|witness| {
+                            super::monomorphize::formal_witness_is_field_axis(self.types, witness)
+                        }) {
+                            // The size rides inside an aggregate argument (a size-generic class
+                            // field's tensor axis), so no formal-axis wildcard bridges the caller's
+                            // runtime origin to the callee's witness. Key by the caller's own
+                            // index, matching the unit monomorphizer: the instance parameter then
+                            // carries the same applied size as the argument it receives.
+                            Some(bound)
+                        } else {
+                            param.runtime_witness
+                        }
+                    } else {
+                        super::monomorphize::resolve_parent_shape_binding(self.types, bound, parent_shapes)
+                    };
+                    let Some(concrete) = concrete else {
+                        if contains_runtime {
+                            self.errors
+                                .push(binding_error("runtime generic shape has no stable formal carrier witness"));
+                            return None;
+                        }
+                        unresolved(self);
+                        return None;
+                    };
+                    shape_args.push(canonical_index(self.types, concrete));
+                }
+                radix_syntax::GenericParamKind::Typus => {
+                    let Some(bound) = type_bindings.get(&param.name).copied() else {
+                        unresolved(self);
+                        return None;
+                    };
+                    type_args.push(bound);
+                }
+                radix_syntax::GenericParamKind::Via => {}
             }
         }
         Some(MirMonomorphizationKey { source, type_args, shape_args })
@@ -1612,7 +1635,7 @@ impl PackageInstantiate<'_> {
         };
         params
             .iter()
-            .filter(|param| param.is_shape)
+            .filter(|param| param.kind == radix_syntax::GenericParamKind::Magnitudo)
             .zip(monomorphization.key.shape_args.iter().copied())
             .map(|(param, shape)| (param.name, shape))
             .collect()
@@ -1627,7 +1650,7 @@ impl PackageInstantiate<'_> {
         };
         let mut shape_args = key.shape_args.iter();
         for param in params {
-            if param.is_shape
+            if param.kind == radix_syntax::GenericParamKind::Magnitudo
                 && let Some(concrete) = shape_args.next().copied()
             {
                 shape_bindings.insert(param.name, concrete);
@@ -1732,7 +1755,7 @@ impl PackageInstantiate<'_> {
         let mut type_bindings = MirGenericBindings::default();
         let mut type_args = key.type_args.iter();
         for param in params {
-            if !param.is_shape {
+            if param.kind == radix_syntax::GenericParamKind::Typus {
                 type_bindings.insert(param.name, *type_args.next()?);
             }
         }
@@ -2270,6 +2293,7 @@ impl PackageInstantiate<'_> {
                         radix_types::AppliedArg::Size(index) => {
                             shape_bindings.insert(*param, *index);
                         }
+                        radix_types::AppliedArg::Via(_) => {}
                     }
                 }
                 instantiate_generic_type_with_shapes_with_index(
@@ -2740,12 +2764,15 @@ fn finalize_callee(
         return true;
     };
     for type_arg in type_args {
-        // Preserve the marker until call rewriting can use the calling instance's shape key.
-        // Finalizing it as an ordinary type parameter would reject valid size forwarding.
-        if let Type::Param(sym) = types.get(type_arg.semantic_id())
-            && radix_types::parse_explicit_size(interner.resolve(*sym)).is_some()
-        {
-            continue;
+        // Preserve size/policy markers so finalizing them as ordinary type parameters
+        // does not reject valid forwarding.
+        if let Type::Param(sym) = types.get(type_arg.semantic_id()) {
+            let spelled = interner.resolve(*sym);
+            if radix_types::parse_explicit_size(spelled).is_some()
+                || radix_types::parse_explicit_policy(spelled).is_some()
+            {
+                continue;
+            }
         }
         *type_arg = match finalize_ty(types, *type_arg, bindings, span, errors) {
             Some(ty) => ty,

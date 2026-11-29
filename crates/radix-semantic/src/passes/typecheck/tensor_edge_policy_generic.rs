@@ -692,7 +692,7 @@ fn type_substitutions(bindings: &[ResolvedGenericBinding]) -> FxHashMap<Symbol, 
         .iter()
         .filter_map(|binding| match binding.witness {
             GenericWitness::Typus(ty) => Some((binding.name, ty)),
-            GenericWitness::Magnitudo(_) => None,
+            GenericWitness::Magnitudo(_) | GenericWitness::Via(_) => None,
         })
         .collect()
 }
@@ -776,7 +776,7 @@ fn type_contains_param(
             contains(*base, seen)
                 || args.iter().any(|arg| match arg {
                     radix_types::AppliedArg::Type(inner) => contains(*inner, seen),
-                    radix_types::AppliedArg::Size(_) => false,
+                    radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Via(_) => false,
                 })
         }
         Type::Union(members) | Type::Intersection(members) | Type::Tuple(members) => {

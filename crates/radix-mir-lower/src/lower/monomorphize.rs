@@ -442,7 +442,11 @@ impl MirLowerer<'_> {
                         .iter()
                         .map(|param| super::MirGenericParam {
                             name: param.name,
-                            is_shape: param.kind == ParamKind::Magnitudo,
+                            kind: match param.kind {
+                                ParamKind::Typus => radix_syntax::GenericParamKind::Typus,
+                                ParamKind::Magnitudo => radix_syntax::GenericParamKind::Magnitudo,
+                                ParamKind::Via => radix_syntax::GenericParamKind::Via,
+                            },
                             runtime_witness: param.runtime_witness,
                         })
                         .collect(),
@@ -1271,6 +1275,9 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
                     };
                     type_args.push(bound);
                 }
+                ParamKind::Via => {
+                    // Policy parameters specialize prior to MIR lowering and carry no runtime type/shape witness.
+                }
                 ParamKind::Magnitudo => {
                     let Some(bound) = shape_bindings.get(&param.name).copied() else {
                         self.lowerer.errors.push(MirError::validation(
@@ -1460,12 +1467,13 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
             .iter()
             .filter(|param| param.kind == ParamKind::Magnitudo)
             .collect::<Vec<_>>();
-        // Type and size arguments have independent declaration-order positions.
-        // A forwarded symbolic size still carries its marker, so it must not
-        // accidentally consume a type parameter's slot.
+        // Type, size, and policy arguments have independent declaration-order positions.
+        // Forwarded symbolic size/policy markers must not accidentally consume a
+        // type parameter's slot.
         let (type_args, size_args): (Vec<MirType>, Vec<MirType>) = explicit_type_args
             .iter()
             .copied()
+            .filter(|concrete| !self.explicit_arg_is_policy(*concrete))
             .partition(|concrete| !self.explicit_arg_is_size(*concrete));
         if !size_args.is_empty() {
             if size_args.len() != shape_params.len() {
@@ -1705,6 +1713,13 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
     /// reaches MIR in the spelling of the lowered `Type::Param`.
     fn explicit_arg_is_size(&self, concrete: MirType) -> bool {
         self.explicit_size_of(concrete).is_some()
+    }
+
+    fn explicit_arg_is_policy(&self, concrete: MirType) -> bool {
+        let Type::Param(sym) = self.types().get(concrete.semantic_id()) else {
+            return false;
+        };
+        radix_types::parse_explicit_policy(self.lowerer.interner.resolve(*sym)).is_some()
     }
 
     /// Decode the marker stored as a parameter-type symbol; ordinary types and
@@ -2261,10 +2276,10 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
             return true;
         };
         for type_arg in type_args.iter_mut() {
-            // A marked size argument is not a type binding. Keep its symbolic
-            // spelling until key derivation can use the caller's shape bindings;
-            // type substitution would reject it as an unbound type parameter.
-            if self.explicit_arg_is_size(*type_arg) {
+            // Marked size and policy arguments are not type bindings. Keep their
+            // symbolic spellings so type substitution does not reject them as
+            // unbound type parameters.
+            if self.explicit_arg_is_size(*type_arg) || self.explicit_arg_is_policy(*type_arg) {
                 continue;
             }
             *type_arg = match self.substitute_ty(*type_arg, bindings, span) {
@@ -2669,6 +2684,7 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
                         radix_types::AppliedArg::Size(index) => {
                             shape_bindings.insert(*param, *index);
                         }
+                        radix_types::AppliedArg::Via(_) => {}
                     }
                 }
                 let raw_ty = self.field_projection_ty(MirType::semantic(*base), field, span)?;
@@ -2803,6 +2819,8 @@ enum ParamKind {
     Typus,
     /// Size/shape index argument, stored in a key's `shape_args`.
     Magnitudo,
+    /// Compile-time policy argument (`via V`), specialized ahead of MIR.
+    Via,
 }
 
 /// One generic parameter in source declaration order, with its kind.
@@ -3097,10 +3115,10 @@ fn generic_param_names(params: &[radix_hir::HirTypeParam]) -> Vec<OrderedParam> 
         .iter()
         .map(|param| OrderedParam {
             name: param.name,
-            kind: if param.is_typus() {
-                ParamKind::Typus
-            } else {
-                ParamKind::Magnitudo
+            kind: match param.kind {
+                radix_syntax::GenericParamKind::Typus => ParamKind::Typus,
+                radix_syntax::GenericParamKind::Magnitudo => ParamKind::Magnitudo,
+                radix_syntax::GenericParamKind::Via => ParamKind::Via,
             },
             runtime_witness: None,
         })

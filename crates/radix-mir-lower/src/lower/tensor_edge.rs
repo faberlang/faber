@@ -304,6 +304,7 @@ pub(super) fn portable_tensor_edge_type_identity(
                     AppliedArg::Size(shape) => Some(MirTensorEdgeAppliedArg::Size(
                         portable_tensor_edge_shape_identity(types, *shape)?,
                     )),
+                    AppliedArg::Via(_) => None,
                 })
                 .collect::<Option<Vec<_>>>()?,
         ),

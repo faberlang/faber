@@ -88,6 +88,12 @@ pub const ISSUE_SIZE_MARKER_REQUIRED: &str = "size_marker_required";
 /// A call's explicit `size` argument has no `size` parameter to bind.
 pub const ISSUE_SIZE_MARKER_UNEXPECTED: &str = "size_marker_unexpected";
 
+/// A call's explicit policy argument was written without the `via` marker.
+pub const ISSUE_VIA_MARKER_REQUIRED: &str = "via_marker_required";
+
+/// A call's explicit `via` argument has no `via` parameter to bind.
+pub const ISSUE_VIA_MARKER_UNEXPECTED: &str = "via_marker_unexpected";
+
 /// Own-bind from a live unmarked source; the diagnostic suggests explicit `copy` acquisition.
 pub const ISSUE_UNMARKED_INTO_OWN: &str = "unmarked_into_own";
 

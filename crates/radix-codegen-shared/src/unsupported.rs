@@ -79,7 +79,7 @@ pub fn reject_genus_collection_keys(
                 contains_genus(types, *base, seen)
                     || args.iter().any(|arg| match arg {
                         radix_types::AppliedArg::Type(inner) => contains_genus(types, *inner, seen),
-                        radix_types::AppliedArg::Size(_) => false,
+                        radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Via(_) => false,
                     })
             }
             _ => false,

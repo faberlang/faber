@@ -1362,6 +1362,11 @@ impl super::FaberCodegen<'_> {
                     writer.write(" ");
                     writer.write(&self.symbol_to_string(param.name));
                 }
+                GenericParamKind::Via => {
+                    writer.write(surface.keyword(TokenKind::Via));
+                    writer.write(" ");
+                    writer.write(&self.symbol_to_string(param.name));
+                }
             }
             if let Some(default) = &param.default {
                 writer.write(" = ");

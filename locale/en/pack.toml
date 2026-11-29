@@ -1254,6 +1254,14 @@ help = "check type parameter list for commas and identifiers"
 message = "type parameters must precede {size_param} parameters in generic lists"
 help = "move type parameters before {size_param} parameters"
 
+[diagnostics.PARSE016.issues.generic_param_after_via]
+message = "type and {magnitudo} parameters must precede {policy_param} parameters in generic lists"
+help = "move type and {magnitudo} parameters before {policy_param} parameters"
+
+[diagnostics.PARSE016.issues.generic_policy_default_unsupported]
+message = "generic policy parameter {parameter} does not support default values"
+help = "remove the default from `via {parameter}` and pass the policy explicitly at call sites"
+
 [diagnostics.PARSE016.issues.removed_vel_generic_default]
 message = "'{keyword}' is the runtime optional-value spelling and is not valid in generic lists"
 help = "use `=` followed by a type or natural-number literal for the generic default"
@@ -1493,6 +1501,10 @@ help = "write the hint as a via clause after the target: `u32 via le`, `ascii<{m
 [diagnostics.PARSE030.issues.conversio_hint_tail_argument]
 message = "a convert hint does not follow the target in angle brackets"
 help = "write the hint as a via clause after the target: `{lista}<b8, {magnitudo} 16> via le`"
+
+[diagnostics.PARSE030.issues.call_trailing_via_policy]
+message = "a call policy belongs inside angle brackets, not after the call"
+help = "write the policy inside angle brackets before the arguments, for example `f<via sum>(x)`"
 
 [diagnostics.PARSE030.issues.conversio_before_binary_operator]
 message = "a conversion ends the expression, so an operator cannot follow it here"
@@ -2677,6 +2689,10 @@ help = "write `size w` to use the value as a size witness"
 [diagnostics.SEM008.issues.generic_call_size_shape_unsupported]
 message = "generic call size or shape argument is unsupported"
 help = "Pass a literal or a size name, or a shape of natural numbers, after `{magnitudo}`"
+
+[diagnostics.SEM008.issues.generic_policy_argument_in_type_position]
+message = "a `via` policy argument cannot appear in a type position"
+help = "supply a type argument here, or pass `<via ...>` only for a declared `via` parameter"
 
 [diagnostics.SEM008.issues.reducta_lockstep_unsupported]
 message = "lockstep reduction lowering is not implemented"
@@ -3991,7 +4007,15 @@ help = "use a `<{magnitudo} N>` generic parameter in the shape, or spell `{magni
 
 [diagnostics.SEM011.issues.generic_type_arg_sort]
 message = "generic parameter {param} expects {expected}, but the positional argument has the other kind"
-help = "use {magnitudo} before a size argument, and leave type arguments unmarked"
+help = "use {magnitudo} before a size argument, `via` before a policy argument, and leave type arguments unmarked"
+
+[diagnostics.SEM011.issues.generic_policy_arg_required]
+message = "generic policy parameter {param} requires an explicit `via` argument"
+help = "supply the policy inside angle brackets before the call arguments, for example `f<via sum>(...)`"
+
+[diagnostics.SEM011.issues.generic_policy_arg_invalid]
+message = "`{policy}` is not a valid compile-time policy name in this locale"
+help = "pass a recognized policy word for this locale (such as `sum`, `max`, `min`, `asc`, `desc`) or forward an enclosing `via` parameter"
 
 [diagnostics.SEM011.issues.gpu_builtin_device_function_required]
 message = "GPU builtin call is only valid inside device functions"
@@ -5468,6 +5492,14 @@ help = "write the marker as the signature declares the parameter, for example `f
 [diagnostics.SEM057.issues.size_marker_unexpected]
 message = "the `size` marker is written here but the callee declares no `size` parameter"
 help = "remove the `size` marker, or declare the parameter `size N`"
+
+[diagnostics.SEM057.issues.via_marker_required]
+message = "this argument is a `via` policy argument and must be written with the `via` marker"
+help = "write the marker as the signature declares the parameter, for example `f<via V>(x)`"
+
+[diagnostics.SEM057.issues.via_marker_unexpected]
+message = "the `via` marker is written here but the callee declares no `via` parameter"
+help = "remove the `via` marker, or declare the parameter `via V`"
 
 [diagnostics.SEM057.issues.unmarked_into_own]
 message = "cannot bind an unmarked value into `own`"

@@ -1281,6 +1281,9 @@ impl Parser {
         if self.check_keyword_ident(TokenKind::Magnitudo) {
             return Ok(GenericArgExpr::Size(self.parse_shape()?));
         }
+        if self.starts_via_generic_arg() {
+            return self.parse_via_generic_arg();
+        }
         Ok(GenericArgExpr::Type(self.parse_type()?))
     }
 
@@ -1290,7 +1293,8 @@ impl Parser {
     /// These positions are unambiguously `typeArguments` in the grammar, so a
     /// bare name stays a `Type` and NATURAL interns as a named type — the
     /// kinded reclassification of generic heads must not swallow either. Arithmetic,
-    /// bracket shapes, and explicit size lifts still produce `Size` carriers. Returns
+    /// bracket shapes, and explicit size lifts still produce `Size` carriers;
+    /// explicit `via <ident>` produces a `Via` carrier. Returns
     /// errors from their grammar or ordinary type parsing; a bare natural's decimal name
     /// is interned into this parser's table rather than interpreted as a semantic type.
     pub(super) fn parse_explicit_type_argument(&mut self) -> Result<GenericArgExpr, ParseError> {
@@ -1326,7 +1330,39 @@ impl Parser {
         if self.check_keyword_ident(TokenKind::Magnitudo) {
             return Ok(GenericArgExpr::Size(self.parse_shape()?));
         }
+        if self.starts_via_generic_arg() {
+            return self.parse_via_generic_arg();
+        }
         Ok(GenericArgExpr::Type(self.parse_type()?))
+    }
+
+    /// Whether the current word opens an explicit `via <ident>` policy generic argument.
+    ///
+    /// A bare `via` before a delimiter or type operator (`<via>`, `<via, T>`, `<via ∪ A>`)
+    /// remains an ordinary type name so contextual `via` stays unreserved.
+    fn starts_via_generic_arg(&self) -> bool {
+        self.check_keyword_ident(TokenKind::Via)
+            && !matches!(
+                self.peek_at(1).kind,
+                TokenKind::Comma
+                    | TokenKind::GtAscii
+                    | TokenKind::LtAscii
+                    | TokenKind::Dot
+                    | TokenKind::Cup
+                    | TokenKind::Cap
+                    | TokenKind::Arrow
+                    | TokenKind::ExitArrow
+                    | TokenKind::Question
+            )
+    }
+
+    /// Consume `via` and one policy identifier, keeping the full span across both tokens.
+    fn parse_via_generic_arg(&mut self) -> Result<GenericArgExpr, ParseError> {
+        let via_span = self.current_span();
+        self.advance();
+        let name = self.parse_ident()?;
+        let span = via_span.merge(name.span);
+        Ok(GenericArgExpr::Via { name, span })
     }
 
     /// Parse a figura shape with tensor-only length-range slots enabled for its outer tuple.

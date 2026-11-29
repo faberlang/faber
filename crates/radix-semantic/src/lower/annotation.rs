@@ -1134,7 +1134,7 @@ impl Lowerer<'_> {
                         radix_types::AppliedArg::Type(id) => {
                             self.type_param_domain_member_is_concrete(*id)
                         }
-                        radix_types::AppliedArg::Size(_) => true,
+                        radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Via(_) => true,
                     })
             }
             Type::Union(members) | Type::Intersection(members) | Type::Tuple(members) => members

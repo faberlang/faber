@@ -997,6 +997,7 @@ fn walk_generic_arg_expr<V: Visitor>(visitor: &mut V, arg: &GenericArgExpr) {
     match arg {
         GenericArgExpr::Type(ty) => visitor.visit_type_expr(ty),
         GenericArgExpr::Size(figura) => walk_figura_expr(visitor, figura),
+        GenericArgExpr::Via { name, .. } => visitor.visit_ident(name),
         GenericArgExpr::Name(ident) => visitor.visit_ident(ident),
         GenericArgExpr::Range(range) => {
             for bound in [&range.lo, &range.hi] {
@@ -1103,8 +1104,9 @@ fn walk_func_decl<V: Visitor>(visitor: &mut V, decl: &FuncDecl) {
 /// the bound name and type arguments; the parameter kind is not visited.
 fn walk_type_param<V: Visitor>(visitor: &mut V, type_param: &TypeParam) {
     visitor.visit_ident(&type_param.name);
-    if let Some(GenericParamDefault::Typus(ty)) = &type_param.default {
-        visitor.visit_type_expr(ty);
+    match &type_param.default {
+        Some(GenericParamDefault::Typus(ty)) => visitor.visit_type_expr(ty),
+        Some(GenericParamDefault::Magnitudo { .. }) | None => {}
     }
     for bound in &type_param.bounds {
         visitor.visit_ident(&bound.name);

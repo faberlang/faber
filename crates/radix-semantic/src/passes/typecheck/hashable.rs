@@ -100,7 +100,7 @@ impl TypeChecker<'_> {
             Type::Applied(base, args) => std::iter::once(*base)
                 .chain(args.iter().filter_map(|arg| match arg {
                     radix_types::AppliedArg::Type(id) => Some(*id),
-                    radix_types::AppliedArg::Size(_) => None,
+                    radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Via(_) => None,
                 }))
                 .collect(),
             _ => Vec::new(),
@@ -170,7 +170,7 @@ impl TypeChecker<'_> {
                 self.is_hashable(*base, seen)
                     && args.iter().all(|arg| match arg {
                         radix_types::AppliedArg::Type(id) => self.is_hashable(*id, seen),
-                        radix_types::AppliedArg::Size(_) => true,
+                        radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Via(_) => true,
                     })
             }
             // The fallback admits unknown witnesses as well as unmatched concrete

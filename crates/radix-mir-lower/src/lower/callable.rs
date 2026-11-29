@@ -1066,6 +1066,7 @@ pub(super) fn runtime_scalar_bindings_in_type(types: &TypeTable, root: TypeId) -
                             visit_type(types, *arg_ty, seen_types, seen_indices, output);
                         }
                         AppliedArg::Size(arg_index) => visit_index(types, *arg_index, seen_indices, output),
+                        AppliedArg::Via(_) => {}
                     }
                 }
             }

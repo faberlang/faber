@@ -475,7 +475,7 @@ impl TypeChecker<'_> {
                         radix_types::AppliedArg::Type(id) => {
                             self.verte_type_has_inference_hole_inner(*id, seen)
                         }
-                        radix_types::AppliedArg::Size(_) => false,
+                        radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Via(_) => false,
                     })
             }
             _ => false,
@@ -518,25 +518,26 @@ impl TypeChecker<'_> {
         // `None` in a slot is a size argument on the contract application:
         // the contract identity is the proof, and the size slot is not this
         // law's evidence.
-        let (target_def, target_args): (DefId, Vec<Option<TypeId>>) =
-            match self.types.get(target_resolved) {
-                Type::Interface(def) => (*def, Vec::new()),
-                Type::Applied(base, args) => {
-                    let Type::Interface(def) = self.types.get(self.resolve_inferred_type(*base))
-                    else {
-                        return false;
-                    };
-                    let args = args
-                        .iter()
-                        .map(|arg| match arg {
-                            radix_types::AppliedArg::Type(ty) => Some(*ty),
-                            radix_types::AppliedArg::Size(_) => None,
-                        })
-                        .collect();
-                    (*def, args)
-                }
-                _ => return false,
-            };
+        let (target_def, target_args): (DefId, Vec<Option<TypeId>>) = match self
+            .types
+            .get(target_resolved)
+        {
+            Type::Interface(def) => (*def, Vec::new()),
+            Type::Applied(base, args) => {
+                let Type::Interface(def) = self.types.get(self.resolve_inferred_type(*base)) else {
+                    return false;
+                };
+                let args = args
+                    .iter()
+                    .map(|arg| match arg {
+                        radix_types::AppliedArg::Type(ty) => Some(*ty),
+                        radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Via(_) => None,
+                    })
+                    .collect();
+                (*def, args)
+            }
+            _ => return false,
+        };
         let Some(source_def) = self.struct_def_from_type(source) else {
             return false;
         };

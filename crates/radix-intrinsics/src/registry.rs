@@ -318,6 +318,16 @@ impl CatalogGenericParam {
             default: None,
         }
     }
+
+    /// Declare a required compile-time policy generic (`via V`).
+    #[must_use]
+    pub const fn via(name: &'static str) -> Self {
+        Self {
+            name,
+            sort: GenericParamSort::Via,
+            default: None,
+        }
+    }
 }
 
 /// One compiler-owned receiver signature and its checking/lowering policy.

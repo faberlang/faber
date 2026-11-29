@@ -476,13 +476,36 @@ pub fn parse_natural_capacity(name: &str) -> Option<u64> {
 }
 
 /// Spelling prefix that marks a call's explicit size argument. An explicit
-/// argument list carries types and sizes in one `Vec<TypeId>`, so a size is a
+/// argument list carries types, sizes, and policies in one `Vec<TypeId>`, so a size is a
 /// `Type::Param` whose name is this prefix (the stable registry key of the
 /// `size` marker, which every reader locale spells its own way) followed by
 /// the operand: a natural (`magnitudo 4`), a bracketed shape of naturals
 /// (`magnitudo [2, 3]`), or a name (`magnitudo n`, a caller `size` param or
 /// an in-scope value read at run time). A plain `Param` is a type.
 pub const EXPLICIT_SIZE_MARKER: &str = "magnitudo ";
+
+/// Spelling prefix that marks a call's explicit policy argument (`via sum`, `via V`).
+///
+/// Mirrors [`EXPLICIT_SIZE_MARKER`]: an explicit call generic-argument list transports
+/// types, sizes, and policies in one `Vec<TypeId>`. A `Type::Param` whose interned
+/// spelling starts with this prefix carries a compile-time policy operand rather than
+/// a type.
+pub const EXPLICIT_POLICY_MARKER: &str = "via ";
+
+/// Prefix an explicit policy operand for transport as a `Type::Param` name.
+#[must_use]
+pub fn spell_explicit_policy(operand: &str) -> String {
+    format!("{EXPLICIT_POLICY_MARKER}{operand}")
+}
+
+/// Interpret a marked policy `Type::Param` spelling, borrowing the policy or parameter name.
+///
+/// Returns `None` for an absent marker or empty operand.
+#[must_use]
+pub fn parse_explicit_policy(spelling: &str) -> Option<&str> {
+    let operand = spelling.strip_prefix(EXPLICIT_POLICY_MARKER)?;
+    (!operand.is_empty()).then_some(operand)
+}
 
 /// The operand a call's explicit size argument names, read back from the
 /// spelling [`spell_explicit_size`] writes.

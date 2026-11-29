@@ -133,6 +133,7 @@ pub fn materialize_applied_class_fields(
                     AppliedArg::Size(size) => {
                         shape_bindings.insert(*param, size);
                     }
+                    AppliedArg::Via(_) => {}
                 }
             }
             for field in fields.values() {
@@ -281,6 +282,7 @@ fn applied_class_bindings(
             AppliedArg::Size(index) => {
                 shape_bindings.insert(*param, *index);
             }
+            AppliedArg::Via(_) => {}
         }
     }
     Some((type_bindings, shape_bindings))

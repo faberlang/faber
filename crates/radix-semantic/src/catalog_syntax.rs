@@ -681,6 +681,18 @@ fn invalid_type_parameter_message(args: &[DiagnosticArg]) -> Option<String> {
                 "type parameters must precede {size_param} parameters in generic lists"
             ))
         }
+        "generic_param_after_via" => {
+            let policy_param = arg_value(args, "policy_param")?;
+            Some(format!(
+                "type and size parameters must precede {policy_param} parameters in generic lists"
+            ))
+        }
+        "generic_policy_default_unsupported" => {
+            let parameter = arg_value(args, "parameter")?;
+            Some(format!(
+                "generic policy parameter {parameter} does not support default values"
+            ))
+        }
         _ => None,
     }
 }
@@ -695,6 +707,18 @@ fn invalid_type_parameter_help(args: &[DiagnosticArg]) -> Option<String> {
             let size_param = arg_value(args, "size_param")?;
             Some(format!(
                 "move type parameters before {size_param} parameters"
+            ))
+        }
+        "generic_param_after_via" => {
+            let policy_param = arg_value(args, "policy_param")?;
+            Some(format!(
+                "move type and size parameters before {policy_param} parameters"
+            ))
+        }
+        "generic_policy_default_unsupported" => {
+            let parameter = arg_value(args, "parameter")?;
+            Some(format!(
+                "remove the default from `via {parameter}` and pass the policy explicitly at call sites"
             ))
         }
         _ => None,
@@ -1247,6 +1271,9 @@ fn invalid_expression_message(args: &[DiagnosticArg]) -> Option<String> {
         "conversio_hint_tail_argument" => {
             Some("a convert hint does not follow the target in angle brackets".to_owned())
         }
+        "call_trailing_via_policy" => {
+            Some("a call policy belongs inside angle brackets, not after the call".to_owned())
+        }
         "conversio_before_binary_operator" => Some(
             "a conversion ends the expression, so an operator cannot follow it here".to_owned(),
         ),
@@ -1312,6 +1339,10 @@ fn invalid_expression_help(args: &[DiagnosticArg]) -> Option<String> {
         ),
         "conversio_hint_tail_argument" => Some(
             "write the hint as a via clause after the target: `octeti<16> via le`".to_owned(),
+        ),
+        "call_trailing_via_policy" => Some(
+            "write the policy inside angle brackets before the arguments, for example `f<via sum>(x)`"
+                .to_owned(),
         ),
         "conversio_before_binary_operator" => Some(
             "wrap the conversion and apply the operator to its result: `(x ↦ float) / 1.0e9`"

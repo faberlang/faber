@@ -530,6 +530,9 @@ impl FunctionBuilder<'_> {
                     radix_types::GenericWitness::Typus(_) => {
                         Err("runtime witness store names a type parameter".to_owned())
                     }
+                    radix_types::GenericWitness::Via(_) => {
+                        Err("runtime witness store names a policy parameter".to_owned())
+                    }
                 }
             }
             IndexExpr::Affine { base, offset } => Ok(MirShapeExpr::Affine {

@@ -434,8 +434,8 @@ impl std::fmt::Debug for LoweredMirUnit<'_> {
 pub struct MirGenericParam {
     /// Parameter name in the lowering interner.
     pub name: Symbol,
-    /// `true` for a size (`magnitudo`) parameter, `false` for a type (`typus`) parameter.
-    pub is_shape: bool,
+    /// Parameter sort (`Typus`, `Magnitudo`, or `Via`).
+    pub kind: radix_syntax::GenericParamKind,
     /// Formal shape witness in the matching index arena, or `None` if none was recorded. Runtime
     /// actual values stay on call operands and do not specialize the body by value.
     pub runtime_witness: Option<IndexId>,
@@ -2036,8 +2036,12 @@ impl<'a> MirLowerer<'a> {
                         param.is_typus() && matches!(self.types.get(*ty), Type::Param(name) if *name == param.name)
                     }
                     AppliedArg::Size(index) => {
-                        !param.is_typus()
+                        param.kind == radix_syntax::GenericParamKind::Magnitudo
                             && matches!(self.types.get_index(*index), IndexExpr::Param(name) if *name == param.name)
+                    }
+                    AppliedArg::Via(policy) => {
+                        param.kind == radix_syntax::GenericParamKind::Via
+                            && matches!(policy, radix_types::GenericPolicyArg::Param(name) if *name == param.name)
                     }
                 })
                 .then_some(id)

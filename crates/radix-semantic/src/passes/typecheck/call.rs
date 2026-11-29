@@ -3047,7 +3047,7 @@ impl TypeChecker<'_> {
         args.iter()
             .map(|arg| match arg {
                 radix_types::AppliedArg::Type(id) => Some(*id),
-                radix_types::AppliedArg::Size(_) => None,
+                radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Via(_) => None,
             })
             .collect()
     }

@@ -139,7 +139,7 @@ impl Walk<'_> {
                 // arguments in order; size arguments carry no value.
                 args.iter().find_map(|arg| match arg {
                     radix_types::AppliedArg::Type(inner) => self.family(*inner),
-                    radix_types::AppliedArg::Size(_) => None,
+                    radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Via(_) => None,
                 })
             }),
             // The unbounded integer is a heap value with no device layout, so

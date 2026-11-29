@@ -74,7 +74,7 @@ fn applied_field_type(
     let mut bindings = radix_mir::MirGenericBindings::default();
     let type_args = args.iter().filter_map(|arg| match arg {
         radix_types::AppliedArg::Type(ty) => Some(*ty),
-        radix_types::AppliedArg::Size(_) => None,
+        radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Via(_) => None,
     });
     for (param, argument) in params.iter().copied().zip(type_args) {
         bindings.insert(param, radix_mir::MirType::semantic(argument));

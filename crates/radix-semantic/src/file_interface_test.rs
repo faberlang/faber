@@ -64,7 +64,9 @@ fn file_interface_preserves_generic_size_literal_round_trip() {
                 IndexExpr::Literal(3)
             ));
         }
-        other @ AppliedArg::Type(_) => panic!("expected size argument, got {other:?}"),
+        other @ (AppliedArg::Type(_) | AppliedArg::Via(_)) => {
+            panic!("expected size argument, got {other:?}")
+        }
     }
 }
 
@@ -105,7 +107,9 @@ fn file_interface_preserves_generic_size_param_round_trip() {
                 matches!(target_types.get_index(*index), IndexExpr::Param(sym) if target_interner.resolve(*sym) == "M")
             );
         }
-        other @ AppliedArg::Type(_) => panic!("expected size argument, got {other:?}"),
+        other @ (AppliedArg::Type(_) | AppliedArg::Via(_)) => {
+            panic!("expected size argument, got {other:?}")
+        }
     }
 }
 
@@ -136,6 +140,59 @@ fn file_interface_preserves_generic_kinded_args_in_order() {
             InterfaceAppliedArg::Size(InterfaceIndexSnapshot::Literal(4)),
         ]
     );
+}
+
+#[test]
+fn file_interface_preserves_generic_policy_param_and_applied_arg_round_trip() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let sum = interner.intern("sum");
+    let v = interner.intern("V");
+    let text = types.primitive(Primitive::Textus);
+    let base = types.array(text);
+    let applied = types.intern(Type::Applied(
+        base,
+        vec![
+            AppliedArg::Via(radix_types::GenericPolicyArg::Policy(sum)),
+            AppliedArg::Via(radix_types::GenericPolicyArg::Param(v)),
+        ],
+    ));
+
+    let snapshot =
+        snapshot_interface_type(applied, &types, &interner).expect("snapshot applied policy args");
+    let InterfaceTypeSnapshot::Applied(_, args) = &snapshot else {
+        panic!("expected applied snapshot, got {snapshot:?}");
+    };
+    assert_eq!(
+        args,
+        &vec![
+            InterfaceAppliedArg::Via(crate::file_interface::InterfacePolicyArg::Policy(
+                "sum".to_owned(),
+            )),
+            InterfaceAppliedArg::Via(crate::file_interface::InterfacePolicyArg::Param(
+                "V".to_owned(),
+            )),
+        ]
+    );
+
+    let mut target_types = TypeTable::new();
+    let mut target_interner = Interner::new();
+    let imported = import_interface_type(&snapshot, &mut target_types, &mut target_interner)
+        .expect("import applied policy args");
+    let Type::Applied(_, imported_args) = target_types.get(imported) else {
+        panic!("expected imported applied type");
+    };
+    assert_eq!(imported_args.len(), 2);
+    assert!(matches!(
+        imported_args[0],
+        AppliedArg::Via(radix_types::GenericPolicyArg::Policy(sym))
+            if target_interner.resolve(sym) == "sum"
+    ));
+    assert!(matches!(
+        imported_args[1],
+        AppliedArg::Via(radix_types::GenericPolicyArg::Param(sym))
+            if target_interner.resolve(sym) == "V"
+    ));
 }
 
 // ── PKG-REP: typed kernel-twin signature representability ──

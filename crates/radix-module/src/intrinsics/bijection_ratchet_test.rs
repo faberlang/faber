@@ -415,6 +415,7 @@ fn probe_source(row: &crate::intrinsics::MethodIntrinsic, dtype: &Dtype, mutable
             // dimension for the generic RoPE row; a size argument carries
             // the (Latin) `magnitudo` marker.
             GenericParamSort::Magnitudo => "magnitudo 2".to_owned(),
+            GenericParamSort::Via => "via summa".to_owned(),
         })
         .collect::<Vec<_>>();
     let generic_suffix = if generic_args.is_empty() {

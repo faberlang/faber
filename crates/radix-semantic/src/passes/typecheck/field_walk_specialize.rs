@@ -307,6 +307,7 @@ impl TypeChecker<'_> {
                     crate::GenericWitness::Magnitudo(idx) => {
                         shape_vars.insert(binding.name, self.resolve_index(idx));
                     }
+                    crate::GenericWitness::Via(_) => {}
                 }
             }
 
@@ -417,6 +418,13 @@ impl TypeChecker<'_> {
                     None => format!("ty_{}", ty.0),
                 },
                 crate::GenericWitness::Magnitudo(idx) => format!("sz_{}", idx.0),
+                crate::GenericWitness::Via(
+                    radix_types::GenericPolicyArg::Policy(sym)
+                    | radix_types::GenericPolicyArg::Param(sym),
+                ) => self.interner.map_or_else(
+                    || format!("via_{}", sym.0),
+                    |interner| format!("via_{}", interner.resolve(*sym)),
+                ),
             };
             suffix_parts.push(sanitize_ident_segment(&raw));
         }
@@ -480,6 +488,17 @@ impl TypeChecker<'_> {
                         return None;
                     }
                     witnesses.push(crate::GenericWitness::Magnitudo(resolved));
+                }
+                crate::GenericWitness::Via(policy) => {
+                    if matches!(policy, radix_types::GenericPolicyArg::Param(_)) {
+                        self.error_issue(
+                            SemanticErrorKind::TypeMismatch,
+                            super::itera_campi::ISSUE_ITERA_CAMPI_TEMPLATE_CALL_UNRESOLVED,
+                            call.call_span,
+                        );
+                        return None;
+                    }
+                    witnesses.push(crate::GenericWitness::Via(policy));
                 }
             }
         }
@@ -545,6 +564,9 @@ impl TypeChecker<'_> {
                             self.type_has_param_or_infer_inner(t, seen)
                         }
                         radix_types::AppliedArg::Size(_) => false,
+                        radix_types::AppliedArg::Via(policy) => {
+                            matches!(policy, radix_types::GenericPolicyArg::Param(_))
+                        }
                     })
             }
             Type::Func(sig) => {

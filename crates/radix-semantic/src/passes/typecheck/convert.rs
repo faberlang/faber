@@ -1732,7 +1732,7 @@ impl TypeChecker<'_> {
                         radix_types::AppliedArg::Type(id) => {
                             self.value_extraction_type_has_non_text_map_key(*id, seen)
                         }
-                        radix_types::AppliedArg::Size(_) => false,
+                        radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Via(_) => false,
                     })
             }
             _ => false,
@@ -1802,7 +1802,7 @@ impl TypeChecker<'_> {
                             inside_from_value_runtime,
                             seen,
                         ),
-                    radix_types::AppliedArg::Size(_) => false,
+                    radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Via(_) => false,
                 })
             }
             _ => false,

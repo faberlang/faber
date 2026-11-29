@@ -1862,13 +1862,15 @@ impl TypeTable {
     }
 
     /// Compare two checked application arguments: types by [`Self::equals`],
-    /// sizes by [`Self::index_equals`]; a type argument never equals a size.
+    /// sizes by [`Self::index_equals`], policies by exact equality; distinct sorts never match.
     fn applied_args_equal(&self, a: AppliedArg, b: AppliedArg) -> bool {
         match (a, b) {
             (AppliedArg::Type(a), AppliedArg::Type(b)) => self.equals(a, b),
             (AppliedArg::Size(a), AppliedArg::Size(b)) => self.index_equals(a, b),
-            (AppliedArg::Type(_), AppliedArg::Size(_))
-            | (AppliedArg::Size(_), AppliedArg::Type(_)) => false,
+            (AppliedArg::Via(a), AppliedArg::Via(b)) => a == b,
+            (AppliedArg::Type(_), AppliedArg::Size(_) | AppliedArg::Via(_))
+            | (AppliedArg::Size(_), AppliedArg::Type(_) | AppliedArg::Via(_))
+            | (AppliedArg::Via(_), AppliedArg::Type(_) | AppliedArg::Size(_)) => false,
         }
     }
 
@@ -2671,6 +2673,8 @@ pub enum AppliedArg {
     Type(TypeId),
     /// A compile-time size or shape argument (`tensor<T, [2, 3]>`).
     Size(IndexId),
+    /// A compile-time policy argument (`via sum`, `via V`).
+    Via(GenericPolicyArg),
 }
 
 /// Semantic type shapes understood by Radix after parsing.
@@ -3768,6 +3772,7 @@ fn type_refs_in_bounds(ty: &Type, types_len: usize, indices_len: usize) -> bool 
                 && args.iter().all(|arg| match arg {
                     AppliedArg::Type(id) => type_in_bounds(id),
                     AppliedArg::Size(id) => index_in_bounds(id),
+                    AppliedArg::Via(_) => true,
                 })
         }
         Type::Func(sig) => {
@@ -3959,6 +3964,8 @@ pub enum GenericParamSort {
     Typus,
     /// Compile-time size/index parameter (`magnitudo N`).
     Magnitudo,
+    /// Compile-time policy parameter (`via V`).
+    Via,
 }
 
 /// Declaration-time `=` default of one generic parameter.
@@ -4040,11 +4047,13 @@ pub enum GenericBindingSource {
 /// Resolved witness of one generic parameter at a checked call.
 ///
 /// The variant matches the parameter's declared [`GenericParamSort`]: type
-/// parameters bind a type, size parameters bind an index expression.
+/// parameters bind a type, size parameters bind an index expression, and policy
+/// parameters bind a [`GenericPolicyArg`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum GenericWitness {
     Typus(TypeId),
     Magnitudo(IndexId),
+    Via(GenericPolicyArg),
 }
 
 /// One parameter's resolved binding, in declaration order.

@@ -435,7 +435,8 @@ fn specialize_with_requests(
             existing
         } else {
             let instance = ids.next_def();
-            let (type_map, index_map) = binding_maps(&bindings, types, require_concrete_sizes);
+            let (type_map, index_map, policy_bindings) =
+                binding_maps(&bindings, types, require_concrete_sizes);
             let size_values =
                 concrete_size_values(&template.function.type_params, &bindings, types);
             let integer_envelopes =
@@ -456,6 +457,7 @@ fn specialize_with_requests(
                 &mut function,
                 &type_map,
                 &index_map,
+                &policy_bindings,
                 &size_values,
                 &integer_envelopes,
                 types,
@@ -497,8 +499,15 @@ fn specialize_with_requests(
                     );
                 }
             }
-            let nested =
-                collect_function_calls(&function, instance, &type_map, &index_map, types, interner);
+            let nested = collect_function_calls(
+                &function,
+                instance,
+                &type_map,
+                &index_map,
+                &policy_bindings,
+                types,
+                interner,
+            );
             work.extend(nested.into_iter().map(SpecializationWork::Call));
             // Publish the key before nested calls are processed. A recursive call with
             // the same witnesses must reuse this clone rather than make another one.
@@ -568,17 +577,17 @@ fn collect_templates(
                 SpecializationSelector::NumericHost => {
                     lanes.lane_for(item.def_id) != Some(RadixLane::Air)
                         && !function.is_kernel
-                        && function
-                            .type_params
-                            .iter()
-                            .any(|param| param.constraint.numeric_family().is_some())
+                        && function.type_params.iter().any(|param| {
+                            param.constraint.numeric_family().is_some()
+                                || param.kind == radix_syntax::GenericParamKind::Via
+                        })
                 }
                 SpecializationSelector::NumericAll => {
                     lanes.lane_for(item.def_id) != Some(RadixLane::Air)
-                        && function
-                            .type_params
-                            .iter()
-                            .any(|param| param.constraint.numeric_family().is_some())
+                        && function.type_params.iter().any(|param| {
+                            param.constraint.numeric_family().is_some()
+                                || param.kind == radix_syntax::GenericParamKind::Via
+                        })
                 }
             };
             matches.then(|| {
@@ -623,6 +632,10 @@ fn numeric_instance_name(
             GenericWitness::Magnitudo(index) => {
                 concrete_size_value(index, types).map(|v| v.to_string())
             }
+            GenericWitness::Via(
+                radix_types::GenericPolicyArg::Policy(sym)
+                | radix_types::GenericPolicyArg::Param(sym),
+            ) => Some(interner.resolve(sym).to_owned()),
         })
         .collect::<Vec<_>>()
         .join("__");
@@ -737,6 +750,7 @@ fn collect_function_calls(
     owner: DefId,
     type_map: &FxHashMap<Symbol, TypeId>,
     index_map: &FxHashMap<Symbol, IndexId>,
+    policy_bindings: &[(Symbol, radix_types::GenericPolicyArg)],
     types: &mut TypeTable,
     interner: &mut Interner,
 ) -> Vec<GenericCallSite> {
@@ -746,7 +760,8 @@ fn collect_function_calls(
     }
     for site in &mut collector.calls {
         site.owner = Some(owner);
-        site.inherited = inherited_bindings(site, type_map, index_map, types, interner);
+        site.inherited =
+            inherited_bindings(site, type_map, index_map, policy_bindings, types, interner);
     }
     collector.calls
 }
@@ -840,6 +855,7 @@ fn inherited_bindings(
     site: &GenericCallSite,
     type_map: &FxHashMap<Symbol, TypeId>,
     index_map: &FxHashMap<Symbol, IndexId>,
+    policy_bindings: &[(Symbol, radix_types::GenericPolicyArg)],
     types: &mut TypeTable,
     interner: &mut Interner,
 ) -> Option<Vec<ResolvedGenericBinding>> {
@@ -859,10 +875,18 @@ fn inherited_bindings(
                 source: binding.source,
                 witness: match binding.witness {
                     GenericWitness::Typus(ty) => GenericWitness::Typus(substitute_type(
-                        ty, type_map, index_map, types, interner,
+                        ty,
+                        type_map,
+                        index_map,
+                        policy_bindings,
+                        types,
+                        interner,
                     )),
                     GenericWitness::Magnitudo(index) => {
                         GenericWitness::Magnitudo(substitute_index(index, index_map, types))
+                    }
+                    GenericWitness::Via(policy) => {
+                        GenericWitness::Via(policy.substitute_bindings(policy_bindings))
                     }
                 },
             })
@@ -914,7 +938,7 @@ fn explicit_binding_vector(
     if explicit_args.len() != typus_count
         || params
             .iter()
-            .any(|param| param.kind == radix_syntax::GenericParamKind::Magnitudo)
+            .any(|param| param.kind != radix_syntax::GenericParamKind::Typus)
     {
         return None;
     }
@@ -972,12 +996,12 @@ fn bindings_have_declared_sorts(
             ) | (
                 radix_syntax::GenericParamKind::Magnitudo,
                 GenericWitness::Magnitudo(_)
-            )
+            ) | (radix_syntax::GenericParamKind::Via, GenericWitness::Via(_))
         )
     })
 }
 
-/// Require compatible sorts and witnesses without unresolved type/index structure.
+/// Require compatible sorts and witnesses without unresolved type/index/policy structure.
 /// This helper does not enforce binding length or names. Nominal type definitions are opaque,
 /// and recovery `Type::Error` is not considered unresolved: this is not a type-validity proof.
 fn bindings_are_concrete(
@@ -996,6 +1020,9 @@ fn bindings_are_concrete(
             ),
             GenericWitness::Magnitudo(index) => {
                 !require_concrete_sizes || concrete_index(index, types, &mut FxHashSet::default())
+            }
+            GenericWitness::Via(policy) => {
+                matches!(policy, radix_types::GenericPolicyArg::Policy(_))
             }
         })
 }
@@ -1179,6 +1206,9 @@ fn contains_unresolved_type(
                         &mut FxHashSet::default(),
                         require_concrete_sizes,
                     ),
+                    radix_types::AppliedArg::Via(policy) => {
+                        matches!(policy, radix_types::GenericPolicyArg::Param(_))
+                    }
                 })
         }
         Type::Union(members) | Type::Intersection(members) | Type::Tuple(members) => members
@@ -1187,15 +1217,22 @@ fn contains_unresolved_type(
     }
 }
 
-/// Split the ordered vector into symbol-keyed type and size substitutions.
+/// Split the ordered vector into symbol-keyed type, size, and simultaneous policy substitutions.
 /// Duplicate names overwrite earlier entries, so well-formed parameter binding names are required.
+type BindingMaps = (
+    FxHashMap<Symbol, TypeId>,
+    FxHashMap<Symbol, IndexId>,
+    Vec<(Symbol, radix_types::GenericPolicyArg)>,
+);
+
 fn binding_maps(
     bindings: &[ResolvedGenericBinding],
     types: &TypeTable,
     require_concrete_sizes: bool,
-) -> (FxHashMap<Symbol, TypeId>, FxHashMap<Symbol, IndexId>) {
+) -> BindingMaps {
     let mut type_map = FxHashMap::default();
     let mut index_map = FxHashMap::default();
+    let mut policy_bindings = Vec::new();
     for binding in bindings {
         match binding.witness {
             GenericWitness::Typus(ty) => {
@@ -1207,9 +1244,12 @@ fn binding_maps(
                     index_map.insert(binding.name, index);
                 }
             }
+            GenericWitness::Via(policy) => {
+                policy_bindings.push((binding.name, policy));
+            }
         }
     }
-    (type_map, index_map)
+    (type_map, index_map, policy_bindings)
 }
 
 /// Substitute the callable signature, then rewrite supported body type slots and HIR identities.
@@ -1259,6 +1299,7 @@ fn substitute_function(
     function: &mut HirFunction,
     type_map: &FxHashMap<Symbol, TypeId>,
     index_map: &FxHashMap<Symbol, IndexId>,
+    policy_bindings: &[(Symbol, radix_types::GenericPolicyArg)],
     size_values: &FxHashMap<DefId, u64>,
     integer_envelopes: &FxHashMap<Symbol, TypeId>,
     types: &mut TypeTable,
@@ -1266,20 +1307,35 @@ fn substitute_function(
     ids: &mut IdAllocator,
 ) {
     function.params.iter_mut().for_each(|param| {
-        param.ty = substitute_type(param.ty, type_map, index_map, types, interner);
+        param.ty = substitute_type(
+            param.ty,
+            type_map,
+            index_map,
+            policy_bindings,
+            types,
+            interner,
+        );
     });
     if let Some(param) = &mut function.cli_args {
-        param.ty = substitute_type(param.ty, type_map, index_map, types, interner);
+        param.ty = substitute_type(
+            param.ty,
+            type_map,
+            index_map,
+            policy_bindings,
+            types,
+            interner,
+        );
     }
     function.ret_ty = function
         .ret_ty
-        .map(|ty| substitute_type(ty, type_map, index_map, types, interner));
+        .map(|ty| substitute_type(ty, type_map, index_map, policy_bindings, types, interner));
     function.err_ty = function
         .err_ty
-        .map(|ty| substitute_type(ty, type_map, index_map, types, interner));
+        .map(|ty| substitute_type(ty, type_map, index_map, policy_bindings, types, interner));
     let mut rewriter = InstanceRewriter {
         type_map,
         index_map,
+        policy_bindings,
         size_values,
         integer_envelopes,
         types,
@@ -1297,6 +1353,8 @@ struct InstanceRewriter<'a> {
     type_map: &'a FxHashMap<Symbol, TypeId>,
     /// Size and shape witnesses in the same index arena as the rewritten types.
     index_map: &'a FxHashMap<Symbol, IndexId>,
+    /// Simultaneous policy substitutions for forwarded `via` parameters.
+    policy_bindings: &'a [(Symbol, radix_types::GenericPolicyArg)],
     /// Concrete integer value of every single-dimension `magnitudo` parameter,
     /// keyed by the parameter's `DefId`. A body reading a size as a value
     /// (`N ↦ f32`, `0 ‥ N`) lowers to the instance's literal, the same value the
@@ -1394,7 +1452,14 @@ impl HirVisitorMut for InstanceRewriter<'_> {
             expr.ty = Some(envelope);
         }
         expr.ty = expr.ty.map(|ty| {
-            substitute_type(ty, self.type_map, self.index_map, self.types, self.interner)
+            substitute_type(
+                ty,
+                self.type_map,
+                self.index_map,
+                self.policy_bindings,
+                self.types,
+                self.interner,
+            )
         });
         // A size parameter read as a value becomes the instance's integer
         // literal. The clone is concrete: every listed size has one evaluable
@@ -1414,6 +1479,7 @@ impl HirVisitorMut for InstanceRewriter<'_> {
                         *type_arg,
                         self.type_map,
                         self.index_map,
+                        self.policy_bindings,
                         self.types,
                         self.interner,
                     );
@@ -1429,6 +1495,7 @@ impl HirVisitorMut for InstanceRewriter<'_> {
                     *target,
                     self.type_map,
                     self.index_map,
+                    self.policy_bindings,
                     self.types,
                     self.interner,
                 );
@@ -1450,6 +1517,7 @@ impl HirVisitorMut for InstanceRewriter<'_> {
             param.ty,
             self.type_map,
             self.index_map,
+            self.policy_bindings,
             self.types,
             self.interner,
         );
@@ -1460,7 +1528,14 @@ impl HirVisitorMut for InstanceRewriter<'_> {
 
     fn visit_local_mut(&mut self, local: &mut HirLocal) {
         local.ty = local.ty.map(|ty| {
-            substitute_type(ty, self.type_map, self.index_map, self.types, self.interner)
+            substitute_type(
+                ty,
+                self.type_map,
+                self.index_map,
+                self.policy_bindings,
+                self.types,
+                self.interner,
+            )
         });
         if let Some(init) = &mut local.init {
             self.visit_expr_mut(init);
@@ -1468,14 +1543,15 @@ impl HirVisitorMut for InstanceRewriter<'_> {
     }
 }
 
-/// Rebuild supported structural types with type/size substitutions, interning the result.
-/// Unmapped parameters and opaque leaf types remain unchanged. Size arguments encoded as type
-/// parameters preserve their plain/marked numeric spelling when a scalar literal is available.
+/// Rebuild supported structural types with type/size/policy substitutions, interning the result.
+/// Unmapped parameters and opaque leaf types remain unchanged. Size and policy arguments encoded
+/// as type parameters preserve their marked spelling when substituted.
 /// Nominal definition bodies are not expanded and cyclic structural types are not guarded here.
 fn substitute_type(
     type_id: TypeId,
     type_map: &FxHashMap<Symbol, TypeId>,
     index_map: &FxHashMap<Symbol, IndexId>,
+    policy_bindings: &[(Symbol, radix_types::GenericPolicyArg)],
     types: &mut TypeTable,
     interner: &mut Interner,
 ) -> TypeId {
@@ -1512,49 +1588,136 @@ fn substitute_type(
                 let marked = interner.intern(&radix_types::spell_explicit_size(&value.to_string()));
                 return types.intern(Type::Param(marked));
             }
+            // A marked policy argument (`via V`) that forwards an enclosing policy
+            // parameter substitutes simultaneously via `GenericPolicyArg::substitute_bindings`.
+            if let Some(operand) = radix_types::parse_explicit_policy(interner.resolve(symbol))
+                && let Some(operand_sym) = interner.lookup(operand)
+            {
+                let substituted = radix_types::GenericPolicyArg::Param(operand_sym)
+                    .substitute_bindings(policy_bindings);
+                let target_sym = match substituted {
+                    radix_types::GenericPolicyArg::Policy(sym)
+                    | radix_types::GenericPolicyArg::Param(sym) => sym,
+                };
+                if target_sym != operand_sym {
+                    let target_name = interner.resolve(target_sym).to_owned();
+                    let marked = interner.intern(&radix_types::spell_explicit_policy(&target_name));
+                    return types.intern(Type::Param(marked));
+                }
+            }
             Type::Param(symbol)
         }
-        Type::Array(inner) => {
-            Type::Array(substitute_type(inner, type_map, index_map, types, interner))
-        }
-        Type::Queue(inner) => {
-            Type::Queue(substitute_type(inner, type_map, index_map, types, interner))
-        }
-        Type::Stack(inner) => {
-            Type::Stack(substitute_type(inner, type_map, index_map, types, interner))
-        }
-        Type::Set(inner) => Type::Set(substitute_type(inner, type_map, index_map, types, interner)),
-        Type::Promissum(inner) => {
-            Type::Promissum(substitute_type(inner, type_map, index_map, types, interner))
-        }
-        Type::Cursor(inner) => {
-            Type::Cursor(substitute_type(inner, type_map, index_map, types, interner))
-        }
-        Type::Atomic(inner) => {
-            Type::Atomic(substitute_type(inner, type_map, index_map, types, interner))
-        }
+        Type::Array(inner) => Type::Array(substitute_type(
+            inner,
+            type_map,
+            index_map,
+            policy_bindings,
+            types,
+            interner,
+        )),
+        Type::Queue(inner) => Type::Queue(substitute_type(
+            inner,
+            type_map,
+            index_map,
+            policy_bindings,
+            types,
+            interner,
+        )),
+        Type::Stack(inner) => Type::Stack(substitute_type(
+            inner,
+            type_map,
+            index_map,
+            policy_bindings,
+            types,
+            interner,
+        )),
+        Type::Set(inner) => Type::Set(substitute_type(
+            inner,
+            type_map,
+            index_map,
+            policy_bindings,
+            types,
+            interner,
+        )),
+        Type::Promissum(inner) => Type::Promissum(substitute_type(
+            inner,
+            type_map,
+            index_map,
+            policy_bindings,
+            types,
+            interner,
+        )),
+        Type::Cursor(inner) => Type::Cursor(substitute_type(
+            inner,
+            type_map,
+            index_map,
+            policy_bindings,
+            types,
+            interner,
+        )),
+        Type::Atomic(inner) => Type::Atomic(substitute_type(
+            inner,
+            type_map,
+            index_map,
+            policy_bindings,
+            types,
+            interner,
+        )),
         Type::Intervallum(inner, step) => Type::Intervallum(
-            substitute_type(inner, type_map, index_map, types, interner),
+            substitute_type(inner, type_map, index_map, policy_bindings, types, interner),
             substitute_index(step, index_map, types),
         ),
-        Type::Option(inner) => {
-            Type::Option(substitute_type(inner, type_map, index_map, types, interner))
-        }
+        Type::Option(inner) => Type::Option(substitute_type(
+            inner,
+            type_map,
+            index_map,
+            policy_bindings,
+            types,
+            interner,
+        )),
         Type::RangedArray { element, min, max } => Type::RangedArray {
-            element: substitute_type(element, type_map, index_map, types, interner),
+            element: substitute_type(
+                element,
+                type_map,
+                index_map,
+                policy_bindings,
+                types,
+                interner,
+            ),
             min,
             max,
         },
         Type::BoundedArray { element, capacity } => Type::BoundedArray {
-            element: substitute_type(element, type_map, index_map, types, interner),
+            element: substitute_type(
+                element,
+                type_map,
+                index_map,
+                policy_bindings,
+                types,
+                interner,
+            ),
             capacity: substitute_index(capacity, index_map, types),
         },
         Type::BoundedQueue { element, capacity } => Type::BoundedQueue {
-            element: substitute_type(element, type_map, index_map, types, interner),
+            element: substitute_type(
+                element,
+                type_map,
+                index_map,
+                policy_bindings,
+                types,
+                interner,
+            ),
             capacity: substitute_index(capacity, index_map, types),
         },
         Type::BoundedStack { element, capacity } => Type::BoundedStack {
-            element: substitute_type(element, type_map, index_map, types, interner),
+            element: substitute_type(
+                element,
+                type_map,
+                index_map,
+                policy_bindings,
+                types,
+                interner,
+            ),
             capacity: substitute_index(capacity, index_map, types),
         },
         Type::BoundedTextus { capacity } => Type::BoundedTextus {
@@ -1567,35 +1730,84 @@ fn substitute_type(
             capacity: substitute_index(capacity, index_map, types),
         },
         Type::Map(key, value) => Type::Map(
-            substitute_type(key, type_map, index_map, types, interner),
-            substitute_type(value, type_map, index_map, types, interner),
+            substitute_type(key, type_map, index_map, policy_bindings, types, interner),
+            substitute_type(value, type_map, index_map, policy_bindings, types, interner),
         ),
         Type::Ledger(key, value) => Type::Ledger(
-            substitute_type(key, type_map, index_map, types, interner),
-            substitute_type(value, type_map, index_map, types, interner),
+            substitute_type(key, type_map, index_map, policy_bindings, types, interner),
+            substitute_type(value, type_map, index_map, policy_bindings, types, interner),
         ),
         Type::PromissumFailable(success, alternate) => Type::PromissumFailable(
-            substitute_type(success, type_map, index_map, types, interner),
-            substitute_type(alternate, type_map, index_map, types, interner),
+            substitute_type(
+                success,
+                type_map,
+                index_map,
+                policy_bindings,
+                types,
+                interner,
+            ),
+            substitute_type(
+                alternate,
+                type_map,
+                index_map,
+                policy_bindings,
+                types,
+                interner,
+            ),
         ),
         Type::AsyncCursor(item, alternate) => Type::AsyncCursor(
-            substitute_type(item, type_map, index_map, types, interner),
-            substitute_type(alternate, type_map, index_map, types, interner),
+            substitute_type(item, type_map, index_map, policy_bindings, types, interner),
+            substitute_type(
+                alternate,
+                type_map,
+                index_map,
+                policy_bindings,
+                types,
+                interner,
+            ),
         ),
         Type::Tensor(element, shape) => Type::Tensor(
-            substitute_type(element, type_map, index_map, types, interner),
+            substitute_type(
+                element,
+                type_map,
+                index_map,
+                policy_bindings,
+                types,
+                interner,
+            ),
             substitute_index(shape, index_map, types),
         ),
         Type::Vector(element, shape) => Type::Vector(
-            substitute_type(element, type_map, index_map, types, interner),
+            substitute_type(
+                element,
+                type_map,
+                index_map,
+                policy_bindings,
+                types,
+                interner,
+            ),
             substitute_index(shape, index_map, types),
         ),
         Type::Matrix(element, shape) => Type::Matrix(
-            substitute_type(element, type_map, index_map, types, interner),
+            substitute_type(
+                element,
+                type_map,
+                index_map,
+                policy_bindings,
+                types,
+                interner,
+            ),
             substitute_index(shape, index_map, types),
         ),
         Type::Sparsa(element, shape) => Type::Sparsa(
-            substitute_type(element, type_map, index_map, types, interner),
+            substitute_type(
+                element,
+                type_map,
+                index_map,
+                policy_bindings,
+                types,
+                interner,
+            ),
             substitute_index(shape, index_map, types),
         ),
         Type::Record(fields) => Type::Record(
@@ -1604,43 +1816,60 @@ fn substitute_type(
                 .map(|(name, ty)| {
                     (
                         name,
-                        substitute_type(ty, type_map, index_map, types, interner),
+                        substitute_type(ty, type_map, index_map, policy_bindings, types, interner),
                     )
                 })
                 .collect(),
         ),
         Type::Ref(mode, inner) => Type::Ref(
             mode,
-            substitute_type(inner, type_map, index_map, types, interner),
+            substitute_type(inner, type_map, index_map, policy_bindings, types, interner),
         ),
         Type::Alias(def_id, inner) => Type::Alias(
             def_id,
-            substitute_type(inner, type_map, index_map, types, interner),
+            substitute_type(inner, type_map, index_map, policy_bindings, types, interner),
         ),
         Type::Func(mut sig) => {
             sig.params = sig
                 .params
                 .into_iter()
                 .map(|mut param| {
-                    param.ty = substitute_type(param.ty, type_map, index_map, types, interner);
+                    param.ty = substitute_type(
+                        param.ty,
+                        type_map,
+                        index_map,
+                        policy_bindings,
+                        types,
+                        interner,
+                    );
                     param
                 })
                 .collect();
-            sig.ret = substitute_type(sig.ret, type_map, index_map, types, interner);
-            sig.err = sig
-                .err
-                .map(|err| substitute_type(err, type_map, index_map, types, interner));
+            sig.ret = substitute_type(
+                sig.ret,
+                type_map,
+                index_map,
+                policy_bindings,
+                types,
+                interner,
+            );
+            sig.err = sig.err.map(|err| {
+                substitute_type(err, type_map, index_map, policy_bindings, types, interner)
+            });
             Type::Func(sig)
         }
         Type::Applied(base, args) => Type::Applied(
-            substitute_type(base, type_map, index_map, types, interner),
+            substitute_type(base, type_map, index_map, policy_bindings, types, interner),
             args.into_iter()
                 .map(|arg| match arg {
                     radix_types::AppliedArg::Type(ty) => radix_types::AppliedArg::Type(
-                        substitute_type(ty, type_map, index_map, types, interner),
+                        substitute_type(ty, type_map, index_map, policy_bindings, types, interner),
                     ),
                     radix_types::AppliedArg::Size(index) => {
                         radix_types::AppliedArg::Size(substitute_index(index, index_map, types))
+                    }
+                    radix_types::AppliedArg::Via(policy) => {
+                        radix_types::AppliedArg::Via(policy.substitute_bindings(policy_bindings))
                     }
                 })
                 .collect(),
@@ -1648,19 +1877,25 @@ fn substitute_type(
         Type::Union(members) => Type::Union(
             members
                 .into_iter()
-                .map(|ty| substitute_type(ty, type_map, index_map, types, interner))
+                .map(|ty| {
+                    substitute_type(ty, type_map, index_map, policy_bindings, types, interner)
+                })
                 .collect(),
         ),
         Type::Intersection(members) => Type::Intersection(
             members
                 .into_iter()
-                .map(|ty| substitute_type(ty, type_map, index_map, types, interner))
+                .map(|ty| {
+                    substitute_type(ty, type_map, index_map, policy_bindings, types, interner)
+                })
                 .collect(),
         ),
         Type::Tuple(members) => Type::Tuple(
             members
                 .into_iter()
-                .map(|ty| substitute_type(ty, type_map, index_map, types, interner))
+                .map(|ty| {
+                    substitute_type(ty, type_map, index_map, policy_bindings, types, interner)
+                })
                 .collect(),
         ),
         other => other,

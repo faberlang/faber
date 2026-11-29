@@ -1455,7 +1455,7 @@ impl TypeChecker<'_> {
                         radix_types::AppliedArg::Type(id) => {
                             self.destination_type_has_inference_hole_inner(*id, seen)
                         }
-                        radix_types::AppliedArg::Size(_) => false,
+                        radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Via(_) => false,
                     })
             }
             _ => false,

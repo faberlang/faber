@@ -904,10 +904,16 @@ impl Validator<'_, '_> {
                         return false;
                     }
                 }
-                // A size argument never bridges to a type argument: the pair is not
-                // the same class application, and the ordinary checks report it.
-                (AppliedArg::Type(_), AppliedArg::Size(_))
-                | (AppliedArg::Size(_), AppliedArg::Type(_)) => return false,
+                (AppliedArg::Via(expected), AppliedArg::Via(actual)) => {
+                    if expected != actual {
+                        return false;
+                    }
+                }
+                // Distinct argument sorts never bridge: the pair is not the
+                // same class application, and the ordinary checks report it.
+                (AppliedArg::Type(_), AppliedArg::Size(_) | AppliedArg::Via(_))
+                | (AppliedArg::Size(_), AppliedArg::Type(_) | AppliedArg::Via(_))
+                | (AppliedArg::Via(_), AppliedArg::Type(_) | AppliedArg::Size(_)) => return false,
             }
         }
         bridged

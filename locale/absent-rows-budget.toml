@@ -92,10 +92,15 @@
 # 2026-11-29: +2 each for PKG001.issues.invalid_mir_applied_class_field_materialization_
 # limit_exceeded (message + help); en/la carry it, translated packs budget the absent
 # translation.
+# 2026-11-29: +16 each for `<via V>` policy-generic rows (PARSE016.generic_param_after_via,
+# PARSE016.generic_policy_default_unsupported, PARSE030.call_trailing_via_policy,
+# SEM008.generic_policy_argument_in_type_position, SEM011.generic_policy_arg_required,
+# SEM011.generic_policy_arg_invalid, SEM057.via_marker_required, SEM057.via_marker_unexpected,
+# message + help each); en/la carry them, translated packs budget the absent translation.
 [budget]
-ar = 937
-hi = 938
-"th-TH" = 938
-vi = 939
-"zh-Hans" = 944
-"zh-Hant" = 946
+ar = 955
+hi = 956
+"th-TH" = 956
+vi = 957
+"zh-Hans" = 962
+"zh-Hant" = 964

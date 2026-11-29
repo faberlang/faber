@@ -26,10 +26,13 @@ use radix_module::semantic::{
     TypeTable, analyze_function_facts,
 };
 use radix_module::syntax::GenericParamKind;
-use radix_types::{AppliedArg, DeviceMode, ExplicitSize, TypeTableSnapshot, parse_explicit_size};
+use radix_types::{
+    AppliedArg, DeviceMode, ExplicitSize, GenericPolicyArg, TypeTableSnapshot,
+    parse_explicit_policy, parse_explicit_size,
+};
 
 /// Return the declared generic parameters of `def_id` when it names a non-AIR
-/// numeric-generic function template matching `include_kernels`.
+/// numeric-generic or policy-generic function template matching `include_kernels`.
 pub(crate) fn generic_numeric_params(
     hir: &HirModule,
     lanes: &RadixLaneMetadata,
@@ -46,12 +49,14 @@ pub(crate) fn generic_numeric_params(
     function
         .type_params
         .iter()
-        .any(|param| param.constraint.numeric_family().is_some())
+        .any(|param| {
+            param.constraint.numeric_family().is_some() || param.kind == GenericParamKind::Via
+        })
         .then(|| function.type_params.clone())
 }
 
-/// Whether `item` is an uninstantiated numeric-generic function template that should be skipped
-/// while scanning callers for concrete cross-module requests.
+/// Whether `item` is an uninstantiated numeric-generic or policy-generic function template
+/// that should be skipped while scanning callers for concrete cross-module requests.
 pub(crate) fn is_uninstantiated_numeric_template(
     item: &HirItem,
     lanes: &RadixLaneMetadata,
@@ -62,10 +67,9 @@ pub(crate) fn is_uninstantiated_numeric_template(
     if lanes.lane_for(item.def_id) == Some(RadixLane::Air) {
         return false;
     }
-    function
-        .type_params
-        .iter()
-        .any(|param| param.constraint.numeric_family().is_some())
+    function.type_params.iter().any(|param| {
+        param.constraint.numeric_family().is_some() || param.kind == GenericParamKind::Via
+    })
 }
 
 /// Look up a top-level `HirFunction` by `DefId`.
@@ -95,6 +99,7 @@ pub(crate) fn bindings_are_concrete(
         GenericWitness::Magnitudo(index) => {
             !require_concrete_sizes || !index_contains_symbolic(index, types)
         }
+        GenericWitness::Via(policy) => matches!(policy, GenericPolicyArg::Policy(_)),
     })
 }
 
@@ -127,13 +132,25 @@ pub(crate) fn infer_concrete_call(
         vec![None; target_params.len()];
 
     if !explicit_args.is_empty() && explicit_args.len() <= target_params.len() {
-        let (size_args, type_args): (Vec<TypeId>, Vec<TypeId>) = explicit_args
-            .iter()
-            .copied()
-            .partition(|ty| {
-                matches!(caller_types.get(*ty), Type::Param(sym) if parse_explicit_size(caller_interner.resolve(*sym)).is_some())
-            });
+        let mut size_args = Vec::new();
+        let mut policy_args = Vec::new();
+        let mut type_args = Vec::new();
+        for &ty in explicit_args {
+            if let Type::Param(sym) = caller_types.get(ty) {
+                let raw = caller_interner.resolve(*sym);
+                if parse_explicit_size(raw).is_some() {
+                    size_args.push(ty);
+                    continue;
+                }
+                if parse_explicit_policy(raw).is_some() {
+                    policy_args.push(ty);
+                    continue;
+                }
+            }
+            type_args.push(ty);
+        }
         let mut size_iter = size_args.into_iter();
+        let mut policy_iter = policy_args.into_iter();
         let mut type_iter = type_args.into_iter();
         for (idx, param) in target_params.iter().enumerate() {
             match param.kind {
@@ -192,6 +209,20 @@ pub(crate) fn infer_concrete_call(
                     {
                         bound[idx] =
                             Some((GenericBindingSource::Explicit, GenericWitness::Typus(ty)));
+                    }
+                }
+                GenericParamKind::Via => {
+                    if let Some(ty) = policy_iter.next()
+                        && let Type::Param(sym) = caller_types.get(ty)
+                    {
+                        let raw_policy = caller_interner.resolve(*sym).to_owned();
+                        if let Some(name) = parse_explicit_policy(&raw_policy) {
+                            let sym = caller_interner.intern(name);
+                            bound[idx] = Some((
+                                GenericBindingSource::Explicit,
+                                GenericWitness::Via(GenericPolicyArg::Policy(sym)),
+                            ));
+                        }
                     }
                 }
             }
@@ -260,6 +291,7 @@ pub(crate) fn rehome_bindings_for_target(
     caller_types_snapshot: &TypeTableSnapshot,
     caller_interner: &Interner,
     target_types: &mut TypeTable,
+    target_interner: &mut Interner,
     require_concrete_sizes: bool,
 ) -> Option<Vec<ResolvedGenericBinding>> {
     let source_types = TypeTable::from_snapshot(caller_types_snapshot.clone()).ok()?;
@@ -283,7 +315,14 @@ pub(crate) fn rehome_bindings_for_target(
                             IndexExpr::Param(param.name),
                         ))
                     }
-                    other => rehome_witness(other, &source_types, target_types, &mut imported),
+                    other => rehome_witness(
+                        other,
+                        &source_types,
+                        caller_interner,
+                        target_types,
+                        target_interner,
+                        &mut imported,
+                    ),
                 };
                 (param.kind == witness_sort(witness)).then_some(ResolvedGenericBinding {
                     name: param.name,
@@ -297,12 +336,25 @@ pub(crate) fn rehome_bindings_for_target(
     if explicit_args.len() != target_params.len() {
         return None;
     }
-    let (size_args, type_args): (Vec<TypeId>, Vec<TypeId>) =
-        explicit_args.iter().copied().partition(|ty| {
-            matches!(source_types.get(*ty), Type::Param(symbol)
-                if parse_explicit_size(caller_interner.resolve(*symbol)).is_some())
-        });
+    let mut size_args = Vec::new();
+    let mut policy_args = Vec::new();
+    let mut type_args = Vec::new();
+    for &ty in explicit_args {
+        if let Type::Param(symbol) = source_types.get(ty) {
+            let raw = caller_interner.resolve(*symbol);
+            if parse_explicit_size(raw).is_some() {
+                size_args.push(ty);
+                continue;
+            }
+            if parse_explicit_policy(raw).is_some() {
+                policy_args.push(ty);
+                continue;
+            }
+        }
+        type_args.push(ty);
+    }
     let mut size_args = size_args.into_iter();
+    let mut policy_args = policy_args.into_iter();
     let mut type_args = type_args.into_iter();
     target_params
         .iter()
@@ -334,6 +386,15 @@ pub(crate) fn rehome_bindings_for_target(
                         ty,
                         &mut imported,
                     ))
+                }
+                GenericParamKind::Via => {
+                    let ty = policy_args.next()?;
+                    let Type::Param(symbol) = source_types.get(ty) else {
+                        return None;
+                    };
+                    let policy_name = parse_explicit_policy(caller_interner.resolve(*symbol))?;
+                    let rehomed = target_interner.intern(policy_name);
+                    GenericWitness::Via(GenericPolicyArg::Policy(rehomed))
                 }
             };
             Some(ResolvedGenericBinding {
@@ -460,11 +521,13 @@ pub(crate) fn filter_call_type_args_for_instance(
     });
 }
 
-/// Rebuild a witness's arena entries in the provider's type table.
+/// Rebuild a witness's arena entries in the provider's type table and interner.
 pub(crate) fn rehome_witness(
     witness: GenericWitness,
     source: &TypeTable,
+    source_interner: &Interner,
     target: &mut TypeTable,
+    target_interner: &mut Interner,
     imported: &mut HashMap<TypeId, TypeId>,
 ) -> GenericWitness {
     match witness {
@@ -474,6 +537,12 @@ pub(crate) fn rehome_witness(
         GenericWitness::Magnitudo(index) => {
             GenericWitness::Magnitudo(import_index_canonical(source, target, index))
         }
+        GenericWitness::Via(GenericPolicyArg::Policy(sym)) => GenericWitness::Via(
+            GenericPolicyArg::Policy(target_interner.intern(source_interner.resolve(sym))),
+        ),
+        GenericWitness::Via(GenericPolicyArg::Param(sym)) => GenericWitness::Via(
+            GenericPolicyArg::Param(target_interner.intern(source_interner.resolve(sym))),
+        ),
     }
 }
 
@@ -735,6 +804,7 @@ pub(crate) fn import_semantic_type_basic(
                     AppliedArg::Size(id) => {
                         AppliedArg::Size(import_index_expr_basic(source, target, id))
                     }
+                    AppliedArg::Via(policy) => AppliedArg::Via(policy),
                 })
                 .collect();
             target.intern(Type::Applied(base, args))
@@ -777,6 +847,7 @@ fn witness_sort(witness: GenericWitness) -> GenericParamKind {
     match witness {
         GenericWitness::Typus(_) => GenericParamKind::Typus,
         GenericWitness::Magnitudo(_) => GenericParamKind::Magnitudo,
+        GenericWitness::Via(_) => GenericParamKind::Via,
     }
 }
 
@@ -990,6 +1061,7 @@ fn type_contains_symbolic(ty: TypeId, types: &TypeTable, require_concrete_sizes:
                     AppliedArg::Size(i) => {
                         require_concrete_sizes && index_contains_symbolic(*i, types)
                     }
+                    AppliedArg::Via(policy) => matches!(policy, GenericPolicyArg::Param(_)),
                 })
         }
         Type::Func(sig) => {

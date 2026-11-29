@@ -401,6 +401,14 @@ impl super::FaberCodegen<'_> {
                         radix_types::AppliedArg::Size(id) => {
                             self.generic_size_arg_to_faber(*id, surface)
                         }
+                        radix_types::AppliedArg::Via(
+                            radix_types::GenericPolicyArg::Policy(sym)
+                            | radix_types::GenericPolicyArg::Param(sym),
+                        ) => format!(
+                            "{} {}",
+                            surface.keyword(TokenKind::Via),
+                            self.symbol_to_string(*sym)
+                        ),
                     })
                     .collect();
                 format!("{}<{}>", base_str, args_str.join(", "))

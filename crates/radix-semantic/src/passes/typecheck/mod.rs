@@ -139,6 +139,9 @@ mod flow_range_produce_test;
 #[path = "flow_range_test.rs"]
 mod flow_range_test;
 #[cfg(test)]
+#[path = "generic_policy_test.rs"]
+mod generic_policy_test;
+#[cfg(test)]
 #[path = "list_element_witness_test.rs"]
 mod list_element_witness_test;
 #[cfg(test)]

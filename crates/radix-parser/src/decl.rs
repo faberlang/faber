@@ -4549,13 +4549,24 @@ impl Parser {
 
         let mut params = Vec::new();
         let mut seen_magnitudo = false;
+        let mut seen_via = false;
         let mut seen_default = false;
         loop {
             let start = self.current_span();
-            let (kind, name, numeric_marker) = if self.eat_keyword_ident(TokenKind::Magnitudo) {
+            let (kind, name, numeric_marker) = if self.starts_via_generic_param() {
+                self.advance();
+                seen_via = true;
+                (GenericParamKind::Via, self.parse_ident()?, None)
+            } else if self.eat_keyword_ident(TokenKind::Magnitudo) {
+                if seen_via {
+                    return Err(self.generic_param_after_via_error());
+                }
                 seen_magnitudo = true;
                 (GenericParamKind::Magnitudo, self.parse_ident()?, None)
             } else if let Some(marker_kind) = self.starts_numeric_type_param() {
+                if seen_via {
+                    return Err(self.generic_param_after_via_error());
+                }
                 if seen_magnitudo {
                     return Err(self.type_param_after_magnitudo_error());
                 }
@@ -4566,6 +4577,9 @@ impl Parser {
                 self.advance();
                 (GenericParamKind::Typus, self.parse_ident()?, Some(marker))
             } else {
+                if seen_via {
+                    return Err(self.generic_param_after_via_error());
+                }
                 if seen_magnitudo {
                     return Err(self.type_param_after_magnitudo_error());
                 }
@@ -4594,6 +4608,9 @@ impl Parser {
             }
 
             let default = if self.eat(&TokenKind::Eq) {
+                if kind == GenericParamKind::Via {
+                    return Err(self.generic_policy_default_unsupported_error(&name));
+                }
                 seen_default = true;
                 Some(self.parse_generic_default(kind, &name)?)
             } else {
@@ -4680,6 +4697,7 @@ impl Parser {
                 }
                 Err(self.generic_default_wrong_class_error(kind, name))
             }
+            GenericParamKind::Via => Err(self.generic_policy_default_unsupported_error(name)),
         }
     }
 
@@ -4688,6 +4706,7 @@ impl Parser {
         match kind {
             GenericParamKind::Typus => "typus",
             GenericParamKind::Magnitudo => "magnitudo",
+            GenericParamKind::Via => "via",
         }
     }
 
@@ -4695,8 +4714,15 @@ impl Parser {
     fn generic_default_expectation(kind: GenericParamKind) -> &'static str {
         match kind {
             GenericParamKind::Typus => "type_annotation",
-            GenericParamKind::Magnitudo => "natural_literal",
+            GenericParamKind::Magnitudo | GenericParamKind::Via => "natural_literal",
         }
+    }
+
+    /// Reject an `=` default on a `via` policy parameter (policy parameters do not take defaults).
+    fn generic_policy_default_unsupported_error(&self, name: &Ident) -> ParseError {
+        ParseError::structured(ParseErrorKind::TypeParameterInvalid, name.span)
+            .with_arg("issue", "generic_policy_default_unsupported")
+            .with_arg("parameter", self.interner.resolve(name.name).to_owned())
     }
 
     /// Diagnose the removed runtime-coalescing default spelling at the current token.
@@ -4766,10 +4792,34 @@ impl Parser {
             .then_some(NumericParamKind::Float)
     }
 
+    /// Whether the current word opens a contextual `via V` policy generic parameter.
+    ///
+    /// A lone `<via>` or `<via = T>` / `<via implet C>` keeps `via` as an ordinary type
+    /// parameter name; any other token after `via` enters policy-parameter parsing so
+    /// `<via V>` succeeds and malformed `<via 123>` diagnoses cleanly.
+    fn starts_via_generic_param(&self) -> bool {
+        self.check_keyword_ident(TokenKind::Via)
+            && !matches!(
+                self.peek_at(1).kind,
+                TokenKind::Comma | TokenKind::GtAscii | TokenKind::Eq
+            )
+            && !matches!(
+                self.keyword_ident_at(1),
+                Some(TokenKind::Implet | TokenKind::Vel)
+            )
+    }
+
     /// Diagnose a type parameter after the list has entered its size-parameter suffix.
     fn type_param_after_magnitudo_error(&self) -> ParseError {
         ParseError::structured(ParseErrorKind::TypeParameterInvalid, self.current_span())
             .with_arg("issue", "type_param_after_magnitudo")
             .with_arg("size_param", "magnitudo")
+    }
+
+    /// Diagnose a type or size parameter after the list has entered its policy-parameter suffix.
+    fn generic_param_after_via_error(&self) -> ParseError {
+        ParseError::structured(ParseErrorKind::TypeParameterInvalid, self.current_span())
+            .with_arg("issue", "generic_param_after_via")
+            .with_arg("policy_param", "via")
     }
 }

@@ -17,10 +17,12 @@ use radix_module::semantic::{
     ResolvedGenericCall, Type, TypeId, TypeTable,
 };
 use radix_module::syntax::GenericParamKind;
-use radix_types::{AppliedArg, ExplicitSize, parse_explicit_size};
+use radix_types::{
+    AppliedArg, ExplicitSize, GenericPolicyArg, parse_explicit_policy, parse_explicit_size,
+};
 use std::collections::HashMap;
 
-/// Return `true` only when every witness in `bindings` is free of type/size parameters and
+/// Return `true` only when every witness in `bindings` is free of type/size/policy parameters and
 /// solver inference holes.
 pub(super) fn bindings_are_concrete(
     bindings: &[ResolvedGenericBinding],
@@ -29,6 +31,7 @@ pub(super) fn bindings_are_concrete(
     bindings.iter().all(|binding| match binding.witness {
         GenericWitness::Typus(ty) => !type_contains_symbolic(ty, types),
         GenericWitness::Magnitudo(index) => !index_contains_symbolic(index, types),
+        GenericWitness::Via(policy) => matches!(policy, GenericPolicyArg::Policy(_)),
     })
 }
 
@@ -60,11 +63,25 @@ pub(super) fn infer_concrete_call(
         vec![None; target_params.len()];
 
     if !explicit_args.is_empty() && explicit_args.len() <= target_params.len() {
-        let (size_args, type_args): (Vec<TypeId>, Vec<TypeId>) = explicit_args
-            .iter()
-            .copied()
-            .partition(|ty| matches!(caller_types.get(*ty), Type::Param(sym) if parse_explicit_size(caller_interner.resolve(*sym)).is_some()));
+        let mut size_args = Vec::new();
+        let mut policy_args = Vec::new();
+        let mut type_args = Vec::new();
+        for &ty in explicit_args {
+            if let Type::Param(sym) = caller_types.get(ty) {
+                let raw = caller_interner.resolve(*sym);
+                if parse_explicit_size(raw).is_some() {
+                    size_args.push(ty);
+                    continue;
+                }
+                if parse_explicit_policy(raw).is_some() {
+                    policy_args.push(ty);
+                    continue;
+                }
+            }
+            type_args.push(ty);
+        }
         let mut size_iter = size_args.into_iter();
+        let mut policy_iter = policy_args.into_iter();
         let mut type_iter = type_args.into_iter();
         for (idx, param) in target_params.iter().enumerate() {
             match param.kind {
@@ -110,6 +127,18 @@ pub(super) fn infer_concrete_call(
                     {
                         bound[idx] =
                             Some((GenericBindingSource::Explicit, GenericWitness::Typus(ty)));
+                    }
+                }
+                GenericParamKind::Via => {
+                    if let Some(ty) = policy_iter.next()
+                        && let Type::Param(sym) = caller_types.get(ty)
+                        && let Some(name) = parse_explicit_policy(caller_interner.resolve(*sym))
+                        && let Some(policy_sym) = caller_interner.lookup(name)
+                    {
+                        bound[idx] = Some((
+                            GenericBindingSource::Explicit,
+                            GenericWitness::Via(GenericPolicyArg::Policy(policy_sym)),
+                        ));
                     }
                 }
             }
@@ -335,6 +364,7 @@ fn type_contains_symbolic(ty: TypeId, types: &TypeTable) -> bool {
                 || args.iter().any(|arg| match arg {
                     AppliedArg::Type(t) => type_contains_symbolic(*t, types),
                     AppliedArg::Size(i) => index_contains_symbolic(*i, types),
+                    AppliedArg::Via(policy) => matches!(policy, GenericPolicyArg::Param(_)),
                 })
         }
         Type::Func(sig) => {

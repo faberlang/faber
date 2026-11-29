@@ -164,7 +164,7 @@ fn imported_device_fixture() -> DeviceFixture {
     let program = MirProgram { functions: vec![caller] };
     let generic_params = vec![(
         IMPORTED_SOURCE,
-        vec![MirGenericParam { name: symbol, is_shape: false, runtime_witness: None }],
+        vec![MirGenericParam { name: symbol, kind: crate::syntax::GenericParamKind::Typus, runtime_witness: None }],
     )];
     (types, interner, program, vec![template], generic_params)
 }
@@ -314,7 +314,11 @@ fn unresolved_imported_device_bindings_fail_closed_with_named_reason() {
     let mut program = MirProgram { functions: vec![caller] };
     let generic_params = vec![(
         IMPORTED_SOURCE,
-        vec![MirGenericParam { name: size_symbol, is_shape: true, runtime_witness: None }],
+        vec![MirGenericParam {
+            name: size_symbol,
+            kind: crate::syntax::GenericParamKind::Magnitudo,
+            runtime_witness: None,
+        }],
     )];
     let index = imported_device_index(imported_device_route(InterfaceBodyChannel::Source));
 
@@ -574,11 +578,11 @@ fn imported_device_pair_fixture() -> DeviceFixture {
     let generic_params = vec![
         (
             IMPORTED_SOURCE,
-            vec![MirGenericParam { name: symbol, is_shape: false, runtime_witness: None }],
+            vec![MirGenericParam { name: symbol, kind: crate::syntax::GenericParamKind::Typus, runtime_witness: None }],
         ),
         (
             IMPORTED_INNER_SOURCE,
-            vec![MirGenericParam { name: symbol, is_shape: false, runtime_witness: None }],
+            vec![MirGenericParam { name: symbol, kind: crate::syntax::GenericParamKind::Typus, runtime_witness: None }],
         ),
     ];
     (types, interner, program, vec![imported_outer, imported_inner], generic_params)
@@ -970,7 +974,7 @@ fn consumer_local_caller_hits_expansion_budget_identity() {
         templates.push(template);
         generic_params.push((
             *source,
-            vec![MirGenericParam { name: symbol, is_shape: false, runtime_witness: None }],
+            vec![MirGenericParam { name: symbol, kind: crate::syntax::GenericParamKind::Typus, runtime_witness: None }],
         ));
     }
     let caller = MirFunction {
@@ -1205,8 +1209,16 @@ fn two_shape_instances_keep_canonical_keys_and_do_not_merge() {
     let generic_params = vec![(
         SOURCE,
         vec![
-            MirGenericParam { name: crate::lexer::Symbol(501), is_shape: true, runtime_witness: None },
-            MirGenericParam { name: crate::lexer::Symbol(502), is_shape: true, runtime_witness: None },
+            MirGenericParam {
+                name: crate::lexer::Symbol(501),
+                kind: crate::syntax::GenericParamKind::Magnitudo,
+                runtime_witness: None,
+            },
+            MirGenericParam {
+                name: crate::lexer::Symbol(502),
+                kind: crate::syntax::GenericParamKind::Magnitudo,
+                runtime_witness: None,
+            },
         ],
     )];
 
@@ -1350,8 +1362,16 @@ fn minted_instance_substitutes_shape_size_param_to_concrete_integer() {
     let generic_params = vec![(
         SOURCE,
         vec![
-            MirGenericParam { name: crate::lexer::Symbol(710), is_shape: true, runtime_witness: None },
-            MirGenericParam { name: crate::lexer::Symbol(711), is_shape: true, runtime_witness: None },
+            MirGenericParam {
+                name: crate::lexer::Symbol(710),
+                kind: crate::syntax::GenericParamKind::Magnitudo,
+                runtime_witness: None,
+            },
+            MirGenericParam {
+                name: crate::lexer::Symbol(711),
+                kind: crate::syntax::GenericParamKind::Magnitudo,
+                runtime_witness: None,
+            },
         ],
     )];
 
@@ -1470,7 +1490,11 @@ fn runtime_shape_key_distinguishes_caller_formal_axes_from_local_bindings() {
         template_prelaunch_by_source: FxHashMap::default(),
         instantiated_prelaunches: FxHashMap::default(),
     };
-    let params = vec![MirGenericParam { name: height, is_shape: true, runtime_witness: Some(formal_witness) }];
+    let params = vec![MirGenericParam {
+        name: height,
+        kind: crate::syntax::GenericParamKind::Magnitudo,
+        runtime_witness: Some(formal_witness),
+    }];
 
     let mut nested_bindings = MirShapeBindings::default();
     nested_bindings.insert(height, caller_axis);
@@ -1587,7 +1611,7 @@ fn try_call_error_place_binds_the_generic_error_type() {
     let mut program = MirProgram { functions: vec![caller] };
     let generic_params = vec![(
         callee_source,
-        vec![MirGenericParam { name: symbol, is_shape: false, runtime_witness: None }],
+        vec![MirGenericParam { name: symbol, kind: crate::syntax::GenericParamKind::Typus, runtime_witness: None }],
     )];
 
     let monomorphizations =
@@ -1680,7 +1704,7 @@ fn uint_constant_argument_binds_the_sized_u64_witness() {
     };
     let generic_params = vec![(
         SOURCE,
-        vec![MirGenericParam { name: symbol, is_shape: false, runtime_witness: None }],
+        vec![MirGenericParam { name: symbol, kind: crate::syntax::GenericParamKind::Typus, runtime_witness: None }],
     )];
 
     let monomorphizations = instantiate_merged_generic_calls(
@@ -1761,7 +1785,11 @@ fn failed_size_only_explicit_type_arg_reports_once() {
     };
     let generic_params = vec![(
         SOURCE,
-        vec![MirGenericParam { name: Symbol(701), is_shape: true, runtime_witness: None }],
+        vec![MirGenericParam {
+            name: Symbol(701),
+            kind: crate::syntax::GenericParamKind::Magnitudo,
+            runtime_witness: None,
+        }],
     )];
 
     let errors =
@@ -1921,15 +1949,31 @@ fn seeded_monomorphization_preserves_uncarried_size_param_for_forwarded_call() {
         (
             CALLER_SOURCE,
             vec![
-                MirGenericParam { name: out_sym, is_shape: true, runtime_witness: Some(out_witness) },
-                MirGenericParam { name: blocks_sym, is_shape: true, runtime_witness: Some(blocks_witness) },
+                MirGenericParam {
+                    name: out_sym,
+                    kind: crate::syntax::GenericParamKind::Magnitudo,
+                    runtime_witness: Some(out_witness),
+                },
+                MirGenericParam {
+                    name: blocks_sym,
+                    kind: crate::syntax::GenericParamKind::Magnitudo,
+                    runtime_witness: Some(blocks_witness),
+                },
             ],
         ),
         (
             CALLEE_SOURCE,
             vec![
-                MirGenericParam { name: out_sym, is_shape: true, runtime_witness: Some(out_witness) },
-                MirGenericParam { name: blocks_sym, is_shape: true, runtime_witness: Some(blocks_witness) },
+                MirGenericParam {
+                    name: out_sym,
+                    kind: crate::syntax::GenericParamKind::Magnitudo,
+                    runtime_witness: Some(out_witness),
+                },
+                MirGenericParam {
+                    name: blocks_sym,
+                    kind: crate::syntax::GenericParamKind::Magnitudo,
+                    runtime_witness: Some(blocks_witness),
+                },
             ],
         ),
     ];

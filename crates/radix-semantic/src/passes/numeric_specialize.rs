@@ -635,15 +635,16 @@ impl CrossModuleNumericCallChecker<'_> {
 
 fn has_numeric_param(params: &[crate::GenericParamDescriptor]) -> bool {
     params.iter().any(|param| {
-        matches!(
-            param.constraint,
-            TypeParamConstraint::Float
-                | TypeParamConstraint::Signed
-                | TypeParamConstraint::Unsigned
-                | TypeParamConstraint::Bits
-                | TypeParamConstraint::Word
-                | TypeParamConstraint::Page
-        )
+        param.sort == crate::GenericParamSort::Via
+            || matches!(
+                param.constraint,
+                TypeParamConstraint::Float
+                    | TypeParamConstraint::Signed
+                    | TypeParamConstraint::Unsigned
+                    | TypeParamConstraint::Bits
+                    | TypeParamConstraint::Word
+                    | TypeParamConstraint::Page
+            )
     })
 }
 

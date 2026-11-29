@@ -565,16 +565,28 @@ pub enum InterfaceTypeSnapshot {
     Nominal(InterfaceNominalType),
 }
 
+/// Portable compile-time policy argument in an interface snapshot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InterfacePolicyArg {
+    /// A concrete policy name.
+    Policy(String),
+    /// A reference to an enclosing generic policy parameter.
+    Param(String),
+}
+
 /// Kinded applied argument in a portable applied-type snapshot.
 ///
-/// Mirrors `radix_types::AppliedArg`: size arguments use index snapshots, not artificial types. The
-/// enclosing application retains argument order and is responsible for matching declaration kinds.
+/// Mirrors `radix_types::AppliedArg`: size arguments use index snapshots and policy arguments use
+/// [`InterfacePolicyArg`], not artificial types. The enclosing application retains argument order
+/// and is responsible for matching declaration kinds.
 #[derive(Debug, Clone, PartialEq)]
 pub enum InterfaceAppliedArg {
     /// A type argument, recursively remapped on import.
     Type(InterfaceTypeSnapshot),
     /// A natural-number dimension or shape argument, recursively remapped on import.
     Size(InterfaceIndexSnapshot),
+    /// A compile-time policy argument (`via sum`, `via V`).
+    Via(InterfacePolicyArg),
 }
 
 /// Portable index tree for capacities, dimensions, and tensor shapes.
@@ -1458,6 +1470,16 @@ fn snapshot_interface_type_inner(
                         snapshot_interface_index(*index, types, interner)
                             .map(InterfaceAppliedArg::Size)
                     }
+                    radix_types::AppliedArg::Via(policy) => {
+                        Ok(InterfaceAppliedArg::Via(match policy {
+                            radix_types::GenericPolicyArg::Policy(sym) => {
+                                InterfacePolicyArg::Policy(interner.resolve(*sym).to_owned())
+                            }
+                            radix_types::GenericPolicyArg::Param(sym) => {
+                                InterfacePolicyArg::Param(interner.resolve(*sym).to_owned())
+                            }
+                        }))
+                    }
                 })
                 .collect::<FileInterfaceResult<Vec<_>>>()?,
         )),
@@ -1571,7 +1593,7 @@ pub fn import_contract_ref_with_resolver(
                 .iter()
                 .map(|arg| match arg {
                     radix_types::AppliedArg::Type(arg) => Some(*arg),
-                    radix_types::AppliedArg::Size(_) => None,
+                    radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Via(_) => None,
                 })
                 .collect::<Option<Vec<_>>>()
                 .map(|args| radix_types::ContractRef {
@@ -1836,6 +1858,17 @@ fn import_interface_type_inner(
                         import_interface_index(index, types, interner)
                             .map(radix_types::AppliedArg::Size)
                     }
+                    InterfaceAppliedArg::Via(policy) => {
+                        let lowered = match policy {
+                            InterfacePolicyArg::Policy(name) => {
+                                radix_types::GenericPolicyArg::Policy(interner.intern(name))
+                            }
+                            InterfacePolicyArg::Param(name) => {
+                                radix_types::GenericPolicyArg::Param(interner.intern(name))
+                            }
+                        };
+                        Ok(radix_types::AppliedArg::Via(lowered))
+                    }
                 })
                 .collect::<FileInterfaceResult<Vec<_>>>()?;
             Ok(types.intern(Type::Applied(base, args)))
@@ -2080,6 +2113,7 @@ fn import_interface_callable_inner(
                     sort: match param.kind {
                         GenericParamKind::Typus => GenericParamSort::Typus,
                         GenericParamKind::Magnitudo => GenericParamSort::Magnitudo,
+                        GenericParamKind::Via => GenericParamSort::Via,
                     },
                     constraint: import_type_param_constraint(
                         &param.constraint,
@@ -2203,6 +2237,7 @@ fn snapshot_interface_callable_inner(
                     kind: match param.sort {
                         GenericParamSort::Typus => GenericParamKind::Typus,
                         GenericParamSort::Magnitudo => GenericParamKind::Magnitudo,
+                        GenericParamSort::Via => GenericParamKind::Via,
                     },
                     constraint: snapshot_type_param_constraint(
                         &param.constraint,

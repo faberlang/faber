@@ -719,6 +719,7 @@ impl HirTypeParam {
             sort: match self.kind {
                 GenericParamKind::Typus => GenericParamSort::Typus,
                 GenericParamKind::Magnitudo => GenericParamSort::Magnitudo,
+                GenericParamKind::Via => GenericParamSort::Via,
             },
             constraint: match &self.constraint {
                 HirTypeParamConstraint::Any => TypeParamConstraint::Any,

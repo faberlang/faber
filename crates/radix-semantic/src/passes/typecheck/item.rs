@@ -109,6 +109,7 @@ impl TypeChecker<'_> {
             func.params.iter().map(|param| param.name).collect();
         for (idx, param) in func.params.iter_mut().enumerate() {
             self.reject_tensor_edge_policy_value_type(param.ty, param.span);
+            self.validate_applied_policy_args(param.ty, param.span);
             self.reject_signature_value_name_extents(param.ty, &value_param_names, param.span);
             if let Some(default) = &mut param.default {
                 let site = StoreSite::new(HirStoreKind::ParameterDefault).named(param.name);
@@ -157,6 +158,7 @@ impl TypeChecker<'_> {
             tc.install_function_shape_sources(&func.type_params, &func.params);
             if let Some(ret) = func.ret_ty {
                 tc.reject_tensor_edge_policy_value_type(ret, radix_lexer::Span::default());
+                tc.validate_applied_policy_args(ret, radix_lexer::Span::default());
                 // Return extents cannot remotely bind runtime value parameters any
                 // more than parameter extents can.
                 tc.reject_signature_value_name_extents(
@@ -167,6 +169,7 @@ impl TypeChecker<'_> {
             }
             if let Some(err) = func.err_ty {
                 tc.reject_tensor_edge_policy_value_type(err, radix_lexer::Span::default());
+                tc.validate_applied_policy_args(err, radix_lexer::Span::default());
             }
             if !func.field_walk_template
                 && let Some(body) = &mut func.body
@@ -223,6 +226,7 @@ impl TypeChecker<'_> {
     pub fn check_const(&mut self, def_id: DefId, const_item: &mut radix_hir::HirConst) {
         if let Some(ty) = const_item.ty {
             self.reject_tensor_edge_policy_value_type(ty, const_item.value.span);
+            self.validate_applied_policy_args(ty, const_item.value.span);
         }
         let ty = if let Some(annotated) = const_item.ty {
             // A typed static initializer states a compile-time fact; a typed
@@ -334,9 +338,15 @@ impl TypeChecker<'_> {
                     numeric_type_param_families(&struct_item.type_params),
                 );
                 self.validate_numeric_type_param_defaults(&struct_item.type_params);
+                for contract in &struct_item.implements {
+                    for arg in &contract.args {
+                        self.validate_applied_policy_args(*arg, item.span);
+                    }
+                }
                 self.check_json_struct_contract(item.def_id, struct_item);
                 for field in &mut struct_item.fields {
                     self.reject_tensor_edge_policy_value_type(field.ty, item.span);
+                    self.validate_applied_policy_args(field.ty, item.span);
                     self.check_hashable_keys(field.ty, item.span);
                     if let Some(init) = &mut field.init {
                         let site = StoreSite::new(HirStoreKind::Field)
@@ -364,12 +374,32 @@ impl TypeChecker<'_> {
             }
             HirItemKind::Enum(enum_item) => {
                 self.validate_numeric_type_param_defaults(&enum_item.type_params);
+                for field in &enum_item.commune_fields {
+                    self.validate_applied_policy_args(field.ty, field.span);
+                }
+                for variant in &enum_item.variants {
+                    for field in &variant.fields {
+                        self.validate_applied_policy_args(field.ty, field.span);
+                    }
+                }
             }
             HirItemKind::Interface(interface_item) => {
                 self.validate_numeric_type_param_defaults(&interface_item.type_params);
+                for method in &interface_item.methods {
+                    for param in &method.params {
+                        self.validate_applied_policy_args(param.ty, param.span);
+                    }
+                    if let Some(ret) = method.ret_ty {
+                        self.validate_applied_policy_args(ret, method.span);
+                    }
+                    if let Some(err) = method.err_ty {
+                        self.validate_applied_policy_args(err, method.span);
+                    }
+                }
             }
             HirItemKind::TypeAlias(alias_item) => {
                 self.validate_numeric_type_param_defaults(&alias_item.type_params);
+                self.validate_applied_policy_args(alias_item.ty, item.span);
             }
             _ => {}
         }

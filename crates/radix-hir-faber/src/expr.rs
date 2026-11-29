@@ -3010,16 +3010,20 @@ impl super::FaberCodegen<'_> {
             // A marked size argument travels as a `Param` spelled with the
             // size marker (`radix_types::parse_explicit_size`): re-emit the
             // marker in the reader surface, then its operand.
-            if let Type::Param(sym) = self.types.get(*ty)
-                && let Some(operand) = self
-                    .interner
-                    .resolve(*sym)
-                    .strip_prefix(radix_types::EXPLICIT_SIZE_MARKER)
-            {
-                writer.write(surface.keyword(TokenKind::Magnitudo));
-                writer.write(" ");
-                writer.write(operand);
-                continue;
+            if let Type::Param(sym) = self.types.get(*ty) {
+                let raw = self.interner.resolve(*sym);
+                if let Some(operand) = raw.strip_prefix(radix_types::EXPLICIT_SIZE_MARKER) {
+                    writer.write(surface.keyword(TokenKind::Magnitudo));
+                    writer.write(" ");
+                    writer.write(operand);
+                    continue;
+                }
+                if let Some(operand) = radix_types::parse_explicit_policy(raw) {
+                    writer.write(surface.keyword(TokenKind::Via));
+                    writer.write(" ");
+                    writer.write(operand);
+                    continue;
+                }
             }
             writer.write(&self.type_to_faber(*ty, names, surface));
         }

@@ -585,7 +585,7 @@ fn type_param_in(
             let mut kids = vec![*base];
             kids.extend(args.iter().filter_map(|arg| match arg {
                 AppliedArg::Type(id) => Some(*id),
-                AppliedArg::Size(_) => None,
+                AppliedArg::Size(_) | AppliedArg::Via(_) => None,
             }));
             kids
         }

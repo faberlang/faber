@@ -263,11 +263,17 @@ impl Parser {
         } else {
             Self::parse_assignment
         };
-        let value = Box::new(self.nested(
+        let previous_allows_via = self.conversion_rhs_allows_via_at;
+        if is_conversion {
+            self.conversion_rhs_allows_via_at = Some(self.expression_contexts);
+        }
+        let value_result = self.nested(
             ParseErrorKind::ExpressionInvalid,
             self.current_span(),
             parse_value,
-        )?);
+        );
+        self.conversion_rhs_allows_via_at = previous_allows_via;
+        let value = Box::new(value_result?);
 
         if self.check(&TokenKind::ExitArrow) {
             return Err(self.invalid_expression_error("recovery_uses_exit_arrow"));
@@ -1684,6 +1690,26 @@ impl Parser {
         );
         let args = self.parse_argument_list(allows_template_labels)?;
         self.expect_issue(&TokenKind::RParen, "call_arguments_end")?;
+        // A policy modifier on a call belongs inside `<...>` (`call<via sum>(...)`),
+        // never as a trailing `via <ident>` clause. Preserve trailing `via` when this
+        // call sits directly at the top level of a conversion RHS (`↤` / `↦`).
+        if self.conversion_rhs_allows_via_at != Some(self.expression_contexts)
+            && !self.raw_newline_before_next_word()
+            && self.check_keyword_ident(TokenKind::Via)
+        {
+            let checkpoint = self.checkpoint();
+            let via_span = self.current_span();
+            self.advance();
+            if !self.raw_newline_before_next_word()
+                && matches!(self.peek().kind, TokenKind::Ident(_))
+            {
+                return Err(
+                    ParseError::structured(ParseErrorKind::ExpressionInvalid, via_span)
+                        .with_arg("issue", "call_trailing_via_policy"),
+                );
+            }
+            self.restore(checkpoint);
+        }
         Ok(self.postfix_expr(
             start,
             ExprKind::Call(CallExpr {
@@ -1944,7 +1970,11 @@ impl Parser {
         &mut self,
         span_start: Span,
     ) -> Result<ConversioTail, ParseError> {
-        let target = self.parse_conversion_target()?;
+        let previous_allows_via = self.conversion_rhs_allows_via_at;
+        self.conversion_rhs_allows_via_at = Some(self.expression_contexts);
+        let target_result = self.parse_conversion_target();
+        self.conversion_rhs_allows_via_at = previous_allows_via;
+        let target = target_result?;
         if let ConversioTarget::Explicit(ty) = &target {
             self.reject_retired_conversion_hint(ty)?;
         }

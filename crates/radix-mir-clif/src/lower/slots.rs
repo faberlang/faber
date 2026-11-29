@@ -466,6 +466,7 @@ impl FunctionLower<'_, '_> {
                         radix_types::AppliedArg::Size(index) => {
                             shapes.insert(*param, *index);
                         }
+                        radix_types::AppliedArg::Via(_) => {}
                     }
                 }
                 radix_mir::generic::instantiate_existing_generic_type_with_shapes(
@@ -600,6 +601,7 @@ impl FunctionLower<'_, '_> {
                 radix_types::AppliedArg::Size(index) => {
                     shapes.insert(*param, *index);
                 }
+                radix_types::AppliedArg::Via(_) => {}
             }
         }
         let field_ty = radix_mir::generic::instantiate_existing_generic_type_with_shapes(

@@ -889,7 +889,11 @@ pub(super) fn carry_air_backward_templates<'a>(
             source,
             symbols
                 .into_iter()
-                .map(|name| crate::mir::MirGenericParam { name, is_shape: true, runtime_witness: None })
+                .map(|name| crate::mir::MirGenericParam {
+                    name,
+                    kind: crate::syntax::GenericParamKind::Magnitudo,
+                    runtime_witness: None,
+                })
                 .collect(),
         ));
     }

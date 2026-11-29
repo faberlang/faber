@@ -205,6 +205,10 @@ pub struct Parser {
     /// parenthesized source opens a deeper context and stays unrestricted.
     /// `None` leaves recognition unrestricted by this context guard.
     sort_body_barred_at: Option<u32>,
+    /// Expression-context depth at which a trailing same-line `via <ident>`
+    /// belongs to an enclosing conversion assignment (`↤` / `↞`) or conversion
+    /// target (`↦`), rather than being a disallowed trailing policy on a call.
+    conversion_rhs_allows_via_at: Option<u32>,
     /// Set while the annotated top-level `functio` or genus method that follows
     /// a `@ nondum` annotation is about to parse, so its signature may omit the
     /// body.
@@ -480,6 +484,7 @@ impl Parser {
             carried_body_depth: 0,
             conversion_postfix_enabled: true,
             sort_body_barred_at: None,
+            conversion_rhs_allows_via_at: None,
             nondum_function_pending: false,
             head_under_authored_annotations: false,
             budget_exhausted: false,

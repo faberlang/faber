@@ -123,3 +123,6 @@ mod instance_spacing_test;
 
 #[cfg(test)]
 mod public_import_binding_test;
+
+#[cfg(test)]
+mod policy_param_roundtrip_test;

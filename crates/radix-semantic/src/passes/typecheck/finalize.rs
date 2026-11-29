@@ -307,6 +307,9 @@ impl TypeChecker<'_> {
                         radix_types::AppliedArg::Size(size) => {
                             radix_types::AppliedArg::Size(self.canonicalize_index(size))
                         }
+                        radix_types::AppliedArg::Via(policy) => {
+                            radix_types::AppliedArg::Via(policy)
+                        }
                     })
                     .collect::<Vec<_>>();
                 self.types.intern(Type::Applied(base, args))
@@ -546,7 +549,7 @@ impl TypeChecker<'_> {
                 self.type_has_unsolved_union_hole(*base)
                     || args.iter().any(|arg| match arg {
                         radix_types::AppliedArg::Type(id) => self.type_has_unsolved_union_hole(*id),
-                        radix_types::AppliedArg::Size(_) => false,
+                        radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Via(_) => false,
                     })
             }
             _ => false,

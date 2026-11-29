@@ -325,6 +325,7 @@ fn plan_sibling_target_instances(
             &call.caller_types,
             &call.caller_interner,
             &mut target.analysis.types,
+            &mut target.analysis.interner,
             require_concrete_sizes,
         ) else {
             match kind {
@@ -814,6 +815,7 @@ fn plan_instances_in_library_analysis(
             &call.caller_types,
             &call.caller_interner,
             &mut analysis.types,
+            &mut analysis.interner,
             require_concrete_sizes,
         ) else {
             match kind {

@@ -1,0 +1,28 @@
++++ toml
+term = "policy-param"
+kind = "concept"
+grammar = ["fab_file", "program", "statement", "functio_decl", "generic_params", "policy_param_list", "policy_param", "call_type_args", "call_type_arg", "policy_arg", "param_list", "parameter", "return_clause", "type_annotation", "base_type", "incipit_stmt", "nota_stmt", "expression", "redde_stmt"]
+category = "generic"
+canonical = true
+summary = "A `via V` generic parameter selects a compile-time policy inside angle brackets and forwards across generic callers."
+syntax = "fn tag<via V>(int x) → int — call sites pass `<via max>` inside angle brackets"
+related = ["generic", "generic-defaults"]
+locale = "en"
+
++++ faber
+fn tag<via V>(int x) → int {
+    return x
+}
+
+fn forward<via W>(int x) → int {
+    return tag<via W>(x)
+}
+
+main {
+    print tag<via sum>(1)
+    print forward<via max>(2)
+}
+
++++ text stdout
+1
+2

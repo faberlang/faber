@@ -238,3 +238,83 @@ fn contains_iteration(block: &radix_hir::HirBlock) -> bool {
     find.visit_block(block);
     find.0
 }
+
+#[test]
+fn policy_generic_specializes_distinct_policies_forwards_and_swaps_simultaneously() {
+    let mut fixture = analyze_source_for_target_la(
+        r#"
+functio pair<via A, via B>(numerus x) → numerus {
+    redde x
+}
+
+functio swap<via A, via B>(numerus x) → numerus {
+    redde pair<via B, via A>(x)
+}
+
+functio outer<via V>(numerus x) → numerus {
+    redde swap<via V, via maxima>(x)
+}
+
+incipit {
+    sit numerus a ← outer<via summa>(1)
+    sit numerus b ← outer<via summa>(2)
+    sit numerus c ← outer<via minima>(3)
+}
+"#,
+        Target::MirClif,
+    );
+    assert!(fixture.success(), "diagnostics: {:?}", fixture.diagnostics);
+    let mut hir = fixture.hir.take().expect("typed HIR");
+    let mut lanes = fixture.radix_lanes.clone();
+    let mut types = fixture.types.clone();
+    let mut interner = fixture.interner.clone();
+    let _report = specialize_numeric_hosts(&mut hir, &mut lanes, &mut types, &mut interner);
+
+    let specialized_names: Vec<String> = hir
+        .items
+        .iter()
+        .filter_map(|item| match &item.kind {
+            HirItemKind::Function(function) if function.type_params.is_empty() => {
+                Some(interner.resolve(function.name).to_owned())
+            }
+            _ => None,
+        })
+        .collect();
+    // outer<summa>  -> swap<summa, maxima>  -> pair<maxima, summa> (swapped simultaneously!)
+    // outer<minima> -> swap<minima, maxima> -> pair<maxima, minima>
+    // Deduplication ensures only two concrete instances of each template exist.
+    assert!(
+        specialized_names.iter().any(|name| name == "outer__summa"),
+        "expected outer__summa in {specialized_names:?}"
+    );
+    assert!(
+        specialized_names.iter().any(|name| name == "outer__minima"),
+        "expected outer__minima in {specialized_names:?}"
+    );
+    assert!(
+        specialized_names
+            .iter()
+            .any(|name| name == "swap__summa__maxima"),
+        "expected swap__summa__maxima in {specialized_names:?}"
+    );
+    assert!(
+        specialized_names
+            .iter()
+            .any(|name| name == "pair__maxima__summa"),
+        "expected simultaneous swap pair__maxima__summa in {specialized_names:?}"
+    );
+    assert!(
+        specialized_names
+            .iter()
+            .any(|name| name == "pair__maxima__minima"),
+        "expected simultaneous swap pair__maxima__minima in {specialized_names:?}"
+    );
+    assert_eq!(
+        specialized_names
+            .iter()
+            .filter(|name| name.starts_with("outer__"))
+            .count(),
+        2,
+        "equal policy witnesses are deduplicated: {specialized_names:?}"
+    );
+}

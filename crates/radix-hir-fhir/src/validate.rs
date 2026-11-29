@@ -1892,8 +1892,9 @@ pub(crate) fn validate_referential_integrity(
         default: Option<&radix_types::SemanticGenericParamDefault>,
         checks: &IntegrityChecks<'_>,
     ) -> Result<(), HirArtifactError> {
-        if let Some(radix_types::SemanticGenericParamDefault::Typus(ty)) = default {
-            checks.check_type(*ty)?;
+        match default {
+            Some(radix_types::SemanticGenericParamDefault::Typus(ty)) => checks.check_type(*ty)?,
+            Some(radix_types::SemanticGenericParamDefault::Magnitudo(_)) | None => {}
         }
         Ok(())
     }
@@ -3142,6 +3143,10 @@ pub(crate) fn validate_referential_integrity(
                     match arg {
                         radix_types::AppliedArg::Type(id) => checks.check_type(*id)?,
                         radix_types::AppliedArg::Size(id) => checks.check_index(*id)?,
+                        radix_types::AppliedArg::Via(
+                            radix_types::GenericPolicyArg::Policy(sym)
+                            | radix_types::GenericPolicyArg::Param(sym),
+                        ) => checks.check_symbol(*sym)?,
                     }
                 }
             }
@@ -3705,6 +3710,10 @@ pub(crate) fn validate_referential_integrity(
                 match binding.witness {
                     radix_types::GenericWitness::Typus(ty) => checks.check_type(ty)?,
                     radix_types::GenericWitness::Magnitudo(xi) => checks.check_index(xi)?,
+                    radix_types::GenericWitness::Via(
+                        radix_types::GenericPolicyArg::Policy(sym)
+                        | radix_types::GenericPolicyArg::Param(sym),
+                    ) => checks.check_symbol(sym)?,
                 }
             }
         }

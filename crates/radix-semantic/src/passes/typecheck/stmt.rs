@@ -280,6 +280,7 @@ impl TypeChecker<'_> {
         if let Some(ty) = local.ty {
             let span = Self::local_init_span(local);
             self.reject_tensor_edge_policy_value_type(ty, span);
+            self.validate_applied_policy_args(ty, span);
         }
         if local.is_await {
             self.check_await_local(local);

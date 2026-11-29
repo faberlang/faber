@@ -2873,6 +2873,23 @@ fn lower_call_generic_arg(lowerer: &mut Lowerer<'_>, arg: &GenericArgExpr) -> Ty
         );
         return lowerer.types.intern(crate::Type::Error);
     }
+    // Mirror the `size` marker rule for forwarding an enclosing `via V`
+    // policy parameter: writing `<V>` without `via` is refused with the fix named.
+    if let Some(span) = call_arg_unmarked_policy_span(lowerer, arg) {
+        lowerer.push_error(
+            crate::SemanticErrorKind::ModeMismatch,
+            vec![DiagnosticArg::new(
+                "issue",
+                crate::ISSUE_VIA_MARKER_REQUIRED,
+            )],
+            span,
+        );
+        return lowerer.types.intern(crate::Type::Error);
+    }
+    if let GenericArgExpr::Via { name, .. } = arg {
+        let operand = lowerer.interner.resolve(name.name).to_owned();
+        return call_policy_arg(lowerer, &operand);
+    }
     if let GenericArgExpr::Size(radix_syntax::FiguraExpr::Lift(lift)) = arg
         && let radix_syntax::LiftExtent::Shape(dims) = lift.as_ref()
     {
@@ -2902,6 +2919,14 @@ fn lower_call_generic_arg(lowerer: &mut Lowerer<'_>, arg: &GenericArgExpr) -> Ty
     // is refused by name.
     match lowerer.lower_applied_arg(arg) {
         radix_types::AppliedArg::Type(id) => id,
+        radix_types::AppliedArg::Via(policy) => {
+            let sym = match policy {
+                radix_types::GenericPolicyArg::Policy(sym)
+                | radix_types::GenericPolicyArg::Param(sym) => sym,
+            };
+            let operand = lowerer.interner.resolve(sym).to_owned();
+            call_policy_arg(lowerer, &operand)
+        }
         radix_types::AppliedArg::Size(id) => {
             match (lowerer.types.get_index(id).clone(), spelled_runtime_lift) {
                 (crate::IndexExpr::Literal(value), _) => call_size_arg(lowerer, &value.to_string()),
@@ -2944,6 +2969,47 @@ fn call_size_arg(lowerer: &mut Lowerer<'_>, operand: &str) -> TypeId {
     lowerer.types.intern(crate::Type::Param(symbol))
 }
 
+/// One marked explicit policy argument as the `Type::Param` it travels as: the
+/// `via ` prefix followed by the policy or parameter name.
+fn call_policy_arg(lowerer: &mut Lowerer<'_>, operand: &str) -> TypeId {
+    let symbol = lowerer
+        .interner
+        .intern(&radix_types::spell_explicit_policy(operand));
+    lowerer.types.intern(crate::Type::Param(symbol))
+}
+
+/// Detect an enclosing `via V` policy parameter passed to a call without the `via` marker.
+fn call_arg_unmarked_policy_span(
+    lowerer: &Lowerer<'_>,
+    arg: &GenericArgExpr,
+) -> Option<radix_lexer::Span> {
+    match arg {
+        GenericArgExpr::Type(ty) => {
+            let name = call_arg_bare_name(arg)?;
+            call_arg_names_caller_policy_param(lowerer, name).then_some(ty.span)
+        }
+        GenericArgExpr::Name(ident) => {
+            call_arg_names_caller_policy_param(lowerer, ident.name).then_some(ident.span)
+        }
+        GenericArgExpr::Size(_) | GenericArgExpr::Range(_) | GenericArgExpr::Via { .. } => None,
+    }
+}
+
+/// True when `name` denotes a caller-owned compile-time policy parameter (`via V`).
+fn call_arg_names_caller_policy_param(lowerer: &Lowerer<'_>, name: radix_lexer::Symbol) -> bool {
+    if matches!(
+        lowerer.lexical_generic_param_kind(name),
+        Some(radix_syntax::GenericParamKind::Via)
+    ) {
+        return true;
+    }
+    lowerer
+        .resolver
+        .lookup(name)
+        .and_then(|def_id| lowerer.resolver.get_symbol(def_id))
+        .is_some_and(|symbol| symbol.kind == crate::SymbolKind::PolicyParam)
+}
+
 /// Detect a size argument that can be rejected before the callee is known.
 ///
 /// Non-lift/non-hole `Size` forms use the current span; a bare natural or caller
@@ -2959,7 +3025,8 @@ fn call_arg_unmarked_size_span(
         GenericArgExpr::Size(
             radix_syntax::FiguraExpr::Lift(_) | radix_syntax::FiguraExpr::Infer,
         )
-        | GenericArgExpr::Range(_) => None,
+        | GenericArgExpr::Range(_)
+        | GenericArgExpr::Via { .. } => None,
         GenericArgExpr::Size(_) => Some(lowerer.current_span),
         GenericArgExpr::Type(ty) => {
             let name = call_arg_bare_name(arg)?;
@@ -3185,7 +3252,7 @@ fn generic_type_expr(arg: &GenericArgExpr) -> Option<TypeExpr> {
             form: radix_syntax::TypeFormLevel::LONG,
             iuncta_label: None,
         }),
-        GenericArgExpr::Size(_) | GenericArgExpr::Range(_) => None,
+        GenericArgExpr::Size(_) | GenericArgExpr::Range(_) | GenericArgExpr::Via { .. } => None,
     }
 }
 
@@ -3289,6 +3356,6 @@ fn conversion_hint_symbol(arg: &GenericArgExpr) -> Option<radix_lexer::Symbol> {
             TypeExprKind::Named(ident, _) => Some(ident.name),
             _ => None,
         },
-        GenericArgExpr::Size(_) | GenericArgExpr::Range(_) => None,
+        GenericArgExpr::Size(_) | GenericArgExpr::Range(_) | GenericArgExpr::Via { .. } => None,
     }
 }

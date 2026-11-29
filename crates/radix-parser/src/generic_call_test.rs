@@ -345,3 +345,160 @@ fn generic_call_followed_by_via_on_next_line_is_a_separate_call() {
     };
     assert_eq!(result.interner.resolve(name.name), "via");
 }
+
+#[test]
+fn parses_policy_generic_params_and_ordering() {
+    let result = parse_ok_la(
+        r"functio a<via V>(numerus x) → numerus { redde x }
+functio b<T, via V>(T x) → T { redde x }
+functio c<magnitudo N, via V>(numerus x) → numerus { redde x }
+functio d<T, magnitudo N, via V>(T x) → T { redde x }",
+    );
+    let program = result.program.as_ref().expect("program");
+    assert_eq!(program.statements.len(), 4);
+    let kinds_of = |index: usize| -> Vec<radix_syntax::GenericParamKind> {
+        let StmtKind::Func(func) = &program.statements[index].kind else {
+            panic!("expected function at {index}");
+        };
+        func.type_params.iter().map(|p| p.kind).collect()
+    };
+    assert_eq!(kinds_of(0), vec![radix_syntax::GenericParamKind::Via]);
+    assert_eq!(
+        kinds_of(1),
+        vec![
+            radix_syntax::GenericParamKind::Typus,
+            radix_syntax::GenericParamKind::Via,
+        ]
+    );
+    assert_eq!(
+        kinds_of(2),
+        vec![
+            radix_syntax::GenericParamKind::Magnitudo,
+            radix_syntax::GenericParamKind::Via,
+        ]
+    );
+    assert_eq!(
+        kinds_of(3),
+        vec![
+            radix_syntax::GenericParamKind::Typus,
+            radix_syntax::GenericParamKind::Magnitudo,
+            radix_syntax::GenericParamKind::Via,
+        ]
+    );
+    let StmtKind::Func(func_a) = &program.statements[0].kind else {
+        panic!("expected func a");
+    };
+    assert_eq!(
+        func_a.type_params[0].kind,
+        radix_syntax::GenericParamKind::Via
+    );
+    assert!(
+        func_a.type_params[0].span.start < func_a.type_params[0].span.end,
+        "via param carries non-empty span"
+    );
+}
+
+#[test]
+fn contextual_bare_via_remains_a_type_parameter_in_declarations() {
+    let result = parse_ok_la(
+        r"functio a<via>(via x) → via { redde x }
+functio b<via, T>(via x, T y) → via { redde x }
+functio c<via = numerus>(via x) → via { redde x }",
+    );
+    let program = result.program.as_ref().expect("program");
+    for index in 0..3 {
+        let StmtKind::Func(func) = &program.statements[index].kind else {
+            panic!("expected function at {index}");
+        };
+        assert_eq!(
+            func.type_params[0].kind,
+            radix_syntax::GenericParamKind::Typus,
+            "bare `<via>` stays an ordinary type parameter at {index}"
+        );
+        assert_eq!(
+            result.interner.resolve(func.type_params[0].name.name),
+            "via"
+        );
+    }
+}
+
+#[test]
+fn parses_policy_generic_call_args_and_preserves_spans() {
+    let result = parse_ok_la(
+        r"incipit {
+    sit numerus x ← f<numerus, magnitudo 4, via summa>(1)
+}",
+    );
+    let call = first_call_expr(&result);
+    assert_eq!(call.type_args.len(), 3);
+    match &call.type_args[2] {
+        radix_syntax::GenericArgExpr::Via { name, span } => {
+            assert_eq!(result.interner.resolve(name.name), "summa");
+            assert!(
+                span.start < name.span.start,
+                "span covers `via` keyword and name"
+            );
+            assert_eq!(span.end, name.span.end);
+        }
+        other => panic!("expected Via call arg, got {other:?}"),
+    }
+}
+
+#[test]
+fn rejects_type_or_size_param_after_via_param() {
+    for source in [
+        "functio bad<via V, T>(T x) → T { redde x }",
+        "functio bad<via V, magnitudo N>(numerus x) → numerus { redde x }",
+        "functio bad<via V, fractus F>(F x) → F { redde x }",
+    ] {
+        crate::test_support::assert_parse_error_issue_la(source, "generic_param_after_via");
+    }
+}
+
+#[test]
+fn rejects_via_param_defaults() {
+    for source in [
+        "functio bad<via V = summa>(numerus x) → numerus { redde x }",
+        "functio bad<via V = 42>(numerus x) → numerus { redde x }",
+        "functio bad<via V = >(numerus x) → numerus { redde x }",
+    ] {
+        crate::test_support::assert_parse_error_issue_la(
+            source,
+            "generic_policy_default_unsupported",
+        );
+    }
+}
+
+#[test]
+fn rejects_trailing_via_policy_after_call_while_preserving_conversion_and_next_line() {
+    for source in [
+        "incipit { sit numerus x ← f(1) via summa }",
+        "incipit { sit numerus x ← receiver.method(1) via max }",
+    ] {
+        crate::test_support::assert_parse_error_issue_la(source, "call_trailing_via_policy");
+    }
+    // Conversion `via` clauses around policy-generic calls still parse cleanly.
+    let conv = parse_ok_la("sit u32 x ↤ f<via summa>(v) via le");
+    let program = conv.program.as_ref().expect("program");
+    let StmtKind::Var(var) = &program.statements[0].kind else {
+        panic!("expected var declaration");
+    };
+    let ExprKind::Assign(assign) = &var.init.as_ref().expect("init").kind else {
+        panic!("expected conversion assignment");
+    };
+    let ExprKind::Call(call) = &assign.value.kind else {
+        panic!("expected call");
+    };
+    assert!(matches!(
+        call.type_args.as_slice(),
+        [radix_syntax::GenericArgExpr::Via { .. }]
+    ));
+    assert_eq!(
+        conv.interner
+            .resolve(assign.via.as_ref().expect("via").word.name),
+        "le"
+    );
+    // Next-line `via` as an ordinary identifier statement is unaffected.
+    let next_line = parse_ok_la("incipit {\n    f(1)\n    via ← 2\n}");
+    assert!(next_line.success());
+}

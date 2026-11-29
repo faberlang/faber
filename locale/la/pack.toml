@@ -924,6 +924,14 @@ help = "check type parameter list for commas and identifiers"
 message = "type parameters must precede {size_param} parameters in generic lists"
 help = "move type parameters before {size_param} parameters"
 
+[diagnostics.PARSE016.issues.generic_param_after_via]
+message = "type and {magnitudo} parameters must precede {policy_param} parameters in generic lists"
+help = "move type and {magnitudo} parameters before {policy_param} parameters"
+
+[diagnostics.PARSE016.issues.generic_policy_default_unsupported]
+message = "parametrum genericum `via` {parameter} valorem praedefinitum non accipit"
+help = "remove valorem praedefinitum ab `via {parameter}` et da argumentum `via` explicite in vocatione"
+
 [diagnostics.PARSE016.issues.removed_vel_generic_default]
 message = "'{keyword}' is the runtime optional-value spelling and is not valid in generic lists"
 help = "declare a generic default with {replacement}"
@@ -1163,6 +1171,10 @@ help = "write the hint as a via clause after the target: `u32 via le`, `ascii<{m
 [diagnostics.PARSE030.issues.conversio_hint_tail_argument]
 message = "a convert hint does not follow the target in angle brackets"
 help = "write the hint as a via clause after the target: `{lista}<b8, {magnitudo} 16> via le`"
+
+[diagnostics.PARSE030.issues.call_trailing_via_policy]
+message = "a call policy belongs inside angle brackets, not after the call"
+help = "write the policy inside angle brackets before the arguments, for example `f<via summa>(x)`"
 
 [diagnostics.PARSE030.issues.conversio_before_binary_operator]
 message = "a conversion ends the expression, so an operator cannot follow it here"
@@ -2287,6 +2299,10 @@ help = "scribe `magnitudo w` ut valor ut testimonium magnitudinis utatur"
 [diagnostics.SEM008.issues.generic_call_size_shape_unsupported]
 message = "vocatio generica argumentum magnitudinis vel figurae sustinere non potest"
 help = "utere constante aut nomine magnitudinis aut valore `magnitudo w` scripto"
+
+[diagnostics.SEM008.issues.generic_policy_argument_in_type_position]
+message = "argumentum `via` in loco typi apparere non potest"
+help = "da typum hic, aut scribe `<via ...>` solum pro parametro `via` declarato"
 
 [diagnostics.SEM008.issues.reducta_lockstep_unsupported]
 message = "demissio reductionis lockstep nondum effecta est"
@@ -3548,6 +3564,14 @@ help = "parametrum genericum `<magnitudo {param}>` crea et in figura adhibe, aut
 [diagnostics.SEM011.issues.generic_type_arg_sort]
 message = "generic parameter {param} expects {expected}, but the positional argument has the other kind"
 help = "match each explicit generic argument to the declared sort of the parameter it binds"
+
+[diagnostics.SEM011.issues.generic_policy_arg_required]
+message = "parametrum genericum `via` {param} argumentum `via` explicitum postulat"
+help = "da argumentum intra angulos ante argumenta vocationis, exempli gratia `f<via summa>(...)`"
+
+[diagnostics.SEM011.issues.generic_policy_arg_invalid]
+message = "`{policy}` non est nomen consilii validum in hac lingua"
+help = "da verbum consilii validum (ut `summa`, `maxima`, `minima`, `ascendens`, `descendens`) aut parametrum `via` includens transmittas"
 
 [diagnostics.SEM011.issues.gpu_builtin_device_function_required]
 message = "GPU builtin call is only valid inside device functions"
@@ -4948,6 +4972,14 @@ help = "write the marker as the signature declares the parameter, for example `f
 [diagnostics.SEM057.issues.size_marker_unexpected]
 message = "the `size` marker is written here but the callee declares no `size` parameter"
 help = "remove the `size` marker, or declare the parameter `size N`"
+
+[diagnostics.SEM057.issues.via_marker_required]
+message = "hoc argumentum est argumentum `via` et cum nota `via` scribendum est"
+help = "scribe notam ut signatura declarat, exempli gratia `f<via V>(x)`"
+
+[diagnostics.SEM057.issues.via_marker_unexpected]
+message = "nota `via` hic scripta est sed vocatum nullum parametrum `via` declarat"
+help = "remove notam `via`, aut declara parametrum `via V`"
 
 [diagnostics.SEM057.issues.unmarked_into_own]
 message = "cannot bind an unmarked value into `own`"

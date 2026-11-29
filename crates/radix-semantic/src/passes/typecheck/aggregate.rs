@@ -103,10 +103,12 @@ impl TypeChecker<'_> {
         // Work on per-construction field types: substitution may introduce fresh witnesses,
         // while declaration metadata must remain reusable by later constructions.
         let field_types = info.fields.clone();
+        self.validate_applied_policy_args(target, span);
         self.check_struct_construction_visibility(def_id, span);
         let field_types: FxHashMap<Symbol, StructFieldInfo> = {
             let mut vars = FxHashMap::default();
             let mut shape_vars = FxHashMap::default();
+            let mut policy_vars = FxHashMap::default();
             if let Some(params) = self.type_params_by_def.get(&def_id) {
                 for (param, arg) in params.iter().zip(args.iter()) {
                     match arg {
@@ -116,14 +118,21 @@ impl TypeChecker<'_> {
                         radix_types::AppliedArg::Size(witness) => {
                             shape_vars.insert(*param, *witness);
                         }
+                        radix_types::AppliedArg::Via(policy) => {
+                            policy_vars.insert(*param, *policy);
+                        }
                     }
                 }
             }
             field_types
                 .into_iter()
                 .map(|(name, mut info)| {
-                    info.ty =
-                        self.substitute_type_params(info.ty, &mut vars, Some(&mut shape_vars));
+                    info.ty = self.substitute_type_params_with_policies(
+                        info.ty,
+                        &mut vars,
+                        Some(&mut shape_vars),
+                        Some(&policy_vars),
+                    );
                     (name, info)
                 })
                 .collect()

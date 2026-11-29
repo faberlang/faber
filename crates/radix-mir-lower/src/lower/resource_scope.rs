@@ -229,7 +229,7 @@ impl FunctionBuilder<'_> {
                 nominal
                     || args.iter().any(|arg| match arg {
                         radix_types::AppliedArg::Type(arg) => self.type_id_bears_resource(*arg, visiting),
-                        radix_types::AppliedArg::Size(_) => false,
+                        radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Via(_) => false,
                     })
             }
             Type::Array(element)

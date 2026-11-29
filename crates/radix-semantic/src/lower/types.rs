@@ -68,7 +68,7 @@ fn generic_type_expr(arg: &GenericArgExpr) -> Option<TypeExpr> {
             form: radix_syntax::TypeFormLevel::LONG,
             iuncta_label: None,
         }),
-        GenericArgExpr::Size(_) | GenericArgExpr::Range(_) => None,
+        GenericArgExpr::Size(_) | GenericArgExpr::Range(_) | GenericArgExpr::Via { .. } => None,
     }
 }
 
@@ -663,6 +663,10 @@ impl Lowerer<'_> {
                 self.error("generic_size_argument_in_type_position");
                 self.types.intern(Type::Error)
             }
+            GenericArgExpr::Via { .. } => {
+                self.error("generic_policy_argument_in_type_position");
+                self.types.intern(Type::Error)
+            }
             GenericArgExpr::Range(_) => {
                 self.error(crate::numeric_width::WidthLowerIssue::RANGED_ARITY);
                 self.types.intern(Type::Error)
@@ -698,7 +702,7 @@ impl Lowerer<'_> {
                 }
                 self.lower_named_index_arg(ident)
             }
-            GenericArgExpr::Type(_) => {
+            GenericArgExpr::Type(_) | GenericArgExpr::Via { .. } => {
                 self.error("generic_type_argument_in_size_position");
                 None
             }
@@ -725,7 +729,7 @@ impl Lowerer<'_> {
             Some(GenericParamKind::Magnitudo) => {
                 Some(self.types.intern_index(IndexExpr::Param(ident.name)))
             }
-            Some(GenericParamKind::Typus) => {
+            Some(GenericParamKind::Typus) | Some(GenericParamKind::Via) => {
                 self.error("generic_type_argument_in_size_position");
                 None
             }
@@ -774,6 +778,9 @@ impl Lowerer<'_> {
             }
             GenericArgExpr::Name(_) => AppliedArg::Type(self.lower_generic_type_arg(arg)),
             GenericArgExpr::Type(ty) => AppliedArg::Type(self.lower_nested_type(ty)),
+            GenericArgExpr::Via { name, .. } => {
+                AppliedArg::Via(self.lower_generic_policy_arg(name))
+            }
             GenericArgExpr::Range(_) => {
                 self.error(crate::numeric_width::WidthLowerIssue::RANGED_ARITY);
                 AppliedArg::Type(self.types.intern(Type::Error))
@@ -849,6 +856,7 @@ impl Lowerer<'_> {
             .map(|param| match param.sort {
                 crate::GenericParamSort::Typus => GenericParamKind::Typus,
                 crate::GenericParamSort::Magnitudo => GenericParamKind::Magnitudo,
+                crate::GenericParamSort::Via => GenericParamKind::Via,
             })
             .collect();
         let mut args = self.lower_applied_args_directed(Some(&kinds[..params.len()]), params);
@@ -895,7 +903,7 @@ impl Lowerer<'_> {
             .map(|(arg, kind)| {
                 let lowered = match kind {
                     GenericParamKind::Typus => match arg {
-                        GenericArgExpr::Size(_) => {
+                        GenericArgExpr::Size(_) | GenericArgExpr::Via { .. } => {
                             self.error("generic_argument_kind_mismatch");
                             AppliedArg::Type(self.types.intern(Type::Error))
                         }
@@ -906,6 +914,10 @@ impl Lowerer<'_> {
                         _ => AppliedArg::Type(self.lower_generic_type_arg(arg)),
                     },
                     GenericParamKind::Magnitudo => match arg {
+                        GenericArgExpr::Via { .. } => {
+                            self.error("generic_argument_kind_mismatch");
+                            AppliedArg::Size(self.types.intern_index(IndexExpr::Unspecified))
+                        }
                         GenericArgExpr::Type(ty)
                             if !matches!(ty.kind, TypeExprKind::Infer)
                                 && !self.type_arg_names_an_index(&ty.kind) =>
@@ -928,6 +940,17 @@ impl Lowerer<'_> {
                                 .unwrap_or_else(|| self.types.intern_index(IndexExpr::Unspecified)),
                         ),
                     },
+                    GenericParamKind::Via => match arg {
+                        GenericArgExpr::Via { name, .. } => {
+                            AppliedArg::Via(self.lower_generic_policy_arg(name))
+                        }
+                        _ => {
+                            self.error("generic_argument_kind_mismatch");
+                            AppliedArg::Via(radix_types::GenericPolicyArg::Policy(
+                                self.interner.intern(""),
+                            ))
+                        }
+                    },
                 };
                 if let AppliedArg::Size(index) = lowered {
                     self.capture_applied_size_form(index);
@@ -935,6 +958,32 @@ impl Lowerer<'_> {
                 lowered
             })
             .collect()
+    }
+
+    /// True when `name` resolves to a declared `PolicyParam` symbol.
+    fn is_declared_policy_param(&self, name: radix_lexer::Symbol) -> bool {
+        self.resolver
+            .lookup(name)
+            .and_then(|def_id| self.resolver.get_symbol(def_id))
+            .is_some_and(|symbol| symbol.kind == crate::SymbolKind::PolicyParam)
+    }
+
+    /// Lower an explicit `via <ident>` argument to a forwarded parameter or concrete policy.
+    fn lower_generic_policy_arg(&mut self, ident: &Ident) -> radix_types::GenericPolicyArg {
+        match self.lexical_generic_param_kind(ident.name) {
+            Some(GenericParamKind::Via) => radix_types::GenericPolicyArg::Param(ident.name),
+            Some(GenericParamKind::Typus | GenericParamKind::Magnitudo) => {
+                self.error("generic_argument_kind_mismatch");
+                radix_types::GenericPolicyArg::Policy(ident.name)
+            }
+            None => {
+                if self.is_declared_policy_param(ident.name) {
+                    radix_types::GenericPolicyArg::Param(ident.name)
+                } else {
+                    radix_types::GenericPolicyArg::Policy(ident.name)
+                }
+            }
+        }
     }
 
     /// True when a `Type(Named(…))` argument names a compile-time index — a
@@ -1073,17 +1122,22 @@ impl Lowerer<'_> {
                 .generic_param_descriptors(def_id)
                 .map(ToOwned::to_owned);
             if let Some(descriptors) = descriptors {
-                let has_size_params = descriptors
+                let has_non_type_params = descriptors.iter().any(|descriptor| {
+                    matches!(
+                        descriptor.sort,
+                        crate::GenericParamSort::Magnitudo | crate::GenericParamSort::Via
+                    )
+                });
+                let has_non_type_args = args
                     .iter()
-                    .any(|descriptor| descriptor.sort == crate::GenericParamSort::Magnitudo);
-                let has_size_args = args.iter().any(|arg| matches!(arg, AppliedArg::Size(_)));
-                if !has_size_params && !has_size_args {
+                    .any(|arg| matches!(arg, AppliedArg::Size(_) | AppliedArg::Via(_)));
+                if !has_non_type_params && !has_non_type_args {
                     let vars: FxHashMap<_, _> = descriptors
                         .iter()
                         .zip(&args)
                         .filter_map(|(descriptor, arg)| match arg {
                             AppliedArg::Type(ty) => Some((descriptor.name, *ty)),
-                            AppliedArg::Size(_) => None,
+                            AppliedArg::Size(_) | AppliedArg::Via(_) => None,
                         })
                         .collect();
                     if let Type::Alias(alias, body) = self.types.get(base).clone() {
@@ -1634,7 +1688,7 @@ fn generic_arg_is_ascii_format_hint(
             }
             _ => false,
         },
-        GenericArgExpr::Size(_) | GenericArgExpr::Range(_) => false,
+        GenericArgExpr::Size(_) | GenericArgExpr::Range(_) | GenericArgExpr::Via { .. } => false,
     }
 }
 
@@ -2208,9 +2262,9 @@ impl Lowerer<'_> {
                 Some(radix_syntax::GenericParamKind::Magnitudo) => {
                     Ok(self.types.intern_index(IndexExpr::Param(ident.name)))
                 }
-                Some(radix_syntax::GenericParamKind::Typus) => {
-                    Err(crate::FIGURA_TYPE_PARAM_IN_INDEX_MSG)
-                }
+                Some(
+                    radix_syntax::GenericParamKind::Typus | radix_syntax::GenericParamKind::Via,
+                ) => Err(crate::FIGURA_TYPE_PARAM_IN_INDEX_MSG),
                 None => {
                     // Runtime scalar bindings are valid extent sources in a
                     // type's dimension position. Keep declaration identity;

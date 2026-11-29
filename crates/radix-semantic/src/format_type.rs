@@ -322,6 +322,10 @@ pub fn format_faber_type<F: Fn(DefId) -> String>(
                 .map(|arg| match arg {
                     AppliedArg::Type(id) => format_faber_type(*id, types, interner, resolve_def),
                     AppliedArg::Size(id) => format_figura(*id, types, interner),
+                    AppliedArg::Via(
+                        radix_types::GenericPolicyArg::Policy(sym)
+                        | radix_types::GenericPolicyArg::Param(sym),
+                    ) => format!("via {}", interner.resolve(*sym)),
                 })
                 .collect();
             format!("{}<{}>", base_str, args_str.join(", "))

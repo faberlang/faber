@@ -101,6 +101,10 @@ fn numeric_param_issues(family: NumericParamKind) -> (&'static str, &'static str
 const ISSUE_EXPRESSION_TYPE_MISMATCH: &str = "expression_type_mismatch";
 /// Issue for an explicit generic argument of the wrong declared sort.
 const ISSUE_GENERIC_TYPE_ARG_SORT: &str = "generic_type_arg_sort";
+/// Issue for a required `via` policy parameter left unbound at a call site.
+const ISSUE_GENERIC_POLICY_ARG_REQUIRED: &str = "generic_policy_arg_required";
+/// Issue for an unrecognized or foreign-locale concrete `via` policy name.
+const ISSUE_GENERIC_POLICY_ARG_INVALID: &str = "generic_policy_arg_invalid";
 /// A magnitudo default that cannot unify with the already-inferred hole shares
 /// the shape-constraint sites' incompatibility code.
 const ISSUE_INCOMPATIBLE_TENSOR_INDEX: &str = "incompatible_tensor_index";
@@ -118,7 +122,7 @@ const ISSUE_CANNOT_INFER_TENSOR_SHAPE: &str = "cannot_infer_tensor_shape";
 /// for MIR lowering rather than evaluated by the typechecker.
 pub(super) const ISSUE_SIZE_LIFT_NEGATIVE: &str = "size_lift_negative";
 
-/// Per-call signature, type-witness map, size-witness map, and explicit symbols.
+/// Per-call signature, type-witness map, size-witness map, policy-witness map, and explicit symbols.
 ///
 /// Maps share witnesses across repeated occurrences of a symbol; an empty
 /// explicit-symbol set means no witness was successfully bound explicitly.
@@ -127,6 +131,7 @@ type CallInstantiation = (
     FuncSig,
     FxHashMap<Symbol, TypeId>,
     FxHashMap<Symbol, IndexId>,
+    FxHashMap<Symbol, radix_types::GenericPolicyArg>,
     FxHashSet<Symbol>,
 );
 
@@ -418,22 +423,23 @@ impl TypeChecker<'_> {
         } else {
             FxHashSet::default()
         };
-        let (sig, param_vars, mut shape_vars, explicit_bound) = if explicit_type_args.is_empty() {
-            self.instantiate_inferred_bindings(&sig, &shape_symbols)
-        } else if let Some(error_ty) =
-            self.reject_invalid_explicit_type_args(&sig, explicit_type_args, args, span)
-        {
-            return error_ty;
-        } else if self.reject_type_arg_domain_misses(
-            &sig,
-            &self.split_explicit_args(explicit_type_args).0,
-            span,
-        ) {
-            self.typecheck_call_arg_exprs(args);
-            return self.error_type;
-        } else {
-            self.bind_explicit_type_args(&sig, explicit_type_args, &shape_symbols)
-        };
+        let (sig, param_vars, mut shape_vars, mut policy_vars, explicit_bound) =
+            if explicit_type_args.is_empty() {
+                self.instantiate_inferred_bindings(&sig, &shape_symbols)
+            } else if let Some(error_ty) =
+                self.reject_invalid_explicit_type_args(&sig, explicit_type_args, args, span)
+            {
+                return error_ty;
+            } else if self.reject_type_arg_domain_misses(
+                &sig,
+                &self.split_explicit_args(explicit_type_args).0,
+                span,
+            ) {
+                self.typecheck_call_arg_exprs(args);
+                return self.error_type;
+            } else {
+                self.bind_explicit_type_args(&sig, explicit_type_args, &shape_symbols)
+            };
 
         let invalid_arithmetic = sig
             .params
@@ -515,6 +521,7 @@ impl TypeChecker<'_> {
                 &sig,
                 &param_vars,
                 &mut shape_vars,
+                &mut policy_vars,
                 &explicit_bound,
                 span,
             )
@@ -562,6 +569,11 @@ impl TypeChecker<'_> {
         if self.reject_unbound_shape_params(&shape_vars, span) {
             return self.error_type;
         }
+        // A policy param without an explicit `via` argument or declaration default
+        // cannot be inferred from value arguments.
+        if self.reject_unbound_policy_params(&sig, &policy_vars, span) {
+            return self.error_type;
+        }
         if self.reject_inferred_type_arg_domain_misses(&sig, &param_vars, span) {
             return self.error_type;
         }
@@ -596,7 +608,13 @@ impl TypeChecker<'_> {
         let mut shape_vars = self.shape_vars_for(shape_symbols);
         self.seed_rigid_enclosing_params(sig, &mut param_vars);
         let sig = self.substitute_func_sig(sig, &mut param_vars, Some(&mut shape_vars));
-        (sig, param_vars, shape_vars, FxHashSet::default())
+        (
+            sig,
+            param_vars,
+            shape_vars,
+            FxHashMap::default(),
+            FxHashSet::default(),
+        )
     }
 
     /// Keep the enclosing function's own rigid type parameters rigid when a
@@ -657,7 +675,7 @@ impl TypeChecker<'_> {
         explicit_type_args: &[TypeId],
         shape_symbols: &FxHashSet<Symbol>,
     ) -> CallInstantiation {
-        let (type_args, size_args) = self.split_explicit_args(explicit_type_args);
+        let (type_args, size_args, policy_args) = self.split_explicit_args(explicit_type_args);
         let mut param_vars = FxHashMap::default();
         let mut explicit_bound = FxHashSet::default();
         for (param, ty) in sig
@@ -679,10 +697,19 @@ impl TypeChecker<'_> {
         self.seed_rigid_enclosing_params(sig, &mut param_vars);
         let mut shape_vars = self.shape_vars_for(shape_symbols);
         self.bind_explicit_magnitudo_args(sig, &size_args, &mut shape_vars, &mut explicit_bound);
+        let mut policy_vars = FxHashMap::default();
+        self.bind_explicit_policy_args(sig, &policy_args, &mut policy_vars, &mut explicit_bound);
+        let instantiated_sig = self.substitute_func_sig_with_policies(
+            sig,
+            &mut param_vars,
+            Some(&mut shape_vars),
+            Some(&policy_vars),
+        );
         (
-            self.substitute_func_sig(sig, &mut param_vars, Some(&mut shape_vars)),
+            instantiated_sig,
             param_vars,
             shape_vars,
+            policy_vars,
             explicit_bound,
         )
     }
@@ -814,7 +841,7 @@ impl TypeChecker<'_> {
     ) -> Option<TypeId> {
         debug_assert_ne!(explicit_type_args, []);
 
-        let (type_args, size_args) = self.split_explicit_args(explicit_type_args);
+        let (type_args, size_args, policy_args) = self.split_explicit_args(explicit_type_args);
         let typus: Vec<&radix_types::GenericParamDescriptor> = sig
             .type_params
             .iter()
@@ -824,6 +851,11 @@ impl TypeChecker<'_> {
             .type_params
             .iter()
             .filter(|param| param.sort == GenericParamSort::Magnitudo)
+            .collect();
+        let via: Vec<&radix_types::GenericParamDescriptor> = sig
+            .type_params
+            .iter()
+            .filter(|param| param.sort == GenericParamSort::Via)
             .collect();
         if sig.type_params.is_empty() {
             self.wrong_arity("callee_type_args_unsupported", span);
@@ -840,20 +872,61 @@ impl TypeChecker<'_> {
             );
             return Some(self.reject_explicit_args(args));
         }
-        if size_args.len() > magnitudo.len() {
+        if via.is_empty() && !policy_args.is_empty() {
+            self.error_issue(
+                SemanticErrorKind::ModeMismatch,
+                crate::ISSUE_VIA_MARKER_UNEXPECTED,
+                span,
+            );
+            return Some(self.reject_explicit_args(args));
+        }
+        if size_args.len() > magnitudo.len() || policy_args.len() > via.len() {
             self.wrong_arity("wrong_number_of_type_arguments", span);
             return Some(self.reject_explicit_args(args));
         }
+        // Validate each explicit `via` argument: reject forwarding a non-policy
+        // generic parameter (`T` or `size N`) as a wrong-sort argument, admit
+        // enclosing `via V` parameters, and require concrete names to belong to
+        // the active locale's recognized compile-time policy vocabulary.
+        for (param, policy_ty) in via.iter().zip(policy_args.iter()) {
+            let Some(name) = self.explicit_policy_of(*policy_ty) else {
+                continue;
+            };
+            let name = name.to_owned();
+            if let Some(sym) = self.interner.and_then(|interner| interner.lookup(&name)) {
+                if matches!(
+                    self.current_generic_param_kinds.get(&sym),
+                    Some(
+                        radix_syntax::GenericParamKind::Typus
+                            | radix_syntax::GenericParamKind::Magnitudo
+                    )
+                ) {
+                    self.reject_type_arg_sort(param, span);
+                    return Some(self.reject_explicit_args(args));
+                }
+                if self.is_policy_param_symbol(sym) {
+                    continue;
+                }
+            }
+            if !is_valid_concrete_policy_name(&name, self.locale_pack) {
+                self.invalid_operand_types_with_args(
+                    ISSUE_GENERIC_POLICY_ARG_INVALID,
+                    span,
+                    &[("policy", name)],
+                );
+                return Some(self.reject_explicit_args(args));
+            }
+        }
         if type_args.len() > typus.len() {
-            // A caller's own type param handed to a size-only callee is a
-            // wrong-sort argument; any other extra type has no slot at all.
+            // A caller's own type param handed to a size-only or policy-only callee
+            // is a wrong-sort argument; any other extra type has no slot at all.
             if typus.is_empty()
-                && let Some(first_size) = magnitudo.first()
+                && let Some(first_non_type) = magnitudo.first().or_else(|| via.first())
                 && type_args
                     .iter()
                     .any(|ty| matches!(self.types.get(*ty), Type::Param(_)))
             {
-                self.reject_type_arg_sort(first_size, span);
+                self.reject_type_arg_sort(first_non_type, span);
                 return Some(self.reject_explicit_args(args));
             }
             let issue = if typus.is_empty() {
@@ -866,7 +939,7 @@ impl TypeChecker<'_> {
         }
         // Trailing defaults make the defaulted params of each sort a suffix
         // of that sort's list, so the required prefix is its non-defaulted
-        // count. Types are checked once the list names any; sizes likewise.
+        // count. Types are checked once the list names any; sizes and policies likewise.
         let typus_min = typus
             .iter()
             .take_while(|param| param.default.is_none())
@@ -875,8 +948,13 @@ impl TypeChecker<'_> {
             .iter()
             .take_while(|param| param.default.is_none())
             .count();
+        let via_min = via
+            .iter()
+            .take_while(|param| param.default.is_none())
+            .count();
         if (!type_args.is_empty() && type_args.len() < typus_min)
             || (!size_args.is_empty() && size_args.len() < magnitudo_min)
+            || (!policy_args.is_empty() && policy_args.len() < via_min)
         {
             self.wrong_arity("wrong_number_of_type_arguments", span);
             return Some(self.reject_explicit_args(args));
@@ -916,6 +994,7 @@ impl TypeChecker<'_> {
         let expected = match param.sort {
             GenericParamSort::Typus => "a type argument",
             GenericParamSort::Magnitudo => "a size argument",
+            GenericParamSort::Via => "a policy argument",
         };
         self.invalid_operand_types_with_args(
             ISSUE_GENERIC_TYPE_ARG_SORT,
@@ -1396,6 +1475,9 @@ impl TypeChecker<'_> {
                         radix_types::AppliedArg::Size(id) => radix_types::AppliedArg::Size(
                             self.freshen_anonymous_index_holes(*id, holes),
                         ),
+                        radix_types::AppliedArg::Via(policy) => {
+                            radix_types::AppliedArg::Via(*policy)
+                        }
                     })
                     .collect();
                 self.types.intern(Type::Applied(base, args))
@@ -1487,7 +1569,18 @@ impl TypeChecker<'_> {
         &mut self,
         sig: &FuncSig,
         vars: &mut FxHashMap<Symbol, TypeId>,
+        shape_vars: Option<&mut FxHashMap<Symbol, IndexId>>,
+    ) -> FuncSig {
+        self.substitute_func_sig_with_policies(sig, vars, shape_vars, None)
+    }
+
+    /// Instantiate a function signature with type, size, and optional policy witnesses.
+    pub fn substitute_func_sig_with_policies(
+        &mut self,
+        sig: &FuncSig,
+        vars: &mut FxHashMap<Symbol, TypeId>,
         mut shape_vars: Option<&mut FxHashMap<Symbol, IndexId>>,
+        policy_vars: Option<&FxHashMap<Symbol, radix_types::GenericPolicyArg>>,
     ) -> FuncSig {
         FuncSig {
             type_params: sig.type_params.clone(),
@@ -1495,16 +1588,26 @@ impl TypeChecker<'_> {
                 .params
                 .iter()
                 .map(|param| ParamType {
-                    ty: self.substitute_type_params(param.ty, vars, shape_vars.as_deref_mut()),
+                    ty: self.substitute_type_params_with_policies(
+                        param.ty,
+                        vars,
+                        shape_vars.as_deref_mut(),
+                        policy_vars,
+                    ),
                     mode: param.mode,
                     optional: param.optional,
                     sponte: param.sponte,
                 })
                 .collect(),
-            ret: self.substitute_type_params(sig.ret, vars, shape_vars.as_deref_mut()),
-            err: sig
-                .err
-                .map(|err| self.substitute_type_params(err, vars, shape_vars)),
+            ret: self.substitute_type_params_with_policies(
+                sig.ret,
+                vars,
+                shape_vars.as_deref_mut(),
+                policy_vars,
+            ),
+            err: sig.err.map(|err| {
+                self.substitute_type_params_with_policies(err, vars, shape_vars, policy_vars)
+            }),
             is_async: sig.is_async,
             is_generator: sig.is_generator,
             is_free: sig.is_free,
@@ -1532,79 +1635,143 @@ impl TypeChecker<'_> {
         &mut self,
         ty: TypeId,
         vars: &mut FxHashMap<Symbol, TypeId>,
+        shape_vars: Option<&mut FxHashMap<Symbol, IndexId>>,
+    ) -> TypeId {
+        self.substitute_type_params_with_policies(ty, vars, shape_vars, None)
+    }
+
+    /// Rebuild a type with the supplied type, size, and optional policy witnesses.
+    pub fn substitute_type_params_with_policies(
+        &mut self,
+        ty: TypeId,
+        vars: &mut FxHashMap<Symbol, TypeId>,
         mut shape_vars: Option<&mut FxHashMap<Symbol, IndexId>>,
+        policy_vars: Option<&FxHashMap<Symbol, radix_types::GenericPolicyArg>>,
     ) -> TypeId {
         let resolved = self.resolve_inferred_type(ty);
         match self.types.get(resolved).clone() {
             Type::Param(sym) => *vars.entry(sym).or_insert_with(|| self.fresh_infer()),
             Type::Array(inner) => {
-                self.substitute_unary_type(inner, vars, shape_vars, |this, inner| {
-                    this.types.array(inner)
-                })
+                let inner =
+                    self.substitute_type_params_with_policies(inner, vars, shape_vars, policy_vars);
+                self.types.array(inner)
             }
             Type::Map(key, value) => {
-                let key = self.substitute_type_params(key, vars, shape_vars.as_deref_mut());
-                let value = self.substitute_type_params(value, vars, shape_vars.as_deref_mut());
+                let key = self.substitute_type_params_with_policies(
+                    key,
+                    vars,
+                    shape_vars.as_deref_mut(),
+                    policy_vars,
+                );
+                let value = self.substitute_type_params_with_policies(
+                    value,
+                    vars,
+                    shape_vars.as_deref_mut(),
+                    policy_vars,
+                );
                 self.types.map(key, value)
             }
             Type::Set(inner) => {
-                self.substitute_unary_type(inner, vars, shape_vars, |this, inner| {
-                    this.types.set(inner)
-                })
+                let inner =
+                    self.substitute_type_params_with_policies(inner, vars, shape_vars, policy_vars);
+                self.types.set(inner)
             }
             Type::Option(inner) => {
-                self.substitute_unary_type(inner, vars, shape_vars, |this, inner| {
-                    this.types.option(inner)
-                })
+                let inner =
+                    self.substitute_type_params_with_policies(inner, vars, shape_vars, policy_vars);
+                self.types.option(inner)
             }
             Type::Promissum(inner) => {
-                self.substitute_unary_type(inner, vars, shape_vars, |this, inner| {
-                    this.types.promissum(inner)
-                })
+                let inner =
+                    self.substitute_type_params_with_policies(inner, vars, shape_vars, policy_vars);
+                self.types.promissum(inner)
             }
             Type::PromissumFailable(success, alternate) => {
-                let success = self.substitute_type_params(success, vars, shape_vars.as_deref_mut());
-                let alternate =
-                    self.substitute_type_params(alternate, vars, shape_vars.as_deref_mut());
+                let success = self.substitute_type_params_with_policies(
+                    success,
+                    vars,
+                    shape_vars.as_deref_mut(),
+                    policy_vars,
+                );
+                let alternate = self.substitute_type_params_with_policies(
+                    alternate,
+                    vars,
+                    shape_vars.as_deref_mut(),
+                    policy_vars,
+                );
                 self.types.promissum_failable(success, alternate)
             }
             Type::Cursor(inner) => {
-                self.substitute_unary_type(inner, vars, shape_vars, |this, inner| {
-                    this.types.cursor(inner)
-                })
+                let inner =
+                    self.substitute_type_params_with_policies(inner, vars, shape_vars, policy_vars);
+                self.types.cursor(inner)
             }
             Type::AsyncCursor(item, alternate) => {
-                let item = self.substitute_type_params(item, vars, shape_vars.as_deref_mut());
-                let alternate =
-                    self.substitute_type_params(alternate, vars, shape_vars.as_deref_mut());
+                let item = self.substitute_type_params_with_policies(
+                    item,
+                    vars,
+                    shape_vars.as_deref_mut(),
+                    policy_vars,
+                );
+                let alternate = self.substitute_type_params_with_policies(
+                    alternate,
+                    vars,
+                    shape_vars.as_deref_mut(),
+                    policy_vars,
+                );
                 self.types.async_cursor(item, alternate)
             }
             Type::Intervallum(inner, _) => {
-                self.substitute_unary_type(inner, vars, shape_vars, |this, inner| {
-                    this.types.intervallum(inner)
-                })
+                let inner =
+                    self.substitute_type_params_with_policies(inner, vars, shape_vars, policy_vars);
+                self.types.intervallum(inner)
             }
             Type::Ref(mode, inner) => {
-                let inner = self.substitute_type_params(inner, vars, shape_vars.as_deref_mut());
+                let inner = self.substitute_type_params_with_policies(
+                    inner,
+                    vars,
+                    shape_vars.as_deref_mut(),
+                    policy_vars,
+                );
                 self.types.reference(mode, inner)
             }
             Type::Tensor(elem, shape) => {
-                let element = self.substitute_type_params(elem, vars, shape_vars.as_deref_mut());
+                let element = self.substitute_type_params_with_policies(
+                    elem,
+                    vars,
+                    shape_vars.as_deref_mut(),
+                    policy_vars,
+                );
                 let shape = self.substitute_index_params(shape, shape_vars.as_deref_mut());
                 self.types.tensor_with_shape(element, shape)
             }
             Type::Vector(elem, width) => {
-                let element = self.substitute_type_params(elem, vars, shape_vars.as_deref_mut());
+                let element = self.substitute_type_params_with_policies(
+                    elem,
+                    vars,
+                    shape_vars.as_deref_mut(),
+                    policy_vars,
+                );
                 let width = self.substitute_index_params(width, shape_vars.as_deref_mut());
                 self.types.vector_with_width(element, width)
             }
             Type::Matrix(elem, shape) => {
-                let element = self.substitute_type_params(elem, vars, shape_vars.as_deref_mut());
+                let element = self.substitute_type_params_with_policies(
+                    elem,
+                    vars,
+                    shape_vars.as_deref_mut(),
+                    policy_vars,
+                );
                 let shape = self.substitute_index_params(shape, shape_vars.as_deref_mut());
                 self.types.matrix_with_shape(element, shape)
             }
             Type::Sparsa(elem, shape) => {
-                let element = self.substitute_type_params(elem, vars, shape_vars.as_deref_mut());
+                let element = self.substitute_type_params_with_policies(
+                    elem,
+                    vars,
+                    shape_vars.as_deref_mut(),
+                    policy_vars,
+                );
                 let shape = self.substitute_index_params(shape, shape_vars.as_deref_mut());
                 self.types.sparsa_with_shape(element, shape)
             }
@@ -1635,42 +1802,72 @@ impl TypeChecker<'_> {
                 self.types.symbolic_float(sign, exp, mant)
             }
             Type::BoundedArray { element, capacity } => {
-                let element = self.substitute_type_params(element, vars, shape_vars.as_deref_mut());
+                let element = self.substitute_type_params_with_policies(
+                    element,
+                    vars,
+                    shape_vars.as_deref_mut(),
+                    policy_vars,
+                );
                 let capacity = self.substitute_index_params(capacity, shape_vars.as_deref_mut());
                 self.types.bounded_array(element, capacity)
             }
             Type::RangedArray { element, min, max } => {
-                let element = self.substitute_type_params(element, vars, shape_vars.as_deref_mut());
+                let element = self.substitute_type_params_with_policies(
+                    element,
+                    vars,
+                    shape_vars.as_deref_mut(),
+                    policy_vars,
+                );
                 self.types.ranged_array(element, min, max)
             }
             Type::Queue(inner) => {
-                self.substitute_unary_type(inner, vars, shape_vars, |this, inner| {
-                    this.types.queue(inner)
-                })
+                let inner =
+                    self.substitute_type_params_with_policies(inner, vars, shape_vars, policy_vars);
+                self.types.queue(inner)
             }
             Type::BoundedQueue { element, capacity } => {
-                let element = self.substitute_type_params(element, vars, shape_vars.as_deref_mut());
+                let element = self.substitute_type_params_with_policies(
+                    element,
+                    vars,
+                    shape_vars.as_deref_mut(),
+                    policy_vars,
+                );
                 let capacity = self.substitute_index_params(capacity, shape_vars.as_deref_mut());
                 self.types.bounded_queue(element, capacity)
             }
             Type::Stack(inner) => {
-                self.substitute_unary_type(inner, vars, shape_vars, |this, inner| {
-                    this.types.stack(inner)
-                })
+                let inner =
+                    self.substitute_type_params_with_policies(inner, vars, shape_vars, policy_vars);
+                self.types.stack(inner)
             }
             Type::BoundedStack { element, capacity } => {
-                let element = self.substitute_type_params(element, vars, shape_vars.as_deref_mut());
+                let element = self.substitute_type_params_with_policies(
+                    element,
+                    vars,
+                    shape_vars.as_deref_mut(),
+                    policy_vars,
+                );
                 let capacity = self.substitute_index_params(capacity, shape_vars.as_deref_mut());
                 self.types.bounded_stack(element, capacity)
             }
             Type::Atomic(inner) => {
-                self.substitute_unary_type(inner, vars, shape_vars, |this, inner| {
-                    this.types.atomic(inner)
-                })
+                let inner =
+                    self.substitute_type_params_with_policies(inner, vars, shape_vars, policy_vars);
+                self.types.atomic(inner)
             }
             Type::Ledger(key, value) => {
-                let key = self.substitute_type_params(key, vars, shape_vars.as_deref_mut());
-                let value = self.substitute_type_params(value, vars, shape_vars.as_deref_mut());
+                let key = self.substitute_type_params_with_policies(
+                    key,
+                    vars,
+                    shape_vars.as_deref_mut(),
+                    policy_vars,
+                );
+                let value = self.substitute_type_params_with_policies(
+                    value,
+                    vars,
+                    shape_vars.as_deref_mut(),
+                    policy_vars,
+                );
                 self.types.ledger(key, value)
             }
             Type::Record(fields) => {
@@ -1679,26 +1876,52 @@ impl TypeChecker<'_> {
                     .map(|(name, field)| {
                         (
                             *name,
-                            self.substitute_type_params(*field, vars, shape_vars.as_deref_mut()),
+                            self.substitute_type_params_with_policies(
+                                *field,
+                                vars,
+                                shape_vars.as_deref_mut(),
+                                policy_vars,
+                            ),
                         )
                     })
                     .collect();
                 self.types.record(fields)
             }
             Type::Func(sig) => {
-                let substituted = self.substitute_func_sig(&sig, vars, shape_vars.as_deref_mut());
+                let substituted = self.substitute_func_sig_with_policies(
+                    &sig,
+                    vars,
+                    shape_vars.as_deref_mut(),
+                    policy_vars,
+                );
                 self.types.function(substituted)
             }
             Type::Applied(base, args) => {
-                let base = self.substitute_type_params(base, vars, shape_vars.as_deref_mut());
+                let base = self.substitute_type_params_with_policies(
+                    base,
+                    vars,
+                    shape_vars.as_deref_mut(),
+                    policy_vars,
+                );
+                let policy_bindings: Vec<(Symbol, radix_types::GenericPolicyArg)> = policy_vars
+                    .map(|map| map.iter().map(|(&k, &v)| (k, v)).collect())
+                    .unwrap_or_default();
                 let args = args
                     .iter()
                     .map(|arg| match arg {
                         radix_types::AppliedArg::Type(id) => radix_types::AppliedArg::Type(
-                            self.substitute_type_params(*id, vars, shape_vars.as_deref_mut()),
+                            self.substitute_type_params_with_policies(
+                                *id,
+                                vars,
+                                shape_vars.as_deref_mut(),
+                                policy_vars,
+                            ),
                         ),
                         radix_types::AppliedArg::Size(id) => radix_types::AppliedArg::Size(
                             self.substitute_index_params(*id, shape_vars.as_deref_mut()),
+                        ),
+                        radix_types::AppliedArg::Via(policy) => radix_types::AppliedArg::Via(
+                            policy.substitute_bindings(&policy_bindings),
                         ),
                     })
                     .collect();
@@ -1708,7 +1931,12 @@ impl TypeChecker<'_> {
                 let types = types
                     .iter()
                     .map(|member| {
-                        self.substitute_type_params(*member, vars, shape_vars.as_deref_mut())
+                        self.substitute_type_params_with_policies(
+                            *member,
+                            vars,
+                            shape_vars.as_deref_mut(),
+                            policy_vars,
+                        )
                     })
                     .collect();
                 self.types.intern(Type::Union(types))
@@ -1717,7 +1945,12 @@ impl TypeChecker<'_> {
                 let types = types
                     .iter()
                     .map(|member| {
-                        self.substitute_type_params(*member, vars, shape_vars.as_deref_mut())
+                        self.substitute_type_params_with_policies(
+                            *member,
+                            vars,
+                            shape_vars.as_deref_mut(),
+                            policy_vars,
+                        )
                     })
                     .collect();
                 self.types.intern(Type::Intersection(types))
@@ -1726,35 +1959,23 @@ impl TypeChecker<'_> {
                 let elements = elements
                     .iter()
                     .map(|element| {
-                        self.substitute_type_params(*element, vars, shape_vars.as_deref_mut())
+                        self.substitute_type_params_with_policies(
+                            *element,
+                            vars,
+                            shape_vars.as_deref_mut(),
+                            policy_vars,
+                        )
                     })
                     .collect();
                 self.types.intern(Type::Tuple(elements))
             }
             Type::Alias(def, inner) => {
-                let inner = self.substitute_type_params(inner, vars, shape_vars);
+                let inner =
+                    self.substitute_type_params_with_policies(inner, vars, shape_vars, policy_vars);
                 self.types.intern(Type::Alias(def, inner))
             }
             _ => ty,
         }
-    }
-
-    /// Substitute a unary constructor's child, then invoke its reconstruction.
-    ///
-    /// Uses `substitute_type_params`'s arena and witness-map contract. `build`
-    /// runs once with the substituted child and may mutate the checker; this
-    /// adapter imposes no validation or diagnostic policy on the callback.
-    /// Its return value is forwarded unchanged, including a recovery type;
-    /// callback panics propagate without restoring substitution-side mutations.
-    pub fn substitute_unary_type(
-        &mut self,
-        inner: TypeId,
-        vars: &mut FxHashMap<Symbol, TypeId>,
-        shape_vars: Option<&mut FxHashMap<Symbol, IndexId>>,
-        build: impl FnOnce(&mut Self, TypeId) -> TypeId,
-    ) -> TypeId {
-        let inner = self.substitute_type_params(inner, vars, shape_vars);
-        build(self, inner)
     }
 
     /// Substitute `IndexExpr::Param` shape nodes using `shape_vars`.
@@ -1835,19 +2056,78 @@ impl TypeChecker<'_> {
         radix_types::parse_explicit_size(self.interner?.resolve(*sym))
     }
 
-    /// Split an explicit argument list by marker into its type arguments and
-    /// its `size` arguments, each in written order.
-    fn split_explicit_args(&self, explicit_type_args: &[TypeId]) -> (Vec<TypeId>, Vec<TypeId>) {
+    /// Decode a lowered explicit-policy marker (`via <name>`) using the matching interner.
+    fn explicit_policy_of(&self, ty: TypeId) -> Option<&str> {
+        let Type::Param(sym) = self.types.get(ty) else {
+            return None;
+        };
+        radix_types::parse_explicit_policy(self.interner?.resolve(*sym))
+    }
+
+    /// Split an explicit argument list by marker into its type, `size`, and `via`
+    /// policy partitions, each in written order.
+    fn split_explicit_args(
+        &self,
+        explicit_type_args: &[TypeId],
+    ) -> (Vec<TypeId>, Vec<TypeId>, Vec<TypeId>) {
         let mut type_args = Vec::new();
         let mut size_args = Vec::new();
+        let mut policy_args = Vec::new();
         for ty in explicit_type_args {
             if self.explicit_arg_is_size(*ty) {
                 size_args.push(*ty);
+            } else if self.explicit_policy_of(*ty).is_some() {
+                policy_args.push(*ty);
             } else {
                 type_args.push(*ty);
             }
         }
-        (type_args, size_args)
+        (type_args, size_args, policy_args)
+    }
+
+    /// Whether `sym` names a caller-owned compile-time policy parameter (`via V`).
+    fn is_policy_param_symbol(&self, sym: Symbol) -> bool {
+        if let Some(kind) = self.current_generic_param_kinds.get(&sym) {
+            return *kind == radix_syntax::GenericParamKind::Via;
+        }
+        self.resolver
+            .lookup(sym)
+            .and_then(|def_id| self.resolver.get_symbol(def_id))
+            .is_some_and(|symbol| symbol.kind == crate::SymbolKind::PolicyParam)
+    }
+
+    /// Policy witness of an explicit `via` argument: an enclosing `via V`
+    /// parameter forwards as `GenericPolicyArg::Param(V)`, while any other
+    /// policy name resolves to `GenericPolicyArg::Policy(sym)`.
+    fn explicit_policy_witness(&self, ty: TypeId) -> Option<radix_types::GenericPolicyArg> {
+        let name = self.explicit_policy_of(ty)?;
+        let sym = self.interner?.lookup(name)?;
+        if self.is_policy_param_symbol(sym) {
+            Some(radix_types::GenericPolicyArg::Param(sym))
+        } else {
+            Some(radix_types::GenericPolicyArg::Policy(sym))
+        }
+    }
+
+    /// Bind the policy-marked partition to `via` descriptors in declaration order.
+    fn bind_explicit_policy_args(
+        &self,
+        sig: &FuncSig,
+        policy_args: &[TypeId],
+        policy_vars: &mut FxHashMap<Symbol, radix_types::GenericPolicyArg>,
+        explicit_bound: &mut FxHashSet<Symbol>,
+    ) {
+        for (param, ty) in sig
+            .type_params
+            .iter()
+            .filter(|param| param.sort == GenericParamSort::Via)
+            .zip(policy_args.iter())
+        {
+            if let Some(policy) = self.explicit_policy_witness(*ty) {
+                policy_vars.insert(param.name, policy);
+                explicit_bound.insert(param.name);
+            }
+        }
     }
 
     /// Whether `sym` names a caller-owned compile-time size parameter. HIR
@@ -1949,6 +2229,7 @@ impl TypeChecker<'_> {
         sig: &FuncSig,
         param_vars: &FxHashMap<Symbol, TypeId>,
         shape_vars: &mut FxHashMap<Symbol, IndexId>,
+        policy_vars: &mut FxHashMap<Symbol, radix_types::GenericPolicyArg>,
         explicit_bound: &FxHashSet<Symbol>,
         span: radix_lexer::Span,
     ) -> Option<Vec<ResolvedGenericBinding>> {
@@ -1957,7 +2238,7 @@ impl TypeChecker<'_> {
             let (source, witness) = if explicit_bound.contains(&param.name) {
                 (
                     GenericBindingSource::Explicit,
-                    self.witness_of(param, param_vars, shape_vars)?,
+                    self.witness_of(param, param_vars, shape_vars, policy_vars)?,
                 )
             } else {
                 match param.sort {
@@ -2008,6 +2289,13 @@ impl TypeChecker<'_> {
                             return None;
                         }
                     }
+                    GenericParamSort::Via => {
+                        if let Some(policy) = policy_vars.get(&param.name).copied() {
+                            (GenericBindingSource::Explicit, GenericWitness::Via(policy))
+                        } else {
+                            return None;
+                        }
+                    }
                 }
             };
             bindings.push(ResolvedGenericBinding {
@@ -2027,6 +2315,7 @@ impl TypeChecker<'_> {
         param: &radix_types::GenericParamDescriptor,
         param_vars: &FxHashMap<Symbol, TypeId>,
         shape_vars: &mut FxHashMap<Symbol, IndexId>,
+        policy_vars: &FxHashMap<Symbol, radix_types::GenericPolicyArg>,
     ) -> Option<GenericWitness> {
         match param.sort {
             GenericParamSort::Typus => {
@@ -2036,6 +2325,10 @@ impl TypeChecker<'_> {
             GenericParamSort::Magnitudo => {
                 let id = self.resolve_index(*shape_vars.get(&param.name)?);
                 Some(GenericWitness::Magnitudo(id))
+            }
+            GenericParamSort::Via => {
+                let policy = *policy_vars.get(&param.name)?;
+                Some(GenericWitness::Via(policy))
             }
         }
     }
@@ -2152,6 +2445,183 @@ impl TypeChecker<'_> {
         }
         rejected
     }
+
+    /// Diagnose declared `via` policy parameters that received neither an explicit
+    /// `via` argument nor a declaration default.
+    fn reject_unbound_policy_params(
+        &mut self,
+        sig: &FuncSig,
+        policy_vars: &FxHashMap<Symbol, radix_types::GenericPolicyArg>,
+        span: radix_lexer::Span,
+    ) -> bool {
+        let mut rejected = false;
+        for param in &sig.type_params {
+            if param.sort != GenericParamSort::Via {
+                continue;
+            }
+            if policy_vars.contains_key(&param.name) {
+                continue;
+            }
+            let param_name = self.param_name_for_diagnostic(param.name);
+            self.invalid_operand_types_with_args(
+                ISSUE_GENERIC_POLICY_ARG_REQUIRED,
+                span,
+                &[("param", param_name)],
+            );
+            rejected = true;
+        }
+        rejected
+    }
+
+    /// Reject invalid or foreign-locale concrete policy names inside applied types.
+    pub(super) fn validate_applied_policy_args(&mut self, ty: TypeId, span: radix_lexer::Span) {
+        let mut seen = FxHashSet::default();
+        self.validate_applied_policy_args_inner(ty, span, &mut seen);
+    }
+
+    fn validate_applied_policy_args_inner(
+        &mut self,
+        ty: TypeId,
+        span: radix_lexer::Span,
+        seen: &mut FxHashSet<TypeId>,
+    ) {
+        if !seen.insert(ty) {
+            return;
+        }
+        match self.types.get(ty).clone() {
+            Type::Array(inner)
+            | Type::Queue(inner)
+            | Type::Stack(inner)
+            | Type::Set(inner)
+            | Type::Promissum(inner)
+            | Type::Cursor(inner)
+            | Type::Atomic(inner)
+            | Type::Intervallum(inner, _)
+            | Type::Option(inner)
+            | Type::Ref(_, inner)
+            | Type::Alias(_, inner)
+            | Type::Tensor(inner, _)
+            | Type::Vector(inner, _)
+            | Type::Matrix(inner, _)
+            | Type::Sparsa(inner, _)
+            | Type::BoundedArray { element: inner, .. }
+            | Type::RangedArray { element: inner, .. }
+            | Type::BoundedQueue { element: inner, .. }
+            | Type::BoundedStack { element: inner, .. } => {
+                self.validate_applied_policy_args_inner(inner, span, seen);
+            }
+            Type::Map(a, b)
+            | Type::Ledger(a, b)
+            | Type::PromissumFailable(a, b)
+            | Type::AsyncCursor(a, b) => {
+                self.validate_applied_policy_args_inner(a, span, seen);
+                self.validate_applied_policy_args_inner(b, span, seen);
+            }
+            Type::Record(fields) => {
+                for field_ty in fields.values() {
+                    self.validate_applied_policy_args_inner(*field_ty, span, seen);
+                }
+            }
+            Type::Func(signature) => {
+                for param in &signature.params {
+                    self.validate_applied_policy_args_inner(param.ty, span, seen);
+                }
+                self.validate_applied_policy_args_inner(signature.ret, span, seen);
+                if let Some(err) = signature.err {
+                    self.validate_applied_policy_args_inner(err, span, seen);
+                }
+            }
+            Type::Union(members) | Type::Intersection(members) | Type::Tuple(members) => {
+                for member in members {
+                    self.validate_applied_policy_args_inner(member, span, seen);
+                }
+            }
+            Type::Applied(base, args) => {
+                self.validate_applied_policy_args_inner(base, span, seen);
+                for arg in args {
+                    match arg {
+                        radix_types::AppliedArg::Type(inner) => {
+                            self.validate_applied_policy_args_inner(inner, span, seen);
+                        }
+                        radix_types::AppliedArg::Size(_) => {}
+                        radix_types::AppliedArg::Via(radix_types::GenericPolicyArg::Policy(
+                            sym,
+                        )) => {
+                            let Some(name) = self
+                                .interner
+                                .map(|interner| interner.resolve(sym).to_owned())
+                            else {
+                                continue;
+                            };
+                            if !name.is_empty()
+                                && !is_valid_concrete_policy_name(&name, self.locale_pack)
+                            {
+                                self.invalid_operand_types_with_args(
+                                    ISSUE_GENERIC_POLICY_ARG_INVALID,
+                                    span,
+                                    &[("policy", name)],
+                                );
+                            }
+                        }
+                        radix_types::AppliedArg::Via(radix_types::GenericPolicyArg::Param(_)) => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Whether `name` is a recognized compile-time policy keyword in the active locale pack.
+///
+/// When `locale_pack` is supplied, validation resolves `name` through that pack only
+/// (preserving locale sealing across `en`, `la`, and translated packs). When no pack is
+/// attached (default Latin test analysis), Latin canonical policy spellings are accepted.
+pub(super) fn is_valid_concrete_policy_name(
+    name: &str,
+    locale_pack: Option<&crate::locale::LocalePack>,
+) -> bool {
+    const KEYWORD_POLICIES: &[&str] = &[
+        "summa",
+        "factum",
+        "maxima",
+        "minima",
+        "omnia",
+        "quilibet",
+        "numeratio",
+        "argmaxima",
+        "argminima",
+        "prima",
+        "ascendens",
+        "descendens",
+        "le",
+        "be",
+        "hex",
+        "bin",
+        "oct",
+        "code",
+        "floor",
+        "ceil",
+        "trunc",
+        "half_even",
+    ];
+    const TYPE_POLICIES: &[&str] = &["clampa", "reflexa", "involuta"];
+
+    if let Some(pack) = locale_pack {
+        if let Some(key) = pack.keyword_latin_key(name)
+            && KEYWORD_POLICIES.contains(&key)
+        {
+            return true;
+        }
+        if let Some(key) = pack.type_latin_key(name)
+            && TYPE_POLICIES.contains(&key)
+        {
+            return true;
+        }
+        false
+    } else {
+        KEYWORD_POLICIES.contains(&name) || TYPE_POLICIES.contains(&name)
+    }
 }
 
 /// Gather `Type::Param` leaves from structural children and applied type args.
@@ -2222,7 +2692,7 @@ fn collect_type_param_symbols(
             collect(*base, seen_types, symbols);
             let type_args = args.iter().filter_map(|arg| match arg {
                 radix_types::AppliedArg::Type(ty) => Some(*ty),
-                radix_types::AppliedArg::Size(_) => None,
+                radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Via(_) => None,
             });
             for ty in type_args {
                 collect(ty, seen_types, symbols);
@@ -2321,6 +2791,7 @@ fn first_index_arithmetic_error_in_type(
                 args.iter().find_map(|arg| match arg {
                     radix_types::AppliedArg::Type(ty) => check_type(*ty, seen_types, seen_indices),
                     radix_types::AppliedArg::Size(index) => check_index(*index, seen_indices),
+                    radix_types::AppliedArg::Via(_) => None,
                 })
             }),
         radix_types::Type::Union(members)

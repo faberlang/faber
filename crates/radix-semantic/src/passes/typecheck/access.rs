@@ -912,11 +912,16 @@ impl TypeChecker<'_> {
         let Some(params) = self.type_params_by_def.get(&struct_def) else {
             return field_ty;
         };
-        let (mut vars, mut shape_vars) = applied_argument_bindings(params, &args);
-        if vars.is_empty() && shape_vars.is_empty() {
+        let (mut vars, mut shape_vars, policy_vars) = applied_argument_bindings(params, &args);
+        if vars.is_empty() && shape_vars.is_empty() && policy_vars.is_empty() {
             return field_ty;
         }
-        self.substitute_type_params(field_ty, &mut vars, Some(&mut shape_vars))
+        self.substitute_type_params_with_policies(
+            field_ty,
+            &mut vars,
+            Some(&mut shape_vars),
+            Some(&policy_vars),
+        )
     }
 
     /// Instantiate an applied generic nominal's arguments into a method
@@ -945,17 +950,23 @@ impl TypeChecker<'_> {
         let Some(params) = self.type_params_by_def.get(&struct_def).cloned() else {
             return sig;
         };
-        let (mut vars, mut shape_vars) = applied_argument_bindings(&params, &args);
-        if vars.is_empty() && shape_vars.is_empty() {
+        let (mut vars, mut shape_vars, mut policy_vars) = applied_argument_bindings(&params, &args);
+        if vars.is_empty() && shape_vars.is_empty() && policy_vars.is_empty() {
             return sig;
         }
         // A method's own generic of the same name shadows the class's.
         for param in &sig.type_params {
             shape_vars.remove(&param.name);
+            policy_vars.remove(&param.name);
             let identity = self.types.intern(Type::Param(param.name));
             vars.insert(param.name, identity);
         }
-        self.substitute_func_sig(&sig, &mut vars, Some(&mut shape_vars))
+        self.substitute_func_sig_with_policies(
+            &sig,
+            &mut vars,
+            Some(&mut shape_vars),
+            Some(&policy_vars),
+        )
     }
 
     /// Preserve a receiver's reference view on non-scalar fields. Scalar fields
@@ -1705,7 +1716,7 @@ impl TypeChecker<'_> {
         match self.types.get(self.resolve_inferred_type(object_ty)) {
             Type::Applied(_, args) => args.first().and_then(|arg| match arg {
                 radix_types::AppliedArg::Type(id) => Some(*id),
-                radix_types::AppliedArg::Size(_) => None,
+                radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Via(_) => None,
             }),
             Type::Struct(_) => Some(self.types.primitive(Primitive::Valor)),
             _ => None,
@@ -1837,9 +1848,11 @@ fn applied_argument_bindings(
 ) -> (
     FxHashMap<Symbol, TypeId>,
     FxHashMap<Symbol, crate::index::IndexId>,
+    FxHashMap<Symbol, radix_types::GenericPolicyArg>,
 ) {
     let mut vars = FxHashMap::default();
     let mut shape_vars = FxHashMap::default();
+    let mut policy_vars = FxHashMap::default();
     for (param, arg) in params.iter().zip(args.iter()) {
         match arg {
             radix_types::AppliedArg::Type(witness) => {
@@ -1848,9 +1861,12 @@ fn applied_argument_bindings(
             radix_types::AppliedArg::Size(witness) => {
                 shape_vars.insert(*param, *witness);
             }
+            radix_types::AppliedArg::Via(policy) => {
+                policy_vars.insert(*param, *policy);
+            }
         }
     }
-    (vars, shape_vars)
+    (vars, shape_vars, policy_vars)
 }
 
 /// Exclusive `[start, end)` window for a constant bytes index, when both

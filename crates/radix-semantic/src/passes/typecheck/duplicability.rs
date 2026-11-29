@@ -250,7 +250,7 @@ impl TypeChecker<'_> {
                 _ => self.search_children(
                     args.iter().filter_map(|arg| match arg {
                         AppliedArg::Type(inner) => Some(*inner),
-                        AppliedArg::Size(_) => None,
+                        AppliedArg::Size(_) | AppliedArg::Via(_) => None,
                     }),
                     &path,
                     seen,
@@ -311,6 +311,7 @@ impl TypeChecker<'_> {
                     AppliedArg::Size(witness) => {
                         shape_variables.insert(*parameter, *witness);
                     }
+                    AppliedArg::Via(_) => {}
                 }
             }
         }
@@ -373,6 +374,7 @@ impl TypeChecker<'_> {
                     AppliedArg::Size(witness) => {
                         shape_variables.insert(*parameter, *witness);
                     }
+                    AppliedArg::Via(_) => {}
                 }
             }
         }
@@ -520,7 +522,7 @@ fn collect_member_children(ty: &Type, out: &mut Vec<TypeId>) {
         Type::Applied(_, args) => {
             out.extend(args.iter().filter_map(|arg| match arg {
                 AppliedArg::Type(inner) => Some(*inner),
-                AppliedArg::Size(_) => None,
+                AppliedArg::Size(_) | AppliedArg::Via(_) => None,
             }));
         }
         _ => {}

@@ -2554,6 +2554,9 @@ fn resolve_generic_arg(
         // A range bound that is a name resolves when the type lowers, against
         // a module static size (`ranged_policy_bound_not_constant` otherwise).
         GenericArgExpr::Range(_) => {}
+        // Policy arguments are contextual names or enclosing `via` parameters;
+        // sort and binding validation run during lowering and typechecking.
+        GenericArgExpr::Via { .. } => {}
     }
 }
 
@@ -2591,6 +2594,7 @@ fn resolve_named_generic_arg_ident(
             | SymbolKind::TypeAlias
             | SymbolKind::TypeParam
             | SymbolKind::IndexParam
+            | SymbolKind::PolicyParam
             | SymbolKind::Schema
     ) {
         errors.push(undefined_type_error(ISSUE_NAME_NOT_TYPE, ident.span));
@@ -2705,6 +2709,7 @@ fn generic_arg_span(arg: &GenericArgExpr) -> radix_lexer::Span {
         GenericArgExpr::Size(FiguraExpr::Tuple(dims)) => {
             dims.first().map(generic_figura_span).unwrap_or_default()
         }
+        GenericArgExpr::Via { span, .. } => *span,
     }
 }
 
@@ -2755,7 +2760,7 @@ fn generic_arg_named_shape(arg: &GenericArgExpr) -> Option<(&radix_syntax::Ident
             TypeExprKind::Named(ident, nested) => Some((ident, !nested.is_empty())),
             _ => None,
         },
-        GenericArgExpr::Size(_) | GenericArgExpr::Range(_) => None,
+        GenericArgExpr::Size(_) | GenericArgExpr::Range(_) | GenericArgExpr::Via { .. } => None,
     }
 }
 
@@ -2874,7 +2879,8 @@ fn capacity_index_issue(
             _ => return Some(ISSUE_BOUNDED_CAPACITY_NOT_NATURAL),
         },
         GenericArgExpr::Size(FiguraExpr::Tuple(_) | FiguraExpr::Range(_))
-        | GenericArgExpr::Range(_) => {
+        | GenericArgExpr::Range(_)
+        | GenericArgExpr::Via { .. } => {
             return Some(ISSUE_BOUNDED_CAPACITY_NOT_NATURAL);
         }
         GenericArgExpr::Type(TypeExpr {
@@ -3929,6 +3935,7 @@ fn register_named_generic_descriptors(
                 sort: match param.kind {
                     radix_syntax::GenericParamKind::Typus => GenericParamSort::Typus,
                     radix_syntax::GenericParamKind::Magnitudo => GenericParamSort::Magnitudo,
+                    radix_syntax::GenericParamKind::Via => GenericParamSort::Via,
                 },
                 constraint: crate::TypeParamConstraint::Any,
                 default,
@@ -4730,7 +4737,7 @@ fn generic_type_expr(arg: &GenericArgExpr) -> Option<TypeExpr> {
             form: radix_syntax::TypeFormLevel::LONG,
             iuncta_label: None,
         }),
-        GenericArgExpr::Size(_) | GenericArgExpr::Range(_) => None,
+        GenericArgExpr::Size(_) | GenericArgExpr::Range(_) | GenericArgExpr::Via { .. } => None,
     }
 }
 
@@ -4755,6 +4762,9 @@ fn lower_generic_type_arg(
         GenericArgExpr::Name(name) => lower_named_type(name, &[], resolver, interner, types),
         GenericArgExpr::Size(_) => Err(TypeLowerError::Issue(
             "generic_size_argument_in_type_position",
+        )),
+        GenericArgExpr::Via { .. } => Err(TypeLowerError::Issue(
+            "generic_policy_argument_in_type_position",
         )),
         GenericArgExpr::Range(_) => Err(TypeLowerError::Issue(
             crate::numeric_width::WidthLowerIssue::RANGED_ARITY,
@@ -4836,6 +4846,7 @@ fn lower_generic_index_arg(
             lower_named_index_ident(ident, resolver, types)
         }
         GenericArgExpr::Type(_) => Err(TypeLowerError::Issue(ISSUE_FIGURA_TYPE_PARAM_IN_INDEX)),
+        GenericArgExpr::Via { .. } => Err(TypeLowerError::Issue(ISSUE_FIGURA_TYPE_PARAM_IN_INDEX)),
         GenericArgExpr::Range(_) => Err(TypeLowerError::Issue(
             crate::numeric_width::WidthLowerIssue::RANGED_ARITY,
         )),
@@ -4893,6 +4904,18 @@ fn lower_applied_arg(
         }
         GenericArgExpr::Type(ty) => {
             lower_type_expr(ty, resolver, interner, types).map(AppliedArg::Type)
+        }
+        GenericArgExpr::Via { name, .. } => {
+            let is_policy_param = resolver
+                .lookup(name.name)
+                .and_then(|def_id| resolver.get_symbol(def_id))
+                .is_some_and(|symbol| symbol.kind == SymbolKind::PolicyParam);
+            let policy = if is_policy_param {
+                radix_types::GenericPolicyArg::Param(name.name)
+            } else {
+                radix_types::GenericPolicyArg::Policy(name.name)
+            };
+            Ok(AppliedArg::Via(policy))
         }
         GenericArgExpr::Range(_) => Err(TypeLowerError::Issue(
             crate::numeric_width::WidthLowerIssue::RANGED_ARITY,
@@ -5416,6 +5439,7 @@ fn define_generic_param(
     let kind = match param.kind {
         radix_syntax::GenericParamKind::Typus => SymbolKind::TypeParam,
         radix_syntax::GenericParamKind::Magnitudo => SymbolKind::IndexParam,
+        radix_syntax::GenericParamKind::Via => SymbolKind::PolicyParam,
     };
     define_symbol(
         resolver,

@@ -2358,6 +2358,7 @@ fn instantiate_edge_policy_method(
             radix_types::AppliedArg::Size(size) => {
                 shape_vars.insert(name, size);
             }
+            radix_types::AppliedArg::Via(_) => {}
         }
     }
     Some(checker.substitute_func_sig(signature, &mut type_vars, Some(&mut shape_vars)))

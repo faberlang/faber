@@ -1013,6 +1013,7 @@ fn materialize_in_analysis(
             &call.caller_types,
             &call.caller_interner,
             &mut analysis.types,
+            &mut analysis.interner,
             false,
         ) else {
             errors.push(cross_module_unspecialized_diagnostic(

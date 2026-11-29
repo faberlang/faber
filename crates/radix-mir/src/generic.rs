@@ -1707,6 +1707,9 @@ fn instantiate_type_id<W: InstantiateWalk>(
                     radix_types::AppliedArg::Size(id) => types
                         .substitute_index(*id, shape_bindings, span)
                         .map(radix_types::AppliedArg::Size),
+                    radix_types::AppliedArg::Via(policy) => {
+                        Ok(radix_types::AppliedArg::Via(*policy))
+                    }
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             resolve_type(types, &Type::Applied(base, args), span, index)
@@ -2365,6 +2368,9 @@ fn type_contains_param_inner(types: &TypeTable, ty: TypeId, seen: &mut FxHashSet
                         type_contains_param_inner(types, *id, seen)
                     }
                     radix_types::AppliedArg::Size(id) => index_contains_param(types, *id),
+                    radix_types::AppliedArg::Via(policy) => {
+                        matches!(policy, radix_types::GenericPolicyArg::Param(_))
+                    }
                 })
         }
         Type::Union(members) | Type::Intersection(members) => members

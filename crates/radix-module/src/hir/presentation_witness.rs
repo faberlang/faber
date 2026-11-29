@@ -501,7 +501,7 @@ fn normalize_type_form(form: &mut radix_hir::HirTypeForm, expected: TypeId, type
                 .iter()
                 .filter_map(|arg| match arg {
                     AppliedArg::Type(ty) => Some(*ty),
-                    AppliedArg::Size(_) => None,
+                    AppliedArg::Size(_) | AppliedArg::Via(_) => None,
                 })
                 .collect::<Vec<_>>();
             normalize_type_args(form, &members, types);

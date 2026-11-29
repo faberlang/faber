@@ -139,7 +139,7 @@ impl TypeChecker<'_> {
                 let mut kids = vec![*base];
                 kids.extend(args.iter().filter_map(|arg| match arg {
                     radix_types::AppliedArg::Type(id) => Some(*id),
-                    radix_types::AppliedArg::Size(_) => None,
+                    radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Via(_) => None,
                 }));
                 kids
             }
@@ -1449,6 +1449,7 @@ impl TypeChecker<'_> {
                 radix_types::AppliedArg::Size(id) => {
                     shape_vars.insert(*param, *id);
                 }
+                radix_types::AppliedArg::Via(_) => {}
             }
         }
         let substituted = self.substitute_type_params(
@@ -1499,7 +1500,7 @@ impl TypeChecker<'_> {
             .iter()
             .map(|arg| match arg {
                 radix_types::AppliedArg::Size(index) => Some(*index),
-                radix_types::AppliedArg::Type(_) => None,
+                radix_types::AppliedArg::Type(_) | radix_types::AppliedArg::Via(_) => None,
             })
             .collect::<Option<Vec<_>>>()?;
         match self.types.get(base).clone() {

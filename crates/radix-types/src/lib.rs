@@ -98,11 +98,11 @@ pub use vocabulary::{
 pub const USER_DEF_ID_BASE: u32 = 0x0000_1000;
 /// Arena-local index terms, runtime extent origins, and helpers, defined in `index.rs`.
 pub use index::{
-    EXPLICIT_SIZE_MARKER, ExplicitSize, IndexArithmeticError, IndexExpr, IndexId, IndexVar,
-    RuntimeExtentId, add_index_constant, compose_index_affine_constant,
+    EXPLICIT_POLICY_MARKER, EXPLICIT_SIZE_MARKER, ExplicitSize, IndexArithmeticError, IndexExpr,
+    IndexId, IndexVar, RuntimeExtentId, add_index_constant, compose_index_affine_constant,
     compute_cotangent_reduction_axes, divide_index_exact, evaluate_index_dimension,
-    i64s_from_literal_index, parse_explicit_size, parse_natural_capacity, parse_spelled_shape,
-    spell_explicit_size, spell_natural_shape,
+    i64s_from_literal_index, parse_explicit_policy, parse_explicit_size, parse_natural_capacity,
+    parse_spelled_shape, spell_explicit_policy, spell_explicit_size, spell_natural_shape,
 };
 /// Timestamp precision helpers re-exported from [`instans_precision`].
 pub use instans_precision::{

@@ -806,6 +806,8 @@ pub enum SymbolKind {
     TypeParam,
     /// Compile-time size/index parameter (`magnitudo N`).
     IndexParam,
+    /// Compile-time policy parameter (`via V`).
+    PolicyParam,
     /// Relational-view schema declaration (`schema`). A type-namespace
     /// identity per the `typus`/`genus` declared-type precedent, distinct from
     /// a genus: the schema carries ordered relational column metadata, never a
@@ -847,6 +849,7 @@ impl SymbolKind {
                 | SymbolKind::TypeAlias
                 | SymbolKind::TypeParam
                 | SymbolKind::IndexParam
+                | SymbolKind::PolicyParam
                 | SymbolKind::Schema
         )
     }

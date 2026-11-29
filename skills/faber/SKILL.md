@@ -496,12 +496,13 @@ locale pack.
 
 ## Generic Parameters
 
-Policy generics (`via V` in a declaration, `<via sum>` on a call) are not yet
-implemented. The policy belongs inside angle brackets, not after the call;
-conversion `via` clauses retain their existing syntax.
-
-Generic parameters follow the declaration name in `<>`, with type parameters before `size`
-parameters: `fn f<T, size N>(...)` (la `functio f<T, magnitudo N>(...)`). A float-constrained
+Generic parameters follow the declaration name in `<>`, ordered as type parameters, then `size`
+parameters, then `via` policy parameters: `fn f<T, size N, via V>(...)` (la `functio f<T, magnitudo N, via V>(...)`).
+A policy parameter is written `via V` (contextual: `<via>` alone remains an ordinary type parameter named `via`)
+and does not take an `=` default. Call sites pass policy arguments inside angle brackets with
+`via` (`f<via sum>(x)`, or forwarding an enclosing policy parameter `g<via V>(x)`); writing `f(x) via sum`
+after a call is rejected (`PARSE030 call_trailing_via_policy`), while conversion `via` clauses (`x ↦ u32 via hex`,
+`let u32 y ↤ f(x) via le`) keep their trailing syntax. A float-constrained
 parameter puts the selected locale's float type word before its name: `fn keep<float F>(F value) → F`
 (la `functio keep<fractus F>(F value) → F`). That type word claims the marker slot only when a
 name follows, so `<float>` by itself is an ordinary type parameter named `float`. Float parameters

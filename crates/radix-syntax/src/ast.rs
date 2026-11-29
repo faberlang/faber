@@ -379,6 +379,8 @@ pub enum GenericParamKind {
     Typus,
     /// Compile-time size/index parameter (`magnitudo N`).
     Magnitudo,
+    /// Compile-time policy parameter (`via V`).
+    Via,
 }
 
 /// One generic parameter with its declared sort, optional default, and contract bounds.
@@ -2688,6 +2690,13 @@ pub enum GenericArgExpr {
     Type(TypeExpr),
     /// Natural/index/shape syntax, including index inference holes.
     Size(FiguraExpr),
+    /// Explicit compile-time policy argument (`via sum`, `via V`).
+    Via {
+        /// Policy name or enclosing policy parameter name.
+        name: Ident,
+        /// Span covering both the `via` keyword and policy name.
+        span: Span,
+    },
     /// Unclassified bare name; the callee's generic sort decides its meaning.
     Name(Ident),
     /// A range after the width of a store policy (`saturating<u32, 0‥8>`): the

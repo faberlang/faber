@@ -1,0 +1,338 @@
+//! Semantic checking for `<via V>` compile-time policy generic parameters and call arguments.
+
+use radix_types::{GenericBindingSource, GenericPolicyArg, GenericWitness};
+
+use crate::test_support::AnalyzedFixture;
+
+fn accepts(fixture: &AnalyzedFixture) {
+    assert!(
+        fixture.is_ok(),
+        "expected success, got diagnostics: {:?}",
+        fixture.result.diagnostics
+    );
+}
+
+fn rejects_with_issue(fixture: &AnalyzedFixture, issue: &str) {
+    assert!(
+        fixture.is_err(),
+        "expected failure with {issue:?}, got diagnostics: {:?}",
+        fixture.result.diagnostics
+    );
+    assert!(
+        fixture.result.diagnostics.iter().any(|diag| diag
+            .args
+            .iter()
+            .any(|arg| arg.name == "issue" && arg.value == issue)),
+        "expected diagnostic issue {issue:?}, got: {:?}",
+        fixture.result.diagnostics
+    );
+}
+
+#[test]
+fn binds_concrete_policy_and_records_witness() {
+    let fixture = crate::test_support::analyze_source_la(
+        r"functio tag<via V>(numerus x) → numerus {
+    redde x
+}
+
+incipit {
+    sit numerus y ← tag<via summa>(7)
+}",
+    );
+    accepts(&fixture);
+    let binding = fixture
+        .result
+        .types
+        .resolved_generic_calls
+        .iter()
+        .flat_map(|row| row.bindings.iter())
+        .find(|binding| fixture.interner.resolve(binding.name) == "V")
+        .expect("resolved V binding");
+    assert_eq!(binding.source, GenericBindingSource::Explicit);
+    match binding.witness {
+        GenericWitness::Via(GenericPolicyArg::Policy(sym)) => {
+            assert_eq!(fixture.interner.resolve(sym), "summa");
+        }
+        other => panic!("expected concrete Via(Policy) witness, got {other:?}"),
+    }
+}
+
+#[test]
+fn local_value_with_same_name_does_not_collide_with_policy_arg() {
+    let fixture = crate::test_support::analyze_source_la(
+        r"functio tag<via V>(numerus x) → numerus {
+    redde x
+}
+
+incipit {
+    sit numerus summa ← 10
+    sit numerus y ← tag<via summa>(summa)
+}",
+    );
+    accepts(&fixture);
+}
+
+#[test]
+fn forwards_enclosing_policy_param() {
+    let fixture = crate::test_support::analyze_source_la(
+        r"functio inner<via W>(numerus x) → numerus {
+    redde x
+}
+
+functio outer<via V>(numerus x) → numerus {
+    redde inner<via V>(x)
+}
+
+incipit {
+    sit numerus a ← inner<via summa>(1)
+    sit numerus b ← outer<via maxima>(2)
+}",
+    );
+    accepts(&fixture);
+    let has_forwarded_v = fixture
+        .result
+        .types
+        .resolved_generic_calls
+        .iter()
+        .any(|row| {
+            row.bindings.iter().any(|b| {
+                fixture.interner.resolve(b.name) == "W"
+                    && b.source == GenericBindingSource::Explicit
+                    && matches!(
+                        b.witness,
+                        GenericWitness::Via(GenericPolicyArg::Param(sym))
+                            if fixture.interner.resolve(sym) == "V"
+                    )
+            })
+        });
+    assert!(has_forwarded_v, "expected forwarded W = Param(V) binding");
+}
+
+#[test]
+fn mixed_type_size_and_policy_parameters_bind_independently() {
+    let fixture = crate::test_support::analyze_source_la(
+        r"functio keep<T, magnitudo N, via V>(tensor<T, [N]> x) → tensor<T, [N]> {
+    redde x
+}
+
+incipit {
+    sit tensor<f32, [4]> t ← vacua
+    sit tensor<f32, [4]> u ← keep<via summa>(t)
+    sit tensor<f32, [4]> v ← keep<f32, magnitudo 4, via maxima>(t)
+}",
+    );
+    accepts(&fixture);
+}
+
+#[test]
+fn rejects_invalid_or_foreign_locale_concrete_policy_names() {
+    let nonexistent = crate::test_support::analyze_source_la(
+        r"functio tag<via V>(numerus x) → numerus {
+    redde x
+}
+
+incipit {
+    sit numerus y ← tag<via nonexistent>(7)
+}",
+    );
+    rejects_with_issue(&nonexistent, "generic_policy_arg_invalid");
+
+    // `max` is English; Latin requires `maxima`.
+    let foreign_locale = crate::test_support::analyze_source_la(
+        r"functio tag<via V>(numerus x) → numerus {
+    redde x
+}
+
+incipit {
+    sit numerus y ← tag<via max>(7)
+}",
+    );
+    rejects_with_issue(&foreign_locale, "generic_policy_arg_invalid");
+}
+
+#[test]
+fn substitutes_policy_witnesses_in_instantiated_call_signatures() {
+    let ok = crate::test_support::analyze_source_la(
+        r"genus Capsa<via V> {
+    varia numerus n
+}
+
+functio pass<via V>(Capsa<via V> b) → Capsa<via V> {
+    redde b
+}
+
+incipit {
+    sit Capsa<via summa> c ← Capsa<via summa> { n = 1 }
+    sit Capsa<via summa> d ← pass<via summa>(c)
+}",
+    );
+    accepts(&ok);
+
+    let mismatched = crate::test_support::analyze_source_la(
+        r"genus Capsa<via V> {
+    varia numerus n
+}
+
+functio pass<via V>(Capsa<via V> b) → Capsa<via V> {
+    redde b
+}
+
+incipit {
+    sit Capsa<via maxima> c ← Capsa<via maxima> { n = 1 }
+    sit Capsa<via summa> d ← pass<via summa>(c)
+}",
+    );
+    assert!(
+        mismatched.is_err(),
+        "passing Capsa<via maxima> to pass<via summa> must fail after signature policy substitution"
+    );
+}
+
+#[test]
+fn rejects_missing_required_policy_arg() {
+    let fixture = crate::test_support::analyze_source_la(
+        r"functio tag<via V>(numerus x) → numerus {
+    redde x
+}
+
+incipit {
+    sit numerus y ← tag(7)
+}",
+    );
+    rejects_with_issue(&fixture, "generic_policy_arg_required");
+}
+
+#[test]
+fn rejects_unmarked_forwarded_policy_param() {
+    let fixture = crate::test_support::analyze_source_la(
+        r"functio inner<via W>(numerus x) → numerus {
+    redde x
+}
+
+functio outer<via V>(numerus x) → numerus {
+    redde inner<V>(x)
+}",
+    );
+    rejects_with_issue(&fixture, "via_marker_required");
+}
+
+#[test]
+fn rejects_unexpected_via_marker_on_non_policy_callee() {
+    let fixture = crate::test_support::analyze_source_la(
+        r"functio id<T>(T x) → T {
+    redde x
+}
+
+incipit {
+    sit numerus y ← id<numerus, via summa>(7)
+}",
+    );
+    rejects_with_issue(&fixture, "via_marker_unexpected");
+}
+
+#[test]
+fn rejects_enclosing_type_or_size_param_passed_with_via_marker() {
+    let type_as_policy = crate::test_support::analyze_source_la(
+        r"functio inner<via W>(numerus x) → numerus {
+    redde x
+}
+
+functio outer<T>(T x) → numerus {
+    redde inner<via T>(1)
+}",
+    );
+    rejects_with_issue(&type_as_policy, "generic_type_arg_sort");
+
+    let size_as_policy = crate::test_support::analyze_source_la(
+        r"functio inner<via W>(numerus x) → numerus {
+    redde x
+}
+
+functio outer<magnitudo N>(numerus x) → numerus {
+    redde inner<via N>(x)
+}",
+    );
+    rejects_with_issue(&size_as_policy, "generic_type_arg_sort");
+
+    let type_param_to_policy_only = crate::test_support::analyze_source_la(
+        r"functio inner<via W>(numerus x) → numerus {
+    redde x
+}
+
+functio outer<T>(T x) → numerus {
+    redde inner<T>(1)
+}",
+    );
+    rejects_with_issue(&type_param_to_policy_only, "generic_type_arg_sort");
+
+    let concrete_type_to_policy_only = crate::test_support::analyze_source_la(
+        r"functio inner<via W>(numerus x) → numerus {
+    redde x
+}
+
+incipit {
+    sit numerus y ← inner<numerus>(1)
+}",
+    );
+    rejects_with_issue(
+        &concrete_type_to_policy_only,
+        "callee_type_args_unsupported",
+    );
+}
+
+#[test]
+fn rejects_policy_arg_in_builtin_type_position() {
+    let fixture = crate::test_support::analyze_source_la(
+        r"incipit {
+    sit lista<via summa> xs ← vacua
+}",
+    );
+    rejects_with_issue(&fixture, "generic_policy_argument_in_type_position");
+}
+
+#[test]
+fn rejects_invalid_concrete_policy_name_in_applied_type() {
+    let bogus_la = crate::test_support::analyze_source_la(
+        r"genus Capsa<via V> {
+    varia numerus x
+}
+
+incipit {
+    sit Capsa<via nonexistent> c ← Capsa<via nonexistent> { x = 1 }
+}",
+    );
+    rejects_with_issue(&bogus_la, "generic_policy_arg_invalid");
+
+    let foreign_en_in_la = crate::test_support::analyze_source_la(
+        r"genus Capsa<via V> {
+    varia numerus x
+}
+
+functio f(Capsa<via sum> c) → numerus {
+    redde c.x
+}",
+    );
+    rejects_with_issue(&foreign_en_in_la, "generic_policy_arg_invalid");
+
+    let enum_payload_bogus = crate::test_support::analyze_source_la(
+        r"genus Capsa<via V> {
+    varia numerus x
+}
+
+discretio Res {
+    Item { Capsa<via nonexistent> capsa }
+}",
+    );
+    rejects_with_issue(&enum_payload_bogus, "generic_policy_arg_invalid");
+
+    let interface_method_foreign = crate::test_support::analyze_source_la(
+        r"genus Capsa<via V> {
+    varia numerus x
+}
+
+implendum Porta {
+    functio sume(Capsa<via sum> c) → Capsa<via summa>
+}",
+    );
+    rejects_with_issue(&interface_method_foreign, "generic_policy_arg_invalid");
+}
