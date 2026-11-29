@@ -58,6 +58,8 @@ impl HirVisitorMut for Rewriter<'_> {
             mut body,
             identity,
             mutable,
+            prelude,
+            raw_binding,
         } = kind
         else {
             expr.kind = kind;
@@ -83,6 +85,8 @@ impl HirVisitorMut for Rewriter<'_> {
                 body,
                 identity,
                 mutable,
+                prelude,
+                raw_binding,
             };
             return;
         }
@@ -103,6 +107,8 @@ impl HirVisitorMut for Rewriter<'_> {
                 body,
                 identity,
                 mutable,
+                prelude,
+                raw_binding,
             };
             return;
         }
@@ -224,6 +230,8 @@ impl HirVisitorMut for Rewriter<'_> {
                 body,
                 identity,
                 mutable,
+                prelude,
+                raw_binding,
             },
             ty: expr.ty,
             span: expr.span,

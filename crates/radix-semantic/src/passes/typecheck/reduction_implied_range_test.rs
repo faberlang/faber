@@ -119,6 +119,8 @@ fn range_lockstep_checks_sources_and_binder_scope() {
             )),
             identity: None,
             mutable: false,
+            prelude: Vec::new(),
+            raw_binding: None,
         })
     };
     let resolver = crate::Resolver::new();
@@ -263,6 +265,8 @@ fn range_lockstep_reduction_length_diagnostics_have_stable_identity_and_argument
             )),
             identity: None,
             mutable: false,
+            prelude: Vec::new(),
+            raw_binding: None,
         })
     }
 
@@ -482,6 +486,8 @@ fn range_lockstep_extra_binder_proves_index_and_does_not_escape() {
         )),
         identity: None,
         mutable: false,
+        prelude: Vec::new(),
+        raw_binding: None,
     });
     checker.check_expr(&mut reduction);
     assert!(checker.errors.is_empty(), "{:?}", checker.errors);
@@ -548,6 +554,8 @@ fn refused_non_range_lockstep_checks_sources_before_binders() {
         body: None,
         identity: None,
         mutable: false,
+        prelude: Vec::new(),
+        raw_binding: None,
     });
     checker.check_expr(&mut reduction);
     let HirExpressionKind::Reduction {
@@ -611,6 +619,8 @@ fn lockstep_group_and_thread_are_refused_before_source_dispatch() {
                 body: None,
                 identity: None,
                 mutable: false,
+                prelude: Vec::new(),
+                raw_binding: None,
             });
             checker.errors.clear();
             checker.check_expr(&mut reduction);

@@ -2500,6 +2500,21 @@ pub enum HirExpressionKind {
 
         /// Whether the source declared the element binder `varia`.
         mutable: bool,
+
+        /// Ordered prelude statements checked before the filter and body.
+        ///
+        /// Synthesized conversion metadata, never produced by source lowering:
+        /// when nonempty, the raw source element is bound first, the statements
+        /// run in order as initialized locals, and the final local must define
+        /// `binding`. That local's inferred type feeds the filter and body
+        /// instead of the raw element type.
+        prelude: Vec<HirStatement>,
+
+        /// Distinct binding for the raw source element, required when `prelude`
+        /// is nonempty. Conversion between the raw element and the authored
+        /// binder can change the type and the interval facts, so the authored
+        /// binder must not alias this definition.
+        raw_binding: Option<(DefId, Symbol)>,
     },
     /// Carried-state reduction head and fold body.
     ///

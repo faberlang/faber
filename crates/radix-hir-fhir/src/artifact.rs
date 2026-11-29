@@ -906,8 +906,9 @@ pub struct FunctionProvenanceTableWire {
 /// the ranged kernel numeric policy split out from the unbounded saturating word,
 /// compile-time `<via V>` policy generic parameters and applied policy arguments, and
 /// type-only `HirConversioTarget` after retiring interval clamping on `↦`, and
-/// first-class complex floating-point types (`Type::Complex`, `cf32`/`cf64`).
-pub const SCHEMA_VERSION: u32 = 99;
+/// first-class complex floating-point types (`Type::Complex`, `cf32`/`cf64`), and
+/// the ordered reduction prelude with its distinct raw-element binding.
+pub const SCHEMA_VERSION: u32 = 100;
 
 /// Runtime boundary at which a retained shape equality must be enforced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

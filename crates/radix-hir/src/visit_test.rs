@@ -534,6 +534,8 @@ fn reduction_lockstep_terms_and_definitions_keep_authored_order() {
             body: Some(tail(4)),
             identity: None,
             mutable: false,
+            prelude: Vec::new(),
+            raw_binding: None,
         },
     );
     let expected = vec![
@@ -546,6 +548,68 @@ fn reduction_lockstep_terms_and_definitions_keep_authored_order() {
         WalkEvent::Expr(1),
         WalkEvent::Expr(2),
         WalkEvent::Expr(3),
+        WalkEvent::Expr(4),
+    ];
+
+    let mut immutable = EventCollector::default();
+    immutable.visit_expr(&tree);
+    assert_eq!(immutable.0, expected);
+
+    let mut mutable = EventCollector::default();
+    mutable.visit_expr_mut(&mut tree);
+    assert_eq!(mutable.0, expected);
+}
+
+#[test]
+fn reduction_prelude_walks_raw_binder_and_ordered_locals_in_order() {
+    use crate::nodes::{HirLocal, HirReductionOp, HirStatement, HirStatementKind};
+
+    let prelude_stmt = |id: u32, def: u32, init: u32| HirStatement {
+        id: HirId(id),
+        kind: HirStatementKind::Local(HirLocal {
+            def_id: DefId(def),
+            name: Symbol(def),
+            ty: None,
+            init: Some(expr(init, HirExpressionKind::Vacua)),
+            mutable: false,
+            is_await: false,
+            runtime_provided: false,
+            await_store: None,
+            size: crate::nodes::HirLocalSize::None,
+        }),
+        span: Span::default(),
+    };
+    let mut tree = expr(
+        0,
+        HirExpressionKind::Reduction {
+            op: HirReductionOp::Sum,
+            source: Box::new(expr(1, HirExpressionKind::Vacua)),
+            lockstep: Vec::new(),
+            coordinates: Vec::new(),
+            walk_coordinates: Vec::new(),
+            group: None,
+            filum: false,
+            binding: Some((DefId(13), Symbol(13))),
+            filter: None,
+            body: Some(tail(4)),
+            identity: None,
+            mutable: false,
+            prelude: vec![prelude_stmt(20, 21, 22), prelude_stmt(23, 13, 24)],
+            raw_binding: Some((DefId(30), Symbol(30))),
+        },
+    );
+    // Binding events precede their sources; the raw binder precedes the
+    // ordered prelude locals, and each local reports its definition before
+    // its initializer.
+    let expected = vec![
+        WalkEvent::Expr(0),
+        WalkEvent::Def(13),
+        WalkEvent::Def(30),
+        WalkEvent::Def(21),
+        WalkEvent::Expr(22),
+        WalkEvent::Def(13),
+        WalkEvent::Expr(24),
+        WalkEvent::Expr(1),
         WalkEvent::Expr(4),
     ];
 
@@ -593,6 +657,8 @@ fn visitor_walks_iteration_reduction_match_and_handler_in_semantic_order() {
                         body: Some(tail(8)),
                         identity: Some(Box::new(expr(9, HirExpressionKind::Vacua))),
                         mutable: false,
+                        prelude: Vec::new(),
+                        raw_binding: None,
                     },
                 ),
                 expr(

@@ -91,6 +91,8 @@ fn lockstep_reduction(ys_init: Option<HirExpression>, integer: radix_types::Type
             body: Some(body),
             identity: None,
             mutable: false,
+            prelude: Vec::new(),
+            raw_binding: None,
         },
         ty: Some(integer),
         span: Span::default(),

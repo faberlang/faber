@@ -1,0 +1,582 @@
+//! Synthetic-HIR laws for the ordered reduction prelude and its raw binder.
+//!
+//! Source lowering never produces a prelude, so these tests drive the shaped
+//! and range checking paths and the shared prelude checker directly with
+//! hand-built conversion metadata, including the malformed shapes a converter
+//! could hand us. Identity asserts (code + issue) pin the refusals.
+
+use super::*;
+use radix_hir::{HirLocal, HirLocalSize, HirRangeKind, HirStatement, HirStatementKind};
+use radix_target::Target;
+use radix_types::{IndexExpr, Primitive};
+
+const SRC: DefId = DefId(900);
+const RAW: DefId = DefId(901);
+const MID: DefId = DefId(902);
+const BINDER: DefId = DefId(903);
+const OTHER: DefId = DefId(904);
+
+const NAME: Symbol = Symbol(70);
+
+fn span() -> Span {
+    Span::default()
+}
+
+fn expr(id: u32, kind: HirExpressionKind) -> HirExpression {
+    HirExpression {
+        id: HirId(id),
+        kind,
+        ty: None,
+        span: span(),
+    }
+}
+
+fn path(id: u32, def: DefId) -> HirExpression {
+    expr(id, HirExpressionKind::Path(def))
+}
+
+fn prelude_local(id: u32, def: DefId, init: HirExpression) -> HirStatement {
+    HirStatement {
+        id: HirId(id),
+        kind: HirStatementKind::Local(HirLocal {
+            def_id: def,
+            name: NAME,
+            ty: None,
+            init: Some(init),
+            mutable: false,
+            is_await: false,
+            runtime_provided: false,
+            await_store: None,
+            size: HirLocalSize::None,
+        }),
+        span: span(),
+    }
+}
+
+fn uninitialized_local(id: u32, def: DefId) -> HirStatement {
+    let mut stmt = prelude_local(id, def, path(0, SRC));
+    if let HirStatementKind::Local(local) = &mut stmt.kind {
+        local.init = None;
+    }
+    stmt
+}
+
+fn term_body(value: HirExpression) -> HirBlock {
+    HirBlock::simple(
+        vec![HirStatement {
+            id: HirId(800),
+            kind: HirStatementKind::Redde(Some(value)),
+            span: span(),
+        }],
+        None,
+        span(),
+    )
+}
+
+fn tensor(checker: &mut TypeChecker<'_>) -> TypeId {
+    let elem = checker.types.primitive(Primitive::Numerus);
+    let one = checker.types.intern_index(IndexExpr::Literal(4));
+    let shape = checker.types.intern_index(IndexExpr::Tuple(vec![one]));
+    checker.types.tensor_with_shape(elem, shape)
+}
+
+fn range_source(id: u32, start: u64, end: u64) -> HirExpression {
+    expr(
+        id,
+        HirExpressionKind::Intervallum {
+            start: Box::new(expr(
+                id + 1,
+                HirExpressionKind::Literal(HirLiteral::Int(start)),
+            )),
+            end: Box::new(expr(
+                id + 2,
+                HirExpressionKind::Literal(HirLiteral::Int(end)),
+            )),
+            step: None,
+            kind: HirRangeKind::Exclusive,
+            implied_start: false,
+        },
+    )
+}
+
+fn has_error(checker: &TypeChecker<'_>) -> bool {
+    checker.errors.iter().any(|error| error.is_error())
+}
+
+fn has_issue(checker: &TypeChecker<'_>, issue: &str) -> bool {
+    checker
+        .errors
+        .iter()
+        .any(|error| error.kind == SemanticErrorKind::TypeMismatch && error.issue() == Some(issue))
+}
+
+fn has_undefined(checker: &TypeChecker<'_>) -> bool {
+    checker
+        .errors
+        .iter()
+        .any(|error| error.kind == SemanticErrorKind::VariableUndefined)
+}
+
+/// Drive `check_reduction_expr` on the shaped path with a `numerus [4]` source.
+fn run_shaped(
+    checker: &mut TypeChecker<'_>,
+    prelude: &mut [HirStatement],
+    raw_binding: Option<(DefId, Symbol)>,
+    binding: Option<(DefId, Symbol)>,
+    body: Option<HirBlock>,
+) -> TypeId {
+    run_shaped_with_op(
+        checker,
+        HirReductionOp::Sum,
+        prelude,
+        raw_binding,
+        binding,
+        body,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_shaped_with_op(
+    checker: &mut TypeChecker<'_>,
+    op: HirReductionOp,
+    prelude: &mut [HirStatement],
+    raw_binding: Option<(DefId, Symbol)>,
+    binding: Option<(DefId, Symbol)>,
+    body: Option<HirBlock>,
+) -> TypeId {
+    checker.push_scope();
+    let tensor_ty = tensor(checker);
+    checker.insert_binding(SRC, tensor_ty);
+    let mut source = path(1, SRC);
+    let mut walk_coordinates = Vec::new();
+    let mut filter: Option<Box<HirExpression>> = None;
+    let mut identity = None;
+    let mut group: Option<Box<HirExpression>> = None;
+    let mut body = body;
+    check_reduction_expr(
+        checker,
+        op,
+        &mut source,
+        &mut [],
+        &[],
+        &mut walk_coordinates,
+        group.as_mut(),
+        false,
+        binding,
+        filter.as_deref_mut(),
+        body.as_mut(),
+        identity.as_mut(),
+        prelude,
+        raw_binding,
+        None,
+        None,
+        span(),
+    )
+}
+
+/// Drive `check_range_reduction_expr` through the shared shaped dispatch with a
+/// written `0 ‥ 4` source, so the real dispatch seeds the raw binder's facts.
+#[allow(clippy::too_many_arguments)]
+fn run_range(
+    checker: &mut TypeChecker<'_>,
+    prelude: &mut [HirStatement],
+    raw_binding: Option<(DefId, Symbol)>,
+    binding: Option<(DefId, Symbol)>,
+    body: Option<HirBlock>,
+) -> TypeId {
+    checker.push_scope();
+    let mut source = range_source(1, 0, 4);
+    let mut walk_coordinates = Vec::new();
+    let mut filter: Option<Box<HirExpression>> = None;
+    let mut identity = None;
+    let mut group: Option<Box<HirExpression>> = None;
+    let mut body = body;
+    check_reduction_expr(
+        checker,
+        HirReductionOp::Sum,
+        &mut source,
+        &mut [],
+        &[],
+        &mut walk_coordinates,
+        group.as_mut(),
+        false,
+        binding,
+        filter.as_deref_mut(),
+        body.as_mut(),
+        identity.as_mut(),
+        prelude,
+        raw_binding,
+        None,
+        None,
+        span(),
+    )
+}
+
+#[test]
+fn shaped_prelude_binds_raw_then_ordered_locals_then_body() {
+    let mut types = TypeTable::new();
+    let resolver = Resolver::new();
+    let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
+    let mut prelude = vec![
+        prelude_local(20, MID, path(21, RAW)),
+        prelude_local(22, BINDER, path(23, MID)),
+    ];
+    let ty = run_shaped(
+        &mut checker,
+        &mut prelude,
+        Some((RAW, NAME)),
+        Some((BINDER, NAME)),
+        Some(term_body(path(30, BINDER))),
+    );
+    assert!(!has_error(&checker), "{:?}", checker.errors);
+    // The final local's initializer type feeds the filter and body: the raw
+    // element's `numerus`, not a fresh inference variable.
+    assert_eq!(checker.resolve_inferred_type(ty), checker.number_type());
+}
+
+#[test]
+fn shaped_final_local_type_feeds_the_reduction_body() {
+    let mut types = TypeTable::new();
+    let resolver = Resolver::new();
+    let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
+    let mut prelude = vec![prelude_local(
+        20,
+        BINDER,
+        expr(21, HirExpressionKind::Literal(HirLiteral::Bool(true))),
+    )];
+    let ty = run_shaped_with_op(
+        &mut checker,
+        HirReductionOp::All,
+        &mut prelude,
+        Some((RAW, NAME)),
+        Some((BINDER, NAME)),
+        Some(term_body(path(30, BINDER))),
+    );
+    assert!(!has_error(&checker), "{:?}", checker.errors);
+    assert_eq!(
+        checker.resolve_inferred_type(ty),
+        checker.types.primitive(Primitive::Bivalens)
+    );
+}
+
+#[test]
+fn shaped_empty_prelude_keeps_direct_authored_binding() {
+    let mut types = TypeTable::new();
+    let resolver = Resolver::new();
+    let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
+    let mut prelude = Vec::new();
+    let ty = run_shaped(
+        &mut checker,
+        &mut prelude,
+        None,
+        Some((BINDER, NAME)),
+        Some(term_body(path(30, BINDER))),
+    );
+    assert!(!has_error(&checker), "{:?}", checker.errors);
+    assert_eq!(checker.resolve_inferred_type(ty), checker.number_type());
+}
+
+#[test]
+fn shaped_prelude_requires_the_authored_final_binder() {
+    let mut types = TypeTable::new();
+    let resolver = Resolver::new();
+    let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
+    // The final local defines a different name than the authored binder.
+    let mut prelude = vec![
+        prelude_local(20, MID, path(21, RAW)),
+        prelude_local(22, OTHER, path(23, MID)),
+    ];
+    run_shaped(
+        &mut checker,
+        &mut prelude,
+        Some((RAW, NAME)),
+        Some((BINDER, NAME)),
+        Some(term_body(path(30, BINDER))),
+    );
+    assert!(
+        has_issue(&checker, "reducta_prelude_requires_authored_final_binder"),
+        "{:?}",
+        checker.errors
+    );
+}
+
+#[test]
+fn shaped_prelude_rejects_uninitialized_and_non_local_statements() {
+    let mut types = TypeTable::new();
+    let resolver = Resolver::new();
+    let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
+    let mut prelude = vec![
+        uninitialized_local(20, MID),
+        prelude_local(22, BINDER, path(23, MID)),
+    ];
+    run_shaped(
+        &mut checker,
+        &mut prelude,
+        Some((RAW, NAME)),
+        Some((BINDER, NAME)),
+        Some(term_body(path(30, BINDER))),
+    );
+    assert!(
+        has_issue(&checker, "reducta_prelude_requires_initialized_local"),
+        "{:?}",
+        checker.errors
+    );
+
+    let mut types = TypeTable::new();
+    let resolver = Resolver::new();
+    let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
+    let mut prelude = vec![
+        HirStatement {
+            id: HirId(19),
+            kind: HirStatementKind::Tacet,
+            span: span(),
+        },
+        prelude_local(22, BINDER, path(23, RAW)),
+    ];
+    run_shaped(
+        &mut checker,
+        &mut prelude,
+        Some((RAW, NAME)),
+        Some((BINDER, NAME)),
+        Some(term_body(path(30, BINDER))),
+    );
+    assert!(
+        has_issue(&checker, "reducta_prelude_requires_initialized_local"),
+        "{:?}",
+        checker.errors
+    );
+}
+
+#[test]
+fn shaped_prelude_rejects_forward_and_self_references() {
+    // MID's initializer names BINDER before the final local introduces it.
+    let mut types = TypeTable::new();
+    let resolver = Resolver::new();
+    let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
+    let cached = checker.types.primitive(Primitive::Numerus);
+    checker.consts.insert(BINDER, cached);
+    let mut prelude = vec![
+        prelude_local(20, MID, path(21, BINDER)),
+        prelude_local(22, BINDER, path(23, MID)),
+    ];
+    run_shaped(
+        &mut checker,
+        &mut prelude,
+        Some((RAW, NAME)),
+        Some((BINDER, NAME)),
+        Some(term_body(path(30, BINDER))),
+    );
+    assert!(has_undefined(&checker), "{:?}", checker.errors);
+
+    // A local naming itself is the same refusal.
+    let mut types = TypeTable::new();
+    let resolver = Resolver::new();
+    let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
+    let cached = checker.types.primitive(Primitive::Numerus);
+    checker.consts.insert(BINDER, cached);
+    let mut prelude = vec![prelude_local(20, BINDER, path(21, BINDER))];
+    run_shaped(
+        &mut checker,
+        &mut prelude,
+        Some((RAW, NAME)),
+        Some((BINDER, NAME)),
+        Some(term_body(path(30, BINDER))),
+    );
+    assert!(has_undefined(&checker), "{:?}", checker.errors);
+}
+
+#[test]
+fn shaped_prelude_requires_a_raw_binder_distinct_from_the_authored_one() {
+    // Missing raw binder.
+    let mut types = TypeTable::new();
+    let resolver = Resolver::new();
+    let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
+    let mut prelude = vec![prelude_local(20, BINDER, path(21, RAW))];
+    run_shaped(
+        &mut checker,
+        &mut prelude,
+        None,
+        Some((BINDER, NAME)),
+        Some(term_body(path(30, BINDER))),
+    );
+    assert!(
+        has_issue(&checker, "reducta_prelude_requires_raw_binder"),
+        "{:?}",
+        checker.errors
+    );
+
+    // The raw binder may not alias the authored definition.
+    let mut types = TypeTable::new();
+    let resolver = Resolver::new();
+    let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
+    let mut prelude = vec![prelude_local(20, BINDER, path(21, RAW))];
+    run_shaped(
+        &mut checker,
+        &mut prelude,
+        Some((BINDER, NAME)),
+        Some((BINDER, NAME)),
+        Some(term_body(path(30, BINDER))),
+    );
+    assert!(
+        has_issue(&checker, "reducta_prelude_raw_binder_aliases_authored"),
+        "{:?}",
+        checker.errors
+    );
+}
+
+#[test]
+fn shaped_prelude_requires_both_authored_binder_and_body() {
+    // Binding present, body missing: malformed metadata.
+    let mut types = TypeTable::new();
+    let resolver = Resolver::new();
+    let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
+    let mut prelude = vec![prelude_local(20, BINDER, path(21, RAW))];
+    run_shaped(
+        &mut checker,
+        &mut prelude,
+        Some((RAW, NAME)),
+        Some((BINDER, NAME)),
+        None,
+    );
+    assert!(
+        has_issue(&checker, "reducta_prelude_requires_term"),
+        "{:?}",
+        checker.errors
+    );
+
+    // Neither present: the same refusal, and no binder is bound.
+    let mut types = TypeTable::new();
+    let resolver = Resolver::new();
+    let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
+    let mut prelude = vec![prelude_local(20, MID, path(21, RAW))];
+    run_shaped(&mut checker, &mut prelude, Some((RAW, NAME)), None, None);
+    assert!(
+        has_issue(&checker, "reducta_prelude_requires_term"),
+        "{:?}",
+        checker.errors
+    );
+}
+
+#[test]
+fn range_prelude_binds_raw_then_ordered_locals_then_body() {
+    let mut types = TypeTable::new();
+    let resolver = Resolver::new();
+    let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
+    let mut prelude = vec![prelude_local(20, BINDER, path(21, RAW))];
+    run_range(
+        &mut checker,
+        &mut prelude,
+        Some((RAW, NAME)),
+        Some((BINDER, NAME)),
+        Some(term_body(path(30, BINDER))),
+    );
+    assert!(!has_error(&checker), "{:?}", checker.errors);
+}
+
+#[test]
+fn range_prelude_seeds_source_facts_on_the_raw_binder_only() {
+    let mut types = TypeTable::new();
+    let resolver = Resolver::new();
+    let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
+    // Facts are live while the body is checked; probe them from the shared
+    // checker the way the prelude path seeds them, without any release.
+    checker.push_scope();
+    let integer = checker.number_type();
+    let mut source = range_source(1, 0, 4);
+    let source_ty = checker.check_expr_allowing_direct_intervallum_step(&mut source);
+    assert!(
+        source_ty != checker.error_type,
+        "synthetic range must typecheck: {:?}",
+        checker.errors
+    );
+    let mut prelude = vec![prelude_local(
+        20,
+        BINDER,
+        expr(21, HirExpressionKind::Literal(HirLiteral::Int(100))),
+    )];
+    check_reduction_prelude(
+        &mut checker,
+        &mut prelude,
+        Some((RAW, NAME)),
+        (BINDER, NAME),
+        integer,
+        Some(&source),
+        span(),
+    );
+    assert!(
+        checker.range_flow.get(RAW).is_some(),
+        "raw binder carries the range facts"
+    );
+    assert_ne!(
+        checker.range_flow.get(RAW),
+        checker.range_flow.get(BINDER),
+        "the authored binder's facts come from its own initializer, not the source walk"
+    );
+    checker.release_range_binders([RAW, BINDER]);
+    checker.pop_scope();
+
+    // Empty-prelude control: the authored binder itself is the range walker.
+    let mut types = TypeTable::new();
+    let resolver = Resolver::new();
+    let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
+    checker.push_scope();
+    let integer = checker.number_type();
+    let mut source = range_source(1, 0, 4);
+    checker.insert_binding_with_scalar(BINDER, integer, false, false);
+    checker.check_expr_allowing_direct_intervallum_step(&mut source);
+    checker.seed_range_loop_binder(BINDER, NAME, &source);
+    assert!(checker.range_flow.get(BINDER).is_some());
+    checker.release_range_binders([BINDER]);
+    checker.pop_scope();
+    assert!(
+        checker.range_flow.get(BINDER).is_none(),
+        "release clears the binder"
+    );
+}
+
+#[test]
+fn range_prelude_without_a_term_is_refused() {
+    let mut types = TypeTable::new();
+    let resolver = Resolver::new();
+    let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
+    let mut prelude = vec![prelude_local(20, BINDER, path(21, RAW))];
+    run_range(
+        &mut checker,
+        &mut prelude,
+        Some((RAW, NAME)),
+        Some((BINDER, NAME)),
+        None,
+    );
+    assert!(
+        has_issue(&checker, "reducta_prelude_requires_term"),
+        "{:?}",
+        checker.errors
+    );
+}
+
+#[test]
+fn reduction_prelude_range_rejects_cached_forward_and_self_references() {
+    for is_self in [false, true] {
+        let mut types = TypeTable::new();
+        let resolver = Resolver::new();
+        let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
+        let cached = checker.types.primitive(Primitive::Numerus);
+        checker.consts.insert(BINDER, cached);
+        let mut prelude = if is_self {
+            vec![prelude_local(20, BINDER, path(21, BINDER))]
+        } else {
+            vec![
+                prelude_local(20, MID, path(21, BINDER)),
+                prelude_local(22, BINDER, path(23, MID)),
+            ]
+        };
+        run_range(
+            &mut checker,
+            &mut prelude,
+            Some((RAW, NAME)),
+            Some((BINDER, NAME)),
+            Some(term_body(path(30, BINDER))),
+        );
+        assert!(has_undefined(&checker), "{:?}", checker.errors);
+    }
+}

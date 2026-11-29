@@ -67,6 +67,21 @@ const ISSUE_REDUCTA_GROUP_RANK_MISMATCH: &str = "reducta_group_rank_mismatch";
 const ISSUE_REDUCTA_FIRST_REQUIRES_BODY: &str = "reducta_first_requires_body";
 /// A `return <value>` step in a carried reduction does not match the carried state type.
 const ISSUE_REDUCTA_CARRY_NEXT_TYPE: &str = "reducta_carry_next_type";
+/// A nonempty prelude needs both the authored binder and a body; without a term
+/// there is nothing for the ordered locals to feed.
+const ISSUE_REDUCTA_PRELUDE_REQUIRES_TERM: &str = "reducta_prelude_requires_term";
+/// A nonempty prelude must name the raw source element it converts from.
+const ISSUE_REDUCTA_PRELUDE_REQUIRES_RAW: &str = "reducta_prelude_requires_raw_binder";
+/// The raw binder must be a distinct definition: the authored binder receives
+/// the converted type and must not inherit the raw element's facts.
+const ISSUE_REDUCTA_PRELUDE_RAW_ALIASES_AUTHORED: &str =
+    "reducta_prelude_raw_binder_aliases_authored";
+/// Every prelude statement is an initialized local, checked in order.
+const ISSUE_REDUCTA_PRELUDE_REQUIRES_INITIALIZED_LOCAL: &str =
+    "reducta_prelude_requires_initialized_local";
+/// The last prelude local is the authored reduction binder.
+const ISSUE_REDUCTA_PRELUDE_REQUIRES_AUTHORED_FINAL: &str =
+    "reducta_prelude_requires_authored_final_binder";
 
 /// Synthetic coordinate spellings shared by axis expansion and the interning pre-pass.
 ///
@@ -420,6 +435,8 @@ impl TypeChecker<'_> {
             body: None,
             identity,
             mutable: false,
+            prelude: Vec::new(),
+            raw_binding: None,
         };
         // Record the authored axis and method against the expanded node id
         // (the `Reduction` for `sum`, the outer `Div` for `mean`) so
@@ -538,6 +555,8 @@ impl TypeChecker<'_> {
                     body: Some(body),
                     identity: None,
                     mutable: false,
+                    prelude: Vec::new(),
+                    raw_binding: None,
                 },
                 span,
             );
@@ -887,6 +906,8 @@ pub(super) fn check_reduction_expr(
     filter: Option<&mut HirExpression>,
     body: Option<&mut HirBlock>,
     identity: Option<&mut Box<HirExpression>>,
+    prelude: &mut [HirStatement],
+    raw_binding: Option<(DefId, Symbol)>,
     expected: Option<TypeId>,
     expected_group_rank: Option<usize>,
     span: Span,
@@ -979,6 +1000,8 @@ pub(super) fn check_reduction_expr(
             filter,
             body,
             identity,
+            prelude,
+            raw_binding,
             expected,
             span,
         );
@@ -1175,7 +1198,14 @@ pub(super) fn check_reduction_expr(
     }
     let boolean = checker.types.primitive(Primitive::Bivalens);
     let term_ty = if let (Some(binding), Some(body)) = (binding, body) {
-        checker.insert_binding(binding.0, element);
+        if prelude.is_empty() {
+            checker.insert_binding(binding.0, element);
+        } else {
+            // Synthesized conversion metadata: bind the raw element first,
+            // check the ordered locals, and take the authored binder's type
+            // from the final prelude local instead of the raw element.
+            check_reduction_prelude(checker, prelude, raw_binding, binding, element, None, span);
+        }
         for (id, ty) in extra_bindings {
             checker.insert_binding(id, ty);
         }
@@ -1196,6 +1226,15 @@ pub(super) fn check_reduction_expr(
         check_reducta_body_laws(checker, coordinates, binding, body);
         checker.resolve_inferred_type(term)
     } else {
+        // A shaped prelude without a term is malformed metadata: the ordered
+        // locals exist to feed a filter and body that are not there.
+        if !prelude.is_empty() {
+            checker.error_issue(
+                SemanticErrorKind::TypeMismatch,
+                ISSUE_REDUCTA_PRELUDE_REQUIRES_TERM,
+                span,
+            );
+        }
         element
     };
     checker.release_range_binders(coordinates.iter().map(|(id, _)| *id));
@@ -1318,6 +1357,106 @@ pub(super) fn check_reduction_expr(
     result
 }
 
+/// Check an authored reduction prelude in the caller's current scope.
+///
+/// The prelude is synthesized conversion metadata that source lowering never
+/// produces. `raw_binding` enters scope first over `raw_element` — the raw
+/// source element's type, seeded with the range source's interval facts when
+/// `seed_range_source` is given — then each statement is checked in order as an
+/// initialized local. Checking an initializer before introducing its definition
+/// refuses self and forward references independently of cached definitions.
+/// The final local must define `authored`; its inferred type feeds the filter
+/// and body and is returned. Malformed metadata recovers
+/// with the error type after emitting one diagnostic per defect.
+fn check_reduction_prelude(
+    checker: &mut TypeChecker<'_>,
+    prelude: &mut [HirStatement],
+    raw_binding: Option<(DefId, Symbol)>,
+    authored: (DefId, Symbol),
+    raw_element: TypeId,
+    seed_range_source: Option<&HirExpression>,
+    span: Span,
+) -> TypeId {
+    let refuse = |checker: &mut TypeChecker<'_>, issue: &'static str, at: Span| {
+        checker.error_issue(SemanticErrorKind::TypeMismatch, issue, at);
+    };
+    let Some((raw_id, raw_name)) = raw_binding else {
+        refuse(checker, ISSUE_REDUCTA_PRELUDE_REQUIRES_RAW, span);
+        return checker.error_type;
+    };
+    if raw_id == authored.0 {
+        refuse(checker, ISSUE_REDUCTA_PRELUDE_RAW_ALIASES_AUTHORED, span);
+        return checker.error_type;
+    }
+    checker.insert_binding_with_scalar(raw_id, raw_element, false, false);
+    if let Some(source) = seed_range_source {
+        checker.seed_range_loop_binder(raw_id, raw_name, source);
+    }
+    struct ForbiddenRefs<'a> {
+        defs: &'a [DefId],
+        spans: Vec<Span>,
+    }
+    impl radix_hir::visit::HirVisitor for ForbiddenRefs<'_> {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            if let HirExpressionKind::Path(id) = &expr.kind
+                && self.defs.contains(id)
+            {
+                self.spans.push(expr.span);
+            }
+            radix_hir::visit::walk_expr(self, expr);
+        }
+    }
+    let defs: Vec<Option<DefId>> = prelude
+        .iter()
+        .map(|stmt| match &stmt.kind {
+            HirStatementKind::Local(local) => Some(local.def_id),
+            _ => None,
+        })
+        .collect();
+    let mut well_formed = true;
+    for (index, stmt) in prelude.iter_mut().enumerate() {
+        match &mut stmt.kind {
+            HirStatementKind::Local(local) if local.init.is_some() => {
+                let forbidden: Vec<DefId> = defs[index..].iter().flatten().copied().collect();
+                let mut refs = ForbiddenRefs {
+                    defs: &forbidden,
+                    spans: Vec::new(),
+                };
+                if let Some(init) = &local.init {
+                    radix_hir::visit::HirVisitor::visit_expr(&mut refs, init);
+                }
+                for at in refs.spans {
+                    well_formed = false;
+                    checker.errors.push(
+                        SemanticError::structured(SemanticErrorKind::VariableUndefined, at)
+                            .with_arg("issue", "unknown_identifier"),
+                    );
+                }
+                checker.check_stmt(stmt);
+            }
+            _ => {
+                well_formed = false;
+                refuse(
+                    checker,
+                    ISSUE_REDUCTA_PRELUDE_REQUIRES_INITIALIZED_LOCAL,
+                    stmt.span,
+                );
+            }
+        }
+    }
+    let Some(HirStatementKind::Local(final_local)) = prelude.last().map(|stmt| &stmt.kind) else {
+        return checker.error_type;
+    };
+    if !well_formed || final_local.def_id != authored.0 {
+        refuse(checker, ISSUE_REDUCTA_PRELUDE_REQUIRES_AUTHORED_FINAL, span);
+        return checker.error_type;
+    }
+    let Some(ty) = final_local.ty else {
+        return checker.error_type;
+    };
+    checker.resolve_inferred_type(ty)
+}
+
 /// Type a reduction whose source is a written range: `reduce via sum from a ‥ b let k { … }`.
 ///
 /// The binder walks the range as a `for range` binder does, with the same type and the same
@@ -1346,6 +1485,8 @@ fn check_range_reduction_expr(
     filter: Option<&mut HirExpression>,
     body: Option<&mut HirBlock>,
     identity: Option<&mut Box<HirExpression>>,
+    prelude: &mut [HirStatement],
+    raw_binding: Option<(DefId, Symbol)>,
     expected: Option<TypeId>,
     span: Span,
 ) -> TypeId {
@@ -1366,6 +1507,11 @@ fn check_range_reduction_expr(
     if matches!(op, HirReductionOp::ArgMax | HirReductionOp::ArgMin) {
         refuse(checker, "reducta_range_source_positional");
     }
+    if !prelude.is_empty() && (binding.is_none() || body.is_none()) {
+        // A prelude without a term is malformed metadata, as on the shaped path.
+        refuse(checker, ISSUE_REDUCTA_PRELUDE_REQUIRES_TERM);
+        return checker.error_type;
+    }
     let boolean = checker.types.primitive(Primitive::Bivalens);
     let bodyless_value = binding.is_none() && body.is_none();
     let term_ty = match (binding, body) {
@@ -1384,12 +1530,29 @@ fn check_range_reduction_expr(
         (Some(binding), Some(body)) => {
             let element = checker.constant_range_loop_type(source, bound);
             checker.push_scope();
-            checker.insert_binding_with_scalar(binding.0, element, false, false);
+            if prelude.is_empty() {
+                checker.insert_binding_with_scalar(binding.0, element, false, false);
+            } else {
+                // The ordered prelude binds the raw range member first; its
+                // interval facts stay on the raw binder, never on the
+                // converted authored binder.
+                check_reduction_prelude(
+                    checker,
+                    prelude,
+                    raw_binding,
+                    binding,
+                    element,
+                    Some(source),
+                    span,
+                );
+            }
             for ((id, name), ty, range) in extra_bindings {
                 checker.insert_binding_with_scalar(*id, *ty, false, false);
                 checker.seed_range_loop_binder(*id, *name, range);
             }
-            checker.seed_range_loop_binder(binding.0, binding.1, source);
+            if prelude.is_empty() {
+                checker.seed_range_loop_binder(binding.0, binding.1, source);
+            }
             if let Some(filter) = filter {
                 checker.check_condition(filter);
             }
@@ -1405,8 +1568,12 @@ fn check_range_reduction_expr(
             checker.allow_inferred_return = prev_allow;
             check_reducta_body_laws(checker, &[], binding, body);
             let term_ty = checker.resolve_inferred_type(term);
+            let released = match raw_binding {
+                Some((raw_id, _)) if !prelude.is_empty() => raw_id,
+                _ => binding.0,
+            };
             checker.release_range_binders(
-                std::iter::once(binding.0).chain(extra_bindings.iter().map(|((id, _), _, _)| *id)),
+                std::iter::once(released).chain(extra_bindings.iter().map(|((id, _), _, _)| *id)),
             );
             checker.pop_scope();
             term_ty
@@ -2255,3 +2422,7 @@ fn is_shaped_read(checker: &TypeChecker<'_>, object: &HirExpression) -> bool {
 #[cfg(test)]
 #[path = "reduction_implied_range_test.rs"]
 mod implied_range_tests;
+
+#[cfg(test)]
+#[path = "reduction_prelude_test.rs"]
+mod reduction_prelude_tests;

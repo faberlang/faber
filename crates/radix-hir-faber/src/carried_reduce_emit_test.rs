@@ -479,6 +479,8 @@ fn lockstep_reduction_emits_localized_cum_sources_and_binders() {
             )),
             identity: None,
             mutable: false,
+            prelude: Vec::new(),
+            raw_binding: None,
         },
         ty: None,
         span: Span::default(),

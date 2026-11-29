@@ -354,6 +354,8 @@ fn lower_reducta(
         body,
         identity,
         mutable: reduction.mutability == radix_syntax::AstMutability::Mutable,
+        prelude: Vec::new(),
+        raw_binding: None,
     }
 }
 

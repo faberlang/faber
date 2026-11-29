@@ -1134,8 +1134,8 @@ fn itera_campi_template_snapshot_rewrites_all_symbol_fields() {
     use crate::file_interface::InterfaceFieldWalkTemplate;
     use radix_hir::{
         DefId, HirBlock, HirCallArg, HirCasuArm, HirConversioTarget, HirExpression,
-        HirExpressionKind, HirFunction, HirId, HirLiteral, HirNonNullKind, HirOptionalChainKind,
-        HirPattern, HirStatement, HirStatementKind,
+        HirExpressionKind, HirFunction, HirId, HirLiteral, HirLocal, HirLocalSize, HirNonNullKind,
+        HirOptionalChainKind, HirPattern, HirReductionOp, HirStatement, HirStatementKind,
     };
     use radix_lexer::{Interner, Span, Symbol};
 
@@ -1157,6 +1157,8 @@ fn itera_campi_template_snapshot_rewrites_all_symbol_fields() {
     let sym_abs = producer_interner.intern("abs");
     let sym_route = producer_interner.intern("/route");
     let sym_neg_float = producer_interner.intern("1.25");
+    let sym_raw = producer_interner.intern("raw_element");
+    let sym_conversion_mid = producer_interner.intern("converted_element");
 
     let mut types = crate::TypeTable::new();
     let num_ty = types.intern(crate::Type::Primitive(crate::Primitive::Numerus));
@@ -1281,6 +1283,52 @@ fn itera_campi_template_snapshot_rewrites_all_symbol_fields() {
                         span,
                     }),
                     steps: Vec::new(),
+                })),
+                span,
+            },
+            HirStatement {
+                id: HirId(10),
+                kind: HirStatementKind::Expr(expr(HirExpressionKind::Reduction {
+                    op: HirReductionOp::Sum,
+                    source: Box::new(expr(HirExpressionKind::Path(DefId(1)))),
+                    lockstep: Vec::new(),
+                    coordinates: Vec::new(),
+                    walk_coordinates: Vec::new(),
+                    group: None,
+                    filum: false,
+                    binding: Some((DefId(5), sym_conversion_mid)),
+                    filter: None,
+                    body: Some(HirBlock {
+                        statements: vec![HirStatement {
+                            id: HirId(13),
+                            kind: HirStatementKind::Redde(Some(expr(HirExpressionKind::Path(
+                                DefId(5),
+                            )))),
+                            span,
+                        }],
+                        expr: None,
+                        end: None,
+                        breakable: None,
+                        span,
+                    }),
+                    identity: None,
+                    mutable: false,
+                    prelude: vec![HirStatement {
+                        id: HirId(11),
+                        kind: HirStatementKind::Local(HirLocal {
+                            def_id: DefId(5),
+                            name: sym_conversion_mid,
+                            ty: Some(num_ty),
+                            init: Some(expr(HirExpressionKind::Path(DefId(4)))),
+                            mutable: false,
+                            is_await: false,
+                            runtime_provided: false,
+                            await_store: None,
+                            size: HirLocalSize::None,
+                        }),
+                        span,
+                    }],
+                    raw_binding: Some((DefId(4), sym_raw)),
                 })),
                 span,
             },
@@ -1413,5 +1461,115 @@ fn itera_campi_template_snapshot_rewrites_all_symbol_fields() {
             other => panic!("unexpected {other:?}"),
         },
         other => panic!("unexpected {other:?}"),
+    }
+    match &stmts[8].kind {
+        HirStatementKind::Expr(e) => match &e.kind {
+            HirExpressionKind::IteraCampi {
+                name_binding_name,
+                value_binding_name,
+                ..
+            } => {
+                assert_eq!(resolve(*name_binding_name), "k");
+                assert_eq!(resolve(*value_binding_name), "v");
+            }
+            other => panic!("unexpected {other:?}"),
+        },
+        other => panic!("unexpected {other:?}"),
+    }
+    match &stmts[9].kind {
+        HirStatementKind::Expr(e) => {
+            let HirExpressionKind::Reduction {
+                raw_binding,
+                binding,
+                prelude,
+                ..
+            } = &e.kind
+            else {
+                panic!("expected reduction prelude");
+            };
+            assert_eq!(resolve(raw_binding.unwrap().1), "raw_element");
+            assert_eq!(resolve(binding.unwrap().1), "converted_element");
+            let HirStatementKind::Local(local) = &prelude[0].kind else {
+                panic!("expected prelude local");
+            };
+            assert_eq!(resolve(local.name), "converted_element");
+            assert_eq!(local.def_id, DefId(5));
+            assert!(matches!(
+                local.init.as_ref().map(|init| &init.kind),
+                Some(HirExpressionKind::Path(DefId(4)))
+            ));
+        }
+        other => panic!("unexpected {other:?}"),
+    }
+}
+
+mod reduction_prelude_freshen_test {
+    use super::super::itera_campi::freshen_defs;
+    use super::super::*;
+    use radix_hir::{HirLocalSize, HirReductionOp};
+
+    #[test]
+    fn reduction_prelude_freshens_raw_binding_and_paths() {
+        let span = Span::default();
+        let path = |id, def| HirExpression {
+            id: HirId(id),
+            kind: HirExpressionKind::Path(DefId(def)),
+            ty: None,
+            span,
+        };
+        let local = HirLocal {
+            def_id: DefId(2),
+            name: Symbol(2),
+            ty: None,
+            init: Some(path(2, 1)),
+            mutable: false,
+            is_await: false,
+            runtime_provided: false,
+            await_store: None,
+            size: HirLocalSize::None,
+        };
+        let reduction = HirExpression {
+            id: HirId(0),
+            ty: None,
+            span,
+            kind: HirExpressionKind::Reduction {
+                op: HirReductionOp::Sum,
+                source: Box::new(path(1, 99)),
+                lockstep: vec![],
+                coordinates: vec![],
+                walk_coordinates: vec![],
+                group: None,
+                filum: false,
+                binding: Some((DefId(2), Symbol(2))),
+                filter: None,
+                body: None,
+                identity: None,
+                mutable: false,
+                prelude: vec![HirStatement {
+                    id: HirId(3),
+                    span,
+                    kind: HirStatementKind::Local(local),
+                }],
+                raw_binding: Some((DefId(1), Symbol(1))),
+            },
+        };
+        let mut block = HirBlock::simple(vec![], Some(Box::new(reduction)), span);
+        freshen_defs(&mut 100, &mut 100, &mut block);
+        let HirExpressionKind::Reduction {
+            raw_binding: Some((raw, _)),
+            prelude,
+            ..
+        } = &block.expr.as_ref().unwrap().kind
+        else {
+            panic!()
+        };
+        let HirStatementKind::Local(local) = &prelude[0].kind else {
+            panic!()
+        };
+        assert_ne!(*raw, DefId(1));
+        assert!(
+            matches!(local.init.as_ref().unwrap().kind, HirExpressionKind::Path(id) if id == *raw)
+        );
+        assert_ne!(local.def_id, DefId(2));
     }
 }

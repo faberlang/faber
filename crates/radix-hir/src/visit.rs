@@ -587,7 +587,10 @@ pub fn walk_expr<V: HirVisitor>(visitor: &mut V, expr: &HirExpression) {
             filter,
             body,
             identity,
-            ..
+            prelude,
+            raw_binding,
+            op: _,
+            mutable: _,
         } => {
             for (id, name) in coordinates.iter().chain(walk_coordinates) {
                 visitor.visit_def(*id, *name);
@@ -596,8 +599,14 @@ pub fn walk_expr<V: HirVisitor>(visitor: &mut V, expr: &HirExpression) {
             if let Some((id, name)) = binding {
                 visitor.visit_def(*id, *name);
             }
+            if let Some((id, name)) = raw_binding {
+                visitor.visit_def(*id, *name);
+            }
             for extra in lockstep {
                 visitor.visit_def(extra.binding.0, extra.binding.1);
+            }
+            for stmt in prelude {
+                visitor.visit_stmt(stmt);
             }
             visitor.visit_expr(source);
             for extra in lockstep {
@@ -1408,7 +1417,10 @@ pub fn walk_expr_mut<V: HirVisitorMut>(visitor: &mut V, expr: &mut HirExpression
             filter,
             body,
             identity,
-            ..
+            prelude,
+            raw_binding,
+            op: _,
+            mutable: _,
         } => {
             for (id, name) in coordinates.iter().chain(walk_coordinates.iter()) {
                 visitor.visit_def(*id, *name);
@@ -1417,8 +1429,14 @@ pub fn walk_expr_mut<V: HirVisitorMut>(visitor: &mut V, expr: &mut HirExpression
             if let Some((id, name)) = binding {
                 visitor.visit_def(*id, *name);
             }
+            if let Some((id, name)) = raw_binding {
+                visitor.visit_def(*id, *name);
+            }
             for extra in lockstep.iter() {
                 visitor.visit_def(extra.binding.0, extra.binding.1);
+            }
+            for stmt in prelude.iter_mut() {
+                visitor.visit_stmt_mut(stmt);
             }
             visitor.visit_expr_mut(source);
             for extra in lockstep.iter_mut() {

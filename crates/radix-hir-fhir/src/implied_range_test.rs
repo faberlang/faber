@@ -357,7 +357,7 @@ fn implied_range_parameter_defaults_are_validated() {
 
 #[test]
 fn schema_carries_the_intervallum_node_flag() {
-    assert_eq!(crate::artifact::SCHEMA_VERSION, 99);
+    assert_eq!(crate::artifact::SCHEMA_VERSION, 100);
 }
 
 /// A folded module constant keeps its authored body for re-emission; its

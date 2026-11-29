@@ -188,6 +188,8 @@ fn collect_bound_defs(function: &HirFunction) -> FxHashSet<DefId> {
                     walk_coordinates,
                     binding,
                     lockstep,
+                    prelude,
+                    raw_binding,
                     ..
                 } => {
                     for (def_id, _) in coordinates {
@@ -199,8 +201,16 @@ fn collect_bound_defs(function: &HirFunction) -> FxHashSet<DefId> {
                     if let Some((def_id, _)) = binding {
                         self.defs.insert(*def_id);
                     }
+                    if let Some((def_id, _)) = raw_binding {
+                        self.defs.insert(*def_id);
+                    }
                     for extra in lockstep {
                         self.defs.insert(extra.binding.0);
+                    }
+                    for stmt in prelude {
+                        if let HirStatementKind::Local(local) = &stmt.kind {
+                            self.defs.insert(local.def_id);
+                        }
                     }
                 }
                 HirExpressionKind::CarriedReduce { carry, .. } => {
@@ -627,6 +637,7 @@ fn rewrite_template(
                     walk_coordinates,
                     binding,
                     lockstep,
+                    raw_binding,
                     ..
                 } => {
                     for (_, name) in coordinates {
@@ -636,6 +647,9 @@ fn rewrite_template(
                         self.try_text(name);
                     }
                     if let Some((_, name)) = binding {
+                        self.try_text(name);
+                    }
+                    if let Some((_, name)) = raw_binding {
                         self.try_text(name);
                     }
                     for extra in lockstep {

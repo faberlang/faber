@@ -53,6 +53,8 @@ fn reduction(id: u32, op: HirReductionOp, group: bool, span: Span) -> HirExpress
             body: None,
             identity: None,
             mutable: false,
+            prelude: Vec::new(),
+            raw_binding: None,
         },
         span,
     )

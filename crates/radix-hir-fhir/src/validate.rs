@@ -501,6 +501,7 @@ fn collect_expr_defs(
     registry: &mut FxHashSet<radix_types::DefId>,
 ) {
     use radix_hir::HirExpressionKind;
+    use radix_hir::HirStatementKind;
 
     match &expr.kind {
         HirExpressionKind::Path(_)
@@ -519,6 +520,8 @@ fn collect_expr_defs(
             binding,
             body,
             identity,
+            prelude,
+            raw_binding,
             ..
         } => {
             collect_expr_defs(source, registry);
@@ -531,6 +534,15 @@ fn collect_expr_defs(
             }
             if let Some((id, _)) = binding {
                 registry.insert(*id);
+            }
+            if let Some((id, _)) = raw_binding {
+                registry.insert(*id);
+            }
+            for stmt in prelude {
+                if let HirStatementKind::Local(local) = &stmt.kind {
+                    registry.insert(local.def_id);
+                }
+                collect_stmt_expr_defs(&stmt.kind, registry);
             }
             if let Some(group) = group {
                 collect_expr_defs(group, registry);
@@ -939,36 +951,40 @@ fn collect_hir_registry_for_hir<'a>(
     use radix_hir::{HirExpressionKind, HirStatementKind};
 
     /// Include statement IDs as well as expressions, since side tables can name either.
+    fn collect_stmt(stmt: &radix_hir::HirStatement, registry: &mut FxHashSet<radix_hir::HirId>) {
+        registry.insert(stmt.id);
+        match &stmt.kind {
+            HirStatementKind::Expr(expr)
+            | HirStatementKind::Redde(Some(expr))
+            | HirStatementKind::ReddeFilum(Some(expr))
+            | HirStatementKind::ReduceNext(expr) => {
+                collect_expr(expr, registry);
+            }
+            HirStatementKind::IncDec(inc) => collect_expr(&inc.target, registry),
+            HirStatementKind::Local(local) => {
+                if let Some(ref init) = local.init {
+                    collect_expr(init, registry);
+                }
+            }
+            HirStatementKind::Custodi(cust) => {
+                for clause in &cust.clauses {
+                    collect_expr(&clause.cond, registry);
+                    collect_block(&clause.body, registry);
+                }
+            }
+            HirStatementKind::Rumpe
+            | HirStatementKind::Perge
+            | HirStatementKind::Tacet
+            | HirStatementKind::Redde(None)
+            | HirStatementKind::ReddeFilum(None)
+            | HirStatementKind::ReduceStop
+            | HirStatementKind::Siste => {}
+        }
+    }
+
     fn collect_block(block: &radix_hir::HirBlock, registry: &mut FxHashSet<radix_hir::HirId>) {
         for stmt in &block.statements {
-            registry.insert(stmt.id);
-            match &stmt.kind {
-                HirStatementKind::Expr(expr)
-                | HirStatementKind::Redde(Some(expr))
-                | HirStatementKind::ReddeFilum(Some(expr))
-                | HirStatementKind::ReduceNext(expr) => {
-                    collect_expr(expr, registry);
-                }
-                HirStatementKind::IncDec(inc) => collect_expr(&inc.target, registry),
-                HirStatementKind::Local(local) => {
-                    if let Some(ref init) = local.init {
-                        collect_expr(init, registry);
-                    }
-                }
-                HirStatementKind::Custodi(cust) => {
-                    for clause in &cust.clauses {
-                        collect_expr(&clause.cond, registry);
-                        collect_block(&clause.body, registry);
-                    }
-                }
-                HirStatementKind::Rumpe
-                | HirStatementKind::Perge
-                | HirStatementKind::Tacet
-                | HirStatementKind::Redde(None)
-                | HirStatementKind::ReddeFilum(None)
-                | HirStatementKind::ReduceStop
-                | HirStatementKind::Siste => {}
-            }
+            collect_stmt(stmt, registry);
         }
         if let Some(ref expr) = block.expr {
             collect_expr(expr, registry);
@@ -985,11 +1001,15 @@ fn collect_hir_registry_for_hir<'a>(
                 group,
                 body,
                 identity,
+                prelude,
                 ..
             } => {
                 collect_expr(source, registry);
                 for extra in lockstep {
                     collect_expr(&extra.source, registry);
+                }
+                for stmt in prelude {
+                    collect_stmt(stmt, registry);
                 }
                 if let Some(group) = group {
                     collect_expr(group, registry);
@@ -2190,49 +2210,58 @@ pub(crate) fn validate_referential_integrity(
         checks: &IntegrityChecks<'_>,
     ) -> Result<(), HirArtifactError> {
         for stmt in &block.statements {
-            checks.check_hir(stmt.id)?;
-            match &stmt.kind {
-                HirStatementKind::Local(local) => {
-                    checks.check_def(local.def_id)?;
-                    checks.check_symbol(local.name)?;
-                    if let Some(site) = &local.await_store
-                        && let Some(slot) = site.slot
-                    {
-                        checks.check_symbol(slot)?;
-                    }
-                    if let Some(ty) = local.ty {
-                        checks.check_type(ty)?;
-                    }
-                    if let Some(ref init) = local.init {
-                        validate_expr(init, checks)?;
-                    }
-                }
-                HirStatementKind::Expr(expr)
-                | HirStatementKind::Redde(Some(expr))
-                | HirStatementKind::ReddeFilum(Some(expr))
-                | HirStatementKind::ReduceNext(expr) => {
-                    validate_expr(expr, checks)?;
-                }
-                HirStatementKind::IncDec(inc) => {
-                    validate_expr(&inc.target, checks)?;
-                }
-                HirStatementKind::Custodi(cust) => {
-                    for clause in &cust.clauses {
-                        validate_expr(&clause.cond, checks)?;
-                        validate_block(&clause.body, checks)?;
-                    }
-                }
-                HirStatementKind::Rumpe
-                | HirStatementKind::Perge
-                | HirStatementKind::Tacet
-                | HirStatementKind::Redde(None)
-                | HirStatementKind::ReddeFilum(None)
-                | HirStatementKind::ReduceStop
-                | HirStatementKind::Siste => {}
-            }
+            validate_stmt(stmt, checks)?;
         }
         if let Some(ref expr) = block.expr {
             validate_expr(expr, checks)?;
+        }
+        Ok(())
+    }
+
+    /// Check one statement's identity and its payload's references.
+    fn validate_stmt(
+        stmt: &radix_hir::HirStatement,
+        checks: &IntegrityChecks<'_>,
+    ) -> Result<(), HirArtifactError> {
+        checks.check_hir(stmt.id)?;
+        match &stmt.kind {
+            HirStatementKind::Local(local) => {
+                checks.check_def(local.def_id)?;
+                checks.check_symbol(local.name)?;
+                if let Some(site) = &local.await_store
+                    && let Some(slot) = site.slot
+                {
+                    checks.check_symbol(slot)?;
+                }
+                if let Some(ty) = local.ty {
+                    checks.check_type(ty)?;
+                }
+                if let Some(ref init) = local.init {
+                    validate_expr(init, checks)?;
+                }
+            }
+            HirStatementKind::Expr(expr)
+            | HirStatementKind::Redde(Some(expr))
+            | HirStatementKind::ReddeFilum(Some(expr))
+            | HirStatementKind::ReduceNext(expr) => {
+                validate_expr(expr, checks)?;
+            }
+            HirStatementKind::IncDec(inc) => {
+                validate_expr(&inc.target, checks)?;
+            }
+            HirStatementKind::Custodi(cust) => {
+                for clause in &cust.clauses {
+                    validate_expr(&clause.cond, checks)?;
+                    validate_block(&clause.body, checks)?;
+                }
+            }
+            HirStatementKind::Rumpe
+            | HirStatementKind::Perge
+            | HirStatementKind::Tacet
+            | HirStatementKind::Redde(None)
+            | HirStatementKind::ReddeFilum(None)
+            | HirStatementKind::ReduceStop
+            | HirStatementKind::Siste => {}
         }
         Ok(())
     }
@@ -2262,6 +2291,8 @@ pub(crate) fn validate_referential_integrity(
                 binding,
                 body,
                 identity,
+                prelude,
+                raw_binding,
                 ..
             } => {
                 validate_expr(source, checks)?;
@@ -2277,6 +2308,13 @@ pub(crate) fn validate_referential_integrity(
                 if let Some((id, name)) = binding {
                     checks.check_def(*id)?;
                     checks.check_symbol(*name)?;
+                }
+                if let Some((id, name)) = raw_binding {
+                    checks.check_def(*id)?;
+                    checks.check_symbol(*name)?;
+                }
+                for stmt in prelude {
+                    validate_stmt(stmt, checks)?;
                 }
                 if let Some(group) = group {
                     validate_expr(group, checks)?;

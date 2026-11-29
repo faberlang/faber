@@ -48,8 +48,8 @@ fn test_hook_presentation_round_trips_through_fhir_validation() {
 #[test]
 fn reduction_node_round_trips_through_fhir_validation() {
     use radix_hir::{
-        HirBlock, HirExpression, HirExpressionKind, HirId, HirLiteral, HirReductionOp,
-        HirStatement, HirStatementKind,
+        HirBlock, HirExpression, HirExpressionKind, HirId, HirLiteral, HirLocal, HirLocalSize,
+        HirReductionOp, HirStatement, HirStatementKind,
     };
     use radix_types::{Primitive, TypeTable};
 
@@ -81,11 +81,45 @@ fn reduction_node_round_trips_through_fhir_validation() {
             walk_coordinates: vec![(radix_types::DefId(45), radix_lexer::Symbol(1))],
             group: None,
             filum: false,
-            binding: None,
+            binding: Some((radix_types::DefId(46), radix_lexer::Symbol(1))),
             filter: None,
-            body: None,
+            body: Some(HirBlock::simple(
+                vec![HirStatement {
+                    id: HirId(12),
+                    kind: HirStatementKind::Redde(Some(HirExpression {
+                        id: HirId(13),
+                        kind: HirExpressionKind::Path(radix_types::DefId(46)),
+                        ty: Some(number_type),
+                        span: Span::default(),
+                    })),
+                    span: Span::default(),
+                }],
+                None,
+                Span::default(),
+            )),
             identity: None,
             mutable: false,
+            prelude: vec![HirStatement {
+                id: HirId(10),
+                kind: HirStatementKind::Local(HirLocal {
+                    def_id: radix_types::DefId(46),
+                    name: radix_lexer::Symbol(1),
+                    ty: Some(number_type),
+                    init: Some(HirExpression {
+                        id: HirId(11),
+                        kind: HirExpressionKind::Path(radix_types::DefId(47)),
+                        ty: Some(number_type),
+                        span: Span::default(),
+                    }),
+                    mutable: false,
+                    is_await: false,
+                    runtime_provided: false,
+                    await_store: None,
+                    size: HirLocalSize::None,
+                }),
+                span: Span::default(),
+            }],
+            raw_binding: Some((radix_types::DefId(47), radix_lexer::Symbol(1))),
         },
         ty: Some(number_type),
         span: Span::default(),
@@ -119,12 +153,16 @@ fn reduction_node_round_trips_through_fhir_validation() {
             op: HirReductionOp::Sum,
             lockstep,
             walk_coordinates,
+            prelude,
+            raw_binding,
             ..
         } if lockstep.len() == 1
             && lockstep[0].source.id == HirId(4)
             && lockstep[0].binding.0 == radix_types::DefId(44)
             && walk_coordinates.as_slice()
                 == [(radix_types::DefId(45), radix_lexer::Symbol(1))]
+            && prelude.len() == 1
+            && raw_binding == &Some((radix_types::DefId(47), radix_lexer::Symbol(1)))
     ));
 }
 

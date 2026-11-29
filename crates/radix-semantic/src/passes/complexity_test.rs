@@ -430,6 +430,8 @@ fn row_body_carrying_folds_count() {
             body: Some(block(vec![])),
             identity: None,
             mutable: false,
+            prelude: Vec::new(),
+            raw_binding: None,
         })]),
         2,
         "Reduction per-element body"
@@ -452,6 +454,8 @@ fn row_reduction_without_body_counts_zero() {
             body: None,
             identity: None,
             mutable: false,
+            prelude: Vec::new(),
+            raw_binding: None,
         })]),
         1,
         "no-body reduction: 0"
@@ -474,6 +478,8 @@ fn row_reduction_identity_tail_counts_when_present() {
             body: None,
             identity: Some(boxed(HirExpressionKind::Literal(HirLiteral::Int(0)))),
             mutable: false,
+            prelude: Vec::new(),
+            raw_binding: None,
         })]),
         2,
         "reduction identity tail: +1"

@@ -79,6 +79,8 @@ fn reduction(
             body: Some(body),
             identity: None,
             mutable: false,
+            prelude: Vec::new(),
+            raw_binding: None,
         },
         ty: Some(elem),
         span: Span::default(),

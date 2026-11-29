@@ -399,7 +399,7 @@ fn literal_matches_type(
 ///
 /// The collector observes the same definition events as the immutable walker,
 /// so every binder a path inside the clone can read is remapped with it.
-fn freshen_defs(next_def: &mut u32, next_hir: &mut u32, block: &mut HirBlock) {
+pub(super) fn freshen_defs(next_def: &mut u32, next_hir: &mut u32, block: &mut HirBlock) {
     let mut defined = Vec::new();
     walk_block(&mut DefCollector(&mut defined), block);
     apply_freshened_defs(next_def, next_hir, &defined, |rewriter| {
@@ -510,11 +510,15 @@ impl HirVisitorMut for DefRewriter<'_> {
                 coordinates,
                 walk_coordinates,
                 binding,
+                raw_binding,
                 lockstep,
                 ..
             } => {
                 self.defs(coordinates);
                 self.defs(walk_coordinates);
+                if let Some((def_id, _)) = raw_binding {
+                    self.def(def_id);
+                }
                 if let Some((def_id, _)) = binding {
                     self.def(def_id);
                 }

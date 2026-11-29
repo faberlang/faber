@@ -492,8 +492,10 @@ fn genuine_floats_and_bytes_keep_their_native_types() {
 #[test]
 fn msgpack_decode_fails_closed_on_version_mismatch() {
     // §1.2/F3: mismatched version rejected before payload interpretation,
-    // forward and backward.
-    for wrong in [4u64, 5] {
+    // forward and backward. The rejected old versions are retired wire
+    // shapes: 99 predates the ordered reduction prelude, 95 predates the
+    // schema ratchet this test pins, and 94 is older still.
+    for wrong in [4u64, 5, 99, 95, 94] {
         let bytes = encode_msgpack(&stub_artifact()).expect("encode");
         let mut value = parse(&bytes);
         if let Value::Map(entries) = &mut value {

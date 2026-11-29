@@ -1441,6 +1441,8 @@ impl TypeChecker<'_> {
                 filter,
                 body,
                 identity,
+                prelude,
+                raw_binding,
                 ..
             } => {
                 // An axis expansion supplies its own bucket shape.
@@ -1459,6 +1461,8 @@ impl TypeChecker<'_> {
                     filter.as_deref_mut(),
                     body.as_mut(),
                     identity.as_mut(),
+                    prelude,
+                    *raw_binding,
                     expected,
                     expected_rank,
                     expr.span,
