@@ -56,6 +56,42 @@ fn shaped_compare_carrier_maps_order_and_broadcast_side() {
     }
 }
 
+#[test]
+fn shaped_compare_carrier_fallible_mapping_preserves_order_and_errors() {
+    let ty = ShapedCompareType {
+        family: ShapedFamily::Vector,
+        element: crate::TypeId(7),
+        shape: crate::IndexId(9),
+    };
+    for operands in [
+        ShapedCompareOperands::Shapes { left: 1, right: 2 },
+        ShapedCompareOperands::ShapeScalar { left: 1, right: 2 },
+        ShapedCompareOperands::ScalarShape { left: 1, right: 2 },
+    ] {
+        let comparison = ShapedCompare {
+            op: ShapedCompareOp::AboveEq,
+            ty,
+            operands,
+        };
+        let mut seen = Vec::new();
+        let mapped = comparison.try_map_operands(|n| {
+            seen.push(n);
+            Ok::<_, ()>(n + 10)
+        });
+        assert_eq!(seen, [1, 2]);
+        assert_eq!(mapped, Ok(comparison.map_operands(|n| n + 10)));
+        for failing in [1, 2] {
+            let mut seen = Vec::new();
+            let result = comparison.try_map_operands(|n| {
+                seen.push(n);
+                if n == failing { Err(n) } else { Ok(n) }
+            });
+            assert_eq!(result, Err(failing));
+            assert_eq!(seen, if failing == 1 { vec![1] } else { vec![1, 2] });
+        }
+    }
+}
+
 fn vector<'a, T>(values: &'a [T], shape: &'a [usize]) -> ShapedOperand<'a, T> {
     ShapedOperand::Shaped {
         family: ShapedFamily::Vector,

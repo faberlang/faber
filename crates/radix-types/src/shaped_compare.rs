@@ -50,6 +50,36 @@ pub struct ShapedCompare<T> {
 }
 
 impl<T> ShapedCompare<T> {
+    /// Translate operands in evaluation order, stopping if lowering either operand fails.
+    pub fn try_map_operands<U, E>(
+        self,
+        mut map: impl FnMut(T) -> Result<U, E>,
+    ) -> Result<ShapedCompare<U>, E> {
+        let operands = match self.operands {
+            ShapedCompareOperands::Shapes { left, right } => ShapedCompareOperands::Shapes {
+                left: map(left)?,
+                right: map(right)?,
+            },
+            ShapedCompareOperands::ShapeScalar { left, right } => {
+                ShapedCompareOperands::ShapeScalar {
+                    left: map(left)?,
+                    right: map(right)?,
+                }
+            }
+            ShapedCompareOperands::ScalarShape { left, right } => {
+                ShapedCompareOperands::ScalarShape {
+                    left: map(left)?,
+                    right: map(right)?,
+                }
+            }
+        };
+        Ok(ShapedCompare {
+            op: self.op,
+            ty: self.ty,
+            operands,
+        })
+    }
+
     /// Translate phase-local operand handles without changing their order or broadcast side.
     pub fn map_operands<U>(self, mut map: impl FnMut(T) -> U) -> ShapedCompare<U> {
         let operands = match self.operands {
