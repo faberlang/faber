@@ -272,6 +272,18 @@ pub struct ManifestProductShaders {
     pub source: String,
 }
 
+/// Optional recipe for packaging prebuilt, already-linked wasm modules into a browser product.
+///
+/// The product build copies top-level `.wasm` files below `out/generated/wasm/` and records
+/// their identities in `product.json`. This is packaging only: it does not compile modules,
+/// generate loader glue, or select wasm instead of the TypeScript controller route.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ManifestProductWasm {
+    /// Package-relative directory containing prebuilt linked `.wasm` modules.
+    pub source: String,
+}
+
 /// `[product]` browser application packaging metadata.
 ///
 /// This selects a faber-owned product recipe. It deliberately does not add a
@@ -309,6 +321,11 @@ pub struct ManifestProduct {
     /// `None` omits these assets; presence does not validate the files here.
     #[serde(default)]
     pub shaders: Option<ManifestProductShaders>,
+    /// Optional prebuilt wasm module packaging config. When present, top-level
+    /// linked `.wasm` files are copied into `out/generated/wasm/`; this does not
+    /// generate wasm or change the TypeScript controller route.
+    #[serde(default)]
+    pub wasm: Option<ManifestProductWasm>,
 }
 
 /// Product recipe vocabulary, independent of compiler target availability.
@@ -1323,6 +1340,9 @@ fn validate_product(product: &ManifestProduct, path: &Path) -> Result<(), Box<Di
     validate_product_path("controllers_json", &product.controllers_json, path)?;
     if let Some(shaders) = &product.shaders {
         validate_product_path("shaders.source", &shaders.source, path)?;
+    }
+    if let Some(wasm) = &product.wasm {
+        validate_product_path("wasm.source", &wasm.source, path)?;
     }
     Ok(())
 }

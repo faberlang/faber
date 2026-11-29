@@ -219,9 +219,9 @@ pub(crate) use manifest::validate_manifest;
 /// Manifest data and product policy owned by `manifest`; the build-target helper is aliased here.
 pub use manifest::{
     DeviceChoice, FaberManifest, ManifestProduct, ManifestProductEmit, ManifestProductKind,
-    ManifestProductShaders, manifest_declared_build_target, manifest_declares_library,
-    manifest_package_build_target as manifest_build_target_for_input, read_manifest,
-    resolve_deterministic_kernels, resolve_format_width, resolve_safe_kernels,
+    ManifestProductShaders, ManifestProductWasm, manifest_declared_build_target,
+    manifest_declares_library, manifest_package_build_target as manifest_build_target_for_input,
+    read_manifest, resolve_deterministic_kernels, resolve_format_width, resolve_safe_kernels,
 };
 #[cfg(feature = "run")]
 /// Runner device/provider configuration resolution owned by `manifest`.

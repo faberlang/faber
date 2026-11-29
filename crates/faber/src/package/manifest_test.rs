@@ -499,3 +499,40 @@ fn empty_amd_device_libs_key_fails_closed() {
     let manifest = manifest_with_target_tables("\n[device]\namd_device_libs = \"\"\n");
     validate_manifest(&manifest, Path::new("faber.toml")).expect_err("validation rejects it");
 }
+
+#[test]
+fn product_wasm_manifest_parses_and_validates_package_relative_source() {
+    let dir = TestTempDir(tempfile::tempdir().expect("create wasm manifest temp dir"));
+    let manifest_path = dir.join("faber.toml");
+    let manifest_text = |source: &str| {
+        format!(
+            "[package]\nname = \"wasm-product\"\nversion = \"0.1.0\"\nedition = \"1\"\n\n[paths]\nentry = \"main.fab\"\n\n[build]\ntarget = \"ts\"\nkind = \"bin\"\n\n[product]\nkind = \"browser-app\"\nemit = \"typescript\"\n\n[product.wasm]\nsource = \"{source}\"\n"
+        )
+    };
+    std::fs::write(&manifest_path, manifest_text("modules")).expect("write manifest");
+    let manifest = read_manifest(&manifest_path).expect("read wasm product manifest");
+    validate_manifest(&manifest, &manifest_path).expect("relative wasm source validates");
+    assert_eq!(manifest.product.unwrap().wasm.unwrap().source, "modules");
+
+    std::fs::write(&manifest_path, manifest_text("../x")).expect("write unsafe manifest");
+    let manifest = read_manifest(&manifest_path).expect("read unsafe wasm product manifest");
+    let err = validate_manifest(&manifest, &manifest_path)
+        .expect_err("traversing wasm source fails validation");
+    assert_eq!(err.issue(), Some("invalid_product_path"));
+    assert!(
+        err.args
+            .iter()
+            .any(|arg| { arg.name == "field" && arg.value == "wasm.source" })
+    );
+
+    std::fs::write(
+        &manifest_path,
+        manifest_text("modules").replace(
+            "source = \"modules\"",
+            "source = \"modules\"\nwat2wasm = true",
+        ),
+    )
+    .expect("write unknown wasm field manifest");
+    let err = read_manifest(&manifest_path).expect_err("unknown wasm field fails deserialization");
+    assert_eq!(err.issue(), Some("invalid_package_manifest"));
+}

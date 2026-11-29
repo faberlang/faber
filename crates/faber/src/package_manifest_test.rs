@@ -284,6 +284,9 @@ templates = "pages"
 styles = "styles"
 public = "public"
 controllers_json = "controllers.json"
+
+[product.wasm]
+source = "modules"
 "#,
     )
     .expect("write manifest");
@@ -295,6 +298,7 @@ controllers_json = "controllers.json"
     assert_eq!(product.kind, ManifestProductKind::BrowserApp);
     assert_eq!(product.emit, ManifestProductEmit::TypeScript);
     assert_eq!(product.out, "dist");
+    assert_eq!(product.wasm.expect("wasm recipe").source, "modules");
 }
 
 #[test]
@@ -346,6 +350,64 @@ out = "../dist"
     let manifest = read_manifest(&traversal).expect("read traversal manifest");
     let err = validate_manifest(&manifest, &traversal).expect_err("unsafe product path rejects");
     assert!(diagnostic_has_issue(&err, "invalid_product_path"));
+
+    let wasm_unknown = dir.join("wasm-unknown.toml");
+    fs::write(
+        &wasm_unknown,
+        r#"
+[package]
+name = "bad-wasm-field"
+
+[paths]
+entry = "main.fab"
+
+[build]
+target = "ts"
+
+[product]
+kind = "browser-app"
+emit = "typescript"
+
+[product.wasm]
+source = "modules"
+wat2wasm = true
+"#,
+    )
+    .expect("write unknown wasm manifest");
+    let err = read_manifest(&wasm_unknown).expect_err("unknown wasm fields fail closed");
+    assert!(diagnostic_has_issue(&err, "invalid_package_manifest"));
+
+    let wasm_traversal = dir.join("wasm-traversal.toml");
+    fs::write(
+        &wasm_traversal,
+        r#"
+[package]
+name = "bad-wasm-path"
+
+[paths]
+entry = "main.fab"
+
+[build]
+target = "ts"
+
+[product]
+kind = "browser-app"
+emit = "typescript"
+
+[product.wasm]
+source = "../x"
+"#,
+    )
+    .expect("write wasm traversal manifest");
+    let manifest = read_manifest(&wasm_traversal).expect("read wasm traversal manifest");
+    let err =
+        validate_manifest(&manifest, &wasm_traversal).expect_err("unsafe wasm source path rejects");
+    assert!(diagnostic_has_issue(&err, "invalid_product_path"));
+    assert!(
+        err.args
+            .iter()
+            .any(|arg| { arg.name == "field" && arg.value == "wasm.source" })
+    );
 }
 
 #[test]

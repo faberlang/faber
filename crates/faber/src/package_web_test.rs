@@ -665,6 +665,105 @@ fn write_static_asset_roots(root: &Path) {
 
 #[cfg(feature = "hir-ts")]
 #[test]
+fn g10_web2_product_wasm_reservations_are_exclusive_and_fail_closed() {
+    let wasm_only = test_temp_dir("g10-web2-wasm-only-reservation");
+    write_browser_product_manifest(
+        &wasm_only,
+        r#"
+[product.wasm]
+source = "modules"
+"#,
+    );
+    write_static_asset_roots(&wasm_only);
+    let manifest = read_manifest(&wasm_only.join("faber.toml")).expect("manifest");
+    build_browser_product_static_assets(&wasm_only, manifest.product.as_ref().unwrap())
+        .expect("wasm-only reservation preflights without an ancestor self-collision");
+
+    let both = test_temp_dir("g10-web2-shaders-and-wasm-reservation");
+    write_browser_product_manifest(
+        &both,
+        r#"
+[product.shaders]
+source = "shaders"
+
+[product.wasm]
+source = "modules"
+"#,
+    );
+    write_static_asset_roots(&both);
+    let manifest = read_manifest(&both.join("faber.toml")).expect("manifest");
+    build_browser_product_static_assets(&both, manifest.product.as_ref().unwrap())
+        .expect("shader reservation owns wasm subtree without reserving an ancestor twice");
+
+    let collision = test_temp_dir("g10-web2-wasm-static-collision");
+    write_browser_product_manifest(
+        &collision,
+        r#"
+public = "generated/wasm"
+
+[product.wasm]
+source = "modules"
+"#,
+    );
+    fs::create_dir_all(collision.join("pages")).expect("pages");
+    fs::create_dir_all(collision.join("styles")).expect("styles");
+    fs::create_dir_all(collision.join("generated/wasm")).expect("public wasm path");
+    fs::write(collision.join("generated/wasm/user.wasm"), b"static")
+        .expect("static wasm-path asset");
+    let manifest = read_manifest(&collision.join("faber.toml")).expect("manifest");
+    let err = build_browser_product_static_assets(&collision, manifest.product.as_ref().unwrap())
+        .expect_err("static assets cannot occupy generated wasm subtree");
+    assert!(diagnostic_has_issue(&err, "product_output_collision"));
+
+    let stale_unconfigured = test_temp_dir("g10-web2-wasm-stale-unconfigured");
+    write_browser_product_manifest(&stale_unconfigured, "");
+    write_static_asset_roots(&stale_unconfigured);
+    fs::create_dir_all(stale_unconfigured.join("dist/generated")).expect("generated dir");
+    fs::write(stale_unconfigured.join("dist/generated/wasm"), b"stale").expect("stale wasm leaf");
+    let manifest = read_manifest(&stale_unconfigured.join("faber.toml")).expect("manifest");
+    let err = build_browser_product_static_assets(
+        &stale_unconfigured,
+        manifest.product.as_ref().unwrap(),
+    )
+    .expect_err("unconfigured wasm output is stale");
+    assert!(diagnostic_has_issue(&err, "product_stale_output"));
+
+    let stale_sibling = test_temp_dir("g10-web2-wasm-stale-sibling");
+    write_browser_product_manifest(
+        &stale_sibling,
+        r#"
+[product.wasm]
+source = "modules"
+"#,
+    );
+    write_static_asset_roots(&stale_sibling);
+    fs::create_dir_all(stale_sibling.join("dist/generated")).expect("generated dir");
+    fs::write(stale_sibling.join("dist/generated/x"), b"stale").expect("stale sibling leaf");
+    let manifest = read_manifest(&stale_sibling.join("faber.toml")).expect("manifest");
+    let err =
+        build_browser_product_static_assets(&stale_sibling, manifest.product.as_ref().unwrap())
+            .expect_err("wasm reservation does not own sibling generated files");
+    assert!(diagnostic_has_issue(&err, "product_stale_output"));
+
+    let stale_owned = test_temp_dir("g10-web2-wasm-stale-owned");
+    write_browser_product_manifest(
+        &stale_owned,
+        r#"
+[product.wasm]
+source = "modules"
+"#,
+    );
+    write_static_asset_roots(&stale_owned);
+    fs::create_dir_all(stale_owned.join("dist/generated/wasm")).expect("generated wasm dir");
+    fs::write(stale_owned.join("dist/generated/wasm/old.wasm"), b"stale")
+        .expect("owned subtree file");
+    let manifest = read_manifest(&stale_owned.join("faber.toml")).expect("manifest");
+    build_browser_product_static_assets(&stale_owned, manifest.product.as_ref().unwrap())
+        .expect("reserved wasm directory owns its subtree");
+}
+
+#[cfg(feature = "hir-ts")]
+#[test]
 #[ignore = "toolchain test: spawns node, tsc; run with scripta/toolchain-tests"]
 fn g10_web3_builds_controllers_json_and_browser_esm() {
     if Command::new("tsc").arg("--version").output().is_err() {
@@ -1170,7 +1269,7 @@ fn g10_web3_failed_rebuild_keeps_previous_product_usable() {
 
     // Inject a failure after each major build stage; the previous product must
     // remain complete and usable, and no partial new product may appear.
-    for stage in 1..=5 {
+    for stage in 1..=6 {
         inject_product_failure_at(stage);
         let err = build_browser_product(
             &Config::default().with_target(Target::HirTypeScript),
@@ -1227,7 +1326,7 @@ fn g10_web3_first_build_failure_leaves_no_partial_product() {
     let manifest = read_manifest(&app.join("faber.toml")).expect("manifest");
     let product = manifest.product.as_ref().expect("product");
 
-    for stage in 1..=5 {
+    for stage in 1..=6 {
         inject_product_failure_at(stage);
         let err = build_browser_product(
             &Config::default().with_target(Target::HirTypeScript),
