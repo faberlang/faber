@@ -2490,7 +2490,7 @@ fn range_product_stops_evaluating_extents_after_a_return() {
     let types = TypeTable::new();
     let integer = types.primitive(Primitive::Numerus);
     let vacuum = types.primitive(Primitive::Vacuum);
-    for return_in_start in [true, false] {
+    for (return_position, implied_start) in [(0, false), (1, false), (1, true), (2, false), (2, true)] {
         let returning = HirExpression {
             id: HirId(10),
             kind: HirExpressionKind::Block(HirBlock::simple(
@@ -2520,24 +2520,42 @@ fn range_product_stops_evaluating_extents_after_a_return() {
         let range = HirExpression {
             id: HirId(1),
             kind: HirExpressionKind::Intervallum {
-                start: Box::new(if return_in_start {
+                start: Box::new(if return_position == 0 {
                     returning.clone()
                 } else {
                     int_literal(0, integer, HirId(2))
                 }),
-                end: Box::new(if return_in_start { call.clone() } else { returning }),
-                step: Some(Box::new(call)),
+                end: Box::new(if return_position == 0 {
+                    call.clone()
+                } else if return_position == 1 {
+                    returning.clone()
+                } else {
+                    int_literal(0, integer, HirId(14))
+                }),
+                step: Some(Box::new(if return_position == 2 { returning } else { call.clone() })),
                 kind: HirRangeKind::Exclusive,
-                implied_start: !return_in_start,
+                implied_start,
             },
             ty: Some(integer),
             span: Span::default(),
         };
-        let bindings = vec![(BINDER, ITEM)];
+        let later_range = HirExpression {
+            id: HirId(15),
+            kind: HirExpressionKind::Intervallum {
+                start: Box::new(int_literal(0, integer, HirId(16))),
+                end: Box::new(call),
+                step: None,
+                kind: HirRangeKind::Inclusive,
+                implied_start: true,
+            },
+            ty: Some(integer),
+            span: Span::default(),
+        };
+        let bindings = vec![(BINDER, ITEM), (DefId(32), Symbol(8))];
         let body = HirBlock::simple(Vec::new(), None, Span::default());
         let expression = HirExpression {
             id: HirId(3),
-            kind: HirExpressionKind::IteraRange { ranges: vec![range], bindings, body, mutable: false },
+            kind: HirExpressionKind::IteraRange { ranges: vec![range, later_range], bindings, body, mutable: false },
             ty: Some(vacuum),
             span: Span::default(),
         };
