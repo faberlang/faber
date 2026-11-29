@@ -457,6 +457,23 @@ fn integer_tensor_addition_uses_the_range_rule_per_cell() {
 }
 
 #[test]
+fn integer_tensor_i16_narrowing_traps_on_element_store() {
+    let stderr = run_c_failure(
+        "main {\n    let tensor<i16, [2]> a ← [30000, 1] ↦ tensor<i16, [2]>\n    let tensor<i16, [2]> r ← a.maximum(40000)\n    print r.flatten()\n}",
+    );
+    assert!(stderr.contains("integer overflow"), "{stderr}");
+}
+
+#[test]
+fn integer_tensor_rank_three_and_empty_scalar_lifts() {
+    let source = include_str!(
+        "../../../corpus/behavior/tensor-lift/integer-rank-three-and-empty-scalar-lifts/main.fab"
+    );
+    let code = crate::test_support::program("integer_rank_three.fab", source);
+    assert_eq!(run_c_code(&code), "[9, 8, 7, 6, 5, 4, 3, 2]\n[]\n");
+}
+
+#[test]
 fn integer_tensor_scalar_subtraction_preserves_operand_order() {
     let code = crate::test_support::program(
         "tensor_int_reverse_sub.corpus.fab",
@@ -658,6 +675,50 @@ fn integer_tensor_comparisons_keep_the_shared_lift_refusal() {
         &radix_codegen_shared::not_yet_issue(radix_codegen_shared::tensor_lift_gate::ISSUE),
     );
     assert_eq!(op, ">");
+}
+
+#[test]
+fn integer_tensor_comparison_refusals_cover_operators_and_operand_orders() {
+    for (spelling, label) in [
+        ("≺", "<"),
+        ("≻", ">"),
+        ("≤", "≤"),
+        ("≥", "≥"),
+        ("≅", "≅"),
+        ("≇", "≇"),
+    ] {
+        for (left, right) in [("a", "b"), ("a", "3"), ("3", "a")] {
+            let source = format!(
+                "+++ toml\nlocale = \"la\"\n+++ faber\nincipit {{\n    sit tensor<numerus, [2]> a ← [2, 4] ↦ tensor<numerus, [2]>\n    sit tensor<numerus, [2]> b ← [3, 1] ↦ tensor<numerus, [2]>\n    sit tensor<bivalens, [2]> m ← {left} {spelling} {right}\n    nota m.flatten()\n}}\n"
+            );
+            assert_eq!(
+                rejected_shaped_lift(
+                    "tensor_int_compare_matrix.fab",
+                    &source,
+                    radix_codegen_shared::tensor_lift_gate::ISSUE,
+                ),
+                label,
+                "{left} {spelling} {right}"
+            );
+        }
+    }
+}
+
+#[test]
+fn integer_tensor_equality_keeps_its_separate_refusal() {
+    for spelling in ["≡", "≢"] {
+        let source = format!(
+            "+++ toml\nlocale = \"la\"\n+++ faber\nincipit {{\n    sit tensor<numerus, [2]> a ← [2, 4] ↦ tensor<numerus, [2]>\n    sit tensor<numerus, [2]> b ← [3, 1] ↦ tensor<numerus, [2]>\n    sit bivalens equal ← a {spelling} b\n    nota equal\n}}\n"
+        );
+        assert_eq!(
+            rejected_shaped_lift(
+                "tensor_int_equality.fab",
+                &source,
+                radix_codegen_shared::tensor_lift_gate::EQUALITY_ISSUE,
+            ),
+            spelling
+        );
+    }
 }
 
 #[test]
