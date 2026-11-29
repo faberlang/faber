@@ -125,10 +125,29 @@ fn indexed_list_kernel_arguments_bind_imported_generic_witnesses() {
         &entry,
         &crate::test_support::test_mir_seams(),
         |lowered| {
+            let program = lowered.validated.program();
+            let monomorphized_names = lowered
+                .monomorphizations
+                .iter()
+                .filter_map(|mono| {
+                    let function = program
+                        .functions
+                        .iter()
+                        .find(|function| function.id == mono.function)?;
+                    function
+                        .name
+                        .map(|name| lowered.interner.resolve(name).to_owned())
+                })
+                .collect::<Vec<_>>();
             assert!(
-                lowered.monomorphizations.len() >= 4,
-                "kv_write_row and scale_vec must instantiate from indexed mut arguments: {:?}",
-                lowered.monomorphizations
+                monomorphized_names
+                    .iter()
+                    .any(|name| name == "kv_write_row"),
+                "kv_write_row must appear among monomorphizations: {monomorphized_names:?}"
+            );
+            assert!(
+                monomorphized_names.iter().any(|name| name == "scale_vec"),
+                "scale_vec must appear among monomorphizations: {monomorphized_names:?}"
             );
         },
     )
