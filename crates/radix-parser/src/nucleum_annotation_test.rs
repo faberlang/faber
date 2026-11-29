@@ -54,9 +54,7 @@ fn first_annotation_kind(source: &str) -> AnnotationKindSnapshot {
         "expected one annotation"
     );
     match &program.statements[0].annotations[0].kind {
-        AnnotationKind::Nucleum(nucleum) => AnnotationKindSnapshot::Nucleum {
-            fragment: nucleum.is_fragment,
-        },
+        AnnotationKind::Nucleum(_nucleum) => AnnotationKindSnapshot::Nucleum,
         AnnotationKind::Statement(stmt) => AnnotationKindSnapshot::Statement {
             name: symbol_name(&result, stmt.name.name).to_owned(),
             arg_count: stmt.args.len(),
@@ -71,7 +69,7 @@ fn first_annotation_kind(source: &str) -> AnnotationKindSnapshot {
 
 #[derive(Debug, PartialEq, Eq)]
 enum AnnotationKindSnapshot {
-    Nucleum { fragment: bool },
+    Nucleum,
     Statement { name: String, arg_count: usize },
     Braced { name: String, field_count: usize },
 }
@@ -104,10 +102,25 @@ fn assert_retired_fragment(source: &str, spelling: &str) {
 }
 
 #[test]
+fn kernel_annotation_preserves_brace_shape() {
+    for (source, expected) in [
+        ("@ nucleum\nfunctio k() → vacuum { }\n", false),
+        ("@ nucleum { }\nfunctio k() → vacuum { }\n", true),
+    ] {
+        let result = parse_ok_la(source);
+        let annotation = &result.program.as_ref().unwrap().statements[0].annotations[0];
+        let AnnotationKind::Nucleum(nucleum) = &annotation.kind else {
+            panic!("expected nucleum annotation");
+        };
+        assert_eq!(nucleum.braced, expected);
+    }
+}
+
+#[test]
 fn parses_bare_kernel_sugar_as_structured_entry() {
     assert_eq!(
         first_annotation_kind("@ nucleum\nfunctio k() → vacuum { }\n"),
-        AnnotationKindSnapshot::Nucleum { fragment: false }
+        AnnotationKindSnapshot::Nucleum
     );
 }
 
@@ -147,7 +160,7 @@ fn parses_bare_fragment_braced_as_graphics_annotation() {
 fn parses_bare_kernel_braced_as_structured_entry() {
     assert_eq!(
         first_annotation_kind("@ nucleum { }\nfunctio k() → vacuum { }\n"),
-        AnnotationKindSnapshot::Nucleum { fragment: false }
+        AnnotationKindSnapshot::Nucleum
     );
 }
 

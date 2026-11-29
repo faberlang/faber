@@ -3177,21 +3177,16 @@ impl KernelTier {
     }
 }
 
-/// Structured `@ nucleum` annotation, with the optional `fragment` modifier.
-/// The modifier is typed data on this family, not an untyped annotation
-/// argument; `fragment` remains distinct from a standalone `@ fragment`
-/// annotation, which requires a user contract before it has meaning. The
-/// removed `lane` binding has no AST shape: the parser rejects its spelling.
+/// Structured `@ nucleum` annotation. The parser refuses the retired
+/// kernel-fragment spellings. This family remains distinct from a standalone
+/// `@ fragment` annotation, which requires a user contract before it has
+/// meaning. The removed `lane` binding has no AST shape: the parser rejects
+/// its spelling.
 #[derive(Debug)]
 pub struct NucleumAnnotation {
-    /// True when the `fragment` modifier is present (`@ nucleum fragment` or
-    /// `@ nucleum { fragment = verum }`).
-    pub is_fragment: bool,
     /// The kernel safety tier the author chose (`@ nucleum laxus`,
     /// `@ nucleum intutus`); [`KernelTier::Default`] when no tier word is
-    /// written. Only the sugar form carries a tier, and never together with
-    /// `fragment`: a fragment composes into an entry and takes that entry's
-    /// tier.
+    /// written. Only the sugar form carries a tier.
     pub tier: KernelTier,
     /// True when the braced record form (`@ nucleum { … }`) was authored;
     /// re-emission keeps the authored brace shape.

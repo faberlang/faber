@@ -72,8 +72,6 @@ fn is_top_level_only_declaration(kind: &StmtKind) -> bool {
 /// The default represents an unwritten mode, not a missing semantic analysis result.
 #[derive(Default)]
 struct ParsedKernelMode {
-    /// Whether the head wrote `fragment`; a fragment cannot also select a tier.
-    is_fragment: bool,
     /// Selected tier, or `Default` when no tier word was written.
     tier: KernelTier,
     /// Source mode words only; `None` means the entire mode slot was omitted.
@@ -1323,7 +1321,6 @@ impl Parser {
             .map_or(head_span, |mode_span| head_span.merge(mode_span));
         let annotation = Annotation {
             kind: AnnotationKind::Nucleum(NucleumAnnotation {
-                is_fragment: mode.is_fragment,
                 tier: mode.tier,
                 braced: false,
             }),
@@ -1340,7 +1337,7 @@ impl Parser {
     /// `kernel_head` selects the kernel mode slot between the modifier run and
     /// the posture; the parsed mode is returned so the head can synthesize the
     /// nucleum annotation. A `functio` head leaves the slot unparsed and gets
-    /// the default (no fragment, default tier, no written words) back, unused
+    /// the default (default tier, no written words) back, unused
     /// by its caller. Missing return/alternate annotations remain `None`; they are not synthesized
     /// `vacuum` types. `body == None` requires the bodyless option or `nondum_declared`.
     /// Function-owned annotations/trivia start empty because enclosing wrappers own them here.
@@ -1421,11 +1418,7 @@ impl Parser {
         }
         let tier = self.parse_kernel_mode_tier()?;
         let mode_span = (tier != KernelTier::Default).then(|| start.merge(self.previous_span()));
-        Ok(ParsedKernelMode {
-            is_fragment: false,
-            tier,
-            mode_span,
-        })
+        Ok(ParsedKernelMode { tier, mode_span })
     }
 
     /// Parse tier words in a kernel head; callable-posture words end the mode slot.
@@ -3617,8 +3610,8 @@ impl Parser {
             );
         }
 
-        // Nucleum is structured in both sugar and braced forms so the fragment
-        // modifier is typed data, not an untyped argument or a raw braced field.
+        // Nucleum is structured in both sugar and braced forms, not an
+        // untyped argument or a raw braced field.
         if matches!(annotation_identity, Some(TokenKind::Nucleum)) {
             return self.parse_nucleum_annotation();
         }
@@ -3985,7 +3978,6 @@ impl Parser {
         let tier = self.parse_nucleum_tier()?;
         self.expect_annotation_end("unexpected token after @ nucleum")?;
         Ok(AnnotationKind::Nucleum(NucleumAnnotation {
-            is_fragment: false,
             tier,
             braced: false,
         }))
@@ -4062,7 +4054,6 @@ impl Parser {
 
         self.expect_issue(&TokenKind::RBrace, "nucleum_annotation_fields_end")?;
         Ok(AnnotationKind::Nucleum(NucleumAnnotation {
-            is_fragment: false,
             tier: KernelTier::Default,
             braced: true,
         }))

@@ -3941,11 +3941,10 @@ fn annotations_include_callable_family(
 /// Device contract for one exported function declaration.
 ///
 /// The import link carries the device fact and the body channel together:
-/// a non-fragment `@ nucleum` (or the reader-locale `@ kernel` spelling) sets
+/// an `@ nucleum` (or the reader-locale `@ kernel` spelling) sets
 /// the kernel role, the `@ publica` tier sets launch visibility, and a missing
 /// declaration body is an explicit [`InterfaceBodyChannel::Missing`] — never
-/// a silent signature-only export. No kernel annotation, or only a legacy
-/// fragment payload, returns `None`.
+/// a silent signature-only export. No kernel annotation returns `None`.
 fn device_contract_from_stmt(
     stmt: &Stmt,
     decl: &crate::syntax::FuncDecl,
@@ -3954,10 +3953,7 @@ fn device_contract_from_stmt(
     let bears_entry = stmt
         .annotations
         .iter()
-        .any(|annotation| match &annotation.kind {
-            AnnotationKind::Nucleum(nucleum) => !nucleum.is_fragment,
-            _ => false,
-        });
+        .any(|annotation| matches!(annotation.kind, AnnotationKind::Nucleum(_)));
     if !bears_entry {
         return None;
     }

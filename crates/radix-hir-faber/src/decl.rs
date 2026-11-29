@@ -29,9 +29,9 @@ use crate::surface::{KeywordSurface, TypeBindingKind};
 use handroll::FxHashMap;
 use radix_codegen_shared::CodeWriter;
 use radix_hir::{
-    DefId, HirAnnotation, HirAnnotationValue, HirAvailability, HirBlock, HirConst, HirEnum,
-    HirExpressionKind, HirFunction, HirFunctionModifierKind, HirImport, HirInterface, HirItem,
-    HirItemKind, HirOwnerRef, HirParam, HirStatementKind, HirStruct, HirTestModifier, HirTypeParam,
+    DefId, HirAnnotation, HirAvailability, HirBlock, HirConst, HirEnum, HirExpressionKind,
+    HirFunction, HirFunctionModifierKind, HirImport, HirInterface, HirItem, HirItemKind,
+    HirOwnerRef, HirParam, HirStatementKind, HirStruct, HirTestModifier, HirTypeParam,
     HirTypeParamConstraint, HirTypeSite, HirTypeSlot,
 };
 use radix_lexer::{Interner, Symbol, TokenKind};
@@ -476,17 +476,7 @@ impl super::FaberCodegen<'_> {
         let Some(marker) = annotations.iter().find(|a| self.is_nucleum_annotation(a)) else {
             return;
         };
-        // The fragment modifier wins the slot exactly as it wins the role at
-        // lowering (`nucleum_role_bits`); the parser refuses a tier beside it.
-        let is_fragment = marker.fields.iter().any(|field| {
-            self.interner.resolve(field.name) == "fragment"
-                && matches!(field.value, HirAnnotationValue::Bool(true))
-        });
-        let identity = if is_fragment {
-            Some("fragment")
-        } else {
-            marker.kernel_tier(self.interner).identity()
-        };
+        let identity = marker.kernel_tier(self.interner).identity();
         if let Some(identity) = identity {
             writer.write(" ");
             writer.write(surface.contextual_keyword(identity));

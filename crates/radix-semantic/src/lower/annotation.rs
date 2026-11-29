@@ -732,7 +732,6 @@ impl Lowerer<'_> {
     }
 
     /// Carry nucleus role and non-default safety tier without deciding device-role legality.
-    /// Fragment roles force braced presentation because their role is encoded as a field.
     fn lower_nucleum_annotation(
         &mut self,
         nucleum: &NucleumAnnotation,
@@ -740,13 +739,6 @@ impl Lowerer<'_> {
     ) -> HirAnnotation {
         let family = self.intern_field_name("nucleum");
         let mut fields = Vec::new();
-        if nucleum.is_fragment {
-            fields.push(HirAnnotationField {
-                name: self.intern_field_name("fragment"),
-                value: HirAnnotationValue::Bool(true),
-                span,
-            });
-        }
         // The tier is carried as its Latin keyword identity (`laxus`,
         // `intutus`); the default tier writes nothing.
         if let Some(identity) = nucleum.tier.identity() {
@@ -757,12 +749,8 @@ impl Lowerer<'_> {
             });
         }
         // Authored brace shape: `@ nucleum { … }` keeps braces; the sugar
-        // markers (`@ kernel`, `@ kernel laxus`) stay bare. A fragment rides
-        // a field, and the canonical emitter writes fields as one braced
-        // record — the only fragment round trip — so every fragment-bearing
-        // kernel (sugar, braced record, or the declaration head's mode
-        // word) lowers to the braced record.
-        let braced = nucleum.braced || nucleum.is_fragment;
+        // markers (`@ kernel`, `@ kernel laxus`) stay bare.
+        let braced = nucleum.braced;
         let mut annotation = HirAnnotation::with_fields(family, fields, span);
         annotation.brace_authored = braced;
         annotation

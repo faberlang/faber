@@ -45,7 +45,7 @@ impl KeywordPack for EnKernelHeadPack {
 }
 
 /// The single kernel annotation riding a statement, with its parsed shape.
-fn kernel_annotation(stmt: &Stmt) -> (bool, KernelTier) {
+fn kernel_annotation(stmt: &Stmt) -> KernelTier {
     let [annotation] = &stmt.annotations[..] else {
         panic!(
             "expected exactly one annotation on the kernel declaration, got {}",
@@ -53,7 +53,7 @@ fn kernel_annotation(stmt: &Stmt) -> (bool, KernelTier) {
         );
     };
     match &annotation.kind {
-        AnnotationKind::Nucleum(nucleum) => (nucleum.is_fragment, nucleum.tier),
+        AnnotationKind::Nucleum(nucleum) => nucleum.tier,
         other => panic!("expected a synthesized nucleum annotation, got {other:?}"),
     }
 }
@@ -77,7 +77,7 @@ fn kernel_head_parses_as_function_with_synthesized_marker() {
     assert_eq!(program.statements[0].annotations.len(), 1);
     assert_eq!(
         kernel_annotation(&program.statements[0]),
-        (false, KernelTier::Default)
+        KernelTier::Default
     );
     assert!(
         func.body.is_some(),
@@ -94,11 +94,11 @@ fn kernel_head_tier_words_carry_tiers() {
     };
     assert_eq!(
         tier("nucleum k(f32 x) laxus → f32 { redde x }\n"),
-        (false, KernelTier::Relaxed)
+        KernelTier::Relaxed
     );
     assert_eq!(
         tier("nucleum k(f32 x) intutus → f32 { redde x }\n"),
-        (false, KernelTier::Unsafe)
+        KernelTier::Unsafe
     );
 }
 
@@ -139,7 +139,7 @@ fn kernel_head_takes_generic_parameters_and_modifiers_before_the_mode() {
     assert_eq!(func.modifiers.len(), 1);
     assert_eq!(
         kernel_annotation(&program.statements[0]),
-        (false, KernelTier::Relaxed)
+        KernelTier::Relaxed
     );
 }
 
@@ -231,7 +231,6 @@ fn english_kernel_head_spellings_parse() {
     };
     assert!(matches!(stmt.kind, StmtKind::Func(_)));
     assert_eq!(nucleum.tier, KernelTier::Relaxed);
-    assert!(!nucleum.is_fragment);
 }
 
 #[test]
