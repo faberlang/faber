@@ -270,6 +270,173 @@ fn every_documented_performance_scenario_has_a_valid_manifest() {
 }
 
 #[test]
+fn bench_gpu_manifest_validation_covers_real_suite() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/bench-gpu")
+        .canonicalize()
+        .expect("bench-gpu corpus root");
+    let expected = bench_gpu_expected_manifests(&root).expect("documented bench-gpu scenarios");
+    assert_eq!(
+        expected.len(),
+        22,
+        "expected bench-gpu scenario manifest set"
+    );
+    validate_manifest_suite(&root, &expected.into_iter().collect::<Vec<_>>())
+        .expect("all documented bench-gpu scenarios have valid manifests");
+}
+
+#[test]
+fn bench_gpu_manifest_validation_rejects_broken_suites() {
+    let (temp, manifest) = bench_gpu_manifest_fixture();
+    std::fs::remove_file(&manifest).expect("remove manifest");
+    let error = validate_manifest_suite(temp.path(), std::slice::from_ref(&manifest))
+        .expect_err("missing manifest must fail");
+    assert!(error.contains("case.toml"), "{error}");
+
+    let (temp, manifest) = bench_gpu_manifest_fixture();
+    std::fs::write(&manifest, "[perf\n").expect("write malformed manifest");
+    assert!(validate_manifest_suite(temp.path(), std::slice::from_ref(&manifest)).is_err());
+
+    let (temp, manifest) = bench_gpu_manifest_fixture();
+    std::fs::write(
+        &manifest,
+        "version = 1\nid = \"sample\"\ninput = \"faber\"\n",
+    )
+    .expect("write manifest without perf section");
+    assert!(validate_manifest_suite(temp.path(), std::slice::from_ref(&manifest)).is_err());
+
+    let (temp, manifest) = bench_gpu_manifest_fixture();
+    let invalid_variant = VALID.replace("directory = \"faber\"", "directory = \"missing\"");
+    std::fs::write(&manifest, invalid_variant).expect("write invalid variant manifest");
+    let error = validate_manifest_suite(temp.path(), std::slice::from_ref(&manifest))
+        .expect_err("missing variant package must fail");
+    assert!(error.contains("variant"), "{error}");
+
+    let (temp, manifest) = bench_gpu_manifest_fixture();
+    let invalid_variant = VALID.replace("device = \"cpu\"", "device = \"unknown\"");
+    std::fs::write(&manifest, invalid_variant).expect("write invalid variant manifest");
+    assert!(validate_manifest_suite(temp.path(), std::slice::from_ref(&manifest)).is_err());
+
+    let (temp, manifest) = bench_gpu_manifest_fixture();
+    let fixed_input = VALID.replace(
+        "[perf.input]\ncommand = \"printf '%s\\\\n' {size} > {output}\"",
+        "[perf.input]\nfile = \"input.txt\"",
+    );
+    assert_ne!(
+        fixed_input, VALID,
+        "fixed-input manifest fixture replacement"
+    );
+    std::fs::write(&manifest, fixed_input).expect("write fixed-input manifest");
+    let error = validate_manifest_suite(temp.path(), std::slice::from_ref(&manifest))
+        .expect_err("missing fixed input must fail");
+    assert!(error.contains("input.txt"), "{error}");
+
+    let (temp, manifest) = bench_gpu_manifest_fixture();
+    let unexpected = temp.path().join("undocumented");
+    std::fs::create_dir_all(&unexpected).expect("undocumented scenario dir");
+    std::fs::write(unexpected.join("case.toml"), VALID).expect("undocumented manifest");
+    let error = validate_manifest_suite(temp.path(), std::slice::from_ref(&manifest))
+        .expect_err("unexpected discovered manifest must fail");
+    assert!(error.contains("discovery mismatch"), "{error}");
+}
+
+fn bench_gpu_expected_manifests(
+    root: &std::path::Path,
+) -> Result<std::collections::BTreeSet<std::path::PathBuf>, String> {
+    let mut scenarios = std::collections::BTreeSet::new();
+    for entry in std::fs::read_dir(root).map_err(|error| format!("{}: {error}", root.display()))? {
+        let entry = entry.map_err(|error| format!("{}: {error}", root.display()))?;
+        if entry
+            .file_type()
+            .map_err(|error| error.to_string())?
+            .is_dir()
+            && entry.file_name() != "receipts"
+            && entry.path().join("README.md").is_file()
+        {
+            scenarios.insert(entry.path());
+        }
+    }
+    for name in [
+        "01-saxpy",
+        "02-grid-reduce",
+        "03-scan",
+        "04-gemm",
+        "05-gemv",
+        "06-rows",
+        "07-a2-microsim",
+        "09-placement",
+    ] {
+        scenarios.insert(root.join(name));
+    }
+    Ok(scenarios
+        .into_iter()
+        .map(|scenario| scenario.join("case.toml"))
+        .collect())
+}
+
+fn validate_manifest_suite(
+    root: &std::path::Path,
+    expected: &[std::path::PathBuf],
+) -> Result<(), String> {
+    for manifest_path in expected {
+        let scenario = manifest_path.parent().expect("manifest scenario directory");
+        let text = std::fs::read_to_string(manifest_path)
+            .map_err(|error| format!("{}: cannot read case.toml: {error}", scenario.display()))?;
+        let manifest = parse_manifest(&text)
+            .map_err(|error| format!("{}: invalid case.toml: {error}", scenario.display()))?;
+        let cases_root = scenario.join(&manifest.cases_dir);
+        for variant in &manifest.variant {
+            let package = cases_root.join(&variant.directory).join("faber.toml");
+            if !package.is_file() {
+                return Err(format!(
+                    "{}: variant {} package manifest is missing: {}",
+                    scenario.display(),
+                    variant.name,
+                    package.display()
+                ));
+            }
+        }
+        if let Some(input) = &manifest.input.file {
+            let input_path = cases_root.join(input);
+            if !input_path.is_file() {
+                return Err(format!(
+                    "{}: fixed input is missing: {}",
+                    scenario.display(),
+                    input_path.display()
+                ));
+            }
+        }
+    }
+
+    let expected: std::collections::BTreeSet<_> = expected.iter().cloned().collect();
+    let discovered: std::collections::BTreeSet<_> =
+        super::discover_manifests(root)?.into_iter().collect();
+    if expected != discovered {
+        let missing: Vec<_> = expected.difference(&discovered).collect();
+        let unexpected: Vec<_> = discovered.difference(&expected).collect();
+        return Err(format!(
+            "manifest discovery mismatch: missing {missing:?}; unexpected {unexpected:?}"
+        ));
+    }
+    Ok(())
+}
+
+fn bench_gpu_manifest_fixture() -> (tempfile::TempDir, std::path::PathBuf) {
+    let temp = tempfile::tempdir().expect("temp bench-gpu root");
+    let scenario = temp.path().join("sample");
+    std::fs::create_dir_all(scenario.join("faber")).expect("variant package directory");
+    std::fs::write(scenario.join("README.md"), "# sample\n").expect("scenario README");
+    std::fs::write(
+        scenario.join("faber/faber.toml"),
+        "[package]\nname = \"sample\"\nversion = \"0.1.0\"\nedition = \"2026\"\n",
+    )
+    .expect("variant package manifest");
+    let manifest = scenario.join("case.toml");
+    std::fs::write(&manifest, VALID).expect("valid scenario manifest");
+    (temp, manifest)
+}
+
+#[test]
 fn manifest_rejects_missing_required_keys_and_unknown_keys() {
     let missing = VALID.replace("run = \"echo run\"\n", "");
     assert!(
