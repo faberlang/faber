@@ -17,7 +17,17 @@ locale = "en"
 class Workspace<size D, size H, size DH, size V, size A, size N, size Q> {
     mut tensor<f32, [D, H]> k
     mut tensor<f32, [DH, V]> v
-    mut tensor<f32, [A, N]> q
+    mut tensor<f32, [N, Q]> q
+}
+"#;
+
+const OTHER: &str = r#"+++ toml
+locale = "en"
+
++++ faber
+@ public
+class Workspace<size A, size B> {
+    mut tensor<f32, [A, B]> k
 }
 "#;
 
@@ -38,7 +48,7 @@ class LocalWorkspace<size D, size QD, size KVD> {
 fn build() → token.Workspace<size 2, size 3, size 4, size 5, size 6, size 7, size 8> {
     let tensor<f32, [2, 3]> k ← tf32[2, 3] {}
     let tensor<f32, [4, 5]> v ← tf32[4, 5] {}
-    let tensor<f32, [6, 7]> q ← tf32[6, 7] {}
+    let tensor<f32, [7, 8]> q ← tf32[7, 8] {}
     let tensor<f32, [2]> lxn ← tf32[2] {}
     let tensor<f32, [3]> lq ← tf32[3] {}
     let tensor<f32, [4]> lk ← tf32[4] {}
@@ -59,12 +69,18 @@ fn build() → token.Workspace<size 2, size 3, size 4, size 5, size 6, size 7, s
 
 +++ faber test
 import from "./token"
+import from "./other"
 
 test "imported size class field projection" {
     let token.Workspace<size 2, size 3, size 4, size 5, size 6, size 7, size 8> ws ← build()
     let tensor<f32, [2, 3]> kk ← ws.k
     let tensor<f32, [4, 5]> vv ← ws.v
-    let tensor<f32, [6, 7]> qq ← ws.q
+    let tensor<f32, [7, 8]> qq ← ws.q
+    let tensor<f32, [2, 3]> o23 ← tf32[2, 3] {}
+    let other.Workspace<size 2, size 3> ow ← other.Workspace<size 2, size 3> {
+        k = o23
+    }
+    let tensor<f32, [2, 3]> okk ← ow.k
     assert kk.get([0, 0]) ≡ 0.0 ∷ f32
 }
 "#;
@@ -102,6 +118,7 @@ kind = "bin"
     .expect("write faber.toml");
     fs::write(src.join("token.fab"), TOKEN).expect("write token.fab");
     fs::write(src.join("sheet.fab"), SHEET).expect("write sheet.fab");
+    fs::write(src.join("other.fab"), OTHER).expect("write other.fab");
     fs::write(src.join("main.fab"), MAIN).expect("write main.fab");
     dir.to_path_buf()
 }

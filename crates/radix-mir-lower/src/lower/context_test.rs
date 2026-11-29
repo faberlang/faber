@@ -21,15 +21,15 @@ use radix_mir::{MirCallee, MirFunction, MirFunctionId, MirLocal, MirProgram, Mir
 use radix_runtime_contract::display_tokens::DisplayTokens;
 use radix_semantic::analyzed_application::PackageImportIdentities;
 use radix_semantic::file_interface::{
-    FileExport, FileExportKind, FileInterface, InterfaceCallable, InterfaceConstValue, InterfaceMethodExport,
-    InterfaceStructExport, InterfaceTypeSnapshot,
+    FileExport, FileExportKind, FileInterface, InterfaceCallable, InterfaceConstValue, InterfaceGenericParam,
+    InterfaceIndexSnapshot, InterfaceMethodExport, InterfaceStructExport, InterfaceStructField, InterfaceTypeSnapshot,
 };
 use radix_semantic::passes::kernel_requirements::KernelRequirementsReport;
 use radix_semantic::{
     AnalysisStamp, AnnotationContractMetadata, FunctionFactTable, FunctionProvenanceTable, QualifiedIdentityTable,
     RadixLaneMetadata, ResolvedUseIndex, Resolver, ShapeObligationTable,
 };
-use radix_syntax::Visibility;
+use radix_syntax::{GenericParamKind, Visibility};
 use std::collections::BTreeMap;
 
 const PRODUCT: &str = "probe";
@@ -395,6 +395,204 @@ fn wildcard_alias_import_records_identity_under_the_binding() {
         Some(1),
         "provider import must carry the binding-resolved call targets"
     );
+}
+
+/// An imported class with several size parameters keeps its declaration
+/// parameter list in order, and a field projection through an `Applied`
+/// instance substitutes those arguments into the field shape.
+///
+/// The interface is installed the way a library module reaches a consumer:
+/// `struct_type_params` comes from the struct export, not from a local class
+/// declaration. The field shape names the last two parameters, so a missing
+/// parameter, a reordered list, or a truncated `Applied` argument list makes
+/// the `[C, P]` field shape differ from `[8, 4]` and the program fails
+/// validation.
+#[test]
+fn imported_size_generic_struct_registers_ordered_params_and_validates_projection() {
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+    let mut resolver = Resolver::new();
+    let param_names = ["D", "QD", "KVD", "F", "H", "C", "P"];
+    let size_param = |name: &str| InterfaceGenericParam { name: name.to_owned(), kind: GenericParamKind::Magnitudo };
+    let tensor = |axes: Vec<&str>| {
+        InterfaceTypeSnapshot::Tensor(
+            Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Fractus)),
+            InterfaceIndexSnapshot::Tuple(
+                axes.into_iter()
+                    .map(|axis| InterfaceIndexSnapshot::Param(axis.to_owned()))
+                    .collect(),
+            ),
+        )
+    };
+    let field = |name: &str, ty: InterfaceTypeSnapshot| InterfaceStructField {
+        name: name.to_owned(),
+        ty,
+        optional: false,
+        required: true,
+        default: None,
+        modifier: None,
+        visibility: radix_syntax::MemberVisibility::Publica,
+    };
+    let mut interface = FileInterface::new();
+    interface.insert(FileExport {
+        name: "Workspace".to_owned(),
+        kind: FileExportKind::Struct(InterfaceStructExport {
+            is_json: false,
+            implements: Vec::new(),
+            name: "Workspace".to_owned(),
+            params: param_names.iter().map(|name| size_param(name)).collect(),
+            fields: vec![field("hcdom", tensor(vec!["C", "P"])), field("k", tensor(vec!["KVD"]))],
+            methods: Vec::new(),
+            annotation_contract: None,
+        }),
+    });
+    resolver
+        .set_file_interfaces_from_snapshots(
+            &BTreeMap::from([("decode_token".to_owned(), interface)]),
+            &mut interner,
+            &mut types,
+        )
+        .expect("the package struct interface installs");
+    let namespace = interner.intern("decode_token");
+    let (owner_def, _, _, imported_params) = resolver
+        .imported_file_structs_for_namespace(namespace)
+        .into_iter()
+        .next()
+        .expect("the package exports Workspace");
+    assert_eq!(
+        imported_params
+            .iter()
+            .map(|param| interner.resolve(*param))
+            .collect::<Vec<_>>(),
+        param_names.to_vec(),
+        "the imported struct must carry its declaration params in order"
+    );
+
+    let dims = [64, 64, 32, 64, 2, 8, 4].map(|value| types.intern_index(IndexExpr::Literal(value)));
+    let nominal = types.find_struct(owner_def).expect("Workspace type");
+    let applied =
+        MirType::semantic(types.intern(Type::Applied(nominal, dims.iter().copied().map(AppliedArg::Size).collect())));
+    let expected_shape = types.intern_index(IndexExpr::Tuple(vec![dims[5], dims[6]]));
+    let expected = MirType::semantic(types.tensor_with_shape(types.primitive(Primitive::Fractus), expected_shape));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let field = interner.intern("hcdom");
+
+    let path = interner.intern("gradus:decode_token");
+    let binding = interner.intern("dt");
+    let import_def = DefId(50);
+    let hir = HirModule {
+        items: vec![HirItem {
+            id: HirId(1),
+            def_id: DefId(51),
+            annotations: Vec::new(),
+            kind: HirItemKind::Import(HirImport {
+                path,
+                visibility: Visibility::Privata,
+                items: vec![HirImportItem { def_id: import_def, name: binding, alias: None }],
+                selective: false,
+                target: None,
+            }),
+            span: Span::default(),
+        }],
+        entry: None,
+        entry_annotations: Vec::new(),
+        entry_args_name: None,
+        entry_is_async: false,
+    };
+    let view = AnalyzedModuleApplicationView {
+        stamp: AnalysisStamp::from_persisted(1),
+        hir: &hir,
+        types: &types,
+        shape_obligations: &ShapeObligationTable::default(),
+        kernel_requirements: &KernelRequirementsReport::default(),
+        kernel_eligibility: &radix_semantic::passes::kernel_eligibility::KernelEligibilityReport::default(),
+        tensor_edge_policies: &TensorEdgePolicyTable::default(),
+        resolver: &resolver,
+        annotation_contracts: &AnnotationContractMetadata::default(),
+        libraries: &LibraryRegistry::default(),
+        function_facts: &FunctionFactTable::default(),
+        resolved_uses: &ResolvedUseIndex::default(),
+        qualified_identities: &QualifiedIdentityTable::default(),
+        package_import_identities: None,
+        provenance: &FunctionProvenanceTable::default(),
+        radix_lanes: &RadixLaneMetadata::default(),
+        gpu_builtins: &[],
+        cli_program: None,
+        display_tokens: &DisplayTokens::latin(),
+        interner: &interner,
+    };
+    let maps = LoweringContextMaps::collect(view);
+    let params = maps
+        .validation
+        .struct_type_params
+        .get(&owner_def)
+        .expect("the imported struct registers its declaration params");
+    assert_eq!(
+        params
+            .iter()
+            .map(|param| interner.resolve(*param))
+            .collect::<Vec<_>>(),
+        param_names.to_vec(),
+        "lowering must register the imported size params in declaration order"
+    );
+
+    let program = MirProgram {
+        functions: vec![MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: Vec::new(),
+            locals: vec![
+                MirLocal {
+                    id: radix_mir::MirLocalId(0),
+                    ty: applied,
+                    name: None,
+                    mutable: false,
+                    span: Span::default(),
+                },
+                MirLocal {
+                    id: radix_mir::MirLocalId(1),
+                    ty: expected,
+                    name: None,
+                    mutable: false,
+                    span: Span::default(),
+                },
+            ],
+            temps: Vec::new(),
+            blocks: vec![radix_mir::MirBlock {
+                id: radix_mir::MirBlockId(0),
+                statements: vec![radix_mir::MirStatement {
+                    kind: MirStatementKind::Assign {
+                        place: MirPlace {
+                            base: MirPlaceBase::Local(radix_mir::MirLocalId(1)),
+                            projections: Vec::new(),
+                        },
+                        value: MirValue {
+                            id: MirValueId(0),
+                            kind: MirValueKind::Operand(MirOperand::Place(MirPlace {
+                                base: MirPlaceBase::Local(radix_mir::MirLocalId(0)),
+                                projections: vec![MirProjection::Field(field)],
+                            })),
+                            ty: expected,
+                            span: Span::default(),
+                        },
+                    },
+                    span: Span::default(),
+                }],
+                terminator: MirTerminator { kind: MirTerminatorKind::Return(None), span: Span::default() },
+                span: Span::default(),
+            }],
+            return_ty: vacuum,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            shader_stage: None,
+            span: Span::default(),
+        }],
+    };
+    validate_program(&program, &maps.validation).unwrap_or_else(|errors| {
+        panic!("an imported size-generic field projection must validate: {errors:?}");
+    });
 }
 
 #[test]

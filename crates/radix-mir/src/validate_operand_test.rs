@@ -548,6 +548,75 @@ fn applied_field_projection_substitutes_type_and_size_arguments() {
         == "mir_validation_applied_struct_field_projection_is_missing_field_metadata"));
 }
 
+/// An imported class with several `size` parameters registers its parameter
+/// list in declaration order, and a projection through an `Applied` instance
+/// substitutes every argument into the field shape.
+///
+/// The context shape mirrors the imported-file path: `struct_type_params`
+/// holds the declaration's parameter symbols and the raw field type keeps
+/// `IndexExpr::Param` references. The field shape names the last two
+/// parameters, so a truncated, reordered, or partially registered argument list
+/// cannot satisfy the expected `[8, 4]` hint.
+#[test]
+fn imported_applied_size_class_field_projection_substitutes_all_arguments() {
+    let mut types = TypeTable::new();
+    let param_names = [
+        Symbol(60),
+        Symbol(61),
+        Symbol(62),
+        Symbol(63),
+        Symbol(64),
+        Symbol(65),
+        Symbol(66),
+    ];
+    let field = Symbol(70);
+    let element = types.primitive(Primitive::Fractus);
+    let penultimate = types.intern_index(IndexExpr::Param(param_names[5]));
+    let last = types.intern_index(IndexExpr::Param(param_names[6]));
+    let shape = types.intern_index(IndexExpr::Tuple(vec![penultimate, last]));
+    let raw_field = MirType::semantic(types.tensor_with_shape(element, shape));
+    let dims = [64, 64, 32, 64, 2, 8, 4].map(|value| types.intern_index(IndexExpr::Literal(value)));
+    let nominal = types.intern(Type::Struct(DefId(40)));
+    let applied = MirType::semantic(types.intern(Type::Applied(
+        nominal,
+        dims.iter().copied().map(AppliedArg::Size).collect(),
+    )));
+    let expected_shape = types.intern_index(IndexExpr::Tuple(vec![dims[5], dims[6]]));
+    let expected = MirType::semantic(types.tensor_with_shape(element, expected_shape));
+    let truncated = MirType::semantic(types.intern(Type::Applied(
+        nominal,
+        dims[..6].iter().copied().map(AppliedArg::Size).collect(),
+    )));
+    let mut context = MirValidationContext::new(&types);
+    context
+        .struct_fields
+        .insert(DefId(40), [(field, raw_field)].into_iter().collect());
+    context
+        .struct_type_params
+        .insert(DefId(40), param_names.to_vec());
+    let program = MirProgram {
+        functions: Vec::new(),
+    };
+    let mut validator = Validator {
+        program: &program,
+        context: &context,
+        errors: Vec::new(),
+        existing_type_index: std::cell::OnceCell::new(),
+    };
+    assert_eq!(
+        validator.project_field(applied, field, Span::default()),
+        Some(expected)
+    );
+    assert_eq!(validator.errors, Vec::new());
+    assert_eq!(
+        validator.project_field(truncated, field, Span::default()),
+        None,
+        "an argument list missing the seventh size must not substitute the field shape"
+    );
+    assert!(validator.errors.iter().any(|error| error.issue
+        == "mir_validation_applied_struct_field_projection_type_argument_count_mismatch"));
+}
+
 // -----------------------------------------------------------------------
 // N7E-3 – policy-float cells are numeric float types in MIR
 // -----------------------------------------------------------------------
