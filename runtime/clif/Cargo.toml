@@ -25,3 +25,4 @@ faber-leaf = { path = "../../crates/faber-leaf" }
 radix-runtime-contract = { path = "../../crates/radix-runtime-contract" }
 regex = "1"
 regex-syntax = "0.8"
+

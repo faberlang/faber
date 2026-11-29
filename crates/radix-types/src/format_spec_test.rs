@@ -492,3 +492,33 @@ fn decimal_render_table() {
         );
     }
 }
+
+#[test]
+fn existing_radix_guards_and_malformed_combinations_remain_rejected() {
+    for text in ["07dX", "02xX", "08b2", "04oo", "07d."] {
+        assert_eq!(
+            parse_format_spec(text),
+            Err(FormatSpecError::Malformed),
+            "{text}"
+        );
+    }
+    for kind in ['x', 'b', 'o'] {
+        let spec = parse_format_spec(&kind.to_string()).unwrap();
+        for subject in [
+            FormatSubject::Float,
+            FormatSubject::Decimal,
+            FormatSubject::Text,
+        ] {
+            assert_eq!(
+                validate_format_spec(&spec, subject),
+                Err(FormatSpecError::PartNotAllowed(FormatSpecPart::Kind)),
+                "{kind} {subject:?}"
+            );
+        }
+        let precision = parse_format_spec(&format!(".2{kind}")).unwrap();
+        assert_eq!(
+            validate_format_spec(&precision, FormatSubject::Signed),
+            Err(FormatSpecError::PartNotAllowed(FormatSpecPart::Precision))
+        );
+    }
+}

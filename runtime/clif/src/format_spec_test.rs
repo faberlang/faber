@@ -114,3 +114,86 @@ fn decimal_and_upper_hex_integer_runtime_building_blocks() {
     );
     assert!(parse_format_spec("07dX").is_err());
 }
+
+#[test]
+fn integer_renderers_match_independent_reference_for_all_ruled_bases() {
+    use super::{FormatAlign, Magnus, render_magnus};
+    use crate::rust_format::{Fmt, int, magnus};
+
+    for kind in ['d', 'x', 'X', 'b', 'o'] {
+        for prefix in ["", "07", "+08", "*<9", "·^10", ">5"] {
+            let text = format!("{prefix}{kind}");
+            let spec = layout(&text);
+            let rust_spec = Fmt {
+                fill: spec.fill,
+                align: match spec.align.unwrap_or(FormatAlign::Right) {
+                    FormatAlign::Left => '<',
+                    FormatAlign::Right => '>',
+                    FormatAlign::Center => '^',
+                },
+                plus: spec.plus,
+                zero: spec.zero,
+                width: spec.width.unwrap_or(0),
+                precision: spec.precision,
+                kind,
+            };
+            for value in [i128::MIN, -255, -1, 0, 1, 255, i128::MAX] {
+                let magnitude = value.unsigned_abs();
+                let digits = match kind {
+                    'd' => format!("{magnitude}"),
+                    'x' => format!("{magnitude:x}"),
+                    'X' => format!("{magnitude:X}"),
+                    'b' => format!("{magnitude:b}"),
+                    'o' => format!("{magnitude:o}"),
+                    _ => unreachable!(),
+                };
+                let sign = if value < 0 {
+                    "-"
+                } else if spec.plus {
+                    "+"
+                } else {
+                    ""
+                };
+                let pad = spec
+                    .width
+                    .unwrap_or(0)
+                    .saturating_sub(sign.len() + digits.len());
+                let fill = spec.fill.to_string();
+                let expected = if spec.zero {
+                    format!("{sign}{}{digits}", "0".repeat(pad))
+                } else {
+                    let left = match spec.align.unwrap_or(FormatAlign::Right) {
+                        FormatAlign::Left => 0,
+                        FormatAlign::Right => pad,
+                        FormatAlign::Center => pad / 2,
+                    };
+                    format!(
+                        "{}{sign}{digits}{}",
+                        fill.repeat(left),
+                        fill.repeat(pad - left)
+                    )
+                };
+                let big = Magnus::from(value);
+                assert_eq!(
+                    render_integer(value, &spec),
+                    expected,
+                    "CLIF {value} {text}"
+                );
+                assert_eq!(
+                    render_magnus(&big, &spec),
+                    expected,
+                    "CLIF inf {value} {text}"
+                );
+                assert_eq!(int(value, rust_spec), expected, "Rust {value} {text}");
+                assert_eq!(magnus(&big, rust_spec), expected, "Rust inf {value} {text}");
+            }
+        }
+    }
+}
+
+#[test]
+fn existing_radix_guards_and_malformed_combinations_remain_rejected() {
+    for text in ["07dX", "02xX", "08b2", "04oo", "07d."] {
+        assert!(parse_format_spec(text).is_err(), "CLIF {text}");
+    }
+}
