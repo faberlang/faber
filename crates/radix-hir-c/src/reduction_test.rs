@@ -950,6 +950,58 @@ fn implied_lockstep_reductions() {
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("range step must be positive"));
 
+    // A third axis must be validated even when both earlier axes are empty.
+    let mut late_bad_step = bad_step.clone();
+    let E::Reduction { lockstep, .. } = &mut reduction_mut(&mut late_bad_step, 0).kind else {
+        panic!("reduction")
+    };
+    let invalid = lockstep[0].clone();
+    let E::Intervallum {
+        start,
+        end,
+        step,
+        kind,
+        ..
+    } = &mut lockstep[0].source.kind
+    else {
+        panic!("range")
+    };
+    let E::Literal(radix_hir::HirLiteral::Int(start_value)) = start.kind else {
+        panic!("integer start")
+    };
+    integer(end, start_value);
+    *kind = radix_hir::HirRangeKind::Exclusive;
+    *step = None;
+    lockstep.push(invalid);
+    let code = crate::CCodegen::new(&late_bad_step, &analyzed.interner)
+        .generate(&late_bad_step, &analyzed.types, &analyzed.interner)
+        .unwrap()
+        .code;
+    let output = crate::test_support::run_c_output(&code);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("range step must be positive"));
+
+    // A mismatch in the third axis must not be overlooked.
+    let mut late_mismatch = analyzed.hir.clone();
+    let E::Reduction { lockstep, .. } = &mut reduction_mut(&mut late_mismatch, 0).kind else {
+        panic!("reduction")
+    };
+    lockstep.push(lockstep[0].clone());
+    let E::Intervallum { end, .. } = &mut lockstep[1].source.kind else {
+        panic!("range")
+    };
+    integer(end, 2);
+    let code = crate::CCodegen::new(&late_mismatch, &analyzed.interner)
+        .generate(&late_mismatch, &analyzed.types, &analyzed.interner)
+        .unwrap()
+        .code;
+    let output = crate::test_support::run_c_output(&code);
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("iteration sources must have equal length")
+    );
+
     let mut bodyless = analyzed.hir.clone();
     {
         let radix_hir::HirExpressionKind::Reduction { binding, body, .. } =
