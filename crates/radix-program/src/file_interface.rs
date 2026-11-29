@@ -260,6 +260,12 @@ pub fn extract_file_interface_with_identity(
         collect_exported_comparable_type_params(analysis, &public_exports);
     interface.function_param_names =
         collect_exported_function_param_names(analysis, &public_exports);
+    interface.unbound_size_params = radix_module::codegen::collect_ts_unbound_size_params(
+        &analysis.hir,
+        &analysis.types,
+        &analysis.interner,
+        &public_exports,
+    );
 
     Ok(interface)
 }

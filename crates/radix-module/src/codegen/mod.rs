@@ -549,13 +549,7 @@ pub fn generate_from_analyzed_with_host(
                 if let Some(identity) = analysis.module_identity() {
                     r#gen.set_module_identity(format_module_identity(identity));
                 }
-                register_cross_file_defids(
-                    &mut r#gen,
-                    hir,
-                    analysis.types(),
-                    analysis.resolver(),
-                    analysis.libraries(),
-                );
+                register_cross_file_defids(&mut r#gen, hir, analysis.resolver(), analysis.libraries());
                 let output = r#gen.generate(hir, analysis.types(), &module_interner)?;
                 Ok(crate::Output::TypeScript(crate::TypeScriptOutput { code: output.code }))
             }
@@ -778,7 +772,6 @@ pub(crate) fn format_module_identity(identity: &crate::file_interface::Interface
 fn register_cross_file_defids(
     r#gen: &mut ts::TsCodegen<'_>,
     hir: &HirModule,
-    types: &radix_types::TypeTable,
     resolver: &crate::semantic::Resolver,
     libraries: &crate::hir::LibraryRegistry,
 ) {
@@ -854,56 +847,64 @@ fn register_cross_file_defids(
                 if sig.err.is_some() {
                     r#gen.register_external_failable_fn(import_item.def_id, member);
                 }
-                let unbound_sizes = count_unbound_return_shape_sizes(sig, types);
-                if unbound_sizes > 0 {
-                    r#gen.register_external_size_params(import_item.def_id, member, unbound_sizes);
+                if let Some(params) = resolver.namespace_file_function_unbound_size_params(binding, member)
+                    && !params.is_empty()
+                {
+                    let external_params = params
+                        .iter()
+                        .map(|&(index, name, whole_shape)| radix_hir_ts::ExternalSizeParam { index, name, whole_shape })
+                        .collect();
+                    r#gen.register_external_size_params(import_item.def_id, member, external_params);
                 }
             }
         }
     }
 }
 
+/// Collect TypeScript unbound runtime size parameter descriptors for exported
+/// functions, or an empty map when `hir-ts` is not enabled.
 #[cfg(feature = "hir-ts")]
-fn count_unbound_return_shape_sizes(sig: &crate::semantic::types::FuncSig, types: &radix_types::TypeTable) -> usize {
-    fn index_mentions(
-        index: radix_types::IndexId,
-        target: crate::lexer::Symbol,
-        types: &radix_types::TypeTable,
-    ) -> bool {
-        match types.get_index(index) {
-            radix_types::IndexExpr::Param(name) => *name == target,
-            radix_types::IndexExpr::Tuple(dims) => dims.iter().any(|d| index_mentions(*d, target, types)),
-            radix_types::IndexExpr::Affine { base, .. } => index_mentions(*base, target, types),
-            radix_types::IndexExpr::Divide { numerator, .. } => index_mentions(*numerator, target, types),
-            _ => false,
+#[must_use]
+pub fn collect_ts_unbound_size_params(
+    hir: &HirModule,
+    types: &radix_types::TypeTable,
+    interner: &crate::lexer::Interner,
+    public_exports: &std::collections::BTreeSet<&String>,
+) -> std::collections::BTreeMap<String, Vec<(usize, String, bool)>> {
+    let mut out = std::collections::BTreeMap::new();
+    for item in &hir.items {
+        let crate::hir::HirItemKind::Function(func) = &item.kind else {
+            continue;
+        };
+        let name = interner.resolve(func.name).to_owned();
+        if !public_exports.contains(&name) {
+            continue;
+        }
+        let params = ts::unbound_size_param_descriptors(types, func);
+        if !params.is_empty() {
+            out.insert(
+                name,
+                params
+                    .into_iter()
+                    .map(|param| (param.index, interner.resolve(param.name).to_owned(), param.whole_shape))
+                    .collect(),
+            );
         }
     }
-    fn ty_shape_mentions(
-        mut ty: radix_types::TypeId,
-        target: crate::lexer::Symbol,
-        types: &radix_types::TypeTable,
-    ) -> bool {
-        while let radix_types::Type::Ref(_, inner) | radix_types::Type::Alias(_, inner) = types.get(ty) {
-            ty = *inner;
-        }
-        match types.get(ty) {
-            radix_types::Type::Tensor(_, shape)
-            | radix_types::Type::Vector(_, shape)
-            | radix_types::Type::Matrix(_, shape)
-            | radix_types::Type::Sparsa(_, shape) => index_mentions(*shape, target, types),
-            _ => false,
-        }
-    }
-    sig.type_params
-        .iter()
-        .filter(|param| param.sort == crate::semantic::types::GenericParamSort::Magnitudo)
-        .filter(|param| {
-            !sig.params
-                .iter()
-                .any(|p| ty_shape_mentions(p.ty, param.name, types))
-        })
-        .filter(|param| ty_shape_mentions(sig.ret, param.name, types))
-        .count()
+    out
+}
+
+/// Collect TypeScript unbound runtime size parameter descriptors for exported
+/// functions, or an empty map when `hir-ts` is not enabled.
+#[cfg(not(feature = "hir-ts"))]
+#[must_use]
+pub fn collect_ts_unbound_size_params(
+    _hir: &HirModule,
+    _types: &radix_types::TypeTable,
+    _interner: &crate::lexer::Interner,
+    _public_exports: &std::collections::BTreeSet<&String>,
+) -> std::collections::BTreeMap<String, Vec<(usize, String, bool)>> {
+    std::collections::BTreeMap::new()
 }
 
 /// Map compiler-owned GPU builtin `DefId`s to their TypeScript spellings.

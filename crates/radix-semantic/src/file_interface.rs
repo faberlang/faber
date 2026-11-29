@@ -79,6 +79,10 @@ pub struct FileInterface {
     pub comparable_type_params: BTreeMap<String, Vec<bool>>,
     /// Declared parameter names for exported functions, keyed by export name.
     pub function_param_names: BTreeMap<String, Vec<String>>,
+    /// Precomputed TypeScript runtime size parameters for exported generic
+    /// functions whose bodies need an unwitnessed `size` parameter
+    /// (`(index, name, whole_shape)`), keyed by export name.
+    pub unbound_size_params: BTreeMap<String, Vec<(usize, String, bool)>>,
 }
 
 impl FileInterface {

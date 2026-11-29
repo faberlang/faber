@@ -264,6 +264,7 @@ impl Resolver {
                     air_callables: FxHashSet::default(),
                     comparable_functions: FxHashMap::default(),
                     function_param_names: FxHashMap::default(),
+                    unbound_size_params: FxHashMap::default(),
                 },
             );
         }
@@ -500,6 +501,15 @@ impl Resolver {
                                 .map(|name| interner.intern(name))
                                 .collect::<Vec<_>>()
                         });
+                        let unbound_size_params =
+                            interface.unbound_size_params.get(member).map(|params| {
+                                params
+                                    .iter()
+                                    .map(|(index, name, whole_shape)| {
+                                        (*index, interner.intern(name), *whole_shape)
+                                    })
+                                    .collect::<Vec<_>>()
+                            });
                         let field_walk_template =
                             interface.field_walk_templates.get(member).map(|opt| {
                                 opt.as_ref()
@@ -527,6 +537,9 @@ impl Resolver {
                             }
                             if let Some(names) = &param_names {
                                 imported.function_param_names.insert(member, names.clone());
+                            }
+                            if let Some(params) = &unbound_size_params {
+                                imported.unbound_size_params.insert(member, params.clone());
                             }
                             if let Some(gates) = gates {
                                 imported.unavailable.insert(member, gates.clone());
@@ -2533,6 +2546,25 @@ impl Resolver {
                     .canonical_exports
                     .get(&member)
                     .and_then(|primary| interface.function_param_names.get(primary))
+            })
+            .map(Vec::as_slice)
+    }
+
+    #[must_use]
+    pub fn namespace_file_function_unbound_size_params(
+        &self,
+        namespace: LexSymbol,
+        member: LexSymbol,
+    ) -> Option<&[(usize, LexSymbol, bool)]> {
+        let interface = self.file_interfaces.get(&namespace)?;
+        interface
+            .unbound_size_params
+            .get(&member)
+            .or_else(|| {
+                interface
+                    .canonical_exports
+                    .get(&member)
+                    .and_then(|primary| interface.unbound_size_params.get(primary))
             })
             .map(Vec::as_slice)
     }

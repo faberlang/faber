@@ -445,3 +445,125 @@ fn an_imported_failable_method_builds_and_runs_on_ts() {
     );
     assert_eq!(stdout, expected);
 }
+
+#[test]
+fn imported_symbolic_pin_emits_unbound_return_axis_size_param_across_modules() {
+    let package_dir = corpus_product("imported-symbolic-pin-at-the-declared-shape");
+    let config = Config::default().with_target(radix::module::codegen::Target::HirTypeScript);
+    let plan = radix::program::emit::package_rust_runtime_plan(
+        &config,
+        &package_dir,
+        &super::super::faber_analysis_seams(),
+        |package, _| Ok(generate_ts_project_files(package, None)),
+    )
+    .expect("package plan")
+    .expect("ts project files");
+    let util = plan
+        .files
+        .iter()
+        .find(|file| file.path.ends_with("util.ts"))
+        .expect("util.ts present");
+    let entry = plan
+        .files
+        .iter()
+        .find(|file| file.path == plan.entry)
+        .expect("entry file present");
+    assert!(
+        util.code.contains("function gather(T: number,"),
+        "util.ts must carry T as a leading run-time size parameter:\n{}",
+        util.code
+    );
+    assert!(
+        entry.code.contains("utilModule.gather(3, l_t, l_ids)"),
+        "main.ts must pass the explicit size argument 3 for T:\n{}",
+        entry.code
+    );
+}
+
+#[test]
+fn imported_constructed_shape_returning_scalar_passes_size_param_across_modules() {
+    let root = temp_package("imported-constructed-shape-scalar");
+    write_package(
+        &root,
+        "imported-constructed-shape-scalar",
+        "import from \"./util\" let utilModule\n\nmain {\n    let list<f32> xs ← [1.0, 2.0, 3.0]\n    print utilModule.total<size 3>(xs, 10)\n}\n",
+        &[(
+            "util.fab",
+            "@ public\nfn total<size N>(list<f32> values, int offset) → int ⇥ string {\n    let tensor<f32, [N]> t ← values ↦ tensor<f32, [N]>\n    return t.shape()[0] + offset\n}\n",
+        )],
+    );
+    let config = Config::default().with_target(radix::module::codegen::Target::HirTypeScript);
+    let plan = radix::program::emit::package_rust_runtime_plan(
+        &config,
+        &root,
+        &super::super::faber_analysis_seams(),
+        |package, _| Ok(generate_ts_project_files(package, None)),
+    )
+    .expect("package plan")
+    .expect("ts project files");
+    let util = plan
+        .files
+        .iter()
+        .find(|file| file.path.ends_with("util.ts"))
+        .expect("util.ts present");
+    let entry = plan
+        .files
+        .iter()
+        .find(|file| file.path == plan.entry)
+        .expect("entry file present");
+    fs::remove_dir_all(&root).ok();
+    assert!(
+        util.code.contains("function total(N: number,"),
+        "util.ts must carry N as a leading run-time size parameter:\n{}",
+        util.code
+    );
+    assert!(
+        entry.code.contains("utilModule.total(3, l_xs, 10)"),
+        "main.ts must pass N before ordinary arguments without shifting:\n{}",
+        entry.code
+    );
+}
+
+#[test]
+fn imported_passive_return_shape_omits_extra_size_param_across_modules() {
+    let root = temp_package("imported-passive-return-shape");
+    write_package(
+        &root,
+        "imported-passive-return-shape",
+        "import from \"./util\" let utilModule\n\nmain {\n    let tensor<f32, [3]> t ← [1.0, 2.0, 3.0] ↦ tensor<f32, [3]>\n    let tensor<f32, [3]> out ← utilModule.drop_one(t)\n    print out.shape()[0]\n}\n",
+        &[(
+            "util.fab",
+            "@ public\nfn drop_one<size N>(tensor<f32, [N - 1]> value) → tensor<f32, [N - 1]> {\n    return value\n}\n",
+        )],
+    );
+    let config = Config::default().with_target(radix::module::codegen::Target::HirTypeScript);
+    let plan = radix::program::emit::package_rust_runtime_plan(
+        &config,
+        &root,
+        &super::super::faber_analysis_seams(),
+        |package, _| Ok(generate_ts_project_files(package, None)),
+    )
+    .expect("package plan")
+    .expect("ts project files");
+    let util = plan
+        .files
+        .iter()
+        .find(|file| file.path.ends_with("util.ts"))
+        .expect("util.ts present");
+    let entry = plan
+        .files
+        .iter()
+        .find(|file| file.path == plan.entry)
+        .expect("entry file present");
+    fs::remove_dir_all(&root).ok();
+    assert!(
+        util.code.contains("function drop_one(p_value:"),
+        "util.ts must not add a leading N parameter:\n{}",
+        util.code
+    );
+    assert!(
+        entry.code.contains("utilModule.drop_one(l_t)"),
+        "main.ts must not pass an extra size argument:\n{}",
+        entry.code
+    );
+}

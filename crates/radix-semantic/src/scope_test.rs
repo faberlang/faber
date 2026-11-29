@@ -2074,6 +2074,7 @@ fn imported_constant_text_payloads_are_interned_raw() {
             air_callables: Default::default(),
             comparable_type_params: Default::default(),
             function_param_names: Default::default(),
+            unbound_size_params: Default::default(),
         },
     )]);
     let mut interner = Interner::new();

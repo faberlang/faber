@@ -384,6 +384,8 @@ pub struct ImportedFileInterface {
     comparable_functions: FxHashMap<LexSymbol, Vec<bool>>,
     /// Declared parameter names for exported functions.
     function_param_names: FxHashMap<LexSymbol, Vec<LexSymbol>>,
+    /// Precomputed TypeScript runtime size parameters for exported generic functions.
+    unbound_size_params: FxHashMap<LexSymbol, Vec<(usize, LexSymbol, bool)>>,
 }
 
 /// Remapped contract for a single imported file export.
@@ -3164,6 +3166,7 @@ impl Resolver {
                         tensor_edge_policy_requirements: FxHashMap::default(),
                         comparable_functions: FxHashMap::default(),
                         function_param_names: FxHashMap::default(),
+                        unbound_size_params: FxHashMap::default(),
                         canonical_exports,
                         strict_members: false,
                         identity,
