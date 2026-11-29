@@ -102,6 +102,15 @@ fn kernel_call_default_snapshots_device_coordinates_once() {
 }
 
 #[test]
+fn kernel_call_default_checks_negative_shift_before_device_read() {
+    let source = CALL_DEFAULT_KERNEL.replace("i + 1", "i - 1");
+    let dump = lower(&source, KernelLowering::Device).unwrap_or_else(|errors| panic!("{errors:?}"));
+    assert_eq!(dump.matches("- const int 1").count(), 1, "{dump}");
+    assert!(dump.contains(">= const int 0"), "{dump}");
+    assert!(dump.contains("branch"), "{dump}");
+}
+
+#[test]
 fn kernel_call_default_snapshots_mutable_coordinate() {
     for source in [CALL_DEFAULT_KERNEL, CALL_DEFAULT_RANK2_KERNEL] {
         let source = source
