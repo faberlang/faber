@@ -3088,3 +3088,134 @@ fn bare_capacity_hole_reports_sem008_capacity_hole_requires_size() {
         expect_diagnostic(&result.diagnostics, "SEM008", "capacity_hole_requires_size");
     }
 }
+
+#[test]
+fn named_words_pages_declarations_and_ranges() {
+    use crate::test_support::analyze_source_with_config;
+    let config = || {
+        let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+        config.locale_pack = Some(
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
+                "en",
+            ))
+            .unwrap(),
+        );
+        config
+    };
+    let source = r#"
+const size COUNT = 4
+type A = w1
+type B = words<size COUNT>
+type Sized<size COUNT> = words<size COUNT>
+type StaticPage = pages<size COUNT>
+type C = p32
+type D = pages<size 2>
+type Alias<word W = w8> = W
+class Box<word W = words<size 4>> { let W value }
+interface Contract<word W = w4> { fn get() → W }
+union Choice<page P = p1> { First { P value } }
+schema S { column w4 id
+ column pages<size 2> block }
+"#;
+    let mut fixture = analyze_source_with_config(source, config());
+    assert!(fixture.is_ok(), "{:?}", fixture.diagnostics);
+    for (name, expected, words) in [
+        ("A", 1, true),
+        ("B", 4, true),
+        ("C", 32, false),
+        ("D", 2, false),
+        ("StaticPage", 4, false),
+    ] {
+        let symbol = fixture.interner.intern(name);
+        let def = fixture.result.resolver.lookup(symbol).unwrap();
+        let ty = fixture.result.resolver.get_symbol(def).unwrap().ty.unwrap();
+        let count = match (fixture.result.types.get(ty), words) {
+            (Type::Words { count }, true) | (Type::Pages { count }, false) => *count,
+            other => panic!("wrong lowered type: {other:?}"),
+        };
+        assert_eq!(
+            fixture.result.types.get_index(count),
+            &radix_types::IndexExpr::Literal(expected)
+        );
+    }
+    let name = fixture.interner.intern("Sized");
+    let param = fixture.interner.intern("COUNT");
+    let def = fixture.result.resolver.lookup(name).unwrap();
+    let ty = fixture.result.resolver.get_symbol(def).unwrap().ty.unwrap();
+    let Type::Words { count } = fixture.result.types.get(ty) else {
+        panic!("not words")
+    };
+    assert_eq!(
+        fixture.result.types.get_index(*count),
+        &radix_types::IndexExpr::Param(param)
+    );
+    for (source, issue) in [
+        ("type Bad = w0", "words_count_out_of_range"),
+        ("type Bad = w33", "words_count_out_of_range"),
+        ("type Bad = p0", "pages_count_out_of_range"),
+        ("type Bad = pages<size 33>", "pages_count_out_of_range"),
+        (
+            "const size COUNT = 33\ntype Bad = words<size COUNT>",
+            "words_count_out_of_range",
+        ),
+        ("type Bad = words<size 33>", "words_count_out_of_range"),
+        ("class Bad<page P = p33> {}", "pages_count_out_of_range"),
+        (
+            "schema Bad { column pages<size 0> x }",
+            "pages_count_out_of_range",
+        ),
+    ] {
+        let fixture = analyze_source_with_config(source, config());
+        let diagnostic = fixture
+            .diagnostics
+            .iter()
+            .find(|d| d.issue() == Some(issue))
+            .unwrap_or_else(|| panic!("{source}: {:?}", fixture.diagnostics));
+        assert_eq!(crate::semantic_spec(diagnostic.kind).code, "SEM011");
+        assert!(diagnostic.args.iter().any(|arg| arg.name == "count"));
+    }
+}
+
+#[test]
+fn named_words_pages_latin_declarations() {
+    let fixture = crate::test_support::analyze_source_la(
+        r#"
+typus A = w32
+typus B = verba<magnitudo 4>
+typus C = p1
+typus D = paginae<magnitudo 2>
+typus Alias<verbum W = w8> = W
+genus Box<verbum W = verba<magnitudo 4>> { varia W value }
+implendum Contract<verbum W = w4> { functio get() → W }
+discretio Choice<pagina P = p1> { First { P value } }
+schema S { columna w4 id
+ columna paginae<magnitudo 2> block }
+"#,
+    );
+    assert!(fixture.is_ok(), "{:?}", fixture.diagnostics);
+}
+
+#[test]
+fn named_words_pages_latin_range_and_parameter_errors() {
+    for (source, issue) in [
+        ("typus Bad = verba<magnitudo 0>", "words_count_out_of_range"),
+        ("typus Bad = p33", "pages_count_out_of_range"),
+        ("schema S { columna w33 x }", "words_count_out_of_range"),
+        (
+            "genus Bad<pagina P = paginae<magnitudo 33>> {}",
+            "pages_count_out_of_range",
+        ),
+    ] {
+        let fixture = crate::test_support::analyze_source_la(source);
+        let error = expect_diagnostic(&fixture.diagnostics, "SEM011", issue);
+        assert!(error.args.iter().any(|arg| arg.name == "count"));
+    }
+    for source in ["typus Bad = w4<numerus>", "typus Bad = p1<numerus>"] {
+        let fixture = crate::test_support::analyze_source_la(source);
+        expect_diagnostic(
+            &fixture.diagnostics,
+            "SEM008",
+            crate::numeric_width::WidthLowerIssue::Params.issue(),
+        );
+    }
+}

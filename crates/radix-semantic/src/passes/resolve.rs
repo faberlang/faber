@@ -2387,6 +2387,12 @@ fn resolve_type_expr(
             if name_str == "verba" || name_str == "paginae" {
                 match params.as_slice() {
                     [] => errors.push(lowering_error(ISSUE_PRIMITIVE_PARAMS, name.span)),
+                    [GenericArgExpr::Size(FiguraExpr::Lift(extent))]
+                        if matches!(&**extent, radix_syntax::LiftExtent::Name(ident)
+                            if resolver.module_static_size(ident.name).is_some()
+                                && !resolver.lookup(ident.name).and_then(|id| resolver.get_symbol(id))
+                                    .is_some_and(|entry| matches!(entry.kind, SymbolKind::TypeParam | SymbolKind::IndexParam))) =>
+                        {}
                     [count] => {
                         validate_count_param(
                             resolver,
@@ -3874,6 +3880,8 @@ enum TypeLowerError {
         /// Static argument value, such as an arithmetic failure reason.
         value: &'static str,
     },
+    /// Out-of-range words/pages count.
+    CountRange { issue: &'static str, count: u64 },
     /// Argument-count failure whose issue depends on the collection family.
     CollectionArity(CollectionKind),
 }
@@ -3960,6 +3968,11 @@ fn record_type_lowering_error(
                 .with_arg("issue", *issue)
                 .with_arg(name, *value),
         ),
+        TypeLowerError::CountRange { issue, count } => errors.push(
+            SemanticError::structured(SemanticErrorKind::OperandTypesInvalid, span)
+                .with_arg("issue", *issue)
+                .with_arg("count", count.to_string()),
+        ),
         TypeLowerError::CollectionArity(collection) => {
             errors.push(lowering_collection_arity_error(*collection, span));
         }
@@ -4035,6 +4048,13 @@ fn resolve_alias_types(
                     }
                     progress = true;
                 }
+                Err(error @ TypeLowerError::CountRange { .. }) => {
+                    record_type_lowering_error(&error, alias.ty.span, errors);
+                    if let Some(symbol) = resolver.get_symbol_mut(alias.def_id) {
+                        symbol.ty = Some(types.primitive(Primitive::Vacuum));
+                    }
+                    progress = true;
+                }
                 Err(TypeLowerError::CollectionArity(collection)) => {
                     errors.push(lowering_collection_arity_error(collection, alias.ty.span));
                     if let Some(symbol) = resolver.get_symbol_mut(alias.def_id) {
@@ -4067,8 +4087,8 @@ fn resolve_alias_types(
 /// the visible name when no column source alias is written. Duplicate visible
 /// or source names are diagnosed but still included in the stored rows.
 ///
-/// Every column type-lowering failure becomes `schema_unknown_type` with a
-/// `Type::Error` recovery row. Direct schema carriers produce
+/// Column type-lowering failures become `schema_unknown_type`, except for
+/// words/pages count range errors, and use a `Type::Error` recovery row. Direct schema carriers produce
 /// `schema_nested_column`; `is_schema_type` does not unwrap aliases, options,
 /// or applications. `required` is false only for an outer `Type::Option`, so
 /// this is a representation check, not a general nullability analysis. Missing
@@ -4124,10 +4144,14 @@ fn resolve_schema_decls(
             // Faber type contract: lower through the existing type resolver so
             // `T ∪ nihil` spells nullability. Every failure to establish the
             // column type in the type namespace raises the pinned
-            // `schema_unknown_type` issue and interns the recovery sentinel so
+            // `schema_unknown_type` issue (or a count range diagnostic) and interns the recovery sentinel so
             // the ordered metadata stays complete.
             let ty = match lower_type_expr(&column.ty, resolver, interner, types) {
                 Ok(ty) => ty,
+                Err(error @ TypeLowerError::CountRange { .. }) => {
+                    record_type_lowering_error(&error, column.ty.span, errors);
+                    types.intern(Type::Error)
+                }
                 Err(
                     TypeLowerError::UnboundAlias
                     | TypeLowerError::Issue(_)
@@ -5169,6 +5193,83 @@ fn lower_named_type(
             ));
         }
         return Ok(types.intervallum_with_step(bound, step));
+    }
+
+    if name_str == "verba" || name_str == "paginae" {
+        let [arg] = params else {
+            return Err(TypeLowerError::Issue(ISSUE_PRIMITIVE_PARAMS));
+        };
+        let static_name = match arg {
+            GenericArgExpr::Size(radix_syntax::FiguraExpr::Var(ident))
+            | GenericArgExpr::Name(ident) => Some(ident),
+            GenericArgExpr::Size(radix_syntax::FiguraExpr::Lift(extent)) => match &**extent {
+                radix_syntax::LiftExtent::Name(ident) => Some(ident),
+                _ => None,
+            },
+            GenericArgExpr::Type(TypeExpr {
+                kind: TypeExprKind::Named(ident, nested),
+                ..
+            }) if nested.is_empty() => Some(ident),
+            _ => None,
+        };
+        let count = if let Some(value) = static_name.and_then(|ident| static_size(ident.name)) {
+            types.intern_index(IndexExpr::Literal(value))
+        } else {
+            lower_generic_index_arg(arg, resolver, interner, types)?
+        };
+        let (max, issue) = if name_str == "verba" {
+            (
+                radix_types::numeric_width::MAX_WORDS_COUNT,
+                "words_count_out_of_range",
+            )
+        } else {
+            (
+                radix_types::numeric_width::MAX_PAGES_COUNT,
+                "pages_count_out_of_range",
+            )
+        };
+        if let IndexExpr::Literal(n) = types.get_index(count)
+            && (*n == 0 || *n > max)
+        {
+            return Err(TypeLowerError::CountRange { issue, count: *n });
+        }
+        return Ok(if name_str == "verba" {
+            types.words(count)
+        } else {
+            types.pages(count)
+        });
+    }
+
+    for (count, max, issue, words) in [
+        (
+            crate::numeric_width::parse_words_sugar_count(name_str),
+            radix_types::numeric_width::MAX_WORDS_COUNT,
+            "words_count_out_of_range",
+            true,
+        ),
+        (
+            crate::numeric_width::parse_pages_sugar_count(name_str),
+            radix_types::numeric_width::MAX_PAGES_COUNT,
+            "pages_count_out_of_range",
+            false,
+        ),
+    ] {
+        if let Some(count) = count {
+            if !params.is_empty() {
+                return Err(TypeLowerError::Issue(
+                    crate::numeric_width::WidthLowerIssue::Params.issue(),
+                ));
+            }
+            if count == 0 || count > max {
+                return Err(TypeLowerError::CountRange { issue, count });
+            }
+            let count = types.intern_index(IndexExpr::Literal(count));
+            return Ok(if words {
+                types.words(count)
+            } else {
+                types.pages(count)
+            });
+        }
     }
 
     let Some(type_params) = generic_type_exprs(params) else {
