@@ -142,6 +142,29 @@ fn writes_through_the_ref_view_are_refused() {
 }
 
 #[test]
+fn list_append_obeys_the_view_region() {
+    let list = &KINDS[0];
+    let while_live = scenario(
+        list,
+        &[
+            view_bind(list),
+            "a.append(3)".to_owned(),
+            list.read_b.to_owned(),
+        ],
+    );
+    assert_eq!(issues(&while_live), ["SEM052:write_while_borrowed"]);
+    let after_last_use = scenario(
+        list,
+        &[
+            view_bind(list),
+            list.read_b.to_owned(),
+            "a.append(3)".to_owned(),
+        ],
+    );
+    assert!(issues(&after_last_use).is_empty());
+}
+
+#[test]
 fn queue_remove_first_obeys_the_view_region() {
     let queue = &KINDS[3];
     let through_view = scenario(queue, &[view_bind(queue), "b.remove_first()".to_owned()]);
