@@ -450,3 +450,102 @@ main {}
         );
     }
 }
+
+#[cfg(feature = "kir")]
+#[test]
+fn a2_wave_speed_source_fuses_with_a_local_caller() {
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/simulations/a2-flood/src/kernels.fab");
+    let source = std::fs::read_to_string(&path).expect("read A2 kernels");
+    // Keep the package kernel bodies unchanged; a host caller instantiates the
+    // exported size-generic entry, as the package consumer does.
+    let source = format!(
+        "{source}\nfn a2_probe(params.Params p, tensor<vector<f32, size 4>, [5, 5]> state, mut tensor<f32, [24]> clock) → void {{ wave_speed(p, state, mut clock) }}\n"
+    );
+    let session = Session::new(Config::default().with_target(Target::HirTypeScript));
+    let prepared = crate::program::prepare_program_module(&path, &source, &session).expect("A2 imports");
+    use crate::semantic::passes::visibility_annotation::VisibilityTier;
+    let exports = [
+        "init_state",
+        "wave_speed",
+        "potential",
+        "stage1",
+        "stage2",
+        "depth_plane",
+    ]
+    .into_iter()
+    .map(|name| (name.to_owned(), VisibilityTier::Publica))
+    .collect();
+    let admissions = crate::driver::PackageKernelTemplateAdmissions::from_export_surface(&exports);
+    let unit = crate::driver::analyze_source_with_kernel_template_admissions(
+        &prepared.session,
+        &path.display().to_string(),
+        &source,
+        crate::driver::AnalyzeRequest { cli_program: None, contract: prepared.contract },
+        &admissions,
+    )
+    .unwrap_or_else(|errors| panic!("A2 analysis: {errors:?}"));
+    let lowered = lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())
+        .unwrap_or_else(|errors| panic!("A2 lowering: {errors:?}"));
+    let dump = dump_program(lowered.validated.program());
+    assert!(dump.contains("filum_reduce op=max form=grid"), "{dump}");
+    let (program, _, _, emissions) = radix_kir_lower::device_program::build_device_program_with_emissions(
+        &lowered.validated,
+        &lowered.interner,
+        &radix_mir::device::MirCompanionMap::default(),
+        None,
+        radix_kir_lower::device_program::DeviceProgramLifetime::SingleRun,
+        0,
+        &lowered.device_function_metadata,
+        &Default::default(),
+        None,
+    )
+    .expect("A2 device plan");
+    let index = program
+        .kernels
+        .iter()
+        .position(|kernel| matches!(kernel.plan, radix_kir_lower::CollectionKernelPlan::GridReduce { .. }))
+        .expect("wave_speed grid plan");
+    let name = emissions[index]
+        .function
+        .name
+        .map(|name| lowered.interner.resolve(name));
+    assert!(name.is_some_and(|name| name.contains("wave_speed")), "{name:?}");
+    let context = lowered.validated.validation();
+    let operands = radix_kir_lower::grid_recipe::grid_operands(
+        &emissions[index],
+        &program.kernels[index].plan,
+        &lowered.validated.program().functions,
+        context,
+    )
+    .expect("wave_speed operands");
+    let term = &operands.term.as_ref().expect("computed speed term").stage;
+    assert!(
+        term.captures
+            .iter()
+            .any(|capture| matches!(capture, radix_kir_lower::grid_reduce::TermCapture::Record { .. }))
+    );
+    use radix_kir::{Determinism, KernelTier, ScalarType, Target as KirTarget};
+    use radix_kir_lower::grid_reduce::{GridCombine, build};
+    let target = KirTarget::metal();
+    let elems = [(operands.source, ScalarType::F32), (operands.output, ScalarType::F32)]
+        .into_iter()
+        .collect();
+    let mut spec =
+        radix_kir_lower::grid_recipe::grid_spec("wave_speed", &operands, &elems, Determinism::Bounded, &target)
+            .expect("wave_speed spec");
+    for combine in [GridCombine::TwoStage, GridCombine::LastWorkgroup] {
+        spec.combine = combine;
+        let kir = build(&spec, &target, KernelTier::Relaxed).expect("wave_speed KIR");
+        assert!(
+            kir.stages
+                .iter()
+                .all(|stage| !stage.name().ends_with(".terms")),
+            "{combine:?}: {:?}",
+            kir.stages
+                .iter()
+                .map(|stage| stage.name())
+                .collect::<Vec<_>>()
+        );
+    }
+}
