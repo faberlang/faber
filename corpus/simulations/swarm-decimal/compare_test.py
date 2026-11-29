@@ -87,5 +87,68 @@ class WasmLegStageTest(unittest.TestCase):
         self.assertIn("no host", msg)
 
 
+class RustLegReleaseTest(unittest.TestCase):
+    """The rust leg honours release: `--release` reaches `faber build` and the
+    binary is looked up under target/release; no other leg passes the flag."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="compare-test-rust-")
+        self.pkg = os.path.join(self.tmp, "pkg")
+        os.makedirs(self.pkg)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def stub_faber(self, body):
+        path = os.path.join(self.tmp, "faber-stub")
+        with open(path, "w", encoding="utf-8") as h:
+            h.write("#!/bin/sh\n%s\n" % body)
+        os.chmod(path, 0o755)
+        return path
+
+    def record_args_stub(self):
+        args = os.path.join(self.tmp, "args.txt")
+        faber = self.stub_faber('echo "$@" > "%s"\nexit 0' % args)
+        return faber
+
+    def args_seen(self):
+        with open(os.path.join(self.tmp, "args.txt"), encoding="utf-8") as h:
+            return h.read().split()
+
+    def plant_binary(self, profile):
+        d = os.path.join(self.pkg, "target", profile)
+        os.makedirs(d)
+        exe = os.path.join(d, compare.NAME)
+        with open(exe, "w", encoding="utf-8") as h:
+            h.write("#!/bin/sh\necho '== hashes\\nhash-0\\n'\n")
+        os.chmod(exe, 0o755)
+
+    def test_release_reaches_faber_and_release_binary_is_found(self):
+        faber = self.record_args_stub()
+        self.plant_binary("release")
+        stage, _, _, _, _ = compare.execute(faber, "rust", self.pkg, self.tmp, 60, release=True)
+        self.assertEqual(stage, "ok")
+        self.assertIn("--release", self.args_seen())
+
+    def test_debug_default_omits_the_release_flag_and_reads_debug(self):
+        faber = self.record_args_stub()
+        self.plant_binary("debug")
+        stage, _, _, _, _ = compare.execute(faber, "rust", self.pkg, self.tmp, 60)
+        self.assertEqual(stage, "ok")
+        self.assertNotIn("--release", self.args_seen())
+
+    def test_clif_leg_ignores_release(self):
+        faber = self.record_args_stub()
+        out = os.path.join(self.tmp, "out")
+        os.makedirs(out)
+        exe = os.path.join(out, compare.NAME)
+        with open(exe, "w", encoding="utf-8") as h:
+            h.write("#!/bin/sh\necho '== hashes\\nhash-0\\n'\n")
+        os.chmod(exe, 0o755)
+        stage, _, _, _, _ = compare.execute(faber, "clif", self.pkg, self.tmp, 60, release=True)
+        self.assertEqual(stage, "ok")
+        self.assertNotIn("--release", self.args_seen())
+
+
 if __name__ == "__main__":
     unittest.main()

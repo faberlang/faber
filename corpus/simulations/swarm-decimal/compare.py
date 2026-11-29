@@ -4,6 +4,7 @@ byte for byte, against the Python reference's golden files.
 
 usage: compare.py [--faber PATH] [--targets runner,rust,go,device-cpu-1,device-metal,...] [--ticks N]
                   [--ticks-for runner=60,python=100] [--timeout SECONDS] [--keep] [--json PATH]
+                  [--release]
 
 CPU worker-count legs use the label `device-cpu-N` (for example, `device-cpu-1`).
 The worker count is recorded in JSON; `--threads N` is passed only to CPU device runs.
@@ -111,11 +112,13 @@ def make_copy(tmp, ticks, device=False):
     return d
 
 
-def execute(faber, target, d, tmp, timeout, threads=None):
+def execute(faber, target, d, tmp, timeout, threads=None, release=False):
     """Build and run one target. Returns (stage, stdout, message, build_s, run_s); stage is
     'ok', 'unsupported', 'build', 'built-no-host' or 'run'. A wasm build that succeeds
     reports 'built-no-host' (no host here runs the module), so 'build' always means a
-    refusal."""
+    refusal. `release` selects the cargo release profile for the rust leg (`--release`
+    reaches `faber build -t rust`, the binary is read from `target/release/`); every
+    other target ignores it."""
     out = os.path.join(tmp, "out")
     single = os.path.join(d, "src", "main.fab")
     if target.startswith("device-"):
@@ -133,12 +136,19 @@ def execute(faber, target, d, tmp, timeout, threads=None):
         rc, so, se, t = sh([faber, "run", "--target", target, d], tmp, timeout)
         return ("ok", so, "", 0.0, t) if rc == 0 else ("build", so, first_error(se) if se.strip() else "exit %d, no message" % rc, t, 0.0)
     if target in ("rust", "clif"):
-        rc, so, se, tb = sh([faber, "build", "-t", target, "-o", out, d], tmp, timeout)
+        cmd = [faber, "build"]
+        if target == "rust" and release:
+            cmd.append("--release")
+        cmd += ["-t", target, "-o", out, d]
+        rc, so, se, tb = sh(cmd, tmp, timeout)
         if rc != 0:
             return ("build", "", first_error(se), tb, 0.0)
         exe = os.path.join(out, NAME)
         if target == "rust" and not os.path.exists(exe):
-            exe = os.path.join(d, "target", "debug", NAME)
+            # The cargo-backed package build ignores `-o` and leaves the binary
+            # in the package's own target directory, under the profile the
+            # build was given.
+            exe = os.path.join(d, "target", "release" if release else "debug", NAME)
         if target == "clif" and not os.path.exists(exe):
             # The clif link names the executable after the input stem (the
             # package directory), not the manifest name.
@@ -216,6 +226,8 @@ def main():
     ap.add_argument("--ticks", type=int, default=FULL_TICKS)
     ap.add_argument("--ticks-for", default="")
     ap.add_argument("--timeout", type=int, default=1500)
+    ap.add_argument("--release", action="store_true",
+                    help="rust leg: pass --release to faber build (cargo release profile)")
     ap.add_argument("--keep", action="store_true")
     ap.add_argument("--json")
     a = ap.parse_args()
@@ -239,10 +251,13 @@ def main():
             tt = os.path.join(tmp, label)
             os.makedirs(tt)
             d = make_copy(tt, ticks, device=target.startswith("device-"))
-            stage, so, msg, tb, tr = execute(faber, target, d, tt, a.timeout, threads)
+            stage, so, msg, tb, tr = execute(faber, target, d, tt, a.timeout, threads,
+                                             release=a.release)
             row = {"label": label, "target": target, "worker_count": threads,
                    "ticks": ticks, "stage": stage, "message": msg,
                    "build_s": round(tb, 1), "run_s": round(tr, 1)}
+            if a.release and target == "rust":
+                row["profile"] = "release"
             if stage == "ok":
                 row.update(compare_sections(exp, so))
             rows.append(row)
@@ -255,6 +270,8 @@ def main():
             else:
                 state = "%s: %s" % (stage, msg)
             tag = "" if ticks == FULL_TICKS else " [prefix %d ticks]" % ticks
+            if a.release and target == "rust":
+                tag += " [release]"
             print("%-16s build %6.1fs run %6.1fs  %s%s" % (label, tb, tr, state, tag), flush=True)
             for k in exp:
                 v = row.get(k)

@@ -50,6 +50,11 @@ result is claimed.
 
 ## Timing record
 
+Rust-target receipts record release wall times: `--release` passes `--release` to
+`faber build -t rust` and reads the binary from the package's `target/release/`
+directory (`python3 compare.py --faber /path/to/faber --targets rust --release`),
+so the recorded run is never the debug build.
+
 The historical runner baseline was 495 s for 500 ticks (see
 `corpus/acceptance/swarm-decimal/GAPS.md`, measured 2026-10-28). A follow-up on
 2026-11-24 on `studio-02` (Apple arm64, macOS 27.2.1) used `faber 1.19.1` and
@@ -65,6 +70,7 @@ not a source-build verification.
 | Reference | not reported | — | no retained timing receipt |
 | CPU device | not reported | — | no retained timing receipt |
 | Metal | not reported | — | no retained timing receipt |
+| Rust (release) | not reported | — | no retained timing receipt; take with `compare.py --faber <release faber built with --features hir-rust> --targets rust --release` and record the wall time beside Python's |
 
 ## Reference tests and output
 
