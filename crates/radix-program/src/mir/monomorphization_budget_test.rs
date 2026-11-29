@@ -1,0 +1,223 @@
+//! The shared generic monomorphization budget across both specialization paths.
+//!
+//! Local unit admission (`monomorphize`) and merged-package admission
+//! (`package_instantiate`) count the same population: newly published generic
+//! keys. Synthetic helper clones never consume the budget, and reuse of an
+//! exact key is free. These tests drive the real pipeline end to end: a
+//! package directory lowered exactly as an interpreted run lowers it, through
+//! the same prepared-package entry.
+
+use super::driver::with_prepared_package_mir_with_cli_mode_and_consumer;
+use super::{CliPlanningMode, Config, Diagnostic, PackageMirConsumer};
+use std::fs;
+
+const PACKAGE_TOML: &str = "[package]\nname = \"mono-budget\"\nversion = \"1.0.0\"\nedition = \"2026\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[build]\nkind = \"bin\"\n";
+
+fn write_package(dir: &std::path::Path, sources: &[(&str, &str)]) -> std::path::PathBuf {
+    let src = dir.join("src");
+    fs::create_dir_all(&src).expect("create package src");
+    fs::write(dir.join("faber.toml"), PACKAGE_TOML).expect("write faber.toml");
+    let mut entry = None;
+    for (name, body) in sources {
+        fs::write(src.join(name), body).expect("write unit source");
+        if *name == "main.fab" {
+            entry = Some(src.join(name));
+        }
+    }
+    entry.expect("package needs main.fab")
+}
+
+/// `count` distinct concrete shapes drive one generic callee: every call
+/// publishes a fresh key. `imported` splits callee and caller across sibling
+/// units that sort callee-last, so unit lowering cannot admit the keys and
+/// merged-package instantiation publishes them instead. Shapes start at 3 to
+/// avoid the REF-01 default dimension.
+fn sized_calls(imported: bool, count: usize) -> String {
+    let mut main = String::from("+++\nlocale = \"en\"\n+++\n");
+    if imported {
+        main.push_str("\nimport from \"./z_shapes\" z\n");
+    }
+    main.push_str("\n");
+    if !imported {
+        main.push_str(
+            "fn dispatch<size N>(tensor<f32, [N]> x) → tensor<f32, [N]> {\n    return x\n}\n\n",
+        );
+    }
+    main.push_str("main {\n");
+    for n in 3..3 + count {
+        let callee = if imported { "z.dispatch" } else { "dispatch" };
+        main.push_str(&format!(
+            "    let tensor<f32, [{n}]> t{n} ← empty\n    let _ r{n} ← {callee}<size {n}>(t{n})\n"
+        ));
+    }
+    main.push_str("    print \"ok\"\n}\n");
+    main
+}
+
+fn shaper_unit() -> String {
+    "+++\nlocale = \"en\"\n+++\n\n@ public\nfn dispatch<size N>(tensor<f32, [N]> x) → tensor<f32, [N]> {\n    return x\n}\n".to_owned()
+}
+
+fn published_key_count(
+    entry: &std::path::Path,
+    argumenta: &[String],
+) -> Result<usize, Vec<Diagnostic>> {
+    with_prepared_package_mir_with_cli_mode_and_consumer(
+        &Config::default(),
+        entry,
+        argumenta,
+        CliPlanningMode::Parsed,
+        PackageMirConsumer::Interpreted,
+        &crate::test_support::test_mir_seams(),
+        |_, lowered| Ok(lowered.monomorphizations.len()),
+    )
+}
+
+fn limit_issue(errors: &[Diagnostic]) -> String {
+    errors
+        .iter()
+        .filter_map(|diagnostic| {
+            diagnostic
+                .args
+                .iter()
+                .find(|arg| arg.name == "issue")
+                .map(|arg| arg.value.clone())
+        })
+        .find(|issue| issue.contains("monomorphization_limit_exceeded"))
+        .unwrap_or_else(|| panic!("no monomorphization limit issue in {errors:?}"))
+}
+
+/// Local admission: one unit whose own generic callee is instantiated at more
+/// than 64 distinct keys. The old per-run cap of 64 refused this shape; the
+/// shared 1,024-new-key budget admits it, and every key is published exactly
+/// once.
+#[test]
+fn monomorphization_budget_local() {
+    let dir = crate::test_support::test_temp_dir("mono-budget-local");
+    let entry = write_package(dir.as_ref(), &[("main.fab", &sized_calls(false, 70))]);
+    let keys = published_key_count(&entry, &[]).unwrap_or_else(|errors| {
+        panic!("70 finite local specializations must compile under the shared budget: {errors:?}")
+    });
+    assert!(
+        keys >= 70,
+        "each distinct shape is one published key; expected at least 70, got {keys}"
+    );
+}
+
+/// Package admission: the entry sorts before the sibling that defines the
+/// generic, so unit lowering cannot see the template and every key is
+/// published by merged-package instantiation. The old package cap counted
+/// created functions, helpers included; the shared key budget counts
+/// published instances instead and admits this breadth.
+#[test]
+fn monomorphization_budget_package() {
+    let dir = crate::test_support::test_temp_dir("mono-budget-package");
+    let entry = write_package(
+        dir.as_ref(),
+        &[
+            ("main.fab", &sized_calls(true, 70)),
+            ("z_shapes.fab", &shaper_unit()),
+        ],
+    );
+    let keys = published_key_count(&entry, &[]).unwrap_or_else(|errors| {
+        panic!(
+            "70 package-published specializations must compile under the shared budget: {errors:?}"
+        )
+    });
+    assert!(
+        keys >= 70,
+        "package admission must publish one key per distinct shape; expected at least 70, got {keys}"
+    );
+}
+
+/// Locally published keys seed the package index but do not spend its budget.
+/// Repeated imported calls also reuse their key without spending another slot.
+#[test]
+fn monomorphization_budget_package_seeded_keys_are_free() {
+    let dir = crate::test_support::test_temp_dir("mono-budget-seeded");
+    let local = sized_calls(false, 1024);
+    let main = local
+        .replace("\nfn dispatch", "\nimport from \"./z_shapes\" z\n\nfn dispatch")
+        .replace(
+            "    print \"ok\"",
+            "    let tensor<f32, [2]> imported ← empty\n    let _ first ← z.dispatch<size 2>(imported)\n    let _ second ← z.dispatch<size 2>(imported)\n    print \"ok\"",
+        );
+    let entry = write_package(
+        dir.as_ref(),
+        &[("main.fab", &main), ("z_shapes.fab", &shaper_unit())],
+    );
+    let keys = published_key_count(&entry, &[]).unwrap_or_else(|errors| {
+        panic!("seeded keys must not exhaust the package budget: {errors:?}")
+    });
+    assert_eq!(keys, 1025, "the repeated imported key must be reused");
+}
+
+/// The package pass still refuses its own 1,025th new key, even with a seed.
+#[test]
+fn monomorphization_budget_package_seeded_boundary() {
+    let dir = crate::test_support::test_temp_dir("mono-budget-package-boundary");
+    let main = sized_calls(true, 1025)
+        .replace("\nmain {", "\nfn local<size N>(tensor<f32, [N]> x) → tensor<f32, [N]> {\n    return x\n}\n\nmain {\n    let tensor<f32, [2]> seed ← empty\n    let _ seeded ← local<size 2>(seed)");
+    let entry = write_package(
+        dir.as_ref(),
+        &[("main.fab", &main), ("z_shapes.fab", &shaper_unit())],
+    );
+    let errors =
+        published_key_count(&entry, &[]).expect_err("package budget must still be enforced");
+    assert_eq!(
+        limit_issue(&errors),
+        "invalid_mir_generic_monomorphization_limit_exceeded_1024"
+    );
+}
+
+/// Breadth beyond the budget is still refused: 1,025 finite distinct keys
+/// exceed the shared 1,024-new-instance budget, and the diagnostic identity
+/// carries the numeric limit.
+#[test]
+fn monomorphization_budget_boundary_refuses_the_1025th_key() {
+    let dir = crate::test_support::test_temp_dir("mono-budget-boundary");
+    let entry = write_package(dir.as_ref(), &[("main.fab", &sized_calls(false, 1025))]);
+    let errors =
+        published_key_count(&entry, &[]).expect_err("the 1,025th key must exceed the budget");
+    assert_eq!(
+        limit_issue(&errors),
+        "invalid_mir_generic_monomorphization_limit_exceeded_1024",
+        "the diagnostic identity carries the numeric budget"
+    );
+}
+
+/// The restored multi-shape optimizer workloads: both training cases
+/// instantiate the unfused generic helpers across four decoder-layer shapes.
+/// Each must compile under the shared budget, and the expression case
+/// publishes more than the old 64-key cap, proving the raised limit is what
+/// admits it.
+#[test]
+fn monomorphization_muon_workloads() {
+    let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let mut exceeded_old_cap = 0;
+    for name in ["muon-layer-expr", "muon-layer-lane"] {
+        let source = manifest
+            .join("../../corpus/training")
+            .join(name)
+            .join("main.fab");
+        let body = fs::read_to_string(&source).unwrap_or_else(|errors| {
+            panic!(
+                "restored training case {} must be readable: {errors:?}",
+                source.display()
+            )
+        });
+        let dir = crate::test_support::test_temp_dir(&format!("mono-{name}"));
+        let entry = write_package(dir.as_ref(), &[("main.fab", &body)]);
+        let keys = published_key_count(&entry, &["1".to_owned()]).unwrap_or_else(|errors| {
+            panic!("restored {name} workload must compile under the shared budget: {errors:?}")
+        });
+        println!("{name}: {keys} published generic keys");
+        if keys > 64 {
+            exceeded_old_cap += 1;
+        }
+    }
+    assert!(
+        exceeded_old_cap >= 1,
+        "at least one restored workload must publish more than the old 64-key cap"
+    );
+}

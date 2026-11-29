@@ -26,7 +26,7 @@
 
 use super::{
     MirError, MirGenericParam, MirTensorEdgePolicyMetadata, MirTensorEdgePolicyProvider, MirTensorEdgePolicySelector,
-    MirTensorLimesTemplate,
+    MirTensorLimesTemplate, monomorphize::MAX_MONOMORPHIZATIONS,
 };
 use handroll::{FxHashMap, FxHashSet};
 use radix_hir::DefId;
@@ -51,10 +51,6 @@ use radix_semantic::{IndexExpr, IndexId, Primitive, Type, TypeId, TypeTable};
 use radix_types::RuntimeExtentId;
 use std::collections::HashMap;
 
-/// Limit checked before creating a generic instance; existing instances do not consume this budget.
-/// The pending-function count includes synthetic helpers already created during specialization, but
-/// helper cloning does not itself check the limit. This is not a cap on total package functions.
-const MAX_PACKAGE_MONOMORPHIZATIONS: usize = 64;
 /// Shared diagnostic for shape constants still present after the final pass over new functions.
 const UNRESOLVED_SHAPE_SIZE_SURVIVOR: &str = "unresolved shape-size constant survives monomorphization";
 /// Stable issue for a signature-only device import: a role alone cannot supply a composable body.
@@ -552,6 +548,7 @@ pub fn instantiate_merged_generic_calls_with_existing_monomorphizations(
             .collect(),
         require_tensor_edge_resolution,
         instance_index: FxHashMap::default(),
+        new_instance_count: 0,
         monomorphizations: Vec::new(),
         next_id,
         errors: Vec::new(),
@@ -783,6 +780,8 @@ pub struct PackageInstantiate<'a> {
     /// Reusable instance IDs indexed by source plus ordered type and canonical shape arguments.
     /// Only instances whose bindings can be recovered enter this index.
     pub instance_index: FxHashMap<MirMonomorphizationKey, MirFunctionId>,
+    /// Generic keys published by this pass, excluding seeded instances and helpers.
+    pub new_instance_count: usize,
     /// Records for indexed existing and newly created generic instances, excluding synthetic
     /// helpers. Their functions can later be pruned by composition; this vector is not a liveness
     /// table.
@@ -1692,10 +1691,10 @@ impl PackageInstantiate<'_> {
             self.register_device_instance(key, existing);
             return Some(existing);
         }
-        if self.created.len() >= MAX_PACKAGE_MONOMORPHIZATIONS {
+        if self.new_instance_count >= MAX_MONOMORPHIZATIONS {
             self.errors.push(MirError::validation(
                 span,
-                format!("generic monomorphization limit exceeded ({MAX_PACKAGE_MONOMORPHIZATIONS})"),
+                format!("generic monomorphization limit exceeded ({MAX_MONOMORPHIZATIONS})"),
             ));
             return None;
         }
@@ -1732,6 +1731,7 @@ impl PackageInstantiate<'_> {
         // Publish the key before rewrite_program visits this body's definition calls. Recursive
         // generic calls can then select this instance without recursively cloning the same key.
         self.instance_index.insert(key.clone(), id);
+        self.new_instance_count += 1;
         self.monomorphizations
             .push(MirMonomorphization { key: key.clone(), function: id });
         self.created.push(instance);

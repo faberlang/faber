@@ -950,6 +950,10 @@ mod imported_optional_default_tests;
 #[path = "generic_size_forwarding_test.rs"]
 mod generic_size_forwarding_tests;
 
+#[cfg(test)]
+#[path = "monomorphization_budget_test.rs"]
+mod monomorphization_budget_tests;
+
 #[cfg(all(test, feature = "interpreter"))]
 #[path = "generic_pin_link_test.rs"]
 mod generic_pin_link_tests;

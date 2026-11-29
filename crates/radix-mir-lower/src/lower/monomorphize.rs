@@ -56,7 +56,10 @@ use radix_semantic::IndexId;
 
 /// Bound worklist growth from distinct generic keys, including recursive calls
 /// that request ever-changing arguments. Synthetic helper clones are not counted.
-const MAX_MONOMORPHIZATIONS: usize = 64;
+/// Shared with package admission in `package_instantiate`, which counts the same
+/// published-key population (`instance_index`) instead of its helper-bearing
+/// `created` vector, so both specialization paths admit the same breadth.
+pub(super) const MAX_MONOMORPHIZATIONS: usize = 1024;
 
 /// Deferred callee patch; vector positions remain valid while discovery only
 /// appends functions. Template removal must wait until all patches are applied.
