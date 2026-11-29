@@ -80,10 +80,8 @@ fn entry_conversions(source: &str) -> Vec<(String, Vec<String>)> {
             let HirExpressionKind::Conversio { source, target, params, .. } = &expr.kind else {
                 break;
             };
-            let target = match target {
-                crate::hir::HirConversioTarget::Type(ty) => format!("{:?}", unit.types.get(*ty)),
-                crate::hir::HirConversioTarget::Intervallum(_) => "intervallum".to_owned(),
-            };
+            let crate::hir::HirConversioTarget::Type(ty) = target;
+            let target = format!("{:?}", unit.types.get(*ty));
             let hints = params
                 .iter()
                 .map(|param| unit.interner.resolve(*param).to_owned())

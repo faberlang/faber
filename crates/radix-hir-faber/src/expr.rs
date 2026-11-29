@@ -1460,14 +1460,9 @@ impl super::FaberCodegen<'_> {
                 // The guard stays alive across nested emission, so child records
                 // complete first. Recording is unconditional thread-local state;
                 // it does not assert that the generated source is valid.
-                let arm_target_ty = match target {
-                    HirConversioTarget::Type(ty) => Some(*ty),
-                    HirConversioTarget::Intervallum(_) => None,
-                };
-                let _arm_frame = radix_codegen_shared::conversio_arm::conversio_arm_begin(
-                    source.ty,
-                    arm_target_ty,
-                );
+                let HirConversioTarget::Type(ty) = target;
+                let _arm_frame =
+                    radix_codegen_shared::conversio_arm::conversio_arm_begin(source.ty, Some(*ty));
                 // A target-type failure is recorded for generation to reject;
                 // this layer still preserves source/recovery expression structure.
                 //
@@ -1479,38 +1474,28 @@ impl super::FaberCodegen<'_> {
                 // `⊥` default is a unary-level operand.
                 self.write_expr_prec(source, 10, names, surface, writer);
                 writer.write(" ↦ ");
-                match target {
-                    HirConversioTarget::Type(ty) => {
-                        let site = HirTypeSite {
-                            owner: HirOwnerRef::Hir(expr.id),
-                            slot: HirTypeSlot::ConversionTarget,
-                        };
-                        let mut target_str = self
-                            .type_to_faber_at(&site, *ty, names, surface)
-                            .unwrap_or_else(|error| self.record_type_emission_error(error));
-                        if let Some(hint) = params.first() {
-                            // A conversion hint is a `via` clause after the
-                            // target, never a type argument. The parser admits
-                            // at most one hint, so one clause covers the slot.
-                            target_str.push(' ');
-                            target_str.push_str(surface.keyword(TokenKind::Via));
-                            target_str.push(' ');
-                            let hint_text = self.symbol_to_string(*hint);
-                            if let Some(policy) =
-                                radix_syntax::ConversioPolicy::from_key(&hint_text)
-                            {
-                                target_str
-                                    .push_str(surface.contextual_keyword(policy.keyword_key()));
-                            } else {
-                                target_str.push_str(&hint_text);
-                            }
-                        }
-                        writer.write(&target_str);
-                    }
-                    HirConversioTarget::Intervallum(operand) => {
-                        self.write_expr_prec(operand, 10, names, surface, writer);
+                let site = HirTypeSite {
+                    owner: HirOwnerRef::Hir(expr.id),
+                    slot: HirTypeSlot::ConversionTarget,
+                };
+                let mut target_str = self
+                    .type_to_faber_at(&site, *ty, names, surface)
+                    .unwrap_or_else(|error| self.record_type_emission_error(error));
+                if let Some(hint) = params.first() {
+                    // A conversion hint is a `via` clause after the
+                    // target, never a type argument. The parser admits
+                    // at most one hint, so one clause covers the slot.
+                    target_str.push(' ');
+                    target_str.push_str(surface.keyword(TokenKind::Via));
+                    target_str.push(' ');
+                    let hint_text = self.symbol_to_string(*hint);
+                    if let Some(policy) = radix_syntax::ConversioPolicy::from_key(&hint_text) {
+                        target_str.push_str(surface.contextual_keyword(policy.keyword_key()));
+                    } else {
+                        target_str.push_str(&hint_text);
                     }
                 }
+                writer.write(&target_str);
                 if let Some(recovery) = recovery {
                     writer.write(" ⊥ ");
                     self.write_expr_prec(recovery, 12, names, surface, writer);
@@ -2109,32 +2094,26 @@ impl super::FaberCodegen<'_> {
         else {
             return;
         };
-        match target {
-            HirConversioTarget::Type(ty) => {
-                let site = HirTypeSite {
-                    owner: HirOwnerRef::Hir(expr.id),
-                    slot: HirTypeSlot::ConversionTarget,
-                };
-                let mut target = self
-                    .type_to_faber_at(&site, *ty, names, surface)
-                    .unwrap_or_else(|error| self.record_type_emission_error(error));
-                if let Some(hint) = params.first() {
-                    target.push(' ');
-                    target.push_str(surface.keyword(TokenKind::Via));
-                    target.push(' ');
-                    let hint = self.symbol_to_string(*hint);
-                    if let Some(policy) = radix_syntax::ConversioPolicy::from_key(&hint) {
-                        target.push_str(surface.contextual_keyword(policy.keyword_key()));
-                    } else {
-                        target.push_str(&hint);
-                    }
-                }
-                writer.write(&target);
-            }
-            HirConversioTarget::Intervallum(operand) => {
-                self.write_expr_prec(operand, 10, names, surface, writer);
+        let HirConversioTarget::Type(ty) = target;
+        let site = HirTypeSite {
+            owner: HirOwnerRef::Hir(expr.id),
+            slot: HirTypeSlot::ConversionTarget,
+        };
+        let mut target = self
+            .type_to_faber_at(&site, *ty, names, surface)
+            .unwrap_or_else(|error| self.record_type_emission_error(error));
+        if let Some(hint) = params.first() {
+            target.push(' ');
+            target.push_str(surface.keyword(TokenKind::Via));
+            target.push(' ');
+            let hint = self.symbol_to_string(*hint);
+            if let Some(policy) = radix_syntax::ConversioPolicy::from_key(&hint) {
+                target.push_str(surface.contextual_keyword(policy.keyword_key()));
+            } else {
+                target.push_str(&hint);
             }
         }
+        writer.write(&target);
         if let Some(recovery) = recovery {
             writer.write(" ⊥ ");
             self.write_expr_prec(recovery, 12, names, surface, writer);

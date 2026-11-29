@@ -2485,14 +2485,8 @@ impl Lowerer<'_> {
         recovery: Option<&radix_syntax::Expr>,
     ) -> HirExpressionKind {
         let mut params = Vec::new();
-        let target = match target {
-            radix_syntax::ConversioTarget::Explicit(ty) => {
-                HirConversioTarget::Type(lower_conversion_target_type(self, ty, &mut params))
-            }
-            radix_syntax::ConversioTarget::Intervallum(expr) => {
-                HirConversioTarget::Intervallum(Box::new(lower_expr(self, expr)))
-            }
-        };
+        let radix_syntax::ConversioTarget::Explicit(ty) = target;
+        let target = HirConversioTarget::Type(lower_conversion_target_type(self, ty, &mut params));
         if let Some(via) = via {
             self.lower_via_hint(via, &target, &mut params);
         }
@@ -3270,9 +3264,7 @@ fn generic_type_exprs(args: &[GenericArgExpr]) -> Option<Vec<TypeExpr>> {
 /// types to typecheck. Range targets return `false`. A `true` result does not
 /// establish that the particular source, target, and hint have a valid route.
 fn via_target_takes_hint(lowerer: &Lowerer<'_>, target: &HirConversioTarget) -> bool {
-    let HirConversioTarget::Type(ty) = target else {
-        return false;
-    };
+    let HirConversioTarget::Type(ty) = target;
     let mut ty = *ty;
     loop {
         match lowerer.types.get(ty) {
@@ -3328,9 +3320,7 @@ fn via_target_takes_hint(lowerer: &Lowerer<'_>, target: &HirConversioTarget) -> 
 /// Unlike `via_target_takes_hint`, this does not unwrap `Option` or `Ref`.
 /// Range targets and all other type shapes return `false`.
 fn via_target_takes_rounding_hint(lowerer: &Lowerer<'_>, target: &HirConversioTarget) -> bool {
-    let HirConversioTarget::Type(ty) = target else {
-        return false;
-    };
+    let HirConversioTarget::Type(ty) = target;
     match lowerer.types.get(*ty) {
         crate::Type::Primitive(Primitive::Numerus)
         | crate::Type::ModularWord(_)

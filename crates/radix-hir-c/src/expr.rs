@@ -848,13 +848,6 @@ impl Emitter<'_> {
             } => {
                 self.intervallum_value(start, end, step.as_deref(), *kind, *implied_start, expr.ty)
             }
-            // `v ↦ lo‥hi`: clamp into the interval's member span. A range
-            // source takes the target's inclusivity and stride instead.
-            HirExpressionKind::Conversio {
-                source,
-                target: HirConversioTarget::Intervallum(operand),
-                ..
-            } => self.range_clamp(source, operand),
             other => Err(not_yet(construct_name(other))),
         }
     }

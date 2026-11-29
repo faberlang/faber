@@ -2146,10 +2146,6 @@ help = "使運算式型別符合預期型別"
 message = "intervallum 界限型別必須是 numerus 或 instans"
 help = "使運算式型別符合預期型別"
 
-[diagnostics.SEM010.issues.intervallum_clamp_operand_type_mismatch]
-message = "intervallum clamp 運算元型別不相符"
-help = "使運算式型別符合預期型別"
-
 [diagnostics.SEM010.issues.incompatible_tensor_index]
 message = "索引形狀不相容"
 help = "使運算式型別符合預期型別"
@@ -3044,18 +3040,6 @@ help = "轉型為相容的型別"
 [diagnostics.SEM016]
 message = "無效轉換"
 help = "使用有效的轉換，或使用 `⊥` 提供內嵌復原"
-
-[diagnostics.SEM016.issues.intervallum_clamp_recovery_unsupported]
-message = "intervallum clamp 轉換不支援 `⊥` 復原"
-help = "從此 range clamp 移除復原 arm"
-
-[diagnostics.SEM016.issues.intervallum_target_not_range]
-message = "intervallum 轉換目標必須是 range 或 intervallum 值"
-help = "轉換為 range 或 intervallum 值"
-
-[diagnostics.SEM016.issues.intervallum_clamp_bound_mismatch]
-message = "intervallum clamp 需要相符的界限型別"
-help = "使來源與目標的界限元素型別相符"
 
 [diagnostics.SEM016.issues.sermo_materialize_target_unsupported]
 message = "不支援 sermo 具現化目標；預期為 vacuum、{valor}、scalar（numerus、fractus、bivalens、textus、ascii、{lista}<b8>、instans）或 lista<T>"
@@ -4281,11 +4265,11 @@ help = "在 `{filum}` 迴圈中用 `{apud}` 繫結反覆運算座標。"
 
 [diagnostics.WARN033]
 message = "無法證明核心索引在範圍內，因此仍會執行檢查"
-help = "將索引轉換為 `x ↦ 0 ‥ N` 以攜帶範圍，或使用 `get` 讀取。"
+help = "用範圍類型（如 `saturating<int, 0 ‥ N>`）或邊界守衛約束索引，或使用 `get` 讀取。"
 
 [diagnostics.WARN033.issues.unproven_kernel_index]
 message = "無法證明核心索引在範圍內，因此仍會執行檢查"
-help = "將索引轉換為 `x ↦ 0 ‥ N` 以攜帶範圍，或使用 `get` 讀取。"
+help = "用範圍類型（如 `saturating<int, 0 ‥ N>`）或邊界守衛約束索引，或使用 `get` 讀取。"
 
 # K8-I: translated diagnostic proposal.
 [diagnostics.WARN039]

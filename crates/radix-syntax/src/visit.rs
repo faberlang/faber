@@ -662,10 +662,8 @@ fn walk_verte_expr<V: Visitor>(visitor: &mut V, verte: &VerteExpr) {
 #[inline(never)]
 fn walk_conversio_expr<V: Visitor>(visitor: &mut V, conversio: &ConversioExpr) {
     visitor.visit_expr(&conversio.expr);
-    match &conversio.target {
-        ConversioTarget::Explicit(ty) => visitor.visit_type_expr(ty),
-        ConversioTarget::Intervallum(operand) => visitor.visit_expr(operand),
-    }
+    let ConversioTarget::Explicit(ty) = &conversio.target;
+    visitor.visit_type_expr(ty);
     if let Some(recovery) = &conversio.recovery {
         visitor.visit_expr(recovery);
     }
@@ -675,10 +673,8 @@ fn walk_conversio_expr<V: Visitor>(visitor: &mut V, conversio: &ConversioExpr) {
 /// one was written. Helper of [`walk_stmt`].
 #[inline(never)]
 fn walk_conversio_tail<V: Visitor>(visitor: &mut V, tail: &ConversioTail) {
-    match &tail.target {
-        ConversioTarget::Explicit(ty) => visitor.visit_type_expr(ty),
-        ConversioTarget::Intervallum(operand) => visitor.visit_expr(operand),
-    }
+    let ConversioTarget::Explicit(ty) = &tail.target;
+    visitor.visit_type_expr(ty);
     if let Some(recovery) = &tail.recovery {
         visitor.visit_expr(recovery);
     }

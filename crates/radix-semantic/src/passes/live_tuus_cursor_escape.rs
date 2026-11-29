@@ -21,8 +21,8 @@ use crate::{Resolver, SemanticError, SemanticErrorKind, TypeId, TypeTable};
 use handroll::FxHashMap;
 use radix_hir::visit::{HirVisitor, walk_expr, walk_stmt};
 use radix_hir::{
-    DefId, HirArrayElement, HirBlock, HirConversioTarget, HirExpression, HirExpressionKind,
-    HirLocal, HirModule, HirObjectField, HirStatement, HirStatementKind,
+    DefId, HirArrayElement, HirBlock, HirExpression, HirExpressionKind, HirLocal, HirModule,
+    HirObjectField, HirStatement, HirStatementKind,
 };
 use radix_lexer::Interner;
 
@@ -331,17 +331,11 @@ impl HirVisitor for LiveTuusCursorEscapeChecker<'_> {
                 self.visit_block(block);
             }
             HirExpressionKind::Conversio {
-                source,
-                target,
-                recovery,
-                ..
+                source, recovery, ..
             } => {
                 self.with_context(EscapeContext::Conversio, |checker| {
                     checker.visit_expr(source);
                 });
-                if let HirConversioTarget::Intervallum(operand) = target {
-                    self.visit_expr(operand);
-                }
                 if let Some(recovery) = recovery {
                     self.visit_expr(recovery);
                 }

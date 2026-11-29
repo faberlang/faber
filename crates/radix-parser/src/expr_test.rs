@@ -64,9 +64,7 @@ fn conversion_to_list_bits_sugar_parses_as_explicit_type() {
         else {
             panic!("expected conversio");
         };
-        let ConversioTarget::Explicit(target) = &conversion.target else {
-            panic!("expected explicit type target");
-        };
+        let ConversioTarget::Explicit(target) = &conversion.target;
         let TypeExprKind::Named(list, params) = &target.kind else {
             panic!("expected list type");
         };
@@ -143,9 +141,7 @@ fn conversion_qualified_capitalized_user_type_target_parses_as_type() {
     let ExprKind::Conversio(conversion) = &expr.kind else {
         panic!("expected conversio expression, got {:?}", expr.kind);
     };
-    let ConversioTarget::Explicit(target) = &conversion.target else {
-        panic!("expected explicit conversio target");
-    };
+    let ConversioTarget::Explicit(target) = &conversion.target;
     assert!(matches!(
         target.kind,
         TypeExprKind::Qualified(ref path, ref params) if path.len() == 2 && params.is_empty()
@@ -197,9 +193,7 @@ fn conversion_tensor_sugar_target_parses_as_type() {
     let ExprKind::Conversio(conversion) = &expr.kind else {
         panic!("expected conversio expression, got {:?}", expr.kind);
     };
-    let ConversioTarget::Explicit(target) = &conversion.target else {
-        panic!("expected explicit conversio target");
-    };
+    let ConversioTarget::Explicit(target) = &conversion.target;
     let TypeExprKind::Tensor(elem, figura) = &target.kind else {
         panic!("expected tensor sugar target");
     };
@@ -225,9 +219,7 @@ fn conversion_list_sugar_target_parses_as_type() {
     let ExprKind::Conversio(conversion) = &expr.kind else {
         panic!("expected conversio expression, got {:?}", expr.kind);
     };
-    let ConversioTarget::Explicit(target) = &conversion.target else {
-        panic!("expected explicit conversio target");
-    };
+    let ConversioTarget::Explicit(target) = &conversion.target;
     let TypeExprKind::Named(list, params) = &target.kind else {
         panic!("expected lista sugar target");
     };
@@ -1082,9 +1074,7 @@ fn vector_conversion_from_list_literal_parses() {
         panic!("expected vector construction to parse as conversio");
     };
     assert!(matches!(conversion.expr.kind, ExprKind::Array(_)));
-    let ConversioTarget::Explicit(target) = &conversion.target else {
-        panic!("expected explicit conversio target");
-    };
+    let ConversioTarget::Explicit(target) = &conversion.target;
     let TypeExprKind::Vector(elem, FiguraExpr::Lift(extent)) = &target.kind else {
         panic!("expected vector conversio target type");
     };
@@ -1106,9 +1096,7 @@ fn matrix_conversion_from_nested_list_literal_parses() {
         panic!("expected matrix construction to parse as conversio");
     };
     assert!(matches!(conversion.expr.kind, ExprKind::Array(_)));
-    let ConversioTarget::Explicit(target) = &conversion.target else {
-        panic!("expected explicit conversio target");
-    };
+    let ConversioTarget::Explicit(target) = &conversion.target;
     let TypeExprKind::Matrix(elem, FiguraExpr::Tuple(dims)) = &target.kind else {
         panic!("expected matrix conversio target type");
     };
@@ -1149,9 +1137,7 @@ fn conversion_chain_folds_left() {
         panic!("expected outer conversio, got {:?}", expr.kind);
     };
     // Outer hop targets f32 — the fold's final type.
-    let ConversioTarget::Explicit(outer_target) = &outer.target else {
-        panic!("expected explicit outer target");
-    };
+    let ConversioTarget::Explicit(outer_target) = &outer.target;
     let TypeExprKind::Named(outer_name, outer_params) = &outer_target.kind else {
         panic!("expected named outer target, got {:?}", outer_target.kind);
     };
@@ -1164,9 +1150,7 @@ fn conversion_chain_folds_left() {
             outer.expr.kind
         );
     };
-    let ConversioTarget::Explicit(inner_target) = &inner.target else {
-        panic!("expected explicit inner target");
-    };
+    let ConversioTarget::Explicit(inner_target) = &inner.target;
     let TypeExprKind::Named(inner_name, inner_params) = &inner_target.kind else {
         panic!("expected named inner target, got {:?}", inner_target.kind);
     };
@@ -1188,32 +1172,40 @@ fn conversion_chain_folds_left() {
 // =============================================================================
 
 #[test]
-fn conversion_lowercase_ident_range_target_parses_as_intervallum() {
-    // F-059: range tails after non-type idents in conversion target.
-    // Lowercase identifiers that are not type keywords should be parsed
-    // as range starts, producing an Intervallum target with the full range.
-    let result = parse_ok_la(r"sit _ clamped ← value ↦ min‥max");
-    let program = result.program.as_ref().expect("program");
-    let StmtKind::Var(var) = &program.statements[0].kind else {
-        panic!("expected variable declaration");
-    };
-    let expr = var.init.as_deref().expect("initializer");
-    let ExprKind::Conversio(conversion) = &expr.kind else {
-        panic!("expected conversio expression, got {:?}", expr.kind);
-    };
-    assert!(
-        matches!(conversion.target, ConversioTarget::Intervallum(_)),
-        "expected intervallum target for lowercase ident range, got {:?}",
-        conversion.target
-    );
-    let ConversioTarget::Intervallum(operand) = &conversion.target else {
-        unreachable!()
-    };
-    assert!(
-        matches!(operand.kind, ExprKind::Intervallum(_)),
-        "expected IntervallumExpr inside target, got {:?}",
-        operand.kind
-    );
+fn conversion_retired_interval_targets_reject_numeric_ranges_and_parse_named_types() {
+    for source in [
+        r"sit _ clamped ← value ↦ 0‥10",
+        r"sit _ clamped ← value ↦ 0…10",
+        r"sit _ clamped ← value ↦ -5…5",
+        r"sit _ clamped ← value ↦ min‥max",
+    ] {
+        let result = crate::test_support::parse_program_la(source);
+        assert!(
+            !result.success(),
+            "expected parse error for retired interval target `{source}`, got success"
+        );
+    }
+
+    for source in [
+        r"sit _ converted ← value ↦ fines",
+        r"sit _ converted ← value ↦ MyType",
+        r"sit _ converted ← value ↦ ns.MyType",
+    ] {
+        let result = parse_ok_la(source);
+        let program = result.program.as_ref().expect("program");
+        let StmtKind::Var(var) = &program.statements[0].kind else {
+            panic!("expected variable declaration");
+        };
+        let expr = var.init.as_deref().expect("initializer");
+        let ExprKind::Conversio(conversion) = &expr.kind else {
+            panic!("expected conversio expression, got {:?}", expr.kind);
+        };
+        assert!(
+            matches!(conversion.target, ConversioTarget::Explicit(_)),
+            "expected explicit type target for `{source}`, got {:?}",
+            conversion.target
+        );
+    }
 }
 
 #[test]

@@ -1885,29 +1885,15 @@ fn transplant_expr(
                 nominal,
                 const_path_rewrites,
             )?);
-            let target = match target {
-                radix_module::hir::HirConversioTarget::Type(ty) => {
-                    radix_module::hir::HirConversioTarget::Type(import_semantic_type_with_nominal(
-                        source_types,
-                        entry_types,
-                        *ty,
-                        imported,
-                        nominal,
-                    ))
-                }
-                radix_module::hir::HirConversioTarget::Intervallum(range) => {
-                    radix_module::hir::HirConversioTarget::Intervallum(Box::new(transplant_expr(
-                        range,
-                        source_interner,
-                        source_types,
-                        entry_interner,
-                        entry_types,
-                        imported,
-                        nominal,
-                        const_path_rewrites,
-                    )?))
-                }
-            };
+            let radix_module::hir::HirConversioTarget::Type(ty) = target;
+            let target =
+                radix_module::hir::HirConversioTarget::Type(import_semantic_type_with_nominal(
+                    source_types,
+                    entry_types,
+                    *ty,
+                    imported,
+                    nominal,
+                ));
             let params = params
                 .iter()
                 .map(|param| remap_symbol(*param, source_interner, entry_interner))

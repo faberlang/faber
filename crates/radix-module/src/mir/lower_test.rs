@@ -246,8 +246,7 @@ fn first_block_body(dump: &str) -> String {
 }
 
 fn unsupported_range_expr(numerus: crate::semantic::TypeId, span: crate::lexer::Span, first_id: u32) -> HirExpression {
-    // An interval clamp with a recovery value is the interval form MIR lowering
-    // still declines (stepped interval values lower since sb314).
+    // A `verte` with aggregate entries onto a scalar type is declined by MIR lowering.
     let literal = |offset: u32, value: u64| HirExpression {
         id: HirId(first_id + offset),
         kind: HirExpressionKind::Literal(HirLiteral::Int(value)),
@@ -256,25 +255,7 @@ fn unsupported_range_expr(numerus: crate::semantic::TypeId, span: crate::lexer::
     };
     HirExpression {
         id: HirId(first_id),
-        kind: HirExpressionKind::Conversio {
-            source: Box::new(literal(1, 5)),
-            target: crate::hir::HirConversioTarget::Intervallum(Box::new(HirExpression {
-                id: HirId(first_id + 2),
-                kind: HirExpressionKind::Intervallum {
-                    start: Box::new(literal(3, 0)),
-                    end: Box::new(literal(4, 1)),
-                    step: None,
-                    kind: HirRangeKind::Exclusive,
-                    implied_start: false,
-                },
-                ty: Some(numerus),
-                span,
-            })),
-            params: Vec::new(),
-            recovery: Some(Box::new(literal(5, 0))),
-            route: None,
-            implicit: None,
-        },
+        kind: HirExpressionKind::Verte { source: Box::new(literal(1, 5)), target: numerus, entries: Some(Vec::new()) },
         ty: Some(numerus),
         span,
     }
@@ -1404,7 +1385,7 @@ fn failed_local_initializer_does_not_bind_local() {
     assert_eq!(builder.errors.len(), 1);
     assert_eq!(
         builder.errors[0].issue,
-        "unsupported_mir_lowering_interval_clamp_recovery_before_interval_mir_lowering_not_yet"
+        "unsupported_mir_lowering_verte_cast_before_aggregate_mir_lowering_not_yet"
     );
 
     let deferred = HirLocal {
@@ -1452,7 +1433,7 @@ fn failed_top_level_const_initializer_does_not_bind_const() {
     assert_eq!(builder.errors.len(), 1);
     assert_eq!(
         builder.errors[0].issue,
-        "unsupported_mir_lowering_interval_clamp_recovery_before_interval_mir_lowering_not_yet"
+        "unsupported_mir_lowering_verte_cast_before_aggregate_mir_lowering_not_yet"
     );
 }
 
@@ -2779,15 +2760,15 @@ incipit {
 }
 
 #[test]
-fn lowers_value_and_range_clamp_conversions_to_interval_clamp() {
+fn lowers_value_and_range_clamp_methods_to_interval_clamp() {
     let dump = dump_source(
         r"
 incipit {
     sit intervallum<numerus> bounds ← 0‥10
-    sit numerus exclusive ← 15 ↦ bounds
-    sit numerus inclusive ← 15 ↦ 0…10
+    sit numerus exclusive ← bounds.clamp(15)
+    sit numerus inclusive ← (0…10).clamp(15)
     sit intervallum<numerus> wide ← 0…20
-    sit intervallum<numerus> narrowed ← wide ↦ bounds
+    sit intervallum<numerus> narrowed ← wide.clamp(bounds)
     nota exclusive
     nota inclusive
     nota narrowed
@@ -3173,7 +3154,7 @@ fn collection_callback_errors_do_not_publish_synthetic_functions() {
     assert_eq!(builder.errors.len(), 1);
     assert_eq!(
         builder.errors[0].issue,
-        "unsupported_mir_lowering_interval_clamp_recovery_before_interval_mir_lowering_not_yet"
+        "unsupported_mir_lowering_verte_cast_before_aggregate_mir_lowering_not_yet"
     );
 }
 

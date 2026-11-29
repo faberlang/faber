@@ -473,7 +473,7 @@ fn range_itera_stops_when_bounds_fail_to_lower() {
     assert_eq!(builder.errors.len(), 1);
     assert_eq!(
         builder.errors[0].issue,
-        "unsupported_mir_lowering_interval_clamp_recovery_before_interval_mir_lowering_not_yet"
+        "unsupported_mir_lowering_verte_cast_before_aggregate_mir_lowering_not_yet"
     );
 }
 

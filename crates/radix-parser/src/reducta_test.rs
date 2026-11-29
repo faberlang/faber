@@ -637,7 +637,7 @@ fn binder_arity_names_the_expected_and_actual_counts() {
 #[test]
 fn reduction_binder_conversion_tails_survive_filters_and_compact_bodies() {
     let result = parse_ok_la(
-        "reducta via summa ex xs cum ys sit x ↦ f32 via hex ⊥ 0 cum y ↦ 0‥10 si x ≻ 0 ∴ x + y",
+        "reducta via summa ex xs cum ys sit x ↦ f32 via hex ⊥ 0 cum y ↦ i32 si x ≻ 0 ∴ x + y",
     );
     let ExprKind::Reducta(reduction) = &expression_statement(&result).kind else {
         panic!("expected Reducta expression");
@@ -655,12 +655,18 @@ fn reduction_binder_conversion_tails_survive_filters_and_compact_bodies() {
             .as_ref()
             .expect("lockstep tail")
             .target,
-        radix_syntax::ConversioTarget::Intervallum(_)
+        radix_syntax::ConversioTarget::Explicit(_)
     ));
     assert_eq!(reduction.filters.len(), 1);
     let body = reduction.body.as_ref().expect("compact body");
     assert_eq!(body.statements.len(), 1);
     assert!(matches!(body.statements[0].kind, StmtKind::Redde(_)));
+
+    let retired = parse_program_la("reducta via summa ex xs cum ys sit x cum y ↦ 0‥10 ∴ x + y");
+    assert!(
+        !retired.success(),
+        "lockstep binder conversion tail must reject retired numeric interval target"
+    );
 }
 
 #[test]

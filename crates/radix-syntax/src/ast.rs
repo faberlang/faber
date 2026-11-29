@@ -2581,7 +2581,7 @@ pub struct ShapedConversioExpr {
 /// as the hidden binder. Meaning and checking are the ordinary `↦` conversion.
 #[derive(Debug)]
 pub struct ConversioTail {
-    /// Written target type or clamp-range expression.
+    /// Written target type.
     pub target: ConversioTarget,
     /// Optional `via` hint (`j ↦ u32 via hex`), absent when not written.
     pub via: Option<ViaClause>,
@@ -2596,8 +2596,6 @@ pub struct ConversioTail {
 pub enum ConversioTarget {
     /// Runtime conversion to a declared type (`↦ numerus`, `↦ lista<T>`, …).
     Explicit(TypeExpr),
-    /// Clamp target: inline range (`↦ 0‥10`) or stored `intervallum` value (`↦ fines`).
-    Intervallum(Box<Expr>),
 }
 
 /// An interpolated script/template invocation preserving its builtin spelling.

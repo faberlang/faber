@@ -907,6 +907,16 @@ impl FunctionBuilder<'_> {
                 expr.span,
             ));
         }
+        if op == MirCollectionOp::IntervalClamp
+            && args.len() == 1
+            && let Some(arg_ty) = args[0].expr.ty
+            && !matches!(self.normalized_type(arg_ty), Type::Intervallum(..))
+        {
+            // `MirCollectionOp::IntervalClamp` takes `(value_or_range, target_range)`.
+            // For `range.clamp(scalar)` the receiver is the clamping range, so place the
+            // scalar first and the range second.
+            lowered_args.swap(0, 1);
+        }
         let value = self.runtime_call_value(MirIntrinsic::Collection(op), lowered_args, call_ty, expr.span);
         if call_ty != expr_ty && self.types.nullable_inner(expr_ty.semantic_id()) == Some(call_ty.semantic_id()) {
             return Some(self.assign_temp(MirValueKind::Option(MirOptionOp::Some(value)), expr_ty, expr.span));

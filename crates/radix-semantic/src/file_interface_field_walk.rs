@@ -536,12 +536,8 @@ fn rewrite_template(
                     implicit,
                     ..
                 } => {
-                    match target {
-                        HirConversioTarget::Type(t) => {
-                            self.try_ty(t);
-                        }
-                        HirConversioTarget::Intervallum(_) => {}
-                    }
+                    let HirConversioTarget::Type(t) = target;
+                    self.try_ty(t);
                     for p in params {
                         self.try_text(p);
                     }

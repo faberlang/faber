@@ -2106,10 +2106,6 @@ help = "اجعل نوع التعبير مطابقا للنوع المتوقع"
 message = "intervallum bound type يجب أن يكون {numerus} أو {instans}"
 help = "اجعل نوع التعبير مطابقا للنوع المتوقع"
 
-[diagnostics.SEM010.issues.intervallum_clamp_operand_type_mismatch]
-message = "عدم تطابق في intervallum clamp operand type"
-help = "اجعل نوع التعبير مطابقا للنوع المتوقع"
-
 [diagnostics.SEM010.issues.incompatible_tensor_index]
 message = "index shapes غير متوافقة"
 help = "اجعل نوع التعبير مطابقا للنوع المتوقع"
@@ -3004,18 +3000,6 @@ help = "cast إلى type متوافق"
 [diagnostics.SEM016]
 message = "conversion غير صالح"
 help = "استخدم conversion صالحا أو قدم inline recovery باستخدام `⊥`"
-
-[diagnostics.SEM016.issues.intervallum_clamp_recovery_unsupported]
-message = "intervallum clamp conversio لا يدعم recovery `⊥`"
-help = "احذف recovery arm من range clamp هذا"
-
-[diagnostics.SEM016.issues.intervallum_target_not_range]
-message = "target في intervallum conversio يجب أن يكون range أو intervallum value"
-help = "حول إلى range أو intervallum value"
-
-[diagnostics.SEM016.issues.intervallum_clamp_bound_mismatch]
-message = "intervallum clamp يتطلب bound types متطابقة"
-help = "طابق source و target bound element types"
 
 [diagnostics.SEM016.issues.sermo_materialize_target_unsupported]
 message = "sermo materialization target غير مدعوم؛ متوقع {vacuum} أو {valor} أو scalar ({numerus}، {fractus}، {bivalens}، {textus}، {ascii}، {lista}<b8>، {instans}) أو {lista}<T>"
@@ -4280,11 +4264,11 @@ help = "اربط إحداثي التكرار بـ `{apud}` في حلقة `{filum
 
 [diagnostics.WARN033]
 message = "تعذر إثبات أن فهرس النواة ضمن النطاق، لذلك يبقى مفحوصًا"
-help = "حوّل الفهرس إلى `x ↦ 0 ‥ N` لإثبات نطاقه أو اقرأ باستخدام `get`."
+help = "قيّد الفهرس بنوع نطاقي (مثل `saturating<int, 0 ‥ N>`) أو بحارس حدود، أو اقرأ باستخدام `get`."
 
 [diagnostics.WARN033.issues.unproven_kernel_index]
 message = "تعذر إثبات أن فهرس النواة ضمن النطاق، لذلك يبقى مفحوصًا"
-help = "حوّل الفهرس إلى `x ↦ 0 ‥ N` لإثبات نطاقه أو اقرأ باستخدام `get`."
+help = "قيّد الفهرس بنوع نطاقي (مثل `saturating<int, 0 ‥ N>`) أو بحارس حدود، أو اقرأ باستخدام `get`."
 
 # K8-I: translated diagnostic proposal.
 [diagnostics.WARN039]

@@ -130,13 +130,8 @@ pub trait HirExpressionLoweringVisitor {
                 if let Some(route) = route {
                     return self.visit_conversio_route_expr(source, route, recovery.as_deref(), expr);
                 }
-                let target_ty = match target {
-                    HirConversioTarget::Type(ty) => *ty,
-                    HirConversioTarget::Intervallum(target) => {
-                        return self.visit_interval_clamp(source, target, recovery.as_deref(), expr);
-                    }
-                };
-                self.visit_conversio_expr(source, target_ty, params, recovery.as_deref(), implicit.clone(), expr)
+                let HirConversioTarget::Type(target_ty) = target;
+                self.visit_conversio_expr(source, *target_ty, params, recovery.as_deref(), implicit.clone(), expr)
             }
             // Implicit widening shares the explicit conversion path; it introduces
             // neither conversion parameters nor a recovery expression.
@@ -460,18 +455,6 @@ pub trait HirExpressionLoweringVisitor {
         end: &HirExpression,
         step: Option<&HirExpression>,
         kind: HirRangeKind,
-        expr: &HirExpression,
-    ) -> Option<MirOperand>;
-
-    /// Clamp `source` to the interval-valued `target` expression.
-    ///
-    /// `recovery` is an optional fallback, but the current builder rejects its presence
-    /// for interval clamps. Without it, the builder emits the interval-clamp intrinsic.
-    fn visit_interval_clamp(
-        &mut self,
-        source: &HirExpression,
-        target: &HirExpression,
-        recovery: Option<&HirExpression>,
         expr: &HirExpression,
     ) -> Option<MirOperand>;
 
@@ -1033,16 +1016,6 @@ impl HirExpressionLoweringVisitor for FunctionBuilder<'_> {
         expr: &HirExpression,
     ) -> Option<MirOperand> {
         self.lower_interval_expr(start, end, step, kind, expr)
-    }
-
-    fn visit_interval_clamp(
-        &mut self,
-        source: &HirExpression,
-        target: &HirExpression,
-        recovery: Option<&HirExpression>,
-        expr: &HirExpression,
-    ) -> Option<MirOperand> {
-        self.lower_interval_clamp(source, target, recovery, expr)
     }
 
     /// Let admitted device stores supply their cell type before ordinary conversion lowering.

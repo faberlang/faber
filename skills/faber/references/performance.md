@@ -169,8 +169,8 @@ floor. Strides are literal-step ranges: `for range p ‥ 960 step 32 let k` —
 3.8 us against 4.6-5.1 us for the `while` form; a run-time positive step is
 admitted and traps on a non-positive step before any iteration. Indexes the
 checker cannot prove stay checked — `WARN033 unproven_kernel_index`, one
-compare per lane per access; bounding the index value itself (`x ↦ 0 ‥ N`, or
-a bounded search) removes the compare where it matters.
+compare per lane per access; bounding the index with a ranged type (such as `saturating<int, 0 ‥ N>`) or
+a bounded search removes the compare where it matters.
 
 ### Device-resident state: `do device`
 

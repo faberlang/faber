@@ -218,17 +218,6 @@ fn transplant_carries_runtime_conversion_and_refuses_routed_ones() {
         "slot"
     );
 
-    let clamped = conversion(HirConversioTarget::Intervallum(Box::new(one.clone())), None);
-    let out = transplant(&clamped, &source, &mut entry, &HashMap::new()).expect("clamp conversion");
-    assert!(matches!(
-        out.kind,
-        HirExpressionKind::Conversio {
-            target: HirConversioTarget::Intervallum(_),
-            recovery: None,
-            ..
-        }
-    ));
-
     // A routed conversion names definitions of the source analysis.
     let mut routed = typed;
     if let HirExpressionKind::Conversio { route, .. } = &mut routed.kind {

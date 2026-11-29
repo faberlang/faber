@@ -113,6 +113,82 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
         let source = self.eval_operand(source, span)?;
         let target = self.eval_operand(target, span)?;
         if matches!(source, Value::Tuple(_)) {
+            let (a_start, a_end, a_inc, _a_step) = interval_parts(&source, span)?;
+            let (b_start, b_end, b_inc, b_step) = interval_parts(&target, span)?;
+            if let (
+                Value::Int(a_start),
+                Value::Int(a_end),
+                Value::Int(b_start),
+                Value::Int(b_end),
+            ) = (a_start, a_end, b_start, b_end)
+            {
+                let a_empty = !a_inc && a_start == a_end;
+                let b_empty = !b_inc && b_start == b_end;
+                if a_empty || b_empty {
+                    return Err(RunnerError::internal(
+                        span,
+                        radix_runtime_contract::trap::text::INTERVAL_CLAMP_EMPTY,
+                    ));
+                }
+                let a_asc = a_start <= a_end;
+                let (a_raw_lo, a_raw_hi) = if a_asc {
+                    (a_start, a_end)
+                } else {
+                    (a_end, a_start)
+                };
+                let a_lo = if !a_inc && !a_asc {
+                    a_raw_lo.saturating_add(1)
+                } else {
+                    a_raw_lo
+                };
+                let a_hi = if !a_inc && a_asc {
+                    a_raw_hi.saturating_sub(1)
+                } else {
+                    a_raw_hi
+                };
+
+                let b_asc = b_start <= b_end;
+                let (b_raw_lo, b_raw_hi) = if b_asc {
+                    (b_start, b_end)
+                } else {
+                    (b_end, b_start)
+                };
+                let b_lo = if !b_inc && !b_asc {
+                    b_raw_lo.saturating_add(1)
+                } else {
+                    b_raw_lo
+                };
+                let b_hi = if !b_inc && b_asc {
+                    b_raw_hi.saturating_sub(1)
+                } else {
+                    b_raw_hi
+                };
+
+                let lo = a_lo.max(b_lo);
+                let hi = a_hi.min(b_hi);
+                if lo > hi {
+                    return Err(RunnerError::internal(
+                        span,
+                        radix_runtime_contract::trap::text::INTERVAL_CLAMP_EMPTY,
+                    ));
+                }
+                let (start, end, inc) = if a_asc {
+                    if !b_inc && hi < i64::MAX {
+                        (lo, hi + 1, false)
+                    } else {
+                        (lo, hi, true)
+                    }
+                } else if !b_inc && lo > i64::MIN {
+                    (hi, lo - 1, false)
+                } else {
+                    (hi, lo, true)
+                };
+                let mut parts = vec![Value::Int(start), Value::Int(end), Value::Bool(inc)];
+                if let Some(step) = b_step {
+                    parts.push(step);
+                }
+                return Ok(Value::Tuple(parts));
+            }
             return interval_intersection(&source, &target, span)?.ok_or_else(|| {
                 RunnerError::internal(
                     span,
@@ -123,18 +199,26 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
         let (start, end, inclusive, _step) = interval_parts(&target, span)?;
         match (source, start, end) {
             (Value::Int(value), Value::Int(start), Value::Int(end)) => {
-                let upper = if inclusive {
-                    end
-                } else {
-                    end.saturating_sub(1)
-                };
-                if upper < start {
-                    // An empty window has no clamp target; return the input rather than panic on
-                    // min > max.
-                    Ok(Value::Int(value))
-                } else {
-                    Ok(Value::Int(value.clamp(start, upper)))
+                if !inclusive && start == end {
+                    return Ok(Value::Int(value));
                 }
+                let ascending = start <= end;
+                let (lo, hi) = if ascending {
+                    (start, end)
+                } else {
+                    (end, start)
+                };
+                let lo_valid = if !inclusive && !ascending {
+                    lo.saturating_add(1)
+                } else {
+                    lo
+                };
+                let hi_valid = if !inclusive && ascending {
+                    hi.saturating_sub(1)
+                } else {
+                    hi
+                };
+                Ok(Value::Int(value.clamp(lo_valid, hi_valid)))
             }
             (Value::Float(value), Value::Float(start), Value::Float(end)) if inclusive => {
                 Ok(Value::Float(value.clamp(start, end)))

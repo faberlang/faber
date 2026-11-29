@@ -658,11 +658,10 @@ Grounded in `EBNF.md` and probes against the built binary.
   `corpus/behavior/membership/inclusive-literal-range-includes-both-ends/` and
   `corpus/behavior/membership/range-membership-runs-inside-a-lane-loop-kernel/`).
   A char-range form such as `x ∈ '0' … '9'` is not supported: the bounds must be `int` or `instant` (`SEM011 intervallum_bound_required`), and the char operand is refused too (`SEM011 range_operand_must_be_numeric`), so convert first (`c ↦ int ∈ 48 … 57`).
-- `a ⊔ b` / `a ⊓ b` — max / min (additive tier, left-associative). `↑` / `↓` — postfix increment / decrement
+- `a ⊔ b` / `a ⊓ b` — max / min (additive tier, left-associative; chain `x ⊔ lo ⊓ hi` for inline scalar/list/vector/matrix/tensor clamping, or use `range.clamp(x)` for stored ranges). `↑` / `↓` — postfix increment / decrement
   statements (checked store of the slot's policy).
 - `x ∷ T` — static ascription (compile-time fact; a numeric narrowing through `∷` is `SEM016
-  numeric_ascription_requires_conversion`); `x ↦ T` is the checked runtime conversion. `x ↦ lo ‥ hi` /
-  `x ↦ lo … hi` clamps a number into an interval (`15 ↦ 0 ‥ 10` is 9, `15 ↦ 0 … 10` is 10) and takes no `via`/`⊥`.
+  numeric_ascription_requires_conversion`); `x ↦ T` is the checked runtime conversion to a target type.
 - `?.` `?[` `?(` — optional chaining; `!.` `![` `!(` — non-null assertion (`p?.n`, `p!.n` on `P ∪ none`). An optional call on an absent receiver skips its argument evaluation; the receiver is captured before the arguments, `mut` arguments work, and an optional result is flattened.
 - Tensor glyph products `· × ⊗ ⊙ ⊘`, postfix `⊺` and `∇` are covered in `references/idioms.md`.
 - `trap { … }` (la `capta`) — expression block that reifies the error channel: the trailing expression is the

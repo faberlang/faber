@@ -631,9 +631,6 @@ impl AirPurityChecker<'_> {
                     self.reject(expr.span, issue);
                 }
                 self.check_expr(source);
-                if let radix_hir::HirConversioTarget::Intervallum(operand) = target {
-                    self.check_expr(operand);
-                }
                 if let Some(recovery) = recovery {
                     // A failure while producing the fallback escapes this conversion's
                     // recovery; classify it as a rethrow rather than a local throw.
@@ -833,9 +830,7 @@ impl AirPurityChecker<'_> {
         source: &HirExpression,
         target: &radix_hir::HirConversioTarget,
     ) -> bool {
-        let radix_hir::HirConversioTarget::Type(ty) = target else {
-            return false;
-        };
+        let radix_hir::HirConversioTarget::Type(ty) = target;
         let float = match self.types.get(*ty) {
             Type::Primitive(Primitive::Fractus) => true,
             Type::SizedNumeric(Primitive::Fractus, width) => !width.is_unbounded(),

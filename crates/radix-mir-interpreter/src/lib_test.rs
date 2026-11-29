@@ -1250,6 +1250,60 @@ fn f088_interval_clamp_empty_exclusive_interval_no_panic() {
         crate::Value::Int(3),
         "clamping to an empty exclusive interval returns the source unchanged"
     );
+
+    // Clamp against `[i64::MIN, i64::MIN)` as well: empty detection must run
+    // before saturating subtraction on the exclusive upper bound.
+    runner.frames.last_mut().unwrap().values.insert(
+        MirValueId(1),
+        crate::Value::Tuple(vec![
+            crate::Value::Int(i64::MIN),
+            crate::Value::Int(i64::MIN),
+            crate::Value::Bool(false),
+        ]),
+    );
+    let min_result = runner.eval_runtime_call(&call, radix_lexer::Span::default());
+    assert_eq!(
+        min_result.expect("min-bound empty exclusive clamp must not panic"),
+        crate::Value::Int(3),
+        "clamping to `[i64::MIN, i64::MIN)` returns the source unchanged"
+    );
+
+    // Descending exclusive `(10 ‥ 5)` clamps into `[6, 10]`, and descending
+    // inclusive `(10 … 5)` clamps into `[5, 10]`.
+    runner.frames.last_mut().unwrap().values.insert(
+        MirValueId(1),
+        crate::Value::Tuple(vec![
+            crate::Value::Int(10),
+            crate::Value::Int(5),
+            crate::Value::Bool(false),
+        ]),
+    );
+    assert_eq!(
+        runner
+            .eval_runtime_call(&call, radix_lexer::Span::default())
+            .expect("descending exclusive clamp"),
+        crate::Value::Int(6),
+    );
+    runner
+        .frames
+        .last_mut()
+        .unwrap()
+        .values
+        .insert(MirValueId(0), crate::Value::Int(12));
+    runner.frames.last_mut().unwrap().values.insert(
+        MirValueId(1),
+        crate::Value::Tuple(vec![
+            crate::Value::Int(10),
+            crate::Value::Int(5),
+            crate::Value::Bool(true),
+        ]),
+    );
+    assert_eq!(
+        runner
+            .eval_runtime_call(&call, radix_lexer::Span::default())
+            .expect("descending inclusive clamp"),
+        crate::Value::Int(10),
+    );
 }
 
 /// F-088 companion: a non-empty exclusive interval still clamps the source
@@ -1307,6 +1361,91 @@ fn f088_interval_clamp_exclusive_interval_clamps_into_range() {
             "clamp of {source} into [5, 10)"
         );
     }
+
+    // Disjoint range-to-range clamp traps with `INTERVAL_CLAMP_EMPTY`.
+    runner.frames.last_mut().unwrap().values.insert(
+        MirValueId(0),
+        crate::Value::Tuple(vec![
+            crate::Value::Int(0),
+            crate::Value::Int(5),
+            crate::Value::Bool(false),
+        ]),
+    );
+    runner.frames.last_mut().unwrap().values.insert(
+        MirValueId(1),
+        crate::Value::Tuple(vec![
+            crate::Value::Int(5),
+            crate::Value::Int(10),
+            crate::Value::Bool(true),
+        ]),
+    );
+    let disjoint_call = MirRuntimeCall {
+        intrinsic: MirIntrinsic::Collection(MirCollectionOp::IntervalClamp),
+        args: vec![
+            MirOperand::Value(MirValueId(0)),
+            MirOperand::Value(MirValueId(1)),
+        ],
+        return_ty: MirType::semantic(TypeId(0)),
+    };
+    let err = runner
+        .eval_runtime_call(&disjoint_call, radix_lexer::Span::default())
+        .expect_err("disjoint range clamp must trap");
+    assert_eq!(
+        err.issue,
+        "runner_interval_clamp_produced_an_empty_interval"
+    );
+
+    // Descending range-to-range clamp preserves receiver direction and intersects bounds.
+    runner.frames.last_mut().unwrap().values.insert(
+        MirValueId(0),
+        crate::Value::Tuple(vec![
+            crate::Value::Int(10),
+            crate::Value::Int(0),
+            crate::Value::Bool(true),
+        ]),
+    );
+    runner.frames.last_mut().unwrap().values.insert(
+        MirValueId(1),
+        crate::Value::Tuple(vec![
+            crate::Value::Int(2),
+            crate::Value::Int(8),
+            crate::Value::Bool(true),
+        ]),
+    );
+    let desc_result = runner
+        .eval_runtime_call(&disjoint_call, radix_lexer::Span::default())
+        .expect("descending range clamp must succeed");
+    assert_eq!(
+        desc_result,
+        crate::Value::Tuple(vec![
+            crate::Value::Int(8),
+            crate::Value::Int(2),
+            crate::Value::Bool(true),
+        ])
+    );
+
+    // Target stride is preserved on range-to-range clamp.
+    runner.frames.last_mut().unwrap().values.insert(
+        MirValueId(1),
+        crate::Value::Tuple(vec![
+            crate::Value::Int(0),
+            crate::Value::Int(10),
+            crate::Value::Bool(true),
+            crate::Value::Int(2),
+        ]),
+    );
+    let stepped_result = runner
+        .eval_runtime_call(&disjoint_call, radix_lexer::Span::default())
+        .expect("stepped target range clamp must succeed");
+    assert_eq!(
+        stepped_result,
+        crate::Value::Tuple(vec![
+            crate::Value::Int(10),
+            crate::Value::Int(0),
+            crate::Value::Bool(true),
+            crate::Value::Int(2),
+        ])
+    );
 }
 
 /// F-083: optional enum variant field projection must return Nil, not error.

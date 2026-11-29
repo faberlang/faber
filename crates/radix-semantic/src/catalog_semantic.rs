@@ -642,10 +642,7 @@ fn semantic_removed_width_help(args: &[DiagnosticArg]) -> Option<String> {
 /// return `None` so an unrelated conversion does not receive misleading advice.
 fn semantic_invalid_conversion_help(args: &[DiagnosticArg]) -> Option<String> {
     match arg_value(args, "issue")? {
-        "intervallum_clamp_recovery_unsupported" => Some("remove the recovery arm from this range clamp".to_owned()),
-        "intervallum_target_not_range" => Some("convert to a range or intervallum value".to_owned()),
-        "intervallum_clamp_bound_mismatch"
-        | "intervallum_materialize_lista_element_mismatch"
+        "intervallum_materialize_lista_element_mismatch"
         | "intervallum_materialize_tensor_element_mismatch" => {
             Some("make the source and target bound element types match".to_owned())
         }
@@ -1858,7 +1855,9 @@ fn warning_spec(kind: WarningKind) -> DiagnosticSpec {
         },
         WarningKind::UnprovenKernelIndex => DiagnosticSpec {
             code: "WARN033",
-            help: Some("convert the index with `x ↦ 0 ‥ N` to carry its range, or read with `get`"),
+            help: Some(
+                "bound the index with a ranged type (such as `saturating<int, 0 ‥ N>`) or a bounds guard, or read with `get`",
+            ),
         },
         WarningKind::NarrowingAnnotationGuard => DiagnosticSpec {
             code: "WARN039",

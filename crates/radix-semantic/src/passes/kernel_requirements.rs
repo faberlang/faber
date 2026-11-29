@@ -2715,9 +2715,8 @@ impl BodyFacts<'_> {
                 let value = self.evaluate(source);
                 // An implicit conversion is a store into the target slot: it
                 // applies the slot's policy and keeps the proven sub-range.
-                if implicit.is_some()
-                    && let radix_hir::HirConversioTarget::Type(slot) = target
-                {
+                if implicit.is_some() {
+                    let radix_hir::HirConversioTarget::Type(slot) = target;
                     let trapping_before = self.trapping_stores.len();
                     let stored = self.check_store(expr.span, *slot, value.clone());
                     if guard_slot == Some(*slot) {

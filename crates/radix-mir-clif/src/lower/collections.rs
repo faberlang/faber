@@ -1353,7 +1353,7 @@ impl FunctionLower<'_, '_> {
             if other_rep != Rep::Tuple {
                 return Err(Decline::new("interval clamp representation"));
             }
-            let mode = self.builder.ins().iconst(types::I32, 0);
+            let mode = self.builder.ins().iconst(types::I32, 2);
             let boxed = self
                 .call_runtime(&abi::INTERVAL_COMBINE, &[mode, handle, other])?
                 .ok_or_else(|| Decline::new("interval clamp result"))?;

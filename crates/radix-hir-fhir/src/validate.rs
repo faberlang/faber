@@ -855,15 +855,9 @@ fn collect_expr_defs(
             }
         }
         HirExpressionKind::Conversio {
-            source,
-            target,
-            recovery,
-            ..
+            source, recovery, ..
         } => {
             collect_expr_defs(source, registry);
-            if let radix_hir::HirConversioTarget::Intervallum(e) = target {
-                collect_expr_defs(e, registry);
-            }
             if let Some(r) = recovery {
                 collect_expr_defs(r, registry);
             }
@@ -1259,15 +1253,9 @@ fn collect_hir_registry_for_hir<'a>(
                 }
             }
             HirExpressionKind::Conversio {
-                source,
-                target,
-                recovery,
-                ..
+                source, recovery, ..
             } => {
                 collect_expr(source, registry);
-                if let radix_hir::HirConversioTarget::Intervallum(e) = target {
-                    collect_expr(e, registry);
-                }
                 if let Some(r) = recovery {
                     collect_expr(r, registry);
                 }
@@ -2734,12 +2722,8 @@ pub(crate) fn validate_referential_integrity(
                     checks.check_symbol(slot)?;
                 }
                 validate_expr(source, checks)?;
-                match target {
-                    radix_hir::HirConversioTarget::Type(ty) => checks.check_type(*ty)?,
-                    radix_hir::HirConversioTarget::Intervallum(e) => {
-                        validate_expr(e, checks)?;
-                    }
-                }
+                let radix_hir::HirConversioTarget::Type(ty) = target;
+                checks.check_type(*ty)?;
                 for sym in params {
                     checks.check_symbol(*sym)?;
                 }

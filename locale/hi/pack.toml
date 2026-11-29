@@ -2121,10 +2121,6 @@ help = "अभिव्यक्ति का प्रकार अपेक्
 message = "intervallum सीमा का प्रकार numerus या instans होना चाहिए"
 help = "अभिव्यक्ति का प्रकार अपेक्षित प्रकार से मिलाएँ"
 
-[diagnostics.SEM010.issues.intervallum_clamp_operand_type_mismatch]
-message = "intervallum clamp ऑपरेंड का प्रकार मेल नहीं खाता"
-help = "अभिव्यक्ति का प्रकार अपेक्षित प्रकार से मिलाएँ"
-
 [diagnostics.SEM010.issues.incompatible_tensor_index]
 message = "इंडेक्स आकार असंगत हैं"
 help = "अभिव्यक्ति का प्रकार अपेक्षित प्रकार से मिलाएँ"
@@ -3019,18 +3015,6 @@ help = "compatible type में cast करें"
 [diagnostics.SEM016]
 message = "अमान्य रूपांतरण"
 help = "मान्य रूपांतरण का उपयोग करें या `⊥` के साथ इनलाइन पुनर्प्राप्ति दें"
-
-[diagnostics.SEM016.issues.intervallum_clamp_recovery_unsupported]
-message = "intervallum clamp रूपांतरण `⊥` पुनर्प्राप्ति का समर्थन नहीं करता"
-help = "इस range clamp से पुनर्प्राप्ति arm हटाएँ"
-
-[diagnostics.SEM016.issues.intervallum_target_not_range]
-message = "intervallum रूपांतरण का लक्ष्य range या intervallum मान होना चाहिए"
-help = "range या intervallum मान में रूपांतरित करें"
-
-[diagnostics.SEM016.issues.intervallum_clamp_bound_mismatch]
-message = "intervallum clamp के लिए समान bound प्रकार आवश्यक हैं"
-help = "source और target bound element प्रकारों को समान करें"
 
 [diagnostics.SEM016.issues.sermo_materialize_target_unsupported]
 message = "sermo materialization लक्ष्य समर्थित नहीं है; vacuum, {valor}, scalar (numerus, fractus, bivalens, textus, ascii, {lista}<b8>, instans), या lista<T> अपेक्षित है"
@@ -4256,11 +4240,11 @@ help = "`{filum}` लूप में `{apud}` से पुनरावृत�
 
 [diagnostics.WARN033]
 message = "कर्नेल का सूचकांक सीमा में सिद्ध नहीं हुआ; जाँच जारी रहेगी"
-help = "सीमा बताने के लिए सूचकांक को `x ↦ 0 ‥ N` में बदलें या `get` से पढ़ें।"
+help = "सूचकांक को रेंज प्रकार (जैसे `saturating<int, 0 ‥ N>`) या सीमा जाँच से बाँधें, या `get` से पढ़ें।"
 
 [diagnostics.WARN033.issues.unproven_kernel_index]
 message = "कर्नेल का सूचकांक सीमा में सिद्ध नहीं हुआ; जाँच जारी रहेगी"
-help = "सीमा बताने के लिए सूचकांक को `x ↦ 0 ‥ N` में बदलें या `get` से पढ़ें।"
+help = "सूचकांक को रेंज प्रकार (जैसे `saturating<int, 0 ‥ N>`) या सीमा जाँच से बाँधें, या `get` से पढ़ें।"
 
 # K8-I: translated diagnostic proposal.
 [diagnostics.WARN039]

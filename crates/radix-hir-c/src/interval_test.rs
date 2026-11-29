@@ -1,6 +1,6 @@
 //! Stored interval values: the by-value carrier, its loop walk, methods, and materialization.
 
-use crate::test_support::{emitted, rejected, run_c};
+use crate::test_support::{emitted, rejected, run_c, run_c_failure};
 
 /// An implied zero-start head stores its ascending member set: a negative end
 /// clamps to the empty window at zero and the inclusive flag folds away, so
@@ -137,7 +137,7 @@ fn disjoint_ranges_yield_none_and_coalesce_takes_the_fallback() {
 
 #[test]
 fn a_range_to_range_clamp_takes_the_target_bounds_and_inclusivity() {
-    let source = "main {\n    let range<int> wide ← 0 ‥ 100\n    let range<int> narrow ← wide ↦ 10 … 50\n    print narrow.length()\n}";
+    let source = "main {\n    let range<int> wide ← 0 ‥ 100\n    let range<int> narrow ← wide.clamp(10 … 50)\n    print narrow.length()\n    let range<int> base ← 0 … 10\n    let range<int> right ← base.clamp(5 ‥ 15)\n    print right.length()\n    let int max_i64 ← 9223372036854775807\n    let range<int> top ← (0 … max_i64).clamp(max_i64 … max_i64)\n    print top.length()\n}";
     let code = emitted(source);
     assert!(
         code.contains(
@@ -145,7 +145,20 @@ fn a_range_to_range_clamp_takes_the_target_bounds_and_inclusivity() {
         ),
         "{code}"
     );
-    assert_eq!(run_c(source), "41\n");
+    assert_eq!(run_c(source), "41\n6\n1\n");
+
+    let disjoint = "main {\n    let range<int> left ← 0 ‥ 5\n    let range<int> empty ← left.clamp(5 … 10)\n    print empty.length()\n}";
+    let stderr = run_c_failure(disjoint);
+    assert!(
+        stderr.contains("interval clamp produced an empty interval"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn a_range_scalar_clamp_honors_half_open_and_empty_bounds() {
+    let source = "main {\n    let range<int> half ← 5 ‥ 10\n    let range<int> empty ← 5 ‥ 5\n    let int min_i64 ← -9223372036854775807 - 1\n    let range<int> empty_min ← min_i64 ‥ min_i64\n    print half.clamp(10)\n    print half.clamp(3)\n    print empty.clamp(3)\n    print empty_min.clamp(0)\n    print empty_min.clamp(42)\n}";
+    assert_eq!(run_c(source), "9\n5\n3\n0\n42\n");
 }
 
 #[test]

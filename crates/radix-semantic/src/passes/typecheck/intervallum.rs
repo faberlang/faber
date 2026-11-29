@@ -32,8 +32,6 @@ const ISSUE_RANGE_STEP_NOT_POSITIVE: &str = "range_step_not_positive";
 const ISSUE_INTERVALLUM_VALUE_STEP_UNSUPPORTED: &str = "intervallum_value_step_unsupported";
 /// Issue key for an endpoint outside the shared interval-bound representations.
 const ISSUE_INTERVALLUM_BOUND_REQUIRED: &str = "intervallum_bound_required";
-/// Issue key for a concrete conversion target that is not an interval.
-const ISSUE_INTERVALLUM_TARGET_NOT_RANGE: &str = "intervallum_target_not_range";
 /// Issue key for a length query outside the helper's bare-`numerus` boundary.
 const ISSUE_INTERVALLUM_LONGITUDO_BOUND: &str = "intervallum_longitudo_bound";
 /// Issue key for membership assignment-unification failure against the bound.
@@ -267,32 +265,6 @@ impl TypeChecker<'_> {
             ),
             _ => false,
         }
-    }
-
-    /// Require an interval conversion target and return its resolved ID.
-    ///
-    /// Returns `None` without a new issue for unresolved inference or error types.
-    /// Other non-intervals also return `None`, but append the invalid-conversion
-    /// issue `intervallum_target_not_range`. This does not infer an interval for
-    /// an unknown target or validate its bound and stride afresh. The input and
-    /// successful result are IDs in this checker's type table; `span` locates a
-    /// concrete-target rejection rather than the interval's endpoint expressions.
-    pub fn resolve_intervallum_type(
-        &mut self,
-        ty: TypeId,
-        span: radix_lexer::Span,
-    ) -> Option<TypeId> {
-        if let Some(id) = self.intervallum_type_id(ty) {
-            return Some(id);
-        }
-        if matches!(
-            self.types.get(self.resolve_inferred_type(ty)),
-            Type::Infer(_) | Type::Error
-        ) {
-            return None;
-        }
-        self.invalid_conversion(ISSUE_INTERVALLUM_TARGET_NOT_RANGE, span);
-        None
     }
 
     /// Test the bare `numerus` bound required by helper-backed interval operations.

@@ -466,6 +466,9 @@ static inline int64_t faber_range_length(faber_range range) {
  * valid side by one in the walk direction, and an in-bounds off-step value passes
  * through unchanged, matching the runner's refinement-target conversio. */
 static inline int64_t faber_range_clamp(faber_range range, int64_t value) {
+    if (!range.inclusive && range.start == range.end) {
+        return value;
+    }
     if (faber_range_contains(range, value)) {
         return value;
     }
@@ -491,13 +494,42 @@ static inline int64_t faber_range_clamp(faber_range range, int64_t value) {
     return value;
 }
 
-/* Range-to-range clamp: both source bounds coerced into the target interval,
- * which also donates its far-bound tag and stride. */
+/* Range-to-range clamp: intersection of source and target preserving source's
+ * direction and target's inclusivity tag when representable; traps if the
+ * intersection is empty. */
 static inline faber_range faber_range_clamp_range(faber_range source, faber_range target) {
-    return (faber_range){ faber_range_clamp(target, source.start),
-                          faber_range_clamp(target, source.end),
-                          target.step,
-                          target.inclusive };
+    bool a_empty = !source.inclusive && source.start == source.end;
+    bool b_empty = !target.inclusive && target.start == target.end;
+    if (a_empty || b_empty) {
+        faber_trap("interval clamp produced an empty interval");
+    }
+    bool a_asc = source.start <= source.end;
+    int64_t a_raw_lo = a_asc ? source.start : source.end;
+    int64_t a_raw_hi = a_asc ? source.end : source.start;
+    int64_t a_lo = (!source.inclusive && !a_asc) ? (a_raw_lo + 1) : a_raw_lo;
+    int64_t a_hi = (!source.inclusive && a_asc) ? (a_raw_hi - 1) : a_raw_hi;
+
+    bool b_asc = target.start <= target.end;
+    int64_t b_raw_lo = b_asc ? target.start : target.end;
+    int64_t b_raw_hi = b_asc ? target.end : target.start;
+    int64_t b_lo = (!target.inclusive && !b_asc) ? (b_raw_lo + 1) : b_raw_lo;
+    int64_t b_hi = (!target.inclusive && b_asc) ? (b_raw_hi - 1) : b_raw_hi;
+
+    int64_t lo = a_lo > b_lo ? a_lo : b_lo;
+    int64_t hi = a_hi < b_hi ? a_hi : b_hi;
+    if (lo > hi) {
+        faber_trap("interval clamp produced an empty interval");
+    }
+    if (a_asc) {
+        if (!target.inclusive && hi < INT64_MAX) {
+            return (faber_range){ lo, hi + 1, target.step, false };
+        }
+        return (faber_range){ lo, hi, target.step, true };
+    }
+    if (!target.inclusive && lo > INT64_MIN) {
+        return (faber_range){ hi, lo - 1, target.step, false };
+    }
+    return (faber_range){ hi, lo, target.step, true };
 }
 
 static inline faber_opt_range faber_range_inter(faber_range a, faber_range b) {

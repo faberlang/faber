@@ -2038,18 +2038,12 @@ impl ReductionBodyState {
                 }
             }
             HirExpressionKind::Conversio {
-                source,
-                target,
-                recovery,
-                ..
+                source, recovery, ..
             } => {
                 if recovery.is_some() {
                     effect(checker, expr.span, "alternate_exit");
                 }
                 self.walk_expr(checker, source);
-                if let HirConversioTarget::Intervallum(operand) = target {
-                    self.walk_expr(checker, operand);
-                }
                 if let Some(recovery) = recovery {
                     self.walk_expr(checker, recovery);
                 }

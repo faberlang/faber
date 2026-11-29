@@ -92,33 +92,6 @@ impl FunctionBuilder<'_> {
     ///
     /// # Errors
     ///
-    /// A supplied recovery is unsupported and diagnosed before either operand is
-    /// lowered. Child or result-type failures also return `None`.
-    pub(super) fn lower_interval_clamp(
-        &mut self,
-        source: &HirExpression,
-        target: &HirExpression,
-        recovery: Option<&HirExpression>,
-        expr: &HirExpression,
-    ) -> Option<MirOperand> {
-        if recovery.is_some() {
-            self.errors.push(MirError::not_yet(
-                expr.span,
-                "interval clamp recovery before interval MIR lowering",
-            ));
-            return None;
-        }
-        let source = self.lower_expr_value(source)?;
-        let target = self.lower_expr_value(target)?;
-        let ty = self.expr_ty(expr)?;
-        Some(self.runtime_call_value(
-            MirIntrinsic::Collection(MirCollectionOp::IntervalClamp),
-            vec![source, target],
-            ty,
-            expr.span,
-        ))
-    }
-
     /// Construct the empty representation selected by `vacua`'s analyzed type.
     ///
     /// Array/queue/stack families share array storage; maps/ledgers, sets,

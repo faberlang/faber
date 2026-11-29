@@ -190,6 +190,30 @@ impl Emitter<'_> {
                 let Some(item) = args.first() else {
                     return Err(unsupported("range clamp without an argument"));
                 };
+                let item_is_range = item
+                    .expr
+                    .ty
+                    .is_some_and(|ty| matches!(classify(self.type_view(), ty), Ok(Ty::Range)));
+                if item_is_range {
+                    let other = self.expr(&item.expr)?;
+                    let Value::Range = other.value else {
+                        return Err(unsupported("range clamp with a non-range argument"));
+                    };
+                    let mut parts = [range, other];
+                    let prelude = self.sequence(&mut parts)?;
+                    self.need_class(Ty::Range);
+                    return Ok(Operand::new(
+                        wrap(
+                            &prelude,
+                            &format!(
+                                "faber_range_clamp_range({}, {})",
+                                parts[0].text, parts[1].text
+                            ),
+                        ),
+                        Value::Range,
+                    )
+                    .with_effect(parts[0].effect || parts[1].effect));
+                }
                 let item = self.integer_part(&item.expr)?;
                 let mut parts = [range, item];
                 let prelude = self.sequence(&mut parts)?;
@@ -228,64 +252,6 @@ impl Emitter<'_> {
             }
             _ => Err(not_yet("range method outside the stored-carrier subset")),
         }
-    }
-
-    /// Emit `source ↦ interval` as the runner's refinement-target clamp.
-    ///
-    /// A range source takes the target interval's clamp (which donates the target's
-    /// inclusivity and stride); an integer source clamps into the interval's member
-    /// span. Both spell one runtime helper call over by-value carriers.
-    ///
-    /// # Errors
-    /// Rejects a missing source type, a source outside the integer or range carriers,
-    /// and recursive operand failures.
-    pub(crate) fn range_clamp(
-        &mut self,
-        source: &HirExpression,
-        interval: &HirExpression,
-    ) -> Result<Operand, CodegenError> {
-        let source_ty = source
-            .ty
-            .ok_or_else(|| unsupported("range clamp without a resolved source type"))?;
-        let range = self.expr(interval)?;
-        let Value::Range = range.value else {
-            return Err(unsupported("clamp constraint that is not a range"));
-        };
-        let source_is_range = matches!(classify(self.type_view(), source_ty)?, Ty::Range);
-        let value = self.expr(source)?;
-        if source_is_range {
-            let Value::Range = value.value else {
-                return Err(unsupported("range clamp source that is not a range"));
-            };
-            let mut parts = [range, value];
-            let prelude = self.sequence(&mut parts)?;
-            self.need_class(Ty::Range);
-            return Ok(Operand::new(
-                wrap(
-                    &prelude,
-                    &format!(
-                        "faber_range_clamp_range({}, {})",
-                        parts[1].text, parts[0].text
-                    ),
-                ),
-                Value::Range,
-            )
-            .with_effect(parts[0].effect || parts[1].effect));
-        }
-        let value = self.fit(value)?;
-        if value.value != Value::Int {
-            return Err(unsupported("range clamp source that is not an integer"));
-        }
-        let mut parts = [range, value];
-        let prelude = self.sequence(&mut parts)?;
-        Ok(Operand::new(
-            wrap(
-                &prelude,
-                &format!("faber_range_clamp({}, {})", parts[0].text, parts[1].text),
-            ),
-            Value::Int,
-        )
-        .with_effect(parts[0].effect || parts[1].effect))
     }
 
     /// Materialize a stored range into a growable integer list.

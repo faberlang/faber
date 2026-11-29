@@ -3200,10 +3200,6 @@ help = "make every returned value have the same type, converting values explicit
 message = "range bound type must be int or instant"
 help = "Use {numerus} or {instans} bounds; sized {numerus} and {instans} types also work"
 
-[diagnostics.SEM010.issues.intervallum_clamp_operand_type_mismatch]
-message = "range clamp operand type mismatch"
-help = "Use the same numeric type for the value and both range bounds; convert the value with `↦` first if needed"
-
 [diagnostics.SEM010.issues.incompatible_tensor_index]
 message = "index shapes are incompatible"
 help = "Match the tensor ranks and their corresponding dimensions"
@@ -4516,18 +4512,6 @@ help = "cast to a compatible type"
 [diagnostics.SEM016]
 message = "invalid conversion"
 help = "use a valid conversion or provide an inline default with `⊥`"
-
-[diagnostics.SEM016.issues.intervallum_clamp_recovery_unsupported]
-message = "range clamp {conversio} does not support a `⊥` default"
-help = "remove the recovery arm from this range clamp"
-
-[diagnostics.SEM016.issues.intervallum_target_not_range]
-message = "range {conversio} target must be a range value"
-help = "Use a range expression as the target, such as `x ↦ 0 ‥ 10`"
-
-[diagnostics.SEM016.issues.intervallum_clamp_bound_mismatch]
-message = "range clamp requires matching bound types"
-help = "make the source and target bound element types match"
 
 [diagnostics.SEM016.issues.sermo_materialize_target_unsupported]
 message = "{sermo} materialization target is not supported; expected {vacuum}, {valor}, scalar (int, float, bool, string, ascii, {lista}<b8>, instant), or {lista}<T>"
@@ -6167,11 +6151,11 @@ help = "bind the iteration coordinate with `{apud}` on a `{filum}` loop: `{itera
 
 [diagnostics.WARN033]
 message = "an index inside a kernel could not be proven in range; it stays checked (one compare per lane, fatal on a miss)"
-help = "convert the index with `x ↦ 0 ‥ N` to carry its range, or read with `get`"
+help = "bound the index with a ranged type (such as `saturating<int, 0 ‥ N>`) or a bounds guard, or read with `get`"
 
 [diagnostics.WARN033.issues.unproven_kernel_index]
 message = "an index inside a kernel could not be proven in range; it stays checked (one compare per lane, fatal on a miss)"
-help = "convert the index with `x ↦ 0 ‥ N` to carry its range, or read with `get`"
+help = "bound the index with a ranged type (such as `saturating<int, 0 ‥ N>`) or a bounds guard, or read with `get`"
 
 [diagnostics.WARN039]
 message = "an explicit {width} local needs a run-time guard when a proven {natural} value narrows"

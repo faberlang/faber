@@ -65,10 +65,6 @@ mod verte;
 // Stable refusal labels owned by this module. Diagnostics carry an `issue`
 // argument for locale rendering and structured assertions; delegated checks
 // can also report labels owned by their respective modules.
-const ISSUE_INTERVALLUM_CLAMP_RECOVERY: &str = "intervallum_clamp_recovery_unsupported";
-const ISSUE_INTERVALLUM_TARGET_NOT_RANGE: &str = "intervallum_target_not_range";
-const ISSUE_INTERVALLUM_CLAMP_BOUND_MISMATCH: &str = "intervallum_clamp_bound_mismatch";
-const ISSUE_INTERVALLUM_VALUE_STEP_UNSUPPORTED: &str = "intervallum_value_step_unsupported";
 const ISSUE_INTERVALLUM_HELPER_BOUND_UNSUPPORTED: &str = "intervallum_helper_bound_unsupported";
 const ISSUE_SERMO_MATERIALIZE_TARGET_UNSUPPORTED: &str = "sermo_materialize_target_unsupported";
 const ISSUE_INTERVALLUM_MATERIALIZE_LIST_ELEMENT_MISMATCH: &str =
@@ -120,8 +116,6 @@ const ISSUE_TENSOR_TO_SCALAR_UNSUPPORTED: &str = "tensor_to_scalar_unsupported";
 const ISSUE_SCALAR_TO_TENSOR_UNSUPPORTED: &str = "scalar_to_tensor_unsupported";
 const ISSUE_TENSOR_SHAPE_MISMATCH: &str = "tensor_shape_mismatch";
 const ISSUE_TENSOR_ELEMENT_MISMATCH: &str = "tensor_element_mismatch";
-const ISSUE_INTERVALLUM_CLAMP_OPERAND_TYPE_MISMATCH: &str =
-    "intervallum_clamp_operand_type_mismatch";
 const ISSUE_CONVERSION_FAILURE_CHANNEL_TYPE_MISMATCH: &str =
     "conversio_failure_channel_type_mismatch";
 const ISSUE_CONVERSION_RECOVERY_TYPE_MISMATCH: &str = "conversio_recovery_type_mismatch";
@@ -827,16 +821,7 @@ impl TypeChecker<'_> {
             } else {
                 self.check_expr(source)
             };
-        if let HirConversioTarget::Intervallum(operand) = target {
-            if recovery.is_some() {
-                self.invalid_conversion(ISSUE_INTERVALLUM_CLAMP_RECOVERY, span);
-            }
-            return self.check_intervallum_clamp_conversion(source_ty, operand, span);
-        }
-
-        let HirConversioTarget::Type(target) = target else {
-            return self.error_type;
-        };
+        let HirConversioTarget::Type(target) = target;
         let target_resolved = self.resolve_inferred_type(*target);
         // A folded integer constant converted to float must stay within the
         // target's finite range. This is an overflow check, not an exactness
@@ -1394,71 +1379,6 @@ impl TypeChecker<'_> {
         } else {
             self.check_conversion_propagation_channel(source_ty, target_resolved, span);
         }
-    }
-
-    /// Check a range-operand clamp and return a bound value or range type.
-    ///
-    /// The target operand must resolve to an interval with a supported runtime
-    /// integer bound. A range source must have the same interval type; a scalar
-    /// source is assignment-unified with the bound and requires unit stride,
-    /// since a plain scalar result cannot retain a step. Structural refusals
-    /// return the error type; an operand-unification diagnostic can retain the
-    /// bound type. The caller diagnoses recovery on this form.
-    fn check_intervallum_clamp_conversion(
-        &mut self,
-        source_ty: TypeId,
-        operand: &mut HirExpression,
-        span: radix_lexer::Span,
-    ) -> TypeId {
-        let operand_ty = self.check_expr(operand);
-        let Some(target_intervallum) = self.resolve_intervallum_type(operand_ty, operand.span)
-        else {
-            self.invalid_conversion(ISSUE_INTERVALLUM_TARGET_NOT_RANGE, operand.span);
-            return self.error_type;
-        };
-
-        if let Some(source_intervallum) = self.intervallum_type_id(source_ty) {
-            if !self.types.equals(source_intervallum, target_intervallum) {
-                self.invalid_conversion(ISSUE_INTERVALLUM_CLAMP_BOUND_MISMATCH, span);
-                return self.error_type;
-            }
-            let Some(bound) = self.intervallum_bound_type(target_intervallum) else {
-                return self.error_type;
-            };
-            if !self.is_intervallum_runtime_number_bound(bound) {
-                self.invalid_operand_types(ISSUE_INTERVALLUM_HELPER_BOUND_UNSUPPORTED, span);
-                return self.error_type;
-            }
-            return target_intervallum;
-        }
-
-        // A value clamped into a stepped range would lose the stride: the
-        // result is a plain bound value. No rule gives that a meaning, so
-        // refuse by name instead of dropping the step.
-        if !self.intervallum_step_is_one(target_intervallum) {
-            self.error_issue(
-                SemanticErrorKind::TypeMismatch,
-                ISSUE_INTERVALLUM_VALUE_STEP_UNSUPPORTED,
-                span,
-            );
-            return self.error_type;
-        }
-
-        let Some(bound) = self.intervallum_bound_type(target_intervallum) else {
-            return self.error_type;
-        };
-        if !self.is_intervallum_runtime_number_bound(bound) {
-            self.invalid_operand_types(ISSUE_INTERVALLUM_HELPER_BOUND_UNSUPPORTED, span);
-            return self.error_type;
-        }
-        self.require_intervallum_bound(source_ty, span);
-        self.unify_assign_issue(
-            source_ty,
-            bound,
-            span,
-            ISSUE_INTERVALLUM_CLAMP_OPERAND_TYPE_MISMATCH,
-        );
-        bound
     }
 
     /// Claim `sermo ↦ T` materialization after checking reply and target policy.

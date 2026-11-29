@@ -754,6 +754,16 @@ pub(super) fn check_intrinsic_method_call(
         return Some(checker.error_type);
     }
 
+    // `range.clamp(x)` clamps either a scalar bound value (returning the bound
+    // type) or another range of the same bound type (returning the range type).
+    if matches!(
+        entry.receiver,
+        radix_intrinsics::IntrinsicReceiver::Intervallum
+    ) && entry.faber_name == "clamp"
+    {
+        return Some(check_intervallum_clamp(checker, receiver_ty, args, span));
+    }
+
     // Matrix `applica`: matrix[R,C] × vector[C] → vector[R] (CPU register subset).
     if matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Matrix)
         && entry.faber_name == "applica"
@@ -1962,6 +1972,44 @@ fn check_list_extend(
 /// after a peer mismatch diagnostic. A non-vector receiver returns `error_type`
 /// silently; wrong arity diagnoses and returns `error_type` before indexing args.
 /// The operand is synthesized without an expected type to distinguish scalars.
+fn check_intervallum_clamp(
+    checker: &mut TypeChecker<'_>,
+    receiver_ty: TypeId,
+    args: &mut [HirCallArg],
+    span: radix_lexer::Span,
+) -> TypeId {
+    if args.len() != 1 {
+        checker.wrong_arity("wrong_number_of_arguments", span);
+        return checker.error_type;
+    }
+    let Some(receiver_intervallum) = checker.intervallum_type_id(receiver_ty) else {
+        return checker.error_type;
+    };
+    let Some(bound) = checker.intervallum_bound_type(receiver_intervallum) else {
+        return checker.error_type;
+    };
+    if !checker.is_intervallum_runtime_number_bound(bound) {
+        checker.invalid_operand_types("intervallum_helper_bound_unsupported", span);
+        return checker.error_type;
+    }
+    let arg_ty = checker.check_expr_with_expected(&mut args[0].expr, None);
+    let arg_resolved = checker.resolve_inferred_type(arg_ty);
+    if matches!(checker.types.get(arg_resolved), Type::Error) {
+        return checker.error_type;
+    }
+    if checker.intervallum_type_id(arg_resolved).is_some() {
+        checker.unify_assign_issue(
+            arg_ty,
+            receiver_intervallum,
+            args[0].span,
+            ISSUE_ARGUMENT_TYPE_MISMATCH,
+        );
+        return receiver_intervallum;
+    }
+    checker.unify_assign_issue(arg_ty, bound, args[0].span, ISSUE_ARGUMENT_TYPE_MISMATCH);
+    bound
+}
+
 fn check_vector_multiplicata(
     checker: &mut TypeChecker<'_>,
     receiver_ty: TypeId,

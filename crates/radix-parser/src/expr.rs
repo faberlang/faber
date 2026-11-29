@@ -1972,12 +1972,11 @@ impl Parser {
     ) -> Result<ConversioTail, ParseError> {
         let previous_allows_via = self.conversion_rhs_allows_via_at;
         self.conversion_rhs_allows_via_at = Some(self.expression_contexts);
-        let target_result = self.parse_conversion_target();
+        let target_result = self.parse_type();
         self.conversion_rhs_allows_via_at = previous_allows_via;
-        let target = target_result?;
-        if let ConversioTarget::Explicit(ty) = &target {
-            self.reject_retired_conversion_hint(ty)?;
-        }
+        let target_ty = target_result?;
+        self.reject_retired_conversion_hint(&target_ty)?;
+        let target = ConversioTarget::Explicit(target_ty);
         let via = self.parse_via_clause()?;
         if self.check(&TokenKind::ExitArrow) {
             return Err(self.invalid_expression_error("recovery_uses_exit_arrow"));
@@ -2126,74 +2125,6 @@ impl Parser {
         Ok(Some(Box::new(default)))
     }
 
-    /// Classify a `↦` target as explicit type syntax or an interval-valued operand.
-    ///
-    /// Numeric starts are tried as ranges and rewound if they succeed without
-    /// producing an interval; a syntax error from that attempt is propagated.
-    /// Reader-mapped built-ins, uppercase names, qualified terminal uppercase
-    /// names, and type-position keywords select type grammar. Other identifier
-    /// heads select range grammar, even if the result is just a named operand.
-    /// `ConversioTarget::Intervallum` therefore does not guarantee an interval
-    /// literal or a resolved interval type; semantic checking establishes that.
-    fn parse_conversion_target(&mut self) -> Result<ConversioTarget, ParseError> {
-        // Speculative Integer/Float range parse must restore state if no
-        // range operator follows, so the token isn't silently consumed.
-        if self.conversion_target_starts_inline_range() {
-            let checkpoint = self.checkpoint();
-            let expr = self.parse_range()?;
-            if matches!(expr.kind, ExprKind::Intervallum(_)) {
-                return Ok(ConversioTarget::Intervallum(Box::new(expr)));
-            }
-            self.restore(checkpoint);
-        }
-
-        if let TokenKind::Ident(sym) = self.peek().kind {
-            let name = self.interner.resolve(sym);
-            // Resolve a localized type spelling to its latin identity before
-            // the conversion-type list match (`int` → `number` under the en
-            // pack), so `↦ int` routes to an explicit type target.
-            let latin = self
-                .reader_type_latin_keys
-                .get(name)
-                .map_or(name, String::as_str);
-            // Type-position keywords (`modulus`, `iuncta`) must still route to
-            // an explicit type target rather than the range fallback — in Latin
-            // or a reader-pack surface spelling. The `latin` catch covers the
-            // canonical Latin spelling under a non-Latin pack, where the
-            // keyword-claim path is pack-authoritative and rejects it (a
-            // formatter may re-emit the canonical type spelling).
-            let is_type_slot_keyword = self.check_keyword_ident(TokenKind::Modulus)
-                || self.check_keyword_ident(TokenKind::Iuncta)
-                || matches!(latin, "modulus" | "iuncta");
-            if !Self::is_conversion_type_keyword(latin)
-                && !Self::is_capitalized_type_name(name)
-                && !self.is_qualified_capitalized_type_name()
-                && !is_type_slot_keyword
-            {
-                // Use parse_range (not parse_additive) so range tails
-                // like `..finem` are captured in the Intervallum target.
-                let expr = self.parse_range()?;
-                return Ok(ConversioTarget::Intervallum(Box::new(expr)));
-            }
-        }
-
-        Ok(ConversioTarget::Explicit(self.parse_type()?))
-    }
-
-    /// Test numeric token shapes eligible for speculative inline-range targets.
-    ///
-    /// A leading minus or identifier is not admitted by this particular probe;
-    /// identifier targets take the separate type-versus-range classification path.
-    fn conversion_target_starts_inline_range(&self) -> bool {
-        matches!(
-            self.peek().kind,
-            TokenKind::Integer(_)
-                | TokenKind::BigInteger(_)
-                | TokenKind::Float(_)
-                | TokenKind::FloatText { .. }
-        )
-    }
-
     /// Recognize canonical built-in and width-sugar names that select a type target.
     ///
     /// Callers map reader surfaces first. This fixed syntactic set is not a name
@@ -2250,30 +2181,6 @@ impl Parser {
     /// Empty names return `false`; no declaration lookup is performed.
     fn is_capitalized_type_name(name: &str) -> bool {
         name.chars().next().is_some_and(char::is_uppercase)
-    }
-
-    /// A qualified user type may start with a lowercase namespace binding,
-    /// while its terminal nominal name still follows the capitalized type
-    /// spelling convention (`types.Board`). The caller has already matched an
-    /// identifier head, so only the dot and the terminal spelling are checked.
-    fn is_qualified_capitalized_type_name(&self) -> bool {
-        if !matches!(self.peek_at(1).kind, TokenKind::Dot) {
-            return false;
-        }
-
-        let mut offset = 1;
-        loop {
-            offset += 1;
-            let TokenKind::Ident(sym) = self.peek_at(offset).kind else {
-                return false;
-            };
-            let name = self.interner.resolve(sym);
-            offset += 1;
-            if matches!(self.peek_at(offset).kind, TokenKind::Dot) {
-                continue;
-            }
-            return Self::is_capitalized_type_name(name);
-        }
     }
 
     // PRIMARY EXPRESSIONS

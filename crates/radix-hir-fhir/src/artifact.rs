@@ -903,9 +903,10 @@ pub struct FunctionProvenanceTableWire {
 /// constraints, lockstep reduction sources and binders, synthetic walk-coordinate bindings,
 /// exported AIR-lane callable markers, and the `thread lane` directive carried as data (an
 /// `Itera` lane-domain id, a `Reduction` bool, and no `Scan` field) instead of a binder pair,
-/// the ranged kernel numeric policy split out from the unbounded saturating word, and
-/// compile-time `<via V>` policy generic parameters and applied policy arguments.
-pub const SCHEMA_VERSION: u32 = 97;
+/// the ranged kernel numeric policy split out from the unbounded saturating word,
+/// compile-time `<via V>` policy generic parameters and applied policy arguments, and
+/// type-only `HirConversioTarget` after retiring interval clamping on `↦`.
+pub const SCHEMA_VERSION: u32 = 98;
 
 /// Runtime boundary at which a retained shape equality must be enforced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -2142,10 +2142,6 @@ help = "đảm bảo kiểu biểu thức khớp với kiểu được yêu cầ
 message = "kiểu bound của intervallum phải là numerus hoặc instans"
 help = "đảm bảo kiểu biểu thức khớp với kiểu được yêu cầu"
 
-[diagnostics.SEM010.issues.intervallum_clamp_operand_type_mismatch]
-message = "kiểu toán hạng clamp của intervallum không khớp"
-help = "đảm bảo kiểu biểu thức khớp với kiểu được yêu cầu"
-
 [diagnostics.SEM010.issues.incompatible_tensor_index]
 message = "các shape index không tương thích"
 help = "đảm bảo kiểu biểu thức khớp với kiểu được yêu cầu"
@@ -3040,18 +3036,6 @@ help = "ép sang một kiểu tương thích"
 [diagnostics.SEM016]
 message = "chuyển đổi không hợp lệ"
 help = "sử dụng chuyển đổi hợp lệ hoặc cung cấp khôi phục nội tuyến bằng `⊥`"
-
-[diagnostics.SEM016.issues.intervallum_clamp_recovery_unsupported]
-message = "chuyển đổi clamp intervallum không hỗ trợ khôi phục bằng `⊥`"
-help = "xóa nhánh khôi phục khỏi clamp miền giá trị này"
-
-[diagnostics.SEM016.issues.intervallum_target_not_range]
-message = "đích chuyển đổi intervallum phải là giá trị range hoặc intervallum"
-help = "chuyển đổi sang giá trị range hoặc intervallum"
-
-[diagnostics.SEM016.issues.intervallum_clamp_bound_mismatch]
-message = "clamp intervallum yêu cầu các kiểu cận phải khớp nhau"
-help = "làm cho các kiểu phần tử cận nguồn và đích khớp nhau"
 
 [diagnostics.SEM016.issues.sermo_materialize_target_unsupported]
 message = "đích vật chất hóa sermo không được hỗ trợ; cần vacuum, {valor}, scalar (numerus, fractus, bivalens, textus, ascii, {lista}<b8>, instans), hoặc lista<T>"
@@ -4235,11 +4219,11 @@ help = "gắn tọa độ lặp bằng `{apud}` trên vòng lặp `{filum}`: `{i
 
 [diagnostics.WARN033]
 message = "không chứng minh được chỉ mục trong kernel nằm trong phạm vi; vẫn kiểm tra nó (một phép so sánh mỗi làn, dừng do lỗi nếu vượt phạm vi)"
-help = "chuyển đổi chỉ mục bằng `x ↦ 0 ‥ N` để mang theo phạm vi của nó, hoặc đọc bằng `get`"
+help = "ràng buộc chỉ mục bằng kiểu phạm vi (như `saturating<int, 0 ‥ N>`) hoặc điều kiện kiểm tra biên, hoặc đọc bằng `get`"
 
 [diagnostics.WARN033.issues.unproven_kernel_index]
 message = "không chứng minh được chỉ mục trong kernel nằm trong phạm vi; vẫn kiểm tra nó (một phép so sánh mỗi làn, dừng do lỗi nếu vượt phạm vi)"
-help = "chuyển đổi chỉ mục bằng `x ↦ 0 ‥ N` để mang theo phạm vi của nó, hoặc đọc bằng `get`"
+help = "ràng buộc chỉ mục bằng kiểu phạm vi (như `saturating<int, 0 ‥ N>`) hoặc điều kiện kiểm tra biên, hoặc đọc bằng `get`"
 
 # K8-I: translated diagnostic proposal.
 [diagnostics.WARN039]

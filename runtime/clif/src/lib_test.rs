@@ -488,6 +488,88 @@ fn list_encode_bytes_preserves_integer_bits_and_narrows_float_cells() {
 }
 
 #[test]
+fn interval_query_clamp_honors_ascending_descending_and_empty_bounds() {
+    let arena = crate::test_arena_ptr();
+    let asc_excl = list_new_from(arena, &[(TAG_INT, 5), (TAG_INT, 10), (TAG_BOOL, 0)]);
+    assert_eq!(
+        unsafe { __faber_clif_v1_interval_query(arena, 2, asc_excl, 3) },
+        5
+    );
+    assert_eq!(
+        unsafe { __faber_clif_v1_interval_query(arena, 2, asc_excl, 10) },
+        9
+    );
+
+    let desc_excl = list_new_from(arena, &[(TAG_INT, 10), (TAG_INT, 5), (TAG_BOOL, 0)]);
+    assert_eq!(
+        unsafe { __faber_clif_v1_interval_query(arena, 2, desc_excl, 3) },
+        6
+    );
+    assert_eq!(
+        unsafe { __faber_clif_v1_interval_query(arena, 2, desc_excl, 20) },
+        10
+    );
+    assert_eq!(
+        unsafe { __faber_clif_v1_interval_query(arena, 2, desc_excl, 8) },
+        8
+    );
+
+    let desc_incl = list_new_from(arena, &[(TAG_INT, 10), (TAG_INT, 5), (TAG_BOOL, 1)]);
+    assert_eq!(
+        unsafe { __faber_clif_v1_interval_query(arena, 2, desc_incl, 3) },
+        5
+    );
+    assert_eq!(
+        unsafe { __faber_clif_v1_interval_query(arena, 2, desc_incl, 12) },
+        10
+    );
+
+    let empty_min = list_new_from(
+        arena,
+        &[(TAG_INT, i64::MIN), (TAG_INT, i64::MIN), (TAG_BOOL, 0)],
+    );
+    assert_eq!(
+        unsafe { __faber_clif_v1_interval_query(arena, 2, empty_min, 0) },
+        0
+    );
+    assert_eq!(
+        unsafe { __faber_clif_v1_interval_query(arena, 2, empty_min, 42) },
+        42
+    );
+
+    // Mode 2 (range-to-range clamp) handles descending receivers and returns null when disjoint.
+    let desc_full = list_new_from(arena, &[(TAG_INT, 10), (TAG_INT, 0), (TAG_BOOL, 1)]);
+    let window = list_new_from(arena, &[(TAG_INT, 2), (TAG_INT, 8), (TAG_BOOL, 1)]);
+    let clamped_box = unsafe { __faber_clif_v1_interval_combine(arena, 2, desc_full, window) };
+    assert!(!clamped_box.is_null(), "descending clamp should intersect");
+    let clamped_list = unsafe { __faber_clif_v1_opt_bits(arena, clamped_box) as *const List };
+    assert_eq!(unsafe { interval_parts(clamped_list) }, (8, 2, true));
+
+    // Mode 2 also retains a stepped target's stride.
+    let stepped_target = list_new_from(
+        arena,
+        &[(TAG_INT, 0), (TAG_INT, 10), (TAG_BOOL, 1), (TAG_INT, 2)],
+    );
+    let stepped_box =
+        unsafe { __faber_clif_v1_interval_combine(arena, 2, desc_full, stepped_target) };
+    assert!(
+        !stepped_box.is_null(),
+        "stepped target clamp should intersect"
+    );
+    let stepped_list = unsafe { __faber_clif_v1_opt_bits(arena, stepped_box) as *const List };
+    assert_eq!(unsafe { interval_parts(stepped_list) }, (10, 0, true));
+    assert_eq!(unsafe { interval_stride(stepped_list) }, 2);
+
+    let left = list_new_from(arena, &[(TAG_INT, 0), (TAG_INT, 5), (TAG_BOOL, 0)]);
+    let right = list_new_from(arena, &[(TAG_INT, 5), (TAG_INT, 10), (TAG_BOOL, 1)]);
+    let disjoint_box = unsafe { __faber_clif_v1_interval_combine(arena, 2, left, right) };
+    assert!(
+        disjoint_box.is_null(),
+        "disjoint range clamp must yield null for caller trap"
+    );
+}
+
+#[test]
 fn stepped_interval_query_and_materialization_honor_stride() {
     let arena = crate::test_arena_ptr();
     let interval = list_new_from(

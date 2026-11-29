@@ -1083,14 +1083,8 @@ fn resolve_conversio_tail(
     tail: &radix_syntax::ConversioTail,
     errors: &mut Vec<SemanticError>,
 ) {
-    match &tail.target {
-        ConversioTarget::Explicit(ty) => {
-            resolve_conversion_target_type(resolver, interner, ty, errors);
-        }
-        ConversioTarget::Intervallum(operand) => {
-            resolve_expr(resolver, interner, operand, errors);
-        }
-    }
+    let ConversioTarget::Explicit(ty) = &tail.target;
+    resolve_conversion_target_type(resolver, interner, ty, errors);
     if let Some(recovery) = &tail.recovery {
         resolve_expr(resolver, interner, recovery, errors);
     }
@@ -2055,17 +2049,11 @@ fn resolve_expr(
         }
         ExprKind::Conversio(expr) => {
             resolve_expr(resolver, interner, &expr.expr, errors);
-            // Explicit targets use type-position lookup, whereas an interval
-            // target is a value operand. A `via` formatting hint is not part of
-            // either traversal and must not be mistaken for a lexical type name.
-            match &expr.target {
-                ConversioTarget::Explicit(ty) => {
-                    resolve_conversion_target_type(resolver, interner, ty, errors);
-                }
-                ConversioTarget::Intervallum(operand) => {
-                    resolve_expr(resolver, interner, operand, errors);
-                }
-            }
+            // Conversion targets use type-position lookup; a `via` formatting
+            // hint is not part of this traversal and must not be mistaken for a
+            // lexical type name.
+            let ConversioTarget::Explicit(ty) = &expr.target;
+            resolve_conversion_target_type(resolver, interner, ty, errors);
             if let Some(recovery) = &expr.recovery {
                 resolve_expr(resolver, interner, recovery, errors);
             }

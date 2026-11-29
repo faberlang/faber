@@ -4008,8 +4008,8 @@ fn interval_box(arena: *const Arena, start: i64, end: i64, inclusive: bool) -> *
     __faber_clif_v1_opt_some(arena, TAG_LIST, list as i64)
 }
 
-/// Intersection (mode 0) or union (mode 1) of two integer intervals, boxed as
-/// an optional; null when empty or disjoint.
+/// Intersection (mode 0), union (mode 1), or range-to-range clamp (mode 2) of
+/// two integer intervals, boxed as an optional; null when empty or disjoint.
 ///
 /// # Safety
 ///
@@ -4023,6 +4023,81 @@ pub unsafe extern "C" fn __faber_clif_v1_interval_combine(
 ) -> *const Present {
     let (left_start, left_end, left_inclusive) = unsafe { interval_parts(left) };
     let (right_start, right_end, right_inclusive) = unsafe { interval_parts(right) };
+    if mode == 2 {
+        let a_empty = !left_inclusive && left_start == left_end;
+        let b_empty = !right_inclusive && right_start == right_end;
+        if a_empty || b_empty {
+            return std::ptr::null();
+        }
+        let a_asc = left_start <= left_end;
+        let (a_raw_lo, a_raw_hi) = if a_asc {
+            (left_start, left_end)
+        } else {
+            (left_end, left_start)
+        };
+        let a_lo = if !left_inclusive && !a_asc {
+            a_raw_lo.saturating_add(1)
+        } else {
+            a_raw_lo
+        };
+        let a_hi = if !left_inclusive && a_asc {
+            a_raw_hi.saturating_sub(1)
+        } else {
+            a_raw_hi
+        };
+
+        let b_asc = right_start <= right_end;
+        let (b_raw_lo, b_raw_hi) = if b_asc {
+            (right_start, right_end)
+        } else {
+            (right_end, right_start)
+        };
+        let b_lo = if !right_inclusive && !b_asc {
+            b_raw_lo.saturating_add(1)
+        } else {
+            b_raw_lo
+        };
+        let b_hi = if !right_inclusive && b_asc {
+            b_raw_hi.saturating_sub(1)
+        } else {
+            b_raw_hi
+        };
+
+        let lo = a_lo.max(b_lo);
+        let hi = a_hi.min(b_hi);
+        if lo > hi {
+            return std::ptr::null();
+        }
+        let (start, end, inc) = if a_asc {
+            if !right_inclusive && hi < i64::MAX {
+                (lo, hi + 1, false)
+            } else {
+                (lo, hi, true)
+            }
+        } else if !right_inclusive && lo > i64::MIN {
+            (hi, lo - 1, false)
+        } else {
+            (hi, lo, true)
+        };
+        let target_stride = if unsafe { list_ref(right) }.items.len() > 3 {
+            Some(unsafe { interval_stride(right) })
+        } else {
+            None
+        };
+        if let Some(stride) = target_stride {
+            let list = list_new_from(
+                arena,
+                &[
+                    (TAG_INT, start),
+                    (TAG_INT, end),
+                    (TAG_BOOL, i64::from(inc)),
+                    (TAG_INT, stride),
+                ],
+            );
+            return __faber_clif_v1_opt_some(arena, TAG_LIST, list as i64);
+        }
+        return interval_box(arena, start, end, inc);
+    }
     if mode == 0 {
         let start = left_start.max(right_start);
         let (end, inclusive) = match left_end.cmp(&right_end) {
@@ -4095,16 +4170,26 @@ pub unsafe extern "C" fn __faber_clif_v1_interval_query(
             i64::from(in_bounds && offset.rem_euclid(i128::from(stride)) == 0)
         }
         _ => {
-            let upper = if inclusive {
-                end
-            } else {
-                end.saturating_sub(1)
-            };
-            if upper < start {
-                value
-            } else {
-                value.clamp(start, upper)
+            if !inclusive && start == end {
+                return value;
             }
+            let ascending = start <= end;
+            let (lo, hi) = if ascending {
+                (start, end)
+            } else {
+                (end, start)
+            };
+            let lo_valid = if !inclusive && !ascending {
+                lo.saturating_add(1)
+            } else {
+                lo
+            };
+            let hi_valid = if !inclusive && ascending {
+                hi.saturating_sub(1)
+            } else {
+                hi
+            };
+            value.clamp(lo_valid, hi_valid)
         }
     }
 }

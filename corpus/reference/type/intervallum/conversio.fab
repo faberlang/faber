@@ -1,11 +1,11 @@
 +++ toml
 term = "intervallum"
 kind = "type"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "hole_type", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "shape_suffix", "figura", "figura_list", "range_expr", "range_tail", "conversio_expr", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "adfirma_stmt", "equality", "equality_tail", "expression", "literal", "interval_target"]
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "hole_type", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "shape_suffix", "figura", "figura_list", "range_expr", "range_tail", "conversio_expr", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "adfirma_stmt", "equality", "equality_tail", "expression", "literal"]
 category = "range"
 canonical = true
-summary = "Clamp, materialize, and contain via conversio and continet."
-related = ["∈", "↦", "lista"]
+summary = "Clamp, materialize, and contain via clamp, conversio, and continet."
+related = ["∈", "↦", "⊔", "⊓", "lista"]
 locale = "en"
 no_expected = "prints-nothing"
 
@@ -14,31 +14,32 @@ check_only = true
 
 +++ faber
 # =============================================================================
-# intervallum — Clamp, materialize, and contain via conversio and continet
+# intervallum — Clamp, materialize, and contain via clamp, conversio, and continet
 # =============================================================================
 #
 # What this teaches:
-#   • Clamp, materialize, and contain via conversio and continet.
-#   • Related keywords: ∈, ↦, lista
+#   • Clamp with `⊔`/`⊓` and `range.clamp(x)`, materialize with `↦`, and test containment with `contains`.
+#   • Related keywords: ∈, ↦, ⊔, ⊓, lista
 #
 # Common mistakes:
-#   • Confusing `‥` (exclusive end) with `…` (inclusive end) — `15 ↦ 0‥10` clamps to 9, while `15 ↦ 0…10` clamps to 10.
+#   • Confusing `‥` (exclusive end) with `…` (inclusive end) — `(0 ‥ 10).clamp(15)` clamps to 9, while `(0 … 10).clamp(15)` clamps to 10.
 #
-# See also: ∈, ↦, lista
+# See also: ∈, ↦, ⊔, ⊓, lista
 # =============================================================================
 
-# intervallum — conversio clamp, materialize, and continet
+# intervallum — clamp, conversio materialize, and continet
 #
-# Value clamp result type is bound `numerus` (refinement-target special case).
+# Inline value clamping uses `x ⊔ lo ⊓ hi`; stored-range clamping uses `range.clamp(x)`.
 # Range materialize honors declared inclusivity on `‥` / `…`.
 #
 # EXPECTED OUTPUT:
 #   none — stdout not pinned for this exemplum.
 
 main {
-    # --- value clamp (half-open interior vs inclusive endpoint) ---
-    let int half ← 15 ↦ 0 ‥ 10
-    let int closed ← 15 ↦ 0 … 10
+    # --- value clamp (half-open range vs inclusive extrema chain) ---
+    let range<int> half_window ← 0 ‥ 10
+    let int half ← half_window.clamp(15)
+    let int closed ← 15 ⊔ 0 ⊓ 10
     assert half ≡ 9
     assert closed ≡ 10
 
@@ -56,7 +57,7 @@ main {
 
     # --- range-to-range clamp inherits target inclusivity ---
     let range<int> wide ← 0 ‥ 100
-    let range<int> narrow ← wide ↦ 10 … 50
+    let range<int> narrow ← wide.clamp(10 … 50)
     assert narrow.length() ≡ 41
 
     # --- stored containment via continet (`∈` over a range tests the same containment) ---

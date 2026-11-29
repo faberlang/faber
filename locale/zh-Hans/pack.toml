@@ -2154,10 +2154,6 @@ help = "使表达式类型与期望类型一致"
 message = "intervallum bound type 必须是 numerus 或 instans"
 help = "使表达式类型与期望类型一致"
 
-[diagnostics.SEM010.issues.intervallum_clamp_operand_type_mismatch]
-message = "intervallum clamp operand 类型不匹配"
-help = "使表达式类型与期望类型一致"
-
 [diagnostics.SEM010.issues.incompatible_tensor_index]
 message = "index shapes 不兼容"
 help = "使表达式类型与期望类型一致"
@@ -3052,18 +3048,6 @@ help = "cast 到 compatible type"
 [diagnostics.SEM016]
 message = "conversion 无效"
 help = "使用有效 conversion，或用 `⊥` 提供 inline recovery"
-
-[diagnostics.SEM016.issues.intervallum_clamp_recovery_unsupported]
-message = "intervallum clamp conversio 不支持 a `⊥` default"
-help = "从这个 range clamp 中移除 recovery arm"
-
-[diagnostics.SEM016.issues.intervallum_target_not_range]
-message = "intervallum conversio target 必须是 range 或 intervallum value"
-help = "convert 到 range 或 intervallum value"
-
-[diagnostics.SEM016.issues.intervallum_clamp_bound_mismatch]
-message = "intervallum clamp 需要匹配的 bound types"
-help = "使 source 和 target bound element types 匹配"
 
 [diagnostics.SEM016.issues.sermo_materialize_target_unsupported]
 message = "不支持这个 sermo materialization target"
@@ -4289,11 +4273,11 @@ help = "在 `{filum}` 循环中用 `{apud}` 绑定迭代坐标。"
 
 [diagnostics.WARN033]
 message = "无法证明内核索引在范围内，因此仍会执行检查"
-help = "将索引转换为 `x ↦ 0 ‥ N` 以携带范围，或使用 `get` 读取。"
+help = "用范围类型（如 `saturating<int, 0 ‥ N>`）或边界守卫约束索引，或使用 `get` 读取。"
 
 [diagnostics.WARN033.issues.unproven_kernel_index]
 message = "无法证明内核索引在范围内，因此仍会执行检查"
-help = "将索引转换为 `x ↦ 0 ‥ N` 以携带范围，或使用 `get` 读取。"
+help = "用范围类型（如 `saturating<int, 0 ‥ N>`）或边界守卫约束索引，或使用 `get` 读取。"
 
 # K8-I: translated diagnostic proposal.
 [diagnostics.WARN039]

@@ -162,7 +162,7 @@ fn range_literal_codegen_emits_carrier() {
 #[test]
 fn range_value_clamp_half_open_codegen() {
     let source = r"incipit {
-  sit _ clamped ← 15 ↦ 0‥10
+  sit _ clamped ← (0‥10).clamp(15)
 }";
     let result = compile(source);
     accepts(&result);
@@ -174,7 +174,7 @@ fn range_value_clamp_half_open_codegen() {
 #[test]
 fn range_value_clamp_inclusive_codegen() {
     let source = r"incipit {
-  sit _ clamped ← 15 ↦ 0…10
+  sit _ clamped ← (0…10).clamp(15)
 }";
     let result = compile(source);
     accepts(&result);
@@ -255,7 +255,7 @@ fn range_sized_integer_materialize_rejects_until_runtime_helpers_exist() {
 fn range_range_clamp_codegen_inherits_target_inclusivity() {
     let source = r"incipit {
   sit intervallum<numerus> wide ← 0‥100
-  sit intervallum<numerus> narrow ← wide ↦ 10…50
+  sit intervallum<numerus> narrow ← wide.clamp(10…50)
 }";
     let result = compile(source);
     accepts(&result);
@@ -278,11 +278,18 @@ fn range_contains_method_codegen() {
 }
 
 #[test]
-fn range_clamp_recovery_rejects() {
-    let source = r"incipit {
-  sit _ clamped ← 15 ↦ 0‥10 ⊥ 0
+fn interval_conversion_retirement_rejects_range_and_stored_targets() {
+    for source in [
+        r"incipit { sit _ clamped ← 15 ↦ 0‥10 }",
+        r"incipit { sit _ clamped ← 15 ↦ 0…10 }",
+    ] {
+        rejects_with_issue(&compile(source), "expected_type_name");
+    }
+    let stored = r"incipit {
+  sit intervallum<numerus> fines ← 0‥10
+  sit _ clamped ← 15 ↦ fines
 }";
-    rejects_with_issue(&compile(source), "intervallum_clamp_recovery_unsupported");
+    rejects_with_issue(&compile(stored), "unknown_type");
 }
 
 #[test]
@@ -292,7 +299,7 @@ fn range_sized_integer_clamp_rejects_until_runtime_helpers_exist() {
   sit u8 lo ← 1 ∷ u8
   sit u8 hi ← 4 ∷ u8
   sit intervallum<u8> fines ← lo‥hi
-  sit u8 clamped ← x ↦ fines
+  sit u8 clamped ← fines.clamp(x)
 }";
     rejects_with_issue(&compile(source), "intervallum_helper_bound_unsupported");
 }
@@ -306,9 +313,17 @@ fn range_sized_integer_range_clamp_rejects_until_runtime_helpers_exist() {
   sit u8 ten ← 10 ∷ u8
   sit intervallum<u8> wide ← zero‥ten
   sit intervallum<u8> narrow ← one‥four
-  sit intervallum<u8> clipped ← wide ↦ narrow
+  sit intervallum<u8> clipped ← wide.clamp(narrow)
 }";
     rejects_with_issue(&compile(source), "intervallum_helper_bound_unsupported");
+}
+
+#[test]
+fn range_clamp_stepped_receiver_literal_rejects() {
+    let source = r"incipit {
+  sit numerus x ← (0…10 per 2).clamp(15)
+}";
+    rejects_with_issue(&compile(source), "intervallum_value_step_unsupported");
 }
 
 #[cfg(feature = "hir-rust")]
@@ -411,16 +426,6 @@ fn range_step_instant_bound_rejects_not_integer() {
 fn range_step_arity_still_rejects_three_args() {
     let source = r"functio probe(intervallum<numerus, 2, 3> fines) → vacuum { }";
     rejects_with_issue(&compile(source), "intervallum_arity");
-}
-
-/// A value clamped into a stepped range has no ruled meaning (the stride
-/// cannot survive as a `T` result), so it is refused by name.
-#[test]
-fn range_clamp_stepped_target_rejects() {
-    let source = r"incipit {
-  sit numerus x ← 15 ↦ 0…10 per 2
-}";
-    rejects_with_issue(&compile(source), "intervallum_value_step_unsupported");
 }
 
 #[test]

@@ -2121,10 +2121,6 @@ help = "ทำให้ชนิดของนิพจน์ตรงกับ
 message = "ชนิดขอบเขตของ intervallum ต้องเป็น numerus หรือ instans"
 help = "ทำให้ชนิดของนิพจน์ตรงกับชนิดที่คาดไว้"
 
-[diagnostics.SEM010.issues.intervallum_clamp_operand_type_mismatch]
-message = "ชนิดตัวถูกดำเนินการสำหรับการจำกัดค่า intervallum ไม่ตรงกัน"
-help = "ทำให้ชนิดของนิพจน์ตรงกับชนิดที่คาดไว้"
-
 [diagnostics.SEM010.issues.incompatible_tensor_index]
 message = "รูปร่างดัชนีเข้ากันไม่ได้"
 help = "ทำให้ชนิดของนิพจน์ตรงกับชนิดที่คาดไว้"
@@ -3019,18 +3015,6 @@ help = "แปลงเป็นชนิดที่เข้ากันได
 [diagnostics.SEM016]
 message = "การแปลงไม่ถูกต้อง"
 help = "ใช้การแปลงที่ถูกต้องหรือระบุการกู้คืนแบบอินไลน์ด้วย `⊥`"
-
-[diagnostics.SEM016.issues.intervallum_clamp_recovery_unsupported]
-message = "การแปลง intervallum clamp ไม่รองรับการกู้คืนด้วย `⊥`"
-help = "นำ arm การกู้คืนออกจาก range clamp นี้"
-
-[diagnostics.SEM016.issues.intervallum_target_not_range]
-message = "เป้าหมายการแปลง intervallum ต้องเป็นค่า range หรือ intervallum"
-help = "แปลงเป็นค่า range หรือ intervallum"
-
-[diagnostics.SEM016.issues.intervallum_clamp_bound_mismatch]
-message = "intervallum clamp ต้องการชนิด bound ที่ตรงกัน"
-help = "ทำให้ชนิดองค์ประกอบ bound ของต้นทางและเป้าหมายตรงกัน"
 
 [diagnostics.SEM016.issues.sermo_materialize_target_unsupported]
 message = "ไม่รองรับเป้าหมายการ materialize ของ sermo; ต้องเป็น vacuum, {valor}, scalar (numerus, fractus, bivalens, textus, ascii, {lista}<b8>, instans) หรือ lista<T>"
@@ -4256,11 +4240,11 @@ help = "ผูกพิกัดการวนซ้ำด้วย `{apud}` �
 
 [diagnostics.WARN033]
 message = "พิสูจน์ช่วงดัชนีในเคอร์เนลไม่ได้ จึงยังตรวจสอบขณะทำงาน"
-help = "แปลงดัชนีเป็น `x ↦ 0 ‥ N` เพื่อระบุช่วง หรืออ่านด้วย `get`"
+help = "จำกัดดัชนีด้วยชนิดช่วง (เช่น `saturating<int, 0 ‥ N>`) หรือเงื่อนไขขอบเขต หรืออ่านด้วย `get`"
 
 [diagnostics.WARN033.issues.unproven_kernel_index]
 message = "พิสูจน์ช่วงดัชนีในเคอร์เนลไม่ได้ จึงยังตรวจสอบขณะทำงาน"
-help = "แปลงดัชนีเป็น `x ↦ 0 ‥ N` เพื่อระบุช่วง หรืออ่านด้วย `get`"
+help = "จำกัดดัชนีด้วยชนิดช่วง (เช่น `saturating<int, 0 ‥ N>`) หรือเงื่อนไขขอบเขต หรืออ่านด้วย `get`"
 
 # K8-I: translated diagnostic proposal.
 [diagnostics.WARN039]

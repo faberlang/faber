@@ -2853,8 +2853,6 @@ pub enum HirIteraMode {
 pub enum HirConversioTarget {
     /// Declared destination type (`↦ numerus`, `↦ lista<T>`, …).
     Type(TypeId),
-    /// Clamp constraint: inline range (`↦ 0‥10`) or stored `intervallum` operand (`↦ fines`).
-    Intervallum(Box<HirExpression>),
 }
 
 /// Store position that an implicit store node stands for. Naming the
