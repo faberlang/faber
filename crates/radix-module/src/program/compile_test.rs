@@ -220,7 +220,7 @@ fn lane(vector<f32, size 3> a) → f32 {
 
 @ public
 fn multiply(matrix<f32, [3, 2]> a, matrix<f32, [2, 3]> b) → matrix<f32, [3, 3]> {
-    return a · b
+    return a ⋅ b
 }
 
 @ public

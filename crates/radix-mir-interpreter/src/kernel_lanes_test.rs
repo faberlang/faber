@@ -794,7 +794,7 @@ fn rebinding_fixture(throws: bool) -> Fixture {
 }
 
 /// A `mut` parameter is a place of the caller: a body that rebinds it (as
-/// `o ⇇ a · b` lowers) leaves the new value in the argument slot.
+/// `o ⇇ a ⋅ b` lowers) leaves the new value in the argument slot.
 #[test]
 fn a_whole_call_leaves_a_rebound_mut_parameter_in_its_argument() {
     let fixture = rebinding_fixture(false);

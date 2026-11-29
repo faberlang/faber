@@ -182,7 +182,7 @@ fn unsupported_vector_products_keep_a_named_refusal() {
     let construct = rejected_construct(
         "vector_product.corpus.fab",
         &crate::test_support::inline(
-            "main {\n    let vector<f32, size 3> a ← [1.0, 2.0, 3.0] ↦ vector<f32, size 3>\n    print a · a\n}",
+            "main {\n    let vector<f32, size 3> a ← [1.0, 2.0, 3.0] ↦ vector<f32, size 3>\n    print a ⋅ a\n}",
         ),
     );
     assert!(construct.contains("tensor product operator"), "{construct}");

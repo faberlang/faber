@@ -702,7 +702,7 @@ fn defines(statement: &MirStatement, base: &MirPlaceBase) -> bool {
 /// ```
 ///
 /// over three rank-2 tensors of one float element with `Y: [A, B]`, `X: [A, K]` and
-/// `W: [K, B]`, where `K` is the range's own end. Such a loop computes `Y ⇇ X · W`, so device
+/// `W: [K, B]`, where `K` is the range's own end. Such a loop computes `Y ⇇ X ⋅ W`, so device
 /// lowering gives it the product's body instead of one serial dot per lane. The summation order
 /// is the product body's, which a float sum is free to choose.
 pub(super) struct Contraction<'h> {
@@ -856,7 +856,7 @@ impl FunctionBuilder<'_> {
         walks_inner.then_some(Contraction { y: iter, x: left_factor, w: right_factor })
     }
 
-    /// Lower a recognized [`Contraction`] as `Y ⇇ X · W`: the same runtime product the
+    /// Lower a recognized [`Contraction`] as `Y ⇇ X ⋅ W`: the same runtime product the
     /// whole-tensor form lowers to, so device planning gives it the matrix-product body.
     pub(super) fn lower_contraction(
         &mut self,

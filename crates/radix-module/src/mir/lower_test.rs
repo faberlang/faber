@@ -5788,7 +5788,7 @@ fn vector_runtime_index_lowers_to_an_index_projection_on_the_vector() {
 #[test]
 fn a_device_function_lowers_copy_into_to_a_forwarding_store() {
     let dump = dump_source(
-        "+++\nlocale = \"en\"\n+++\n@ kernel\n@ public\nfn k(tf32[16, 8] a, tf32[8, 16] b, mut tf32[16, 16] out, u32 id) → void {\n    out ⇇ a · b\n}\n",
+        "+++\nlocale = \"en\"\n+++\n@ kernel\n@ public\nfn k(tf32[16, 8] a, tf32[8, 16] b, mut tf32[16, 16] out, u32 id) → void {\n    out ⇇ a ⋅ b\n}\n",
     );
 
     assert_eq!(dump.matches("tensor_matmul").count(), 1, "{dump}");
@@ -6676,7 +6676,7 @@ locale = "en"
 type Mat2 = matrix<f32, [2, 2]>
 
 fn compose(matrix<f32, [2, 2]> a, matrix<f32, [2, 2]> b) → matrix<f32, [2, 2]> ∪ none {
-    return a · b
+    return a ⋅ b
 }
 
 fn compose_method(matrix<f32, [2, 2]> a, matrix<f32, [2, 2]> b) → matrix<f32, [2, 2]> ∪ none {
@@ -6684,11 +6684,11 @@ fn compose_method(matrix<f32, [2, 2]> a, matrix<f32, [2, 2]> b) → matrix<f32, 
 }
 
 fn compose_union(matrix<f32, [2, 2]> a, matrix<f32, [2, 2]> b) → matrix<f32, [2, 2]> ∪ int {
-    return a · b
+    return a ⋅ b
 }
 
 fn compose_alias(Mat2 a, Mat2 b) → Mat2 ∪ none {
-    return a · b
+    return a ⋅ b
 }
 
 fn transpose_opt(matrix<f32, [2, 3]> a) → matrix<f32, [3, 2]> ∪ none {
@@ -6696,11 +6696,11 @@ fn transpose_opt(matrix<f32, [2, 3]> a) → matrix<f32, [3, 2]> ∪ none {
 }
 
 fn matvec_opt(matrix<f32, [2, 2]> a, vector<f32, size 2> v) → vector<f32, size 2> ∪ none {
-    return a · v
+    return a ⋅ v
 }
 
 fn vecmat_opt(vector<f32, size 2> v, matrix<f32, [2, 2]> a) → vector<f32, size 2> ∪ none {
-    return v · a
+    return v ⋅ a
 }
 
 fn outer_opt(vector<f32, size 2> u, vector<f32, size 2> v) → matrix<f32, [2, 2]> ∪ none {

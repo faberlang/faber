@@ -2063,7 +2063,7 @@ fn an_imported_generic_glyph_kernel_runs_on_metal() {
     .expect("manifest");
     fs::write(
         package.join("src/ops.fab"),
-        "@ kernel\n@ public\nfn gemv<size N, size K>(tensor<f32, [N, K]> gmw, tensor<f32, [K]> gmx, mut tensor<f32, [N]> gmy) → void {\n    gmy ⇇ gmw · gmx\n}\n\n@ kernel\n@ public\nfn fill2<size N, size K>(mut tensor<f32, [N, K]> w) → void {\n    for from w at [r, c] thread lane let old {\n        w[[r, c]] ← ((r * 7 + c * 3) % 11 ↦ f32) * 0.25 - 1.25\n    }\n}\n\n@ kernel\n@ public\nfn fill1<size K>(mut tensor<f32, [K]> x) → void {\n    for from x at [c] thread lane let old {\n        x[[c]] ← ((c * 5 + 1) % 13 ↦ f32) * 0.125 - 0.75\n    }\n}\n",
+        "@ kernel\n@ public\nfn gemv<size N, size K>(tensor<f32, [N, K]> gmw, tensor<f32, [K]> gmx, mut tensor<f32, [N]> gmy) → void {\n    gmy ⇇ gmw ⋅ gmx\n}\n\n@ kernel\n@ public\nfn fill2<size N, size K>(mut tensor<f32, [N, K]> w) → void {\n    for from w at [r, c] thread lane let old {\n        w[[r, c]] ← ((r * 7 + c * 3) % 11 ↦ f32) * 0.25 - 1.25\n    }\n}\n\n@ kernel\n@ public\nfn fill1<size K>(mut tensor<f32, [K]> x) → void {\n    for from x at [c] thread lane let old {\n        x[[c]] ← ((c * 5 + 1) % 13 ↦ f32) * 0.125 - 0.75\n    }\n}\n",
     )
     .expect("module");
     fs::write(
@@ -2106,7 +2106,7 @@ fn a_matrix_vector_product_covers_every_k_remainder_on_metal() {
 @ kernel
 @ public
 fn gemv<size N, size K>(tensor<f32, [N, K]> gmw, tensor<f32, [K]> gmx, mut tensor<f32, [N]> gmy) → void {{
-    gmy ⇇ gmw · gmx
+    gmy ⇇ gmw ⋅ gmx
 }}
 
 fn checksum<size N>(tensor<f32, [N]> y) → f64 {{
@@ -2715,12 +2715,12 @@ const PROJECTION_MAIN: &str = r#"main {
 }
 "#;
 
-/// One kernel writing three outputs with three `⇇ ·` statements decomposes into one subchain
+/// One kernel writing three outputs with three `⇇ ⋅` statements decomposes into one subchain
 /// per product, each storing its own output parameter, and runs on Metal like three kernels.
 #[test]
 fn a_kernel_with_several_glyph_outputs_runs_on_metal() {
     let source = format!(
-        "{PROJECTION_FILLS}\n@ kernel\n@ public\nfn qkv(tensor<f32, [96, 64]> wq, tensor<f32, [32, 64]> wk, tensor<f32, [32, 64]> wv, tensor<f32, [64]> x, mut tensor<f32, [96]> q, mut tensor<f32, [32]> k, mut tensor<f32, [32]> v) → void {{\n    q ⇇ wq · x\n    k ⇇ wk · x\n    v ⇇ wv · x\n}}\n\n{}",
+        "{PROJECTION_FILLS}\n@ kernel\n@ public\nfn qkv(tensor<f32, [96, 64]> wq, tensor<f32, [32, 64]> wk, tensor<f32, [32, 64]> wv, tensor<f32, [64]> x, mut tensor<f32, [96]> q, mut tensor<f32, [32]> k, mut tensor<f32, [32]> v) → void {{\n    q ⇇ wq ⋅ x\n    k ⇇ wk ⋅ x\n    v ⇇ wv ⋅ x\n}}\n\n{}",
         PROJECTION_MAIN.replace("CALL", "qkv(wq, wk, wv, x, mut q, mut k, mut v)")
     );
     assert_strict_metal_jit_matches_reference(&source, "several_glyph_outputs");
@@ -2731,7 +2731,7 @@ fn a_kernel_with_several_glyph_outputs_runs_on_metal() {
 #[test]
 fn a_kernel_calling_glyph_kernels_runs_on_metal() {
     let source = format!(
-        "{PROJECTION_FILLS}\n@ kernel\n@ public\nfn gemv<size N, size K>(tensor<f32, [N, K]> gmw, tensor<f32, [K]> gmx, mut tensor<f32, [N]> gmy) → void {{\n    gmy ⇇ gmw · gmx\n}}\n\n@ kernel\n@ public\nfn qkv(tensor<f32, [96, 64]> wq, tensor<f32, [32, 64]> wk, tensor<f32, [32, 64]> wv, tensor<f32, [64]> x, mut tensor<f32, [96]> q, mut tensor<f32, [32]> k, mut tensor<f32, [32]> v) → void {{\n    gemv(wq, x, mut q)\n    gemv(wk, x, mut k)\n    gemv(wv, x, mut v)\n}}\n\n{}",
+        "{PROJECTION_FILLS}\n@ kernel\n@ public\nfn gemv<size N, size K>(tensor<f32, [N, K]> gmw, tensor<f32, [K]> gmx, mut tensor<f32, [N]> gmy) → void {{\n    gmy ⇇ gmw ⋅ gmx\n}}\n\n@ kernel\n@ public\nfn qkv(tensor<f32, [96, 64]> wq, tensor<f32, [32, 64]> wk, tensor<f32, [32, 64]> wv, tensor<f32, [64]> x, mut tensor<f32, [96]> q, mut tensor<f32, [32]> k, mut tensor<f32, [32]> v) → void {{\n    gemv(wq, x, mut q)\n    gemv(wk, x, mut k)\n    gemv(wv, x, mut v)\n}}\n\n{}",
         PROJECTION_MAIN.replace("CALL", "qkv(wq, wk, wv, x, mut q, mut k, mut v)")
     );
     assert_strict_metal_jit_matches_reference(&source, "kernel_calling_glyph_kernels");

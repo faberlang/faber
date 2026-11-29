@@ -18,7 +18,7 @@ locale = "en"
 @ radix backward "loss_backward"
 @ public
 fn loss<size M, size K, size N>(tensor<f32, [M, K]> x, tensor<f32, [K, N]> w, tensor<f32, [M, N]> b) → f32 {
-    let _ h ← x · w
+    let _ h ← x ⋅ w
     let _ hb ← h + b
     return hb.mean()
 }

@@ -545,7 +545,7 @@ fn generic_size_return_form_call_with_runtime_extents_lowers() {
 locale = "en"
 +++
 fn mm<size M, size K, size N>(tensor<f32, [M, K]> a, tensor<f32, [K, N]> b) → tensor<f32, [M, N]> {
-    return a · b
+    return a ⋅ b
 }
 @ cli "t"
 @ operand int m

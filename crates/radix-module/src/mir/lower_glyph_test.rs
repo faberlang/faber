@@ -1,4 +1,4 @@
-//! MIR lowering tests for the glyph product families (`·` `×` `⊗` `⊙`):
+//! MIR lowering tests for the glyph product families (`⋅` `×` `⊗` `⊙`):
 //! operand-family dispatch over the vector/matrix method machinery and the
 //! collection-op seam, plus fail-closed diagnostics for every unsupported
 //! shape/type combination (TENSOR-GLYPHS-3A).
@@ -24,7 +24,7 @@ fn dump_source(source: &str) -> String {
 }
 
 // ===========================================================================
-// Builder-level fixtures: typecheck rejects some glyph pairings (tensor `·`,
+// Builder-level fixtures: typecheck rejects some glyph pairings (tensor `⋅`,
 // Kronecker `⊗`), so those MIR arms are proven by constructing the HIR
 // directly and lowering through `FunctionBuilder`.
 // ===========================================================================
@@ -70,7 +70,7 @@ fn glyph_binop(op: HirBinOp, lhs: &HirExpression, rhs: &HirExpression, ty: TypeI
 }
 
 // ===========================================================================
-// `·` dot family
+// `⋅` dot family
 // ===========================================================================
 
 #[test]
@@ -92,7 +92,7 @@ fn lowers_glyph_vector_dot_to_lane_mul_add() {
     let dump = dump_source(
         r"
 functio dot(vector<f32, magnitudo 3> a, vector<f32, magnitudo 3> b) → f32 {
-    redde a · b
+    redde a ⋅ b
 }
 ",
     );
@@ -108,7 +108,7 @@ fn lowers_glyph_matrix_dot_to_cell_mul_add() {
     let dump = dump_source(
         r"
 functio product(matrix<f32, [2, 2]> a, matrix<f32, [2, 2]> b) → matrix<f32, [2, 2]> {
-    redde a · b
+    redde a ⋅ b
 }
 ",
     );
@@ -124,7 +124,7 @@ fn lowers_glyph_matrix_apply_to_cell_lane_mul_add() {
     let dump = dump_source(
         r"
 functio apply(matrix<f32, [2, 2]> m, vector<f32, magnitudo 2> v) → vector<f32, magnitudo 2> {
-    redde m · v
+    redde m ⋅ v
 }
 ",
     );
@@ -144,7 +144,7 @@ fn lowers_glyph_matrix_matmul_non_square_to_full_grid() {
     let dump = dump_source(
         r"
 functio product(matrix<f32, [3, 2]> a, matrix<f32, [2, 4]> b) → matrix<f32, [3, 4]> {
-    redde a · b
+    redde a ⋅ b
 }
 ",
     );
@@ -192,7 +192,7 @@ fn lowers_glyph_tensor_dot_to_tensor_matmul_collection_op() {
             )
         })
     });
-    assert!(has_matmul, "tensor · must lower to the TensorMatMul collection op");
+    assert!(has_matmul, "tensor ⋅ must lower to the TensorMatMul collection op");
 }
 
 // ===========================================================================
@@ -389,12 +389,12 @@ functio combine(tensor<f32, [2, 2]> a, tensor<f32, [2, 2]> b) → tensor<f32, [2
 
 #[test]
 fn lowers_glyph_vector_matrix_dot_to_lane_cell_mul_add() {
-    // Row-vector convention: out[j] = sum_k v[k] * m[k, j]; [3] · [3, 2] gives
+    // Row-vector convention: out[j] = sum_k v[k] * m[k, j]; [3] ⋅ [3, 2] gives
     // a width-2 vector, one 3-term sum per matrix column.
     let dump = dump_source(
         r"
 functio vecmat(vector<f32, magnitudo 3> v, matrix<f32, [3, 2]> m) → vector<f32, magnitudo 2> {
-    redde v · m
+    redde v ⋅ m
 }
 ",
     );
@@ -422,12 +422,12 @@ fn rejects_glyph_vector_matrix_dot_inner_dimension_mismatch_at_typecheck() {
         "test.fab",
         r"
 functio vecmat(vector<f32, magnitudo 4> v, matrix<f32, [3, 2]> m) → vector<f32, magnitudo 2> {
-    redde v · m
+    redde v ⋅ m
 }
 ",
         AnalyzeRequest::default(),
     ) else {
-        panic!("a [4] · [3, 2] product must be rejected");
+        panic!("a [4] ⋅ [3, 2] product must be rejected");
     };
     assert!(
         format!("{errors:?}").contains("glyph_inner_dim_mismatch"),

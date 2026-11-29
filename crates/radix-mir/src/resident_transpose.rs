@@ -1,6 +1,6 @@
 //! Recognize a rank-2 transpose that a matrix product reads in place.
 //!
-//! `y ⇇ x · w.transpose()` and `let _ wt ← w.transpose()` then `y ⇇ x · wt` both name the
+//! `y ⇇ x ⋅ w.transpose()` and `let _ wt ← w.transpose()` then `y ⇇ x ⋅ wt` both name the
 //! transposed view of a kernel parameter as the right operand of one product. Neither needs the
 //! view as storage: the product can read the parameter's physical `[N, K]` buffer out-major. This
 //! module decides when that holds, so the plan mapping, the ABI and the emitters agree on one

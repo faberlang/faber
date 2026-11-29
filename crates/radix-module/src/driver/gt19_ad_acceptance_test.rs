@@ -6,7 +6,7 @@
 //! The single-file runner must install AIR backward companions just like the
 //! package MIR path. This pins an annotated mean-of-product primal and its
 //! interprocedural unit residual through the public source runner, and the
-//! batched `·` contraction receipt below runs a rank-3 matmul primal plus its
+//! batched `⋅` contraction receipt below runs a rank-3 matmul primal plus its
 //! companion on the same runner, checking the forward and both operand
 //! gradients against an independent f64 oracle. The reshape/transpose receipt
 //! likewise checks the chained view gradients against an explicit permutation
@@ -144,7 +144,7 @@ incipit { tacet }
 // ── Batched matmul: the source-runner value receipt ───────────────────────
 //
 // The bridge tests (`reverse_ad_ops_test.rs`) inspect the generated batched
-// attention/matmul companion structurally; here the rank-3 `·` contraction
+// attention/matmul companion structurally; here the rank-3 `⋅` contraction
 // runs from Faber source through the installed companion on the public
 // source runner, and every gradient slot is matched against an f64 oracle
 // computed by plain loops in this file.

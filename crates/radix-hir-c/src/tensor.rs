@@ -1524,7 +1524,7 @@ impl Emitter<'_> {
         })
     }
 
-    /// Lower `+ - ⊙ ⊘` between tensors, `· ` matrix product, and a scalar lifted over a
+    /// Lower `+ - ⊙ ⊘` between tensors, `⋅` matrix product, and a scalar lifted over a
     /// tensor with `+ - * /`. Integer tensors use the scalar range-rule per element.
     ///
     /// # Errors

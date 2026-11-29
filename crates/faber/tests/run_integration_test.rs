@@ -3422,7 +3422,7 @@ fn run_cpu_device_runtime_size_transpose_matches_the_oracle() {
 
 /// `--device cpu` runs matmul kernels, whose GPU ABI is the backend's tiled
 /// form, as one whole call of the kernel body. `a1-rungs` holds the assign
-/// form of a GEMV (`o ⇇ w · x` rebinds the `mut` parameter) beside a returned
+/// form of a GEMV (`o ⇇ w ⋅ x` rebinds the `mut` parameter) beside a returned
 /// result and lane kernels; it prints what the reference prints.
 #[cfg(feature = "device-runtime")]
 #[test]
@@ -3935,7 +3935,7 @@ fn tiny_linear_device_two_matmul_reference_route_prints_the_reference_fixture() 
 }
 
 /// Metal runs the matmul and the fused bias add as one kernel that stores
-/// `x·W + b` into the output parameter `y`; the bias must reach the output.
+/// `x⋅W + b` into the output parameter `y`; the bias must reach the output.
 #[cfg(target_os = "macos")]
 #[test]
 fn tiny_linear_device_metal_route_prints_the_reference_fixture() {
@@ -3950,7 +3950,7 @@ fn tiny_linear_device_relu_metal_route_prints_the_reference_fixture() {
 }
 
 /// Two matmuls cannot be one recipe kernel, so Metal runs one kernel per matmul
-/// and the final one stores `(x·W)·V + b` into the output parameter `y`. The
+/// and the final one stores `(x⋅W)⋅V + b` into the output parameter `y`. The
 /// decomposed kernel used to bind the second matmul's result local instead, and
 /// `y` printed its zeros.
 #[cfg(target_os = "macos")]
@@ -3960,8 +3960,8 @@ fn tiny_linear_device_two_matmul_metal_route_prints_the_reference_fixture() {
 }
 
 /// CUDA runs the matmul and the fused bias add as one PTX kernel that stores
-/// `x·W + b` into the output parameter `y`. The out-parameter form used to
-/// store the raw accumulator, so CUDA printed `x·W`.
+/// `x⋅W + b` into the output parameter `y`. The out-parameter form used to
+/// store the raw accumulator, so CUDA printed `x⋅W`.
 #[test]
 fn tiny_linear_device_cuda_route_prints_the_reference_fixture() {
     assert_cuda_route_matches_reference_fixture("tiny-linear-device");
@@ -3974,7 +3974,7 @@ fn tiny_linear_device_relu_cuda_route_prints_the_reference_fixture() {
 }
 
 /// Two matmuls run as one PTX kernel per matmul; the final one stores
-/// `(x·W)·V + b` into the output parameter `y`.
+/// `(x⋅W)⋅V + b` into the output parameter `y`.
 #[test]
 fn tiny_linear_device_two_matmul_cuda_route_prints_the_reference_fixture() {
     assert_cuda_route_matches_reference_fixture("tiny-linear-device-two-matmul");

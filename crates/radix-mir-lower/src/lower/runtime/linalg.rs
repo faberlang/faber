@@ -386,35 +386,35 @@ impl FunctionBuilder<'_> {
         let (lhs_ty_id, rhs_ty_id) = (lhs.ty?, rhs.ty?);
         let Type::Vector(_, width) = self.normalized_type(lhs_ty_id).clone() else {
             self.errors
-                .push(MirError::unsupported(expr.span, "vector·matrix requires a vector receiver"));
+                .push(MirError::unsupported(expr.span, "vector⋅matrix requires a vector receiver"));
             return None;
         };
         let Type::Matrix(element_ty, shape) = self.normalized_type(rhs_ty_id).clone() else {
             self.errors
-                .push(MirError::unsupported(expr.span, "vector·matrix requires a matrix peer"));
+                .push(MirError::unsupported(expr.span, "vector⋅matrix requires a matrix peer"));
             return None;
         };
         let Some(lanes) = radix_semantic::literal_vector_width(width, self.types) else {
             self.errors
-                .push(MirError::not_yet(expr.span, "vector·matrix vector width before MIR lowering"));
+                .push(MirError::not_yet(expr.span, "vector⋅matrix vector width before MIR lowering"));
             return None;
         };
         let Some((rows, columns)) = radix_semantic::literal_matrix_shape(shape, self.types) else {
             self.errors.push(MirError::not_yet(
                 expr.span,
-                "vector·matrix with non-literal matrix shape before MIR lowering",
+                "vector⋅matrix with non-literal matrix shape before MIR lowering",
             ));
             return None;
         };
         if rows > 4 || columns > 4 {
             self.errors
-                .push(MirError::not_yet(expr.span, "vector·matrix exceeds 4x4 CPU subset"));
+                .push(MirError::not_yet(expr.span, "vector⋅matrix exceeds 4x4 CPU subset"));
             return None;
         }
         if lanes != rows {
             self.errors.push(MirError::unsupported(
                 expr.span,
-                "vector·matrix vector width must match matrix rows",
+                "vector⋅matrix vector width must match matrix rows",
             ));
             return None;
         }

@@ -21,7 +21,7 @@ locale = "en"
 @ kernel
 @ public
 fn linear<size M, size K, size N>(tensor<f32, [M, K]> x, tensor<f32, [K, N]> w, tensor<f32, [M, N]> b) → tensor<f32, [M, N]> {
-    return (x · w) + b
+    return (x ⋅ w) + b
 }
 "#;
 
