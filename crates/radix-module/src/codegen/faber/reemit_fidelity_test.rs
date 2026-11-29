@@ -560,7 +560,11 @@ fn canonical_revalidation_rejects_swapped_same_typed_sites() {
     )
     .expect_err("swapping same-typed authored forms must fail the occurrence-aware gate");
     assert_eq!(diagnostic.code, Some("CODEGEN006"));
-    assert_eq!(diagnostic.issue(), Some("authored_type_form_map_diverged"));
+    assert_eq!(
+        diagnostic.issue(),
+        Some("authored_type_form_map_diverged"),
+        "unexpected diagnostic: {diagnostic:?}"
+    );
 }
 
 #[test]
@@ -2132,4 +2136,195 @@ fn tensor_length_range_slot_round_trips_in_english_and_latin() {
     );
     let english = result.output.expect("English emission").code;
     assert!(english.contains("1 ‥ 5"), "English range was not preserved: {english}");
+}
+
+fn english_pack() -> crate::locale::LocalePack {
+    crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+        .expect("English pack loads")
+}
+
+const RECORD_REST_SOURCE: &str = "main {\n    let record<loss: f32, steps: int> metrics ← record<loss: f32, steps: int> { loss = 3.0, steps = 4 }\n    let {loss, rest leftover} ← metrics\n    print leftover.steps\n    print leftover\n    from metrics let steps as taken, rest remainder\n    print taken\n    print remainder\n}\n";
+
+#[test]
+fn destructuring_record_rests_pass_authored_type_revalidation() {
+    let pack = english_pack();
+    let session = Session::new(Config::default().with_resolved_locale_pack(pack.clone()));
+    let result = reemit_faber(&session, &pack, "record-rest.fab", RECORD_REST_SOURCE);
+    assert!(
+        result.success(),
+        "record-rest re-emission must pass the type gate: {:?}",
+        result
+            .diagnostics
+            .iter()
+            .map(|diagnostic| (diagnostic.code, diagnostic.issue()))
+            .collect::<Vec<_>>()
+    );
+    let emitted = result.output.expect("record-rest output").code;
+    let second = reemit_faber(&session, &pack, "record-rest.fab", &emitted);
+    assert!(second.success(), "record-rest output must re-emit: {:?}", second.diagnostics);
+    assert_eq!(second.output.expect("second output").code, emitted);
+}
+
+#[test]
+fn an_extra_expression_ascription_beside_a_remainder_still_fails() {
+    let pack = english_pack();
+    let session = Session::new(Config::default().with_resolved_locale_pack(pack.clone()));
+    let prepared = prepare_program_module_for_name("record-rest-extra.fab", RECORD_REST_SOURCE, &session)
+        .expect("prepare record-rest source");
+    let analysis = analyze_source(
+        &prepared.session,
+        "record-rest-extra.fab",
+        RECORD_REST_SOURCE,
+        AnalyzeRequest { cli_program: None, contract: prepared.contract },
+    )
+    .expect("analyze record-rest source");
+    let emitted = reemit_faber(&session, &pack, "record-rest-extra.fab", RECORD_REST_SOURCE)
+        .output
+        .expect("record-rest output")
+        .code;
+    let close = emitted.rfind('}').expect("program body closes");
+    let mut extra = emitted.clone();
+    extra.insert_str(close, "    let _ unrelated ← (metrics.steps + 1) ∷ int\n");
+    let diagnostic = crate::driver::faber_format::compile::revalidate_emitted_output(
+        &session,
+        "record-rest-extra.fab",
+        &extra,
+        &analysis,
+        &pack,
+    )
+    .expect_err("an unrelated expression ascription must still fail");
+    assert_eq!(diagnostic.code, Some("CODEGEN006"));
+    assert_eq!(
+        diagnostic.issue(),
+        Some("authored_type_form_count_diverged"),
+        "unexpected diagnostic: {diagnostic:?}"
+    );
+}
+
+#[test]
+fn an_extra_record_initializer_beside_a_remainder_still_fails() {
+    let pack = english_pack();
+    let session = Session::new(Config::default().with_resolved_locale_pack(pack.clone()));
+    let prepared = prepare_program_module_for_name("record-rest-extra.fab", RECORD_REST_SOURCE, &session)
+        .expect("prepare record-rest source");
+    let analysis = analyze_source(
+        &prepared.session,
+        "record-rest-extra.fab",
+        RECORD_REST_SOURCE,
+        AnalyzeRequest { cli_program: None, contract: prepared.contract },
+    )
+    .expect("analyze record-rest source");
+    let mut emitted = reemit_faber(&session, &pack, "record-rest-extra.fab", RECORD_REST_SOURCE)
+        .output
+        .expect("record-rest output")
+        .code;
+    let close = emitted.rfind('}').expect("program body closes");
+    emitted.insert_str(close, "    let _ unrelated ← record<steps: int> { steps = 4 }\n");
+    let diagnostic = crate::driver::faber_format::compile::revalidate_emitted_output(
+        &session,
+        "record-rest-extra.fab",
+        &emitted,
+        &analysis,
+        &pack,
+    )
+    .expect_err("an unrelated record initializer must still fail");
+    assert_eq!(diagnostic.code, Some("CODEGEN006"));
+    assert_eq!(diagnostic.issue(), Some("authored_type_form_map_diverged"), "{diagnostic:?}");
+}
+
+#[test]
+fn a_remainder_with_the_wrong_record_shape_still_fails() {
+    let pack = english_pack();
+    let session = Session::new(Config::default().with_resolved_locale_pack(pack.clone()));
+    let source = "main {\n    let record<loss: f32, steps: int> metrics ← record<loss: f32, steps: int> { loss = 3.0, steps = 4 }\n    let record<name: string, count: int> tally ← record<name: string, count: int> { name = \"a\", count = 2 }\n    from metrics let loss, rest leftover\n    print leftover\n    from tally let name, rest tallyRest\n    print tallyRest\n}\n";
+    let prepared =
+        prepare_program_module_for_name("record-rest-shape.fab", source, &session).expect("prepare two remainders");
+    let analysis = analyze_source(
+        &prepared.session,
+        "record-rest-shape.fab",
+        source,
+        AnalyzeRequest { cli_program: None, contract: prepared.contract },
+    )
+    .expect("analyze two remainders");
+    let emitted = reemit_faber(&session, &pack, "record-rest-shape.fab", source)
+        .output
+        .expect("two-remainder output")
+        .code;
+    let mut lines = emitted.lines().map(str::to_owned).collect::<Vec<_>>();
+    let first = lines
+        .iter()
+        .position(|line| line.contains("leftover") && line.contains('←'))
+        .expect("leftover remainder line");
+    let second = lines
+        .iter()
+        .position(|line| line.contains("tallyRest") && line.contains('←'))
+        .expect("tally remainder line");
+    let split = |line: &str, binding: &str| {
+        let (left, right) = line.split_once('←').expect("remainder binding uses ←");
+        let prefix = left
+            .trim_end()
+            .strip_suffix(binding)
+            .expect("binding ends the declaration prefix");
+        (prefix.to_owned(), right.to_owned())
+    };
+    let (first_prefix, first_rhs) = split(&lines[first], "leftover");
+    let (second_prefix, second_rhs) = split(&lines[second], "tallyRest");
+    lines[first] = format!("{second_prefix} leftover←{second_rhs}");
+    lines[second] = format!("{first_prefix} tallyRest←{first_rhs}");
+    let swapped = format!("{}\n", lines.join("\n"));
+    let diagnostic = crate::driver::faber_format::compile::revalidate_emitted_output(
+        &session,
+        "record-rest-shape.fab",
+        &swapped,
+        &analysis,
+        &pack,
+    )
+    .expect_err("remainders swapped between bindings must fail");
+    assert_eq!(diagnostic.code, Some("CODEGEN006"));
+    assert_eq!(
+        diagnostic.issue(),
+        Some("authored_type_form_map_diverged"),
+        "unexpected diagnostic: {diagnostic:?}"
+    );
+}
+
+#[test]
+fn objectum_reference_matches_the_format_golden_fixture() {
+    let reference_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/reference/keyword/ex/objectum.fab");
+    let reference = fs::read_to_string(&reference_path).expect("read objectum reference");
+    let split = crate::driver::split_frontmatter(&reference).expect("split objectum reference");
+    let pack = english_pack();
+    let session = Session::new(
+        Config::default()
+            .with_target(Target::HirFaber)
+            .with_resolved_locale_pack(pack.clone()),
+    );
+    let result = reemit_faber(&session, &pack, reference_path.to_str().expect("utf8 path"), split.body);
+    assert!(
+        result.success(),
+        "objectum must format: {:?}",
+        result
+            .diagnostics
+            .iter()
+            .map(|diagnostic| diagnostic.issue())
+            .collect::<Vec<_>>()
+    );
+    let mut body = result.output.expect("objectum output").code;
+    if !body.ends_with('\n') {
+        body.push('\n');
+    }
+    let golden_path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/format/keyword-ex-objectum.format.expected");
+    let golden = fs::read_to_string(&golden_path).expect("read objectum golden");
+    let golden_body = crate::driver::split_frontmatter(&golden)
+        .expect("split objectum golden")
+        .body;
+    assert_eq!(body, golden_body, "reference round trip must match the golden output");
+    let fixture =
+        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/format/keyword-ex-objectum.fab"))
+            .expect("read objectum fixture");
+    assert_eq!(fixture, reference, "fixture must copy the complete reference");
+    let second = reemit_faber(&session, &pack, reference_path.to_str().expect("utf8 path"), golden_body);
+    assert!(second.success(), "golden output must re-emit: {:?}", second.diagnostics);
+    assert_eq!(second.output.expect("second output").code, body);
 }

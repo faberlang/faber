@@ -731,11 +731,26 @@ pub(crate) fn revalidate_emitted_output(
     let actual_types = authored_type_form_fingerprint(&reanalysis);
     // Re-emission may materialize an inferred signature that had no authored
     // source site. Compare every input key and ignore only such extra keys;
-    // dropping or changing an expected occurrence still fails closed.
-    let keyed_diverged = expected_types
-        .keyed
+    // dropping or changing an expected occurrence still fails closed. A record
+    // remainder synthesized from a destructuring rest has no authored form in
+    // the input, so its materialized construction is allowed only at the same
+    // structural binding with the same record shape; every other extra still fails.
+    let rest_diverged = expected_types
+        .rest_forms
         .iter()
-        .any(|(key, expected)| actual_types.keyed.get(key) != Some(expected));
+        .any(|(key, expected)| actual_types.rest_forms.get(key) != Some(expected))
+        || actual_types
+            .rest_forms
+            .iter()
+            .any(|(key, shape)| match expected_types.rest_forms.get(key) {
+                Some(expected) => expected != shape,
+                None => expected_types.rest_sites.get(key) != Some(shape),
+            });
+    let keyed_diverged = rest_diverged
+        || expected_types
+            .keyed
+            .iter()
+            .any(|(key, expected)| actual_types.keyed.get(key) != Some(expected));
     if keyed_diverged || actual_types.unkeyed != expected_types.unkeyed {
         let issue = if keyed_diverged {
             "authored_type_form_map_diverged"
@@ -791,12 +806,19 @@ struct AuthoredTypeFormFingerprint {
     keyed: BTreeMap<String, String>,
     /// Counts by slot (or unresolved-definition slot); no form signature is retained here.
     unkeyed: BTreeMap<String, usize>,
+    /// Synthesized record remainders in the input, keyed by structural binding, with the
+    /// canonical shape of the record they construct. These sites had no authored form.
+    rest_sites: BTreeMap<String, String>,
+    /// Authored record constructions at a local initializer, keyed by structural binding, with
+    /// the canonical shape they name. Excluded from `unkeyed` so an allowed remainder is tied to
+    /// its own binding rather than counted against unrelated expression-owned sites.
+    rest_forms: BTreeMap<String, String>,
 }
 
 impl AuthoredTypeFormFingerprint {
     /// Count keyed sites plus all unkeyed occurrences for diagnostic context, not equivalence.
     fn total(&self) -> usize {
-        self.keyed.len() + self.unkeyed.values().sum::<usize>()
+        self.keyed.len() + self.rest_forms.len() + self.unkeyed.values().sum::<usize>()
     }
 }
 
@@ -809,6 +831,24 @@ fn authored_type_form_fingerprint(analysis: &AnalyzedModule) -> AuthoredTypeForm
     let owners = StructuralOwnerIndex::build(&analysis.hir, &analysis.interner);
     let mut fingerprint = AuthoredTypeFormFingerprint::default();
     for authored in &analysis.presentation.authored_types {
+        // A record ascription that names a local initializer is keyed to that binding, so it can
+        // be matched against a synthesized remainder instead of counted loosely. The shape is
+        // retained on both sides to reject a wrong record head at the same binding.
+        if let (HirOwnerRef::Hir(owner), HirTypeSlot::AscriptionTarget) = (&authored.site.owner, &authored.site.slot) {
+            if let Some(def_id) = owners.init_bindings.get(owner) {
+                if let Some(target) = owners.record_inits.get(owner) {
+                    if matches!(analysis.types.get(*target), Type::Record(_)) {
+                        if let Some(owner_key) = owners.owners.get(def_id) {
+                            fingerprint.rest_forms.insert(
+                                owner_key.to_string(),
+                                canonical_type_shape(analysis, *target, &mut BTreeSet::new()),
+                            );
+                            continue;
+                        }
+                    }
+                }
+            }
+        }
         // Field witnesses are excluded from this occurrence-level comparison;
         // the later HIR fingerprint still compares their semantic field structure.
         if matches!(&authored.site.slot, HirTypeSlot::Field(_)) {
@@ -837,6 +877,35 @@ fn authored_type_form_fingerprint(analysis: &AnalyzedModule) -> AuthoredTypeForm
                 // therefore count-only per slot, rather than matched by unstable node IDs.
                 *fingerprint.unkeyed.entry(slot).or_default() += 1;
             }
+        }
+    }
+    // Rest sites are the synthesized remainders that had no authored form. An authored record
+    // construction matches the same HIR shape, so its own presentation occurrence keeps it out of
+    // this allowance; only bindings that never named a record may accept a materialized head.
+    let authored_rest_forms: BTreeSet<u32> = analysis
+        .presentation
+        .authored_types
+        .iter()
+        .filter_map(|authored| match (&authored.site.owner, &authored.site.slot) {
+            (HirOwnerRef::Hir(id), HirTypeSlot::AscriptionTarget) => Some(id.0),
+            _ => None,
+        })
+        .collect();
+    for (def_id, target) in &owners.rest_sites {
+        if !matches!(analysis.types.get(*target), Type::Record(_)) {
+            continue;
+        }
+        let Some(init_id) = owners.rest_inits.get(def_id) else {
+            continue;
+        };
+        if authored_rest_forms.contains(&init_id.0) {
+            continue;
+        }
+        if let Some(owner_key) = owners.owners.get(def_id) {
+            fingerprint.rest_sites.insert(
+                owner_key.to_string(),
+                canonical_type_shape(analysis, *target, &mut BTreeSet::new()),
+            );
         }
     }
     fingerprint
@@ -890,14 +959,38 @@ struct StructuralOwnerIndex<'a> {
     interner: &'a crate::lexer::Interner,
     /// Definition-local lookup whose values may be compared across separate analyses.
     owners: FxHashMap<crate::hir::DefId, StructuralOwner>,
+    /// Local initializer id to its binding, so expression-owned authored forms can be keyed.
+    init_bindings: FxHashMap<crate::hir::HirId, crate::hir::DefId>,
+    /// Local initializer id to the target of a construction with explicit entries.
+    record_inits: FxHashMap<crate::hir::HirId, TypeId>,
+    /// Record remainder bindings synthesized by destructuring, with their target record type.
+    rest_sites: FxHashMap<crate::hir::DefId, TypeId>,
+    /// Remainder initializer ids for the bindings in `rest_sites`.
+    rest_inits: FxHashMap<crate::hir::DefId, crate::hir::HirId>,
     /// Active lexical function/closure frames; empty outside executable bodies/signatures.
     functions: Vec<FunctionOwnerFrame>,
+}
+
+/// Recognize the record-remainder construction synthesized for a destructuring rest binding.
+fn is_synthesized_record_rest(expr: &HirExpression) -> bool {
+    let HirExpressionKind::Verte { source, entries: Some(_), .. } = &expr.kind else {
+        return false;
+    };
+    matches!(&source.kind, HirExpressionKind::Tuple(elements, _) if elements.is_empty())
 }
 
 impl<'a> StructuralOwnerIndex<'a> {
     /// Walk one coherent HIR/interner pair; traversal order defines shadowing/closure ordinals.
     fn build(hir: &crate::hir::HirModule, interner: &'a crate::lexer::Interner) -> Self {
-        let mut index = Self { interner, owners: FxHashMap::default(), functions: Vec::new() };
+        let mut index = Self {
+            interner,
+            owners: FxHashMap::default(),
+            init_bindings: FxHashMap::default(),
+            record_inits: FxHashMap::default(),
+            rest_sites: FxHashMap::default(),
+            rest_inits: FxHashMap::default(),
+            functions: Vec::new(),
+        };
         index.visit_program(hir);
         index
     }
@@ -1054,6 +1147,23 @@ impl HirVisitor for StructuralOwnerIndex<'_> {
         *occurrences += 1;
         self.owners
             .insert(def_id, StructuralOwner::Local { function: frame.path.clone(), name, ordinal });
+    }
+
+    /// Record how a local's initializer is keyed, then walk the binding and its initializer.
+    fn visit_local(&mut self, local: &crate::hir::HirLocal) {
+        if let Some(init) = &local.init {
+            self.init_bindings.insert(init.id, local.def_id);
+            if let HirExpressionKind::Verte { target, entries: Some(_), .. } = &init.kind {
+                self.record_inits.insert(init.id, *target);
+            }
+            if is_synthesized_record_rest(init) {
+                if let HirExpressionKind::Verte { target, .. } = &init.kind {
+                    self.rest_sites.insert(local.def_id, *target);
+                    self.rest_inits.insert(local.def_id, init.id);
+                }
+            }
+        }
+        radix_hir::visit::walk_local(self, local);
     }
 
     // The default `visit_type_param` calls `visit_def`, which would index a type
