@@ -45,6 +45,8 @@ pub mod ordering;
 pub mod record_projection;
 mod schema;
 mod schema_subset;
+/// Internal reference contract for fused shaped comparisons.
+pub mod shaped_compare;
 /// Strongly connected components of declaration graphs keyed by definition identity.
 pub mod type_graph;
 mod types;
@@ -166,3 +168,6 @@ mod smoke_tests;
 #[cfg(test)]
 #[path = "record_projection_test.rs"]
 mod record_projection_tests;
+
+#[cfg(test)]
+mod shaped_compare_test;
