@@ -113,7 +113,7 @@ main {
 
     print "lockstep negative implied range"
 
-    for exclusive 2 with inclusive -1 let i with j {
+    for exclusive 0 with inclusive -1 let i with j {
         print i, j
     }
 
@@ -143,7 +143,7 @@ main {
 
     print "lockstep negative"
 
-    for exclusive -3 with inclusive 1 let i with j {
+    for exclusive -3 with inclusive -1 let i with j {
         print i, j
     }
 
@@ -153,7 +153,7 @@ main {
         print i, j
     }
 
-    for exclusive 2 with inclusive negative_bound let i with j {
+    for exclusive 0 with inclusive -1 let i with j {
         print i, j
     }
 
@@ -183,6 +183,12 @@ main {
 
     for range 10 … 0 step 5 let i {
         print i
+    }
+
+    print "descending lockstep"
+
+    for range 10 … 0 step 5 with 3 … 1 let i with j {
+        print i, j
     }
 
     print "reduction bounds"
@@ -292,6 +298,10 @@ explicit descending
 10
 5
 0
+descending lockstep
+10 3
+5 2
+0 1
 reduction bounds
 0
 0
