@@ -447,6 +447,19 @@ fn run_with_mut(
             .collect(),
     );
     ctx.struct_field_order.insert(GENUS, order_syms.clone());
+    if field_ids
+        .iter()
+        .any(|field| crate::is_struct_type(MirType::semantic(*field), &ctx))
+    {
+        let nested_name = sym(50);
+        ctx.struct_fields.insert(
+            DefId(8),
+            [(nested_name, MirType::semantic(f32_id))]
+                .into_iter()
+                .collect(),
+        );
+        ctx.struct_field_order.insert(DefId(8), vec![nested_name]);
+    }
     let mutable_set: handroll::FxHashSet<Symbol> = mutable_fields
         .iter()
         .map(|&index| order_syms[index])

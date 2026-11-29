@@ -999,10 +999,19 @@ impl<'a> DeviceSafeClassifier<'a> {
             };
             if crate::is_tensor_field_type(field_ty, self.validation) {
                 self.check_device_type(field_ty);
-            } else if let Err(refusal) =
-                crate::resolve_struct_uniform_layout(param.ty, self.validation, &[name])
-            {
-                self.record_layout(format!("{SHAPE_GENUS_PARAM}: {}", refusal.reason()));
+            } else {
+                match crate::resolve_struct_uniform_layout(param.ty, self.validation, &[name]) {
+                    Err(refusal) => {
+                        self.record_layout(format!("{SHAPE_GENUS_PARAM}: {}", refusal.reason()));
+                    }
+                    Ok(_) if crate::is_struct_type(field_ty, self.validation) => {
+                        self.record_policy(format!(
+                            "{SHAPE_GENUS_PARAM}: {}",
+                            crate::StructLayoutRefusal::NestedGenus.reason()
+                        ));
+                    }
+                    Ok(_) => {}
+                }
             }
         }
         if !use_info.uniform_fields.is_empty()

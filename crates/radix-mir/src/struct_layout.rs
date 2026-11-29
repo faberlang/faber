@@ -44,7 +44,7 @@ pub const MAX_STRUCT_LAYOUT_BYTES: u32 = 4096;
 ///
 /// Values returned by `resolve_struct_layout` have aligned, non-overlapping field ranges.
 /// Public construction and deserialization do not themselves enforce those properties.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MirStructField {
     /// Field identity in the validation context's interner, not a sort key.
     pub name: Symbol,
@@ -58,6 +58,12 @@ pub struct MirStructField {
     /// Array length must be recovered from `size` and cell width or from semantic field facts;
     /// this record has no separate array-capacity tag.
     pub element: MirDeviceViewElement,
+    /// Recursive byte layout for an inline class or structural record field.
+    #[serde(default)]
+    pub nested_layout: Option<Box<MirStructLayout>>,
+    /// Nominal class identity required when unpacking an inline nested value.
+    #[serde(default)]
+    pub nested_def: Option<radix_hir::DefId>,
 }
 
 /// Owned layout of a plain record, usable for parameters and record-valued buffer cells.
@@ -99,7 +105,7 @@ pub enum StructLayoutRefusal {
     Bool,
     /// A double-precision field is outside the admitted record scalar set.
     F64,
-    /// An inline nested struct would require recursive record layout.
+    /// A nested class expansion revisited a class already on the recursion stack.
     NestedGenus,
     /// A generic genus, a generic type parameter, or `Type::Applied`.
     Generic,
@@ -203,23 +209,24 @@ impl std::fmt::Display for StructLayoutRefusal {
 impl std::error::Error for StructLayoutRefusal {}
 
 /// Size, alignment and element of one admitted field type.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct FieldSpec {
     name: Symbol,
     size: u32,
     align: u32,
     element: MirDeviceViewElement,
+    nested_layout: Option<Box<MirStructLayout>>,
+    nested_def: Option<radix_hir::DefId>,
 }
 
 /// Resolve a direct `Type::Struct` or `Type::Record` into its byte layout.
 ///
 /// The top-level type is not alias-unwrapped; field types and bounded-array element types
 /// are. Field `MirType` layout hints are ignored in favor of semantic type classification.
-/// A genus resolves from the context's declaration-ordered field facts; a structural
-/// record resolves from its `RecordLeafSchema` and needs the context's interner. The
-/// result owns its rows and borrows nothing from `ctx`; the context is unchanged.
-/// Callers must keep cumulative padded field arithmetic within `u32`; this is not checked
-/// incrementally by the packer, even though the final size has a much smaller ceiling.
+/// Class fields resolve recursively; a nested genus cycle is refused. Structural-record
+/// fields are laid out from `RecordLeafSchema` and need the context's interner. The result
+/// owns its rows and borrows nothing from `ctx`; the context is unchanged. Cumulative field
+/// arithmetic is checked and overflow returns `TooLarge`.
 /// `struct_field_order` must list each genus instance field exactly once, with matching map
 /// entries; duplicate names are packed repeatedly and extra map entries are ignored rather
 /// than diagnosed. An absent generic-parameter row is treated like an empty one. The genus
@@ -290,6 +297,15 @@ fn resolve_struct_layout_selected(
     ctx: &MirValidationContext<'_>,
     selected: Option<&[Symbol]>,
 ) -> Result<MirStructLayout, StructLayoutRefusal> {
+    resolve_struct_layout_inner(ty, ctx, selected, &mut Vec::new())
+}
+
+fn resolve_struct_layout_inner(
+    ty: MirType,
+    ctx: &MirValidationContext<'_>,
+    selected: Option<&[Symbol]>,
+    visiting: &mut Vec<radix_hir::DefId>,
+) -> Result<MirStructLayout, StructLayoutRefusal> {
     let types = ctx.types.as_table();
     let mut raw_id = ty.semantic_id();
     while let Type::Alias(_, target) = types.get(raw_id) {
@@ -297,11 +313,14 @@ fn resolve_struct_layout_selected(
     }
     let def_id = match types.get(raw_id) {
         Type::Struct(def_id) => *def_id,
-        Type::Record(_) if selected.is_none() => return resolve_record_layout(ty, ctx),
+        Type::Record(_) if selected.is_none() => return resolve_record_layout(ty, ctx, visiting),
         Type::Record(_) => return Err(StructLayoutRefusal::NotAGenus),
         Type::Applied(_, _) | Type::Param(_) => return Err(StructLayoutRefusal::Generic),
         _ => return Err(StructLayoutRefusal::NotAGenus),
     };
+    if visiting.contains(&def_id) {
+        return Err(StructLayoutRefusal::NestedGenus);
+    }
     if ctx.opaque_structs.contains(&def_id) {
         return Err(StructLayoutRefusal::OpaqueGenus);
     }
@@ -332,28 +351,33 @@ fn resolve_struct_layout_selected(
     if chosen.is_empty() {
         return Err(StructLayoutRefusal::EmptyGenus);
     }
-    let mut specs = Vec::with_capacity(chosen.len());
-    // Declaration order is part of the genus ABI: map iteration could silently change both
-    // field offsets and the layout used by host codecs. Nullable flags must be checked before
-    // the base field type, which otherwise looks like an ordinary admitted scalar.
-    for name in &chosen {
-        let Some(field_ty) = fields.get(name) else {
-            return Err(StructLayoutRefusal::UnknownFields);
-        };
-        let nullable = ctx
-            .optional_struct_fields
-            .get(&def_id)
-            .is_some_and(|set| set.contains(name))
-            || ctx
-                .nullable_struct_fields
+    visiting.push(def_id);
+    let resolved = (|| {
+        let mut specs = Vec::with_capacity(chosen.len());
+        // Declaration order is part of the genus ABI: map iteration could silently change both
+        // field offsets and the layout used by host codecs. Nullable flags must be checked before
+        // the base field type, which otherwise looks like an ordinary admitted scalar.
+        for name in &chosen {
+            let Some(field_ty) = fields.get(name) else {
+                return Err(StructLayoutRefusal::UnknownFields);
+            };
+            let nullable = ctx
+                .optional_struct_fields
                 .get(&def_id)
-                .is_some_and(|set| set.contains(name));
-        if nullable {
-            return Err(StructLayoutRefusal::Nullable);
+                .is_some_and(|set| set.contains(name))
+                || ctx
+                    .nullable_struct_fields
+                    .get(&def_id)
+                    .is_some_and(|set| set.contains(name));
+            if nullable {
+                return Err(StructLayoutRefusal::Nullable);
+            }
+            specs.push(field_spec(ctx, *name, field_ty.semantic_id(), visiting)?);
         }
-        specs.push(field_spec(ctx, *name, field_ty.semantic_id())?);
-    }
-    pack_fields(&specs)
+        pack_fields(&specs)
+    })();
+    visiting.pop();
+    resolved
 }
 
 /// Resolve a structural record (`Type::Record`) into its byte layout.
@@ -366,8 +390,9 @@ fn resolve_struct_layout_selected(
 fn resolve_record_layout(
     ty: MirType,
     ctx: &MirValidationContext<'_>,
+    visiting: &mut Vec<radix_hir::DefId>,
 ) -> Result<MirStructLayout, StructLayoutRefusal> {
-    record_layout_for(ty.semantic_id(), ctx)
+    record_layout_for(ty.semantic_id(), ctx, visiting)
 }
 
 /// Layout a record type (possibly under aliases) from its leaf schema. Nested record
@@ -377,6 +402,7 @@ fn resolve_record_layout(
 fn record_layout_for(
     raw_ty: TypeId,
     ctx: &MirValidationContext<'_>,
+    visiting: &mut Vec<radix_hir::DefId>,
 ) -> Result<MirStructLayout, StructLayoutRefusal> {
     let Some(interner) = ctx.interner.as_interner() else {
         return Err(StructLayoutRefusal::RecordNeedsInterner);
@@ -388,7 +414,7 @@ fn record_layout_for(
     }
     let schema = RecordLeafSchema::extract_shape(record_ty, types, interner)
         .map_err(|_| StructLayoutRefusal::RecordSchema)?;
-    let specs = record_field_specs(ctx, schema.leaves(), 0, record_ty, interner)?;
+    let specs = record_field_specs(ctx, schema.leaves(), 0, record_ty, interner, visiting)?;
     pack_fields(&specs)
 }
 
@@ -404,6 +430,7 @@ fn record_field_specs(
     depth: usize,
     record_ty: TypeId,
     interner: &Interner,
+    visiting: &mut Vec<radix_hir::DefId>,
 ) -> Result<Vec<FieldSpec>, StructLayoutRefusal> {
     let types = ctx.types.as_table();
     let Type::Record(fields) = types.get(record_ty) else {
@@ -433,7 +460,7 @@ fn record_field_specs(
         let group = &leaves[begin..end];
         start = end;
         if group[0].key.path.len() == depth + 1 {
-            specs.push(field_spec(ctx, *label, group[0].ty)?);
+            specs.push(field_spec(ctx, *label, group[0].ty, visiting)?);
             continue;
         }
         // Nested record: resolve its own type, normalizing aliases the way the
@@ -445,13 +472,15 @@ fn record_field_specs(
         if !matches!(types.get(nested), Type::Record(_)) {
             return Err(StructLayoutRefusal::RecordSchema);
         }
-        let nested_layout = record_field_specs(ctx, group, depth + 1, nested, interner)
+        let nested_layout = record_field_specs(ctx, group, depth + 1, nested, interner, visiting)
             .and_then(|nested| pack_fields(&nested))?;
         specs.push(FieldSpec {
             name: *label,
             size: nested_layout.size,
             align: nested_layout.align,
             element: MirDeviceViewElement::Record(nested),
+            nested_layout: Some(Box::new(nested_layout)),
+            nested_def: None,
         });
     }
     Ok(specs)
@@ -463,6 +492,7 @@ fn field_spec(
     ctx: &MirValidationContext<'_>,
     name: Symbol,
     ty: TypeId,
+    visiting: &mut Vec<radix_hir::DefId>,
 ) -> Result<FieldSpec, StructLayoutRefusal> {
     let types = ctx.types.as_table();
     let mut ty = ty;
@@ -470,19 +500,31 @@ fn field_spec(
         ty = *target;
     }
     match types.get(ty) {
-        Type::Struct(_) => return Err(StructLayoutRefusal::NestedGenus),
+        Type::Struct(def) => {
+            let layout = resolve_struct_layout_inner(MirType::semantic(ty), ctx, None, visiting)?;
+            return Ok(FieldSpec {
+                name,
+                size: layout.size,
+                align: layout.align,
+                element: MirDeviceViewElement::Record(ty),
+                nested_layout: Some(Box::new(layout)),
+                nested_def: Some(*def),
+            });
+        }
         Type::Applied(_, _) | Type::Param(_) => return Err(StructLayoutRefusal::Generic),
         Type::Tuple(_) => return Err(StructLayoutRefusal::Tuple),
         Type::Record(_) => {
             // A structural record field inlines its own lexically ordered layout as
             // one `Record`-element field; record needs an interner, hence these named
             // refusals instead of the retired `Record` category.
-            let layout = record_layout_for(ty, ctx)?;
+            let layout = record_layout_for(ty, ctx, visiting)?;
             return Ok(FieldSpec {
                 name,
                 size: layout.size,
                 align: layout.align,
                 element: MirDeviceViewElement::Record(ty),
+                nested_layout: Some(Box::new(layout)),
+                nested_def: None,
             });
         }
         Type::Array(_) | Type::RangedArray { .. } => return Err(StructLayoutRefusal::List),
@@ -511,6 +553,8 @@ fn field_spec(
                 size,
                 align,
                 element: MirDeviceViewElement::Scalar(scalar),
+                nested_layout: None,
+                nested_def: None,
             })
         }
         MirLayoutKind::DeviceVector(vector) => vector_spec(name, vector),
@@ -553,6 +597,8 @@ fn bounded_array_spec(
         size: total,
         align,
         element: MirDeviceViewElement::Scalar(scalar),
+        nested_layout: None,
+        nested_def: None,
     })
 }
 
@@ -595,31 +641,46 @@ fn vector_spec(
         size,
         align: size,
         element: MirDeviceViewElement::Vector(vector),
+        nested_layout: None,
+        nested_def: None,
     })
 }
 
+fn align_up(value: u32, align: u32) -> Option<u32> {
+    if align == 0 {
+        return None;
+    }
+    let remainder = value % align;
+    if remainder == 0 {
+        Some(value)
+    } else {
+        value.checked_add(align - remainder)
+    }
+}
+
 /// Pack already-admitted field specs in declaration order, including final tail padding.
-/// Specs must have nonzero alignments and arithmetic must fit `u32`; the aggregate size
-/// ceiling is checked after packing, not after each field.
+/// Specs must have nonzero alignments; cumulative offset overflow is a named size refusal.
 fn pack_fields(specs: &[FieldSpec]) -> Result<MirStructLayout, StructLayoutRefusal> {
     let mut fields = Vec::with_capacity(specs.len());
     let mut offset = 0u32;
     let mut struct_align = 1u32;
     for spec in specs {
-        let at = offset.next_multiple_of(spec.align);
+        let at = align_up(offset, spec.align).ok_or(StructLayoutRefusal::TooLarge)?;
         fields.push(MirStructField {
             name: spec.name,
             offset: at,
             size: spec.size,
             align: spec.align,
             element: spec.element,
+            nested_layout: spec.nested_layout.clone(),
+            nested_def: spec.nested_def,
         });
-        offset = at + spec.size;
+        offset = at
+            .checked_add(spec.size)
+            .ok_or(StructLayoutRefusal::TooLarge)?;
         struct_align = struct_align.max(spec.align);
     }
-    // Tail padding makes adjacent array cells preserve every field's alignment. The same
-    // padding counts toward the ceiling, even when the last field's payload ends below it.
-    let size = offset.next_multiple_of(struct_align);
+    let size = align_up(offset, struct_align).ok_or(StructLayoutRefusal::TooLarge)?;
     if size > MAX_STRUCT_LAYOUT_BYTES {
         return Err(StructLayoutRefusal::TooLarge);
     }
@@ -644,6 +705,8 @@ pub(crate) fn pack_table_with_packed_vec3(
                 size: 12,
                 align: 4,
                 element: *element,
+                nested_layout: None,
+                nested_def: None,
             },
             MirDeviceViewElement::Vector(vector) => vector_spec(*name, *vector)?,
             MirDeviceViewElement::Scalar(scalar) => {
@@ -653,6 +716,8 @@ pub(crate) fn pack_table_with_packed_vec3(
                     size,
                     align,
                     element: *element,
+                    nested_layout: None,
+                    nested_def: None,
                 }
             }
             // A record has no table-only packed-vec3 spec; the row packer is
@@ -666,3 +731,7 @@ pub(crate) fn pack_table_with_packed_vec3(
     }
     pack_fields(&specs)
 }
+
+#[cfg(test)]
+#[path = "struct_layout_record_stack_test.rs"]
+mod record_stack_test;

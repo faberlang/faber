@@ -68,10 +68,10 @@ fn names(count: usize) -> Vec<Symbol> {
 }
 
 /// Resolve `genus` with `fields` in declaration order; `tweak` edits the context.
-fn resolve_with(
-    types: &Types,
+fn resolve_with<'a>(
+    types: &'a Types,
     fields: &[TypeId],
-    tweak: impl FnOnce(&mut MirValidationContext<'_>),
+    tweak: impl FnOnce(&mut MirValidationContext<'a>),
 ) -> Result<MirStructLayout, StructLayoutRefusal> {
     let mut ctx = MirValidationContext::new(&types.table);
     let order = names(fields.len());
@@ -367,10 +367,74 @@ fn refuses_f64() {
 }
 
 #[test]
-fn refuses_nested_genus() {
+fn nested_genus_layouts_are_recursive_and_keep_declaration_order() {
+    let mut t = Types::new();
+    let f32_ty = t.f32();
+    let i64_ty = t.sized(Primitive::Numerus, NumericWidth::I64);
+    let inner = t.table.intern(Type::Struct(DefId(8)));
+    let middle = t.table.intern(Type::Struct(DefId(10)));
+    let alias = t.table.intern(Type::Alias(DefId(9), inner));
+    let layout = resolve_with(&t, &[f32_ty, alias, f32_ty], |ctx| {
+        let nested_names = [sym(10), sym(11)];
+        ctx.struct_fields.insert(
+            DefId(8),
+            FxHashMap::from_iter([
+                (nested_names[0], MirType::semantic(middle)),
+                (nested_names[1], MirType::semantic(f32_ty)),
+            ]),
+        );
+        ctx.struct_field_order
+            .insert(DefId(8), nested_names.to_vec());
+        let leaf = sym(12);
+        ctx.struct_fields.insert(
+            DefId(10),
+            FxHashMap::from_iter([(leaf, MirType::semantic(i64_ty))]),
+        );
+        ctx.struct_field_order.insert(DefId(10), vec![leaf]);
+    })
+    .expect("scalar-only nested genus");
+    assert_eq!(rows(&layout), vec![(0, 4, 4), (8, 16, 8), (24, 4, 4)]);
+    assert_eq!((layout.size, layout.align), (32, 8));
+    let nested_field = layout.fields[1].nested_layout.as_deref().unwrap();
+    assert_eq!(rows(nested_field), vec![(0, 8, 8), (8, 4, 4)]);
+    let deepest = nested_field.fields[0].nested_layout.as_deref().unwrap();
+    assert_eq!(rows(deepest), vec![(0, 8, 8)]);
+}
+
+#[test]
+fn nested_genus_cycles_and_missing_facts_are_refused() {
     let mut t = Types::new();
     let inner = t.table.intern(Type::Struct(DefId(8)));
-    assert_eq!(refusal(&t, &[inner]), StructLayoutRefusal::NestedGenus);
+    assert_eq!(refusal(&t, &[inner]), StructLayoutRefusal::UnknownFields);
+    assert_eq!(refusal(&t, &[t.genus]), StructLayoutRefusal::NestedGenus);
+
+    let mut nested = Types::new();
+    let f = nested.f32();
+    let dim = nested.table.intern_index(IndexExpr::Literal(4));
+    let shape = nested.table.intern_index(IndexExpr::Tuple(vec![dim]));
+    let tensor = nested.table.tensor_with_shape(f, shape);
+    let nested_ty = nested.table.intern(Type::Struct(DefId(8)));
+    let result = resolve_with(&nested, &[nested_ty], |ctx| {
+        let name = sym(20);
+        ctx.struct_fields.insert(
+            DefId(8),
+            FxHashMap::from_iter([(name, MirType::semantic(tensor))]),
+        );
+        ctx.struct_field_order.insert(DefId(8), vec![name]);
+    });
+    assert_eq!(result, Err(StructLayoutRefusal::Tensor));
+}
+
+#[test]
+fn class_record_containing_class_is_refused_by_schema() {
+    let mut t = Types::new();
+    let mut interner = Interner::new();
+    let leaf = record_of(&mut t.table, &mut interner, &[("back", t.genus)]);
+    let record = record_of(&mut t.table, &mut interner, &[("nested", leaf)]);
+    let result = resolve_with(&t, &[record], |ctx| {
+        ctx.interner = MirInterner::Borrowed(&interner);
+    });
+    assert_eq!(result, Err(StructLayoutRefusal::RecordSchema));
 }
 
 #[test]
