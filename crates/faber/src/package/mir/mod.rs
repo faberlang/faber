@@ -1719,6 +1719,7 @@ on the CPU device",
     let backward = std::mem::take(&mut image.backward);
     let param_buffers = std::mem::take(&mut image.param_buffers);
     let mut_params = std::mem::take(&mut image.mut_params);
+    let return_shapes = std::mem::take(&mut image.return_shapes);
     let result_buffers = std::mem::take(&mut image.result_buffers);
     let refusals: Vec<(radix_mir::MirFunctionId, String)> = std::mem::take(&mut image.refused)
         .into_iter()
@@ -1875,6 +1876,7 @@ on the CPU device",
         .borrow_mut()
         .set_empty_reductions(empty_reductions);
     dispatcher.borrow_mut().set_result_layouts(result_layouts);
+    dispatcher.borrow_mut().set_return_shapes(return_shapes);
     dispatcher.borrow_mut().set_write_maps(write_maps);
     dispatcher
         .borrow_mut()
