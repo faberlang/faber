@@ -308,7 +308,7 @@ impl Emitter<'_> {
                 self.fault_route_kind(&payload, radix_runtime_contract::trap::TrapKind::Conversion);
             let text = format!(
                 "(__extension__ ({{ faber_i128 {exact} = 0; int64_t {slot} = 0; \
-                 if (!faber_try_float_int((double)({}), {}, INT64_MIN, INT64_MAX, &{exact})) {{ {route} }} \
+                 if (faber_try_float_int((double)({}), {}, INT64_MIN, INT64_MAX, &{exact}) != 0) {{ {route} }} \
                  else {{ {slot} = (int64_t){exact}; }} {slot}; }}))",
                 receiver.text, mode_and_helper.0
             );

@@ -94,3 +94,42 @@ fn failable_scalar_arithmetic_methods_fail_closed_with_not_yet() {
         );
     }
 }
+
+#[test]
+fn float_rounding_methods_return_rounded_integers_and_trap_on_nan() {
+    let stdout = crate::test_support::run_c(
+        "main {\n\
+         \x20   let float value ← -3.75\n\
+         \x20   do {\n\
+         \x20       print value.round(), value.floor(), value.ceiling(), value.truncate()\n\
+         \x20   }\n\
+         \x20   catch err {\n\
+         \x20       print err\n\
+         \x20   }\n\
+         \x20   let float half_neg ← -3.5\n\
+         \x20   let float half_even ← -2.5\n\
+         \x20   do {\n\
+         \x20       print half_neg.round(), half_even.round()\n\
+         \x20   }\n\
+         \x20   catch err {\n\
+         \x20       print err\n\
+         \x20   }\n\
+         \x20   let float nan_value ← 0.0 / 0.0\n\
+         \x20   do {\n\
+         \x20       let int bad ← nan_value.round()\n\
+         \x20       print bad\n\
+         \x20   }\n\
+         \x20   catch err {\n\
+         \x20       print err\n\
+         \x20   }\n\
+         }",
+    );
+    assert_eq!(
+        stdout.lines().collect::<Vec<_>>(),
+        vec![
+            "-4 -4 -3 -3",
+            "-4 -2",
+            "float to integer conversion out of range",
+        ]
+    );
+}
