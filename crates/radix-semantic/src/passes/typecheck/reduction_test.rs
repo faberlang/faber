@@ -214,15 +214,17 @@ incipit {
 fn nested_sum_and_product_reductions_in_terms_remain_refused() {
     use crate::test_support::assert_rejects_with_issue_la;
 
-    for inner in [
-        "reducta via summa ante k",
-        "reducta via factum ante k",
-        "reducta via summa ante k sit j { redde j }",
-        "reducta via factum ante k sit j { redde j }",
-    ] {
-        let program =
-            format!("incipit {{ nota reducta via summa usque 1 sit k {{ redde {inner} }} }}");
-        assert_rejects_with_issue_la(&program, "reducta_body_effect");
+    for outer in ["summa", "factum"] {
+        for inner in [
+            "reducta via summa ante k",
+            "reducta via factum ante k",
+            "reducta via summa ante k sit j { redde j }",
+            "reducta via factum ante k sit j { redde j }",
+        ] {
+            let program =
+                format!("incipit {{ nota reducta via {outer} usque 1 sit k {{ redde {inner} }} }}");
+            assert_rejects_with_issue_la(&program, "reducta_body_effect");
+        }
     }
 }
 
