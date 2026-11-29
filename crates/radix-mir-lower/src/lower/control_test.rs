@@ -2486,6 +2486,91 @@ fn a_range_product_with_a_proven_empty_implied_axis_stays_ascending() {
 }
 
 #[test]
+fn range_product_stops_evaluating_extents_after_a_return() {
+    let types = TypeTable::new();
+    let integer = types.primitive(Primitive::Numerus);
+    let vacuum = types.primitive(Primitive::Vacuum);
+    for return_in_start in [true, false] {
+        let returning = HirExpression {
+            id: HirId(10),
+            kind: HirExpressionKind::Block(HirBlock::simple(
+                vec![HirStatement { id: HirId(11), kind: HirStatementKind::Redde(None), span: Span::default() }],
+                None,
+                Span::default(),
+            )),
+            ty: Some(integer),
+            span: Span::default(),
+        };
+        let call = HirExpression {
+            id: HirId(12),
+            kind: HirExpressionKind::Call(
+                Box::new(HirExpression {
+                    id: HirId(13),
+                    kind: HirExpressionKind::Path(DefId(101)),
+                    ty: None,
+                    span: Span::default(),
+                }),
+                Vec::new(),
+                Vec::new(),
+                None,
+            ),
+            ty: Some(integer),
+            span: Span::default(),
+        };
+        let range = HirExpression {
+            id: HirId(1),
+            kind: HirExpressionKind::Intervallum {
+                start: Box::new(if return_in_start {
+                    returning.clone()
+                } else {
+                    int_literal(0, integer, HirId(2))
+                }),
+                end: Box::new(if return_in_start { call.clone() } else { returning }),
+                step: Some(Box::new(call)),
+                kind: HirRangeKind::Exclusive,
+                implied_start: !return_in_start,
+            },
+            ty: Some(integer),
+            span: Span::default(),
+        };
+        let bindings = vec![(BINDER, ITEM)];
+        let body = HirBlock::simple(Vec::new(), None, Span::default());
+        let expression = HirExpression {
+            id: HirId(3),
+            kind: HirExpressionKind::IteraRange { ranges: vec![range], bindings, body, mutable: false },
+            ty: Some(vacuum),
+            span: Span::default(),
+        };
+        let HirExpressionKind::IteraRange { ranges, bindings, body, .. } = &expression.kind else {
+            unreachable!()
+        };
+        let mut builder = FunctionBuilder::new(&types);
+        let entry = builder.fresh_block(Span::default());
+        builder.switch_to(entry);
+        assert!(
+            builder
+                .lower_itera_range_expr(ranges, bindings, false, body, &expression)
+                .is_none()
+        );
+        assert!(builder.errors.is_empty(), "{:?}", builder.errors);
+        assert!(matches!(
+            builder.blocks[entry.0 as usize]
+                .terminator
+                .as_ref()
+                .map(|t| &t.kind),
+            Some(MirTerminatorKind::Return(None))
+        ));
+        assert!(
+            !builder
+                .blocks
+                .iter()
+                .flat_map(|b| &b.statements)
+                .any(|s| matches!(s.kind, MirStatementKind::Call { .. }))
+        );
+    }
+}
+
+#[test]
 fn an_empty_implied_product_still_validates_later_axis_step() {
     let types = TypeTable::new();
     let numerus = types.primitive(Primitive::Numerus);

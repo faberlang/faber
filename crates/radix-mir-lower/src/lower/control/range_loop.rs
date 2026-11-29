@@ -308,6 +308,9 @@ impl FunctionBuilder<'_> {
                 self.switch_to(extent_entries[position]);
             }
             self.lower_expr_to_destination(start, MirPlace::local(start_local), index_ty)?;
+            if !self.current_is_open() {
+                return None;
+            }
             self.lower_expr_to_destination(end, MirPlace::local(bound), index_ty)?;
             if !self.current_is_open() {
                 return None;
