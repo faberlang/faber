@@ -5409,11 +5409,11 @@ pub(crate) fn words_conversion_supported(table: &TypeTable, conversion: &MirConv
 }
 
 impl FunctionLower<'_, '_> {
-    fn words_big_endian(&mut self, params: &[radix_lexer::Symbol]) -> Lowered<Value> {
+    fn words_big_endian(&mut self, params: &[radix_lexer::Symbol]) -> Value {
         let is_be = params
             .iter()
             .any(|sym| self.state.input.interner.resolve(*sym) == "be");
-        Ok(self.builder.ins().iconst(types::I8, i64::from(is_be)))
+        self.builder.ins().iconst(types::I8, i64::from(is_be))
     }
 
     pub(super) fn words_convert(
@@ -5483,7 +5483,7 @@ impl FunctionLower<'_, '_> {
                 Ok(())
             }
             WordsPlan::Scalar64ToW2(kind) => {
-                let be = self.words_big_endian(&conversion.params)?;
+                let be = self.words_big_endian(&conversion.params);
                 let bits = match kind {
                     WordsScalar64::F64 => {
                         self.builder
@@ -5502,7 +5502,7 @@ impl FunctionLower<'_, '_> {
                 Ok(())
             }
             WordsPlan::W2ToScalar64(kind) => {
-                let be = self.words_big_endian(&conversion.params)?;
+                let be = self.words_big_endian(&conversion.params);
                 let bits = self
                     .call_runtime(&abi::WORDS_TO_U64, &[raw_value, be])?
                     .ok_or_else(|| Decline::new("words to u64 result"))?;
@@ -5547,7 +5547,7 @@ impl FunctionLower<'_, '_> {
                 Ok(())
             }
             WordsPlan::WordsToB8List => {
-                let be = self.words_big_endian(&conversion.params)?;
+                let be = self.words_big_endian(&conversion.params);
                 let list = self
                     .call_runtime(&abi::WORDS_TO_B8_LIST, &[raw_value, be])?
                     .ok_or_else(|| Decline::new("words to b8 list result"))?;
@@ -5556,7 +5556,7 @@ impl FunctionLower<'_, '_> {
             }
             WordsPlan::B8ListToWords(n) => {
                 let count = self.builder.ins().iconst(types::I64, n as i64);
-                let be = self.words_big_endian(&conversion.params)?;
+                let be = self.words_big_endian(&conversion.params);
                 let words = self
                     .call_runtime(&abi::WORDS_FROM_B8_LIST, &[raw_value, count, be])?
                     .ok_or_else(|| Decline::new("words from b8 list result"))?;
@@ -5603,7 +5603,7 @@ impl FunctionLower<'_, '_> {
             }
             WordsPlan::ListWordsToB8List(n) => {
                 let count = self.builder.ins().iconst(types::I64, n as i64);
-                let be = self.words_big_endian(&conversion.params)?;
+                let be = self.words_big_endian(&conversion.params);
                 let list = self
                     .call_runtime(&abi::LIST_WORDS_TO_B8_LIST, &[raw_value, count, be])?
                     .ok_or_else(|| Decline::new("list words to b8 list result"))?;
@@ -5612,7 +5612,7 @@ impl FunctionLower<'_, '_> {
             }
             WordsPlan::B8ListToListWords(n) => {
                 let count = self.builder.ins().iconst(types::I64, n as i64);
-                let be = self.words_big_endian(&conversion.params)?;
+                let be = self.words_big_endian(&conversion.params);
                 let list = self
                     .call_runtime(&abi::B8_LIST_TO_LIST_WORDS, &[raw_value, count, be])?
                     .ok_or_else(|| Decline::new("b8 list to list words result"))?;
@@ -5820,7 +5820,7 @@ impl FunctionLower<'_, '_> {
                 Ok(())
             }
             PagesPlan::PagesToB8List => {
-                let be = self.words_big_endian(&conversion.params)?;
+                let be = self.words_big_endian(&conversion.params);
                 let list = self
                     .call_runtime(&abi::PAGES_TO_B8_LIST, &[raw_value, be])?
                     .ok_or_else(|| Decline::new("pages to b8 list result"))?;
@@ -5829,7 +5829,7 @@ impl FunctionLower<'_, '_> {
             }
             PagesPlan::B8ListToPages(n) => {
                 let count = self.builder.ins().iconst(types::I64, n as i64);
-                let be = self.words_big_endian(&conversion.params)?;
+                let be = self.words_big_endian(&conversion.params);
                 let pages = self
                     .call_runtime(&abi::PAGES_FROM_B8_LIST, &[raw_value, count, be])?
                     .ok_or_else(|| Decline::new("pages from b8 list result"))?;
