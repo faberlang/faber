@@ -44,6 +44,49 @@ fn presets_and_malformed_specs_are_told_apart() {
 }
 
 #[test]
+fn rust_and_clif_integer_format_building_blocks_agree() {
+    use super::{FormatAlign, Magnus, render_magnus};
+    use crate::rust_format::{Fmt, int, magnus};
+
+    for text in ["07d", "+05d", "06X", "02x", "08b", "04o", "*^9X", "+8d"] {
+        let spec = layout(text);
+        let rust_spec = Fmt {
+            fill: spec.fill,
+            align: match spec.align.unwrap_or(FormatAlign::Right) {
+                FormatAlign::Left => '<',
+                FormatAlign::Right => '>',
+                FormatAlign::Center => '^',
+            },
+            plus: spec.plus,
+            zero: spec.zero,
+            width: spec.width.unwrap_or(0),
+            precision: spec.precision,
+            kind: text.chars().last().expect("kind"),
+        };
+        for value in [i128::MIN, -255, -42, 0, 42, 255, i128::MAX] {
+            let expected = render_integer(value, &spec);
+            assert_eq!(int(value, rust_spec), expected, "{value} {text}");
+            let big = Magnus::from(value);
+            assert_eq!(render_magnus(&big, &spec), expected, "{value} {text}");
+            assert_eq!(magnus(&big, rust_spec), expected, "{value} {text}");
+        }
+    }
+    let big =
+        Magnus::parse_decimal("340282366920938463463374607431768211455").expect("large integer");
+    let rust_spec = Fmt {
+        fill: ' ',
+        align: '>',
+        plus: false,
+        zero: false,
+        width: 0,
+        precision: None,
+        kind: 'X',
+    };
+    assert_eq!(magnus(&big, rust_spec), render_magnus(&big, &layout("X")));
+    assert_eq!(magnus(&big, rust_spec), "FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF");
+}
+
+#[test]
 fn decimal_and_upper_hex_integer_runtime_building_blocks() {
     use super::{Magnus, render_magnus};
 

@@ -23,6 +23,9 @@ mod dec;
 pub use dec::{__faber_clif_v1_dec_cell, __faber_clif_v1_dec_stored};
 mod format_rt;
 mod format_spec;
+// Compile the generated-Rust renderers in the host tests to compare both runtimes.
+#[cfg(test)]
+use magnus::{Magnus, Radix};
 mod inf;
 mod ins;
 #[allow(dead_code, clippy::all, clippy::pedantic)]
@@ -31,6 +34,10 @@ mod magnus;
 mod pages;
 mod regex_program;
 mod regex_rt;
+#[cfg(test)]
+#[allow(dead_code)]
+#[path = "../../rust/src/format.rs"]
+mod rust_format;
 mod symbols;
 pub(crate) mod tensor;
 mod words;
