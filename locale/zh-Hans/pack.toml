@@ -5094,10 +5094,6 @@ help = "使用由 {et} 连接的列表源"
 message = "锁步 {ex} 子句不能将范围与可迭代源混合"
 help = "使用范围子句 {ab}，或在 {ex} 中仅使用可迭代源"
 
-[diagnostics.SEM008.issues.itera_range_lockstep_sources_unsupported]
-message = "范围子句 {ab} 不能用 {et} 连接源"
-help = "将每个范围写成逗号后的独立子句"
-
 [diagnostics.SEM008.issues.itera_binder_pattern_unsupported]
 message = "不支持此迭代绑定模式"
 help = "为每个范围或锁步源使用一个普通名称；单源循环支持解构"

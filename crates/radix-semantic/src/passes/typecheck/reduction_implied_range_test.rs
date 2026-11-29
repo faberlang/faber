@@ -69,7 +69,7 @@ fn implied_range_direct_step_validation_is_deferred() {
         ));
         assert_rejects_with_issue_la(
             &format!("incipit {{ itera ante 2 et usque 0 per {step} sit i et j {{ }} }}"),
-            "itera_range_lockstep_sources_unsupported",
+            "itera_lockstep_length_unproven",
         );
         assert_rejects_with_issue_la(
             &format!("incipit {{ itera ab 0 ‥ 3 per {step} sit i {{ }} }}"),

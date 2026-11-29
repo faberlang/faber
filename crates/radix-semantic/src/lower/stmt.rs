@@ -1347,13 +1347,13 @@ impl Lowerer<'_> {
 
     /// Select an iteration HIR shape and lower a single-source loop when applicable.
     ///
-    /// A single clause lowers on the established paths: `ex` source series use
-    /// the lockstep node, while a unary `ab` keeps the ordinary range node.
-    /// Comma-separated single-source clauses lower outermost-first as nested
-    /// `Itera` nodes; one optional lane identity is shared across that nest.
-    /// Lockstep joins remain refused by name. A malformed multi-binder range
-    /// still reaches its existing arity checker, and an authored `cape` wraps
-    /// the completed loop rather than its body on each iteration.
+    /// A single clause lowers on the established paths: `ex` source series and
+    /// `et`-joined range heads use the lockstep node, while a unary `ab` keeps
+    /// the ordinary range node. Comma-separated single-source clauses lower
+    /// outermost-first as nested `Itera` nodes; one optional lane identity is
+    /// shared across that nest. A malformed multi-binder range still reaches
+    /// its existing arity checker, and an authored `cape` wraps the completed
+    /// loop rather than its body on each iteration.
     ///
     /// Parser output has at least one source and binder. An absent binder or
     /// top-level wildcard diagnoses `itera_binder_pattern_unsupported` and returns
@@ -1577,19 +1577,11 @@ impl Lowerer<'_> {
             );
             return error_expr(self, source.span);
         }
-        if matches!(clause.mode, radix_syntax::IteraMode::Ab) && clause.sources.len() > 1 {
-            self.error_with_args_at(
-                vec![radix_diagnostics::DiagnosticArg::new(
-                    "issue",
-                    "itera_range_lockstep_sources_unsupported",
-                )],
-                clause.sources[1].span,
-            );
-            return error_expr(self, self.current_span);
-        }
-        // Ex series use the lockstep typecheck node; range clauses are unary.
+        // Ex series and joined `ab` range heads use the lockstep typecheck node;
+        // a unary range clause keeps the product node, whose arity checker owns
+        // its malformed multi-binder shape.
         if clause.sources.len() > 1 || bindings.len() > 1 {
-            if matches!(clause.mode, radix_syntax::IteraMode::Ab) {
+            if matches!(clause.mode, radix_syntax::IteraMode::Ab) && clause.sources.len() == 1 {
                 return self.lower_range_product_itera(iter_stmt);
             }
             return self.lower_lockstep_itera(iter_stmt);
@@ -1740,17 +1732,6 @@ impl Lowerer<'_> {
             );
             return error_expr(self, source.span);
         }
-        if matches!(clause.mode, radix_syntax::IteraMode::Ab) && clause.sources.len() > 1 {
-            self.error_with_args_at(
-                vec![radix_diagnostics::DiagnosticArg::new(
-                    "issue",
-                    "itera_range_lockstep_sources_unsupported",
-                )],
-                clause.sources[1].span,
-            );
-            return error_expr(self, self.current_span);
-        }
-
         // The full flat `apud` list is carried on clause 0 until typecheck splits
         // it across every clause once iterable ranks are known. Binding the head
         // coordinates in clause 0's scope (before clause element binders) keeps
@@ -1917,7 +1898,11 @@ impl Lowerer<'_> {
             return error_expr(self, self.current_span);
         }
 
-        if matches!(clause.mode, radix_syntax::IteraMode::Ab) {
+        // A single-source range clause keeps the product-shaped walk, including
+        // its existing malformed multi-binder arity check. Joined range sources
+        // lower like `ex` series below: the lockstep node retains them for the
+        // typecheck's aligned-walk scope and length laws.
+        if matches!(clause.mode, radix_syntax::IteraMode::Ab) && clause.sources.len() == 1 {
             if let Some(lane_ident) = iter_stmt.filum.as_ref().filter(|_| lane.is_some()) {
                 self.error_with_args_at(
                     vec![radix_diagnostics::DiagnosticArg::new(

@@ -5130,10 +5130,6 @@ help = "استخدم مصادر القوائم الموصولة بـ {et}"
 message = "لا يمكن لعبارة {ex} المتزامنة مزج نطاق مع مصادر قابلة للتكرار"
 help = "استخدم عبارة نطاق {ab} أو مصادر قابلة للتكرار فقط مع {ex}"
 
-[diagnostics.SEM008.issues.itera_range_lockstep_sources_unsupported]
-message = "لا يمكن لعبارة النطاق {ab} وصل المصادر باستخدام {et}"
-help = "اكتب كل نطاق في عبارة مستقلة بعد فاصلة"
-
 [diagnostics.SEM008.issues.itera_binder_pattern_unsupported]
 message = "نمط رابط التكرار غير مدعوم"
 help = "استخدم اسمًا بسيطًا لكل مصدر نطاق أو تزامن؛ يعمل التفكيك في حلقة ذات مصدر واحد"

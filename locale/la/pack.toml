@@ -6467,10 +6467,6 @@ help = "fontibus lista per `et` iunctis utere"
 message = "clausula `{ex}` simul ambulans intervallum cum aliis fontibus miscere non potest"
 help = "clausula `{ab}` ad intervallum utere, aut solis fontibus per `{ex}` iunctis"
 
-[diagnostics.SEM008.issues.itera_range_lockstep_sources_unsupported]
-message = "clausula intervalli `{ab}` fontes per `{et}` iungere non potest"
-help = "unumquodque intervallum ut clausulam comma separatam scribe"
-
 [diagnostics.SEM008.issues.itera_binder_pattern_unsupported]
 message = "Forma ligaminis iterationis non sustinetur"
 help = "Unum nomen simplex pro quolibet fonte scribe; destructio in iteratione unius fontis valet"

@@ -17,7 +17,8 @@
 //! Exact evidence comes from expression-only array literals and immutable paths
 //! with a recorded initializer length; bounded capacity is only an upper bound.
 //! Direct interval HIR also prepares bound types and constant count evidence;
-//! lowering still refuses range-lockstep source heads before reaching this checker.
+//! lowering retains authored range-lockstep heads in this node so their sources
+//! and binders reach these scope and length laws.
 //!
 //! Diagnostics accumulate while source and body checking continue, and the
 //! expression returns `vacuum` even on error. Scope and coordinate range facts

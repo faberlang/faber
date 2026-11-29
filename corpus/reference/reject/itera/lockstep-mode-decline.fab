@@ -8,7 +8,7 @@ summary = "Lockstep ranges and mixed range/list sources have named refusals."
 syntax = "for range <a> and <b>; for from <xs> and <range>"
 related = ["ex", "itera", "apud"]
 locale = "en"
-diagnostics = ["SEM008:itera_range_lockstep_sources_unsupported", "SEM008:itera_lockstep_mixed_source_modes"]
+diagnostics = ["SEM008:itera_lockstep_mixed_source_modes", "SEM010:itera_lockstep_length_unproven"]
 
 [case.expect]
 check_only = true

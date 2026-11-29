@@ -603,15 +603,151 @@ functio grid(numerus m, numerus n) → vacuum {
 }
 
 #[test]
-fn joined_ranges_are_refused_with_the_range_lockstep_issue() {
-    assert_issue_kind(
-        r#"
-functio bad(numerus m, numerus n) → vacuum {
+fn joined_range_lockstep_head_is_retained_for_checking() {
+    let unit = test_support::analyze_ok_la(
+        r"
+functio walk(numerus m, numerus n) → vacuum {
+    itera ante 4 et usque 3 sit i et j { nota i, j }
+}
+",
+    );
+    let body = function_body(&unit);
+    let HirStatementKind::Expr(expr) = &body.statements[0].kind else {
+        panic!("expected expression statement");
+    };
+    let HirExpressionKind::IteraLockstep {
+        sources, bindings, ..
+    } = &expr.kind
+    else {
+        panic!(
+            "joined range head keeps IteraLockstep, got: {:?}",
+            expr.kind
+        );
+    };
+    assert_eq!(sources.len(), 2);
+    assert_eq!(bindings.len(), 2);
+    assert!(
+        sources
+            .iter()
+            .all(|source| matches!(source.kind, HirExpressionKind::Intervallum { .. })),
+        "both range sources are retained: {:?}",
+        sources
+    );
+}
+
+#[test]
+fn joined_range_lockstep_checks_lengths_and_binder_scope() {
+    let diagnostics = test_support::analyze_and_get_diagnostics_la(
+        r"
+functio bad() → vacuum {
+    itera ante 4 et usque 2 sit i et j { nota i, j }
+}
+",
+    );
+    let mismatch = diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.issue() == Some("itera_lockstep_length_mismatch"))
+        .expect("unequal literal joined ranges name the length law");
+    assert!(
+        mismatch
+            .args
+            .iter()
+            .any(|arg| arg.name == "expected" && arg.value == "4")
+            && mismatch
+                .args
+                .iter()
+                .any(|arg| arg.name == "actual" && arg.value == "3"),
+        "length issue carries both counts: {:?}",
+        mismatch.args
+    );
+    test_support::assert_rejects_with_issue_la(
+        r"
+functio unproven(numerus m, numerus n) → vacuum {
     itera ab 0‥m et 0‥n sit i et j { nota i, j }
 }
-"#,
-        crate::SemanticErrorKind::LoweringError,
-        "itera_range_lockstep_sources_unsupported",
+",
+        "itera_lockstep_length_unproven",
+    );
+}
+
+#[test]
+fn joined_range_lockstep_binders_bind_in_the_body_scope_only() {
+    test_support::assert_rejects_with_issue_la(
+        r"
+functio leaks() → vacuum {
+    itera ante 4 et usque 3 sit i et j { nota i, j }
+    nota j
+}
+",
+        "unknown_identifier",
+    );
+}
+
+#[test]
+fn nested_joined_range_clause_retains_inner_lockstep_scope() {
+    let unit = test_support::analyze_ok_la(
+        r"
+functio grid() → vacuum {
+    itera ab 0‥2, ante 4 et usque 3 sit i, j et k { nota i, j, k }
+}
+",
+    );
+    let body = function_body(&unit);
+    let HirStatementKind::Expr(outer) = &body.statements[0].kind else {
+        panic!("expected outer loop");
+    };
+    let HirExpressionKind::Itera {
+        iter,
+        body: inner_block,
+        ..
+    } = &outer.kind
+    else {
+        panic!("expected outer unary range loop");
+    };
+    assert!(matches!(
+        iter.kind,
+        HirExpressionKind::Intervallum {
+            implied_start: false,
+            ..
+        }
+    ));
+    let HirStatementKind::Expr(inner) = &inner_block.statements[0].kind else {
+        panic!("expected inner loop");
+    };
+    let HirExpressionKind::IteraLockstep {
+        sources, bindings, ..
+    } = &inner.kind
+    else {
+        panic!(
+            "inner joined clause keeps IteraLockstep, got: {:?}",
+            inner.kind
+        );
+    };
+    assert_eq!(sources.len(), 2);
+    assert_eq!(bindings.len(), 2);
+}
+
+#[test]
+fn invalid_joined_range_source_is_checked_without_length_errors() {
+    let diagnostics = test_support::analyze_and_get_diagnostics_la(
+        r"
+functio bad() → vacuum {
+    itera ante 4 et ante verum sit i et j { nota i }
+}
+",
+    );
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.issue() == Some("intervallum_bound_required")),
+        "nonnumeric source keeps its own diagnostic: {diagnostics:?}"
+    );
+    assert!(
+        !diagnostics.iter().any(|diagnostic| matches!(
+            diagnostic.issue(),
+            Some("itera_lockstep_length_mismatch" | "itera_lockstep_length_unproven")
+        )),
+        "no spurious length law after an invalid range: {diagnostics:?}"
     );
 }
 
@@ -1154,7 +1290,7 @@ functio shadow(numerus m, numerus n) → vacuum {
 }
 
 #[test]
-fn range_clause_refuses_sources_joined_with_et() {
+fn joined_range_head_refuses_non_iterable_companion_source() {
     test_support::assert_rejects_with_issue_la(
         r"
 functio mixed(numerus m, numerus n) → vacuum {
@@ -1163,7 +1299,7 @@ functio mixed(numerus m, numerus n) → vacuum {
     }
 }
 ",
-        "itera_range_lockstep_sources_unsupported",
+        "itera_source_not_iterable",
     );
 }
 

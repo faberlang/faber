@@ -5087,10 +5087,6 @@ help = "使用由 {et} 連接的清單來源"
 message = "鎖步 {ex} 子句不能將範圍與可迭代來源混合"
 help = "使用範圍子句 {ab}，或在 {ex} 中僅使用可迭代來源"
 
-[diagnostics.SEM008.issues.itera_range_lockstep_sources_unsupported]
-message = "範圍子句 {ab} 不能用 {et} 連接來源"
-help = "將每個範圍寫成逗號後的獨立子句"
-
 [diagnostics.SEM008.issues.itera_binder_pattern_unsupported]
 message = "不支援此迭代繫結模式"
 help = "為每個範圍或 lockstep 來源使用一個普通名稱；單一來源迴圈支援解構"

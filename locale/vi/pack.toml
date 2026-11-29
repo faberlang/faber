@@ -5126,10 +5126,6 @@ help = "Dùng các nguồn danh sách nối bằng {et}"
 message = "Mệnh đề {ex} chạy đồng bộ không thể trộn một khoảng với các nguồn có thể lặp"
 help = "Dùng mệnh đề khoảng {ab} hoặc chỉ dùng nguồn có thể lặp với {ex}"
 
-[diagnostics.SEM008.issues.itera_range_lockstep_sources_unsupported]
-message = "Mệnh đề khoảng {ab} không thể nối các nguồn bằng {et}"
-help = "Viết mỗi khoảng thành một mệnh đề riêng sau dấu phẩy"
-
 [diagnostics.SEM008.issues.itera_binder_pattern_unsupported]
 message = "Mẫu liên kết của vòng lặp không được hỗ trợ"
 help = "Dùng một tên đơn giản cho mỗi nguồn range hoặc lockstep; giải cấu trúc được hỗ trợ trong vòng lặp một nguồn"
