@@ -758,6 +758,102 @@ fn bounded_text_bytes_and_regrouped_lists_plan_by_type() {
 }
 
 #[test]
+fn same_width_bits_signed_and_float_lists_reinterpret_their_patterns() {
+    let mut f = Fixture::new();
+    let b8 = f.bits(BitsWidth::B8);
+    let b32 = f.bits(BitsWidth::B32);
+    let b64 = f.bits(BitsWidth::B64);
+    let u8_ = f.sized(Primitive::Numerus, NumericWidth::U8);
+    let i8_ = f.sized(Primitive::Numerus, NumericWidth::I8);
+    let i16_ = f.sized(Primitive::Numerus, NumericWidth::I16);
+    let f32_ = f.sized(Primitive::Fractus, NumericWidth::F32);
+    let f64_ = f.sized(Primitive::Fractus, NumericWidth::F64);
+    let plan = |f: &Fixture, from, to| sequence_conversion(&f.types, from, to);
+    let (bytes, words, doubles) = (f.types.array(b8), f.types.array(b32), f.types.array(b64));
+    let (signed_bytes, floats, doubles_f) =
+        (f.types.array(i8_), f.types.array(f32_), f.types.array(f64_));
+    // A same-width signed or IEEE target keeps the byte pattern; only the cell reading changes.
+    assert_eq!(
+        plan(&f, bytes, signed_bytes),
+        Some(Seq::Rewidth {
+            from: 8,
+            to: 8,
+            kind: 2
+        })
+    );
+    assert_eq!(
+        plan(&f, signed_bytes, bytes),
+        Some(Seq::Rewidth {
+            from: 8,
+            to: 8,
+            kind: 0
+        })
+    );
+    assert_eq!(
+        plan(&f, words, floats),
+        Some(Seq::Rewidth {
+            from: 32,
+            to: 32,
+            kind: 3
+        })
+    );
+    assert_eq!(
+        plan(&f, doubles_f, doubles),
+        Some(Seq::Rewidth {
+            from: 64,
+            to: 64,
+            kind: 0
+        })
+    );
+    // The bits/unsigned byte pair stays a retag, so a bounded target keeps its length check.
+    let unsigned_bytes = f.types.array(u8_);
+    assert_eq!(
+        plan(&f, bytes, unsigned_bytes),
+        Some(Seq::Retag {
+            tag: abi::TAG_INT,
+            capacity: None
+        })
+    );
+    // A signed width change without a matching raw-bits side is not a regroup.
+    let signed_halves = f.types.array(i16_);
+    assert_eq!(plan(&f, signed_halves, signed_bytes), None);
+    let unsigned_bytes_element = f.types.array(u8_);
+    assert_eq!(plan(&f, unsigned_bytes_element, signed_bytes), None);
+    // A bounded target has no capacity check on the regroup route, so it stays declined.
+    let capacity = f.types.intern_index(radix_types::IndexExpr::Literal(4));
+    let bounded_signed = f.types.bounded_array(i8_, capacity);
+    assert_eq!(plan(&f, bytes, bounded_signed), None);
+}
+
+#[test]
+fn bounded_rewidth_targets_are_declined_before_capacity_can_be_exceeded() {
+    let mut f = Fixture::new();
+    let b8 = f.bits(BitsWidth::B8);
+    let b64 = f.bits(BitsWidth::B64);
+    let f64_ = f.sized(Primitive::Fractus, NumericWidth::F64);
+    let u16_ = f.sized(Primitive::Numerus, NumericWidth::U16);
+    let cap = f.types.intern_index(radix_types::IndexExpr::Literal(4));
+    let bytes = f.types.array(b8);
+    let floats = f.types.array(f64_);
+    let words = f.types.array(u16_);
+    let bounded_bytes = f.types.bounded_array(b8, cap);
+    let bounded_wide = f.types.bounded_array(b64, cap);
+    let plan = |from, to| sequence_conversion(&f.types, from, to);
+    // One f64 would yield eight bytes, exceeding the four-element target.
+    assert_eq!(plan(floats, bounded_bytes), None);
+    assert_eq!(plan(words, bounded_bytes), None);
+    assert_eq!(plan(bytes, bounded_wide), None);
+    assert_eq!(
+        plan(floats, bytes),
+        Some(Seq::EncodeBytes {
+            bytes: 8,
+            signed: false,
+            float: true
+        })
+    );
+}
+
+#[test]
 fn byte_lists_read_as_endian_scalars_and_not_as_u64() {
     let mut f = Fixture::new();
     let b8 = f.bits(BitsWidth::B8);

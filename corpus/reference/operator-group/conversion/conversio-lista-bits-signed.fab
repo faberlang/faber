@@ -1,0 +1,53 @@
++++ toml
+term = "↦"
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "conversio_expr", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal"]
+category = "conversion"
+canonical = false
+summary = "Same-width list element reinterpretation between list<b8> and list<i8>, and the bounded round trip."
+syntax = "list<b8> ↦ list<i8> and list<i8> ↦ list<b8>"
+related = ["↦", "list<b8>", "i8", "lista", "bounded"]
+locale = "en"
+
++++ faber
+# =============================================================================
+# ↦ — Same-width bits ↦ signed list elements.
+# =============================================================================
+#
+# What this teaches:
+#   • A same-width element change reads the pattern as the target type; it takes
+#     no byte-order clause (`… via le` is allowed on an 8-bit element and is a
+#     no-op).
+#   • `list<b8> ↦ list<i8>` sign-extends each pattern, so the byte 0xff becomes
+#     -1, 0x80 becomes -128 and 0x7f stays 127.
+#   • The reverse `list<i8> ↦ list<b8>` takes the low byte of the same value, so
+#     the round trip returns the original patterns.
+#   • A bounded target of the same element type still checks the source length
+#     against the capacity; a longer source takes the `⊥` recovery value.
+#
+# Common mistakes:
+#   • expecting the i8 view to keep 0xff as 255 (that is the unsigned view,
+#     `list<b8> ↦ list<u8>`).
+
+main {
+    let list<b8> raw ← |ff 80 7f 01|
+    let list<i8> view ← raw ↦ list<i8>
+    print view
+
+    let list<b8> back ← view ↦ list<b8>
+    let list<i8> again ← back ↦ list<i8>
+    print again
+
+    let list<i8, size 4> held ← view ↦ list<i8, size 4>
+    let list<i8> released ← held ↦ list<i8>
+    print released
+
+    let list<i8, size 2> overflow ← view ↦ list<i8, size 2> ⊥ [0, 0]
+    print overflow
+}
+
++++ text stdout
+[-1, -128, 127, 1]
+[-1, -128, 127, 1]
+[-1, -128, 127, 1]
+[0, 0]

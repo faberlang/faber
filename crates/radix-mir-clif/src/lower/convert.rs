@@ -444,6 +444,7 @@ pub(crate) enum Seq {
     /// A list regrouped at another element width through its bytes, in the
     /// byte order of the conversion's `via` hint; `kind` is the target
     /// element kind (0 raw bits, 1 unsigned, 2 signed, 3 IEEE float). `from` and `to` are widths in bits.
+    /// Equal widths reinterpret the same pattern, so they need no byte order.
     Rewidth { from: u32, to: u32, kind: i64 },
     /// A list of bytes read as one scalar in the byte order of the
     /// conversion's `via` hint; the list must hold exactly `bytes` bytes.
@@ -1008,11 +1009,31 @@ fn bits_target_cell(table: &TypeTable, id: TypeId) -> Option<(u32, i64)> {
     }
 }
 
-/// A width change between element kinds where one side is raw bits.
+/// A list element's pattern width and kind, including the 64-bit float whose cell already holds
+/// its IEEE pattern. A narrower float carries an `f64` value instead, so reading its cell bytes
+/// would not give back the element pattern and it stays out of the regroup.
+fn source_cell(table: &TypeTable, id: TypeId) -> Option<(u32, i64)> {
+    match resolve(table, id) {
+        Type::Primitive(Primitive::Fractus)
+        | Type::SizedNumeric(Primitive::Fractus, NumericWidth::F64) => Some((64, 3)),
+        _ => bits_cell(table, id),
+    }
+}
+
+/// A width change, or a same-width pattern reinterpretation, between element kinds where one
+/// side is raw bits.
+///
+/// A signed integer or IEEE float of the same width keeps the source pattern and only changes
+/// how the cell is read, so `list<b8> ↦ list<i8>` and `list<b32> ↦ list<f32>` are the same
+/// runtime regroup as a width change. The bits/unsigned retag pair stays with
+/// [`Seq::Retag`], which also checks a bounded target's capacity.
 fn rewidth(table: &TypeTable, source: TypeId, target_element: TypeId) -> Option<Seq> {
-    let (from, from_kind) = bits_cell(table, list_element(table, source)?)?;
+    let (from, from_kind) = source_cell(table, list_element(table, source)?)?;
     let (to, kind) = bits_target_cell(table, target_element)?;
-    (from != to && (from_kind == 0 || kind == 0)).then_some(Seq::Rewidth { from, to, kind })
+    let same_width_reinterpretation =
+        from == to && matches!((from_kind, kind), (0, 2 | 3) | (2 | 3, 0));
+    (same_width_reinterpretation || (from != to && (from_kind == 0 || kind == 0)))
+        .then_some(Seq::Rewidth { from, to, kind })
 }
 
 /// Select a runtime-backed conversion for collection, text, and byte/scalar type pairs.
@@ -1172,7 +1193,13 @@ pub(crate) fn sequence_conversion(
             | Type::BoundedOcteti { .. },
             Type::Array(_) | Type::BoundedArray { .. } | Type::Queue(_) | Type::Stack(_),
         ) if rewidth(table, source, list_element(table, target)?).is_some() => {
-            rewidth(table, source, list_element(table, target)?)
+            let plan = rewidth(table, source, list_element(table, target)?)?;
+            // Rewidth has no capacity check; decline every bounded target on this route.
+            if matches!(target_type, Type::BoundedArray { .. }) {
+                None
+            } else {
+                Some(plan)
+            }
         }
         (
             _,
@@ -3314,8 +3341,10 @@ impl FunctionLower<'_, '_> {
     /// Emit regrouping between bit widths, treating a null runtime result as length failure.
     ///
     /// `from`/`to` are bits per element and `kind` is the target kind code from `Seq::Rewidth`.
-    /// Byte order is mandatory. The returned list handle may be zero on the failing path and must
-    /// pass through `finish_conversion` before use; missing hints/imports/results decline.
+    /// Byte order is mandatory only when the width changes: an equal-width reinterpretation has
+    /// one byte per element on both sides, so the hint cannot affect its pattern. The returned
+    /// list handle may be zero on the failing path and must pass through `finish_conversion`
+    /// before use; missing hints/imports/results decline.
     fn sequence_rewidth(
         &mut self,
         conversion: &MirConversion,
@@ -3325,7 +3354,11 @@ impl FunctionLower<'_, '_> {
         kind: i64,
     ) -> Lowered<SequenceValue> {
         Ok({
-            let big = self.byte_order_flag(conversion, "list regroup without a byte order")?;
+            let big = if from == to {
+                0
+            } else {
+                self.byte_order_flag(conversion, "list regroup without a byte order")?
+            };
             let from = self.builder.ins().iconst(types::I32, i64::from(from));
             let to = self.builder.ins().iconst(types::I32, i64::from(to));
             let flags = self.builder.ins().iconst(types::I32, big | (kind << 1));
