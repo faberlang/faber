@@ -3219,3 +3219,67 @@ fn named_words_pages_latin_range_and_parameter_errors() {
         );
     }
 }
+
+#[test]
+fn alias_imported_generic_module_static_size() {
+    let mut interface = FileInterface::new();
+    interface.insert(FileExport {
+        name: "Box".to_owned(),
+        kind: FileExportKind::Struct(InterfaceStructExport {
+            is_json: false,
+            implements: Vec::new(),
+            params: ["N", "M"]
+                .into_iter()
+                .map(|name| crate::file_interface::InterfaceGenericParam {
+                    name: name.to_owned(),
+                    kind: radix_syntax::GenericParamKind::Magnitudo,
+                })
+                .collect(),
+            name: "Box".to_owned(),
+            fields: Vec::new(),
+            methods: Vec::new(),
+            annotation_contract: None,
+        }),
+    });
+    let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+    config.locale_pack = Some(
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .unwrap(),
+    );
+    config.file_interfaces.insert("dt".to_owned(), interface);
+    config.namespace_exports.insert(
+        "dt".to_owned(),
+        [(
+            "Box".to_owned(),
+            crate::passes::visibility_annotation::VisibilityTier::Publica,
+        )]
+        .into_iter()
+        .collect(),
+    );
+    let mut fixture = crate::test_support::analyze_source_with_config(
+        "import from \"./box\" dt\nconst size D = 4\ntype A = dt.Box<size D, size 2>\n",
+        config,
+    );
+    assert!(fixture.is_ok(), "{:?}", fixture.diagnostics);
+    let name = fixture.interner.intern("A");
+    let def = fixture.result.resolver.lookup(name).unwrap();
+    let ty = fixture.result.resolver.get_symbol(def).unwrap().ty.unwrap();
+    let Type::Applied(_, args) = fixture.result.types.get(ty) else {
+        panic!("not applied: {:?}", fixture.result.types.get(ty))
+    };
+    let [
+        radix_types::AppliedArg::Size(first),
+        radix_types::AppliedArg::Size(second),
+    ] = args.as_slice()
+    else {
+        panic!("wrong arguments: {args:?}")
+    };
+    assert_eq!(
+        fixture.result.types.get_index(*first),
+        &radix_types::IndexExpr::Literal(4)
+    );
+    assert_eq!(
+        fixture.result.types.get_index(*second),
+        &radix_types::IndexExpr::Literal(2)
+    );
+}

@@ -1256,6 +1256,15 @@ impl Resolver {
         self.module_static_sizes.get(&symbol).copied()
     }
 
+    /// The snapshotted value when the visible binding is the module binding.
+    pub(crate) fn visible_module_static_size(&self, symbol: LexSymbol) -> Option<u64> {
+        let root = self.scopes.first()?.symbols.get(&symbol)?;
+        if self.lookup(symbol) != Some(root.def_id) {
+            return None;
+        }
+        self.module_static_size(symbol)
+    }
+
     /// Record scribe-family surfaces from the active reader pack.
     ///
     /// Replaces the previous set with canonical spellings and aliases of the closed output-word

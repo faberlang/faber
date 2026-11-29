@@ -160,3 +160,61 @@ fn affine_zero_offset_prints_as_its_base_without_parens() {
     });
     assert_eq!(format_figura(divide_one, &types, &interner), "(N + 1) / 2");
 }
+
+#[test]
+fn module_static_size_and_shadowed_bindings() {
+    use crate::{ScopeKind, Symbol, SymbolKind};
+    use radix_lexer::Span;
+    use radix_syntax::Ident;
+
+    let mut interner = Interner::new();
+    let name = interner.intern("D");
+    let mut resolver = Resolver::new();
+    resolver.set_module_static_sizes([(name, 4)].into_iter().collect());
+    let def_id = resolver.fresh_def_id();
+    resolver
+        .define(Symbol {
+            def_id,
+            name,
+            kind: SymbolKind::Local,
+            ty: None,
+            mutable: false,
+            span: Span::default(),
+        })
+        .unwrap();
+    let expr = FiguraExpr::Var(Ident {
+        name,
+        span: Span::default(),
+    });
+    let mut types = TypeTable::new();
+    let result = lower_figura_expr(&expr, &resolver, &mut types).unwrap();
+    assert_eq!(types.get_index(result), &IndexExpr::Literal(4));
+    resolver.enter_scope(ScopeKind::Block);
+    let def_id = resolver.fresh_def_id();
+    resolver
+        .define(Symbol {
+            def_id,
+            name,
+            kind: SymbolKind::IndexParam,
+            ty: None,
+            mutable: false,
+            span: Span::default(),
+        })
+        .unwrap();
+    let result = lower_figura_expr(&expr, &resolver, &mut types).unwrap();
+    assert_eq!(types.get_index(result), &IndexExpr::Param(name));
+    resolver.exit_scope();
+    resolver.enter_scope(ScopeKind::Block);
+    let def_id = resolver.fresh_def_id();
+    resolver
+        .define(Symbol {
+            def_id,
+            name,
+            kind: SymbolKind::Local,
+            ty: None,
+            mutable: false,
+            span: Span::default(),
+        })
+        .unwrap();
+    assert!(lower_figura_expr(&expr, &resolver, &mut types).is_err());
+}

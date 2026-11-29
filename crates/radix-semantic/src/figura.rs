@@ -146,6 +146,10 @@ pub fn lower_figura_expr(
             match symbol.kind {
                 SymbolKind::IndexParam => Ok(types.intern_index(IndexExpr::Param(ident.name))),
                 SymbolKind::TypeParam => Err(FIGURA_TYPE_PARAM_IN_INDEX_MSG),
+                SymbolKind::Local => resolver
+                    .visible_module_static_size(ident.name)
+                    .map(|value| types.intern_index(IndexExpr::Literal(value)))
+                    .ok_or(FIGURA_NOT_INDEX_PARAM_MSG),
                 _ => Err(FIGURA_NOT_INDEX_PARAM_MSG),
             }
         }
