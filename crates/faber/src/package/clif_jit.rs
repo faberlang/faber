@@ -196,8 +196,11 @@ pub fn cmd_run_clif_jit(
     package_prep: bool,
     routing: crate::package::HostRunRouting,
     program_args: &[String],
+    stats_reporter: Option<Box<dyn FnOnce((u64, u64, u64, u64, u64, i32))>>,
     diagnostic_mode: radix::services::DiagnosticMode,
 ) {
+    let wall_started = std::time::Instant::now();
+    let route_timing = std::cell::Cell::new(None);
     let isolated_scratch = if routing.no_package {
         Some(
             tempfile::Builder::new()
@@ -226,6 +229,9 @@ pub fn cmd_run_clif_jit(
     } else {
         input.to_path_buf()
     };
+    if stats_reporter.is_some() && (routing.no_package || package_prep) {
+        refuse_stats(diagnostic_mode);
+    }
     exit_with_cli_help_if_requested(
         analysis.as_ref().map(|(config, _)| config),
         &effective_input,
@@ -242,6 +248,8 @@ pub fn cmd_run_clif_jit(
             selection,
             shape,
             package_prep,
+            stats: stats_reporter.is_some(),
+            route_timing: &route_timing,
         },
         &effective_input,
         program_args,
@@ -250,6 +258,20 @@ pub fn cmd_run_clif_jit(
     {
         drop(isolated_scratch);
         return;
+    }
+    if let Some(stats_reporter) = stats_reporter {
+        drop(isolated_scratch);
+        run_clif_jit_with_stats(
+            &effective_input,
+            locale,
+            diagnostics_locale,
+            kernel,
+            program_args,
+            stats_reporter,
+            diagnostic_mode,
+            wall_started,
+            route_timing.get(),
+        );
     }
     let mut compiled = compile_jit(
         &effective_input,
@@ -305,6 +327,108 @@ pub fn cmd_run_clif_jit(
         }
     }
 }
+
+fn refuse_stats(mode: radix::services::DiagnosticMode) -> ! {
+    let diagnostic =
+        crate::engine_route::host_interpreter_diagnostic(&crate::engine_route::HostFallback::Stats);
+    crate::postprocess::print_diagnostics(std::slice::from_ref(&diagnostic), mode, None);
+    crate::exit_status::exit_for_run_diagnostic(&diagnostic);
+}
+
+/// Compile, execute, and report a cold-start artifact for a kernel-free host JIT run.
+///
+/// The package-MIR emitter owns distinct source-analysis, lowering, and backend clocks. Inputs that
+/// need CLI/package binding or interpreter-only staging are refused by the caller rather than
+/// producing misleading phase values.
+fn run_clif_jit_with_stats(
+    input: &Path,
+    locale: Option<&str>,
+    diagnostics_locale: Option<&str>,
+    kernel: crate::package::KernelPolicy,
+    program_args: &[String],
+    stats_reporter: Box<dyn FnOnce((u64, u64, u64, u64, u64, i32))>,
+    diagnostic_mode: radix::services::DiagnosticMode,
+    wall_started: std::time::Instant,
+    route_timing: Option<radix::program::mir::MirPreparationTiming>,
+) -> ! {
+    use std::time::Instant;
+    let target = radix::module::codegen::Target::MirClif;
+    let (config, locale_pack) =
+        match crate::package::config_with_locale(target, input, locale, diagnostics_locale) {
+            Ok(pair) => pair,
+            Err(diagnostic) => crate::package::build_recipe::report_and_exit_mode(
+                std::slice::from_ref(&*diagnostic),
+                None,
+                diagnostic_mode,
+            ),
+        };
+    let config =
+        kernel
+            .apply(config, Some(input))
+            .with_clif_engine(radix::module::ClifEngine::Jit(
+                radix::module::ClifRuntimeTable::new(faber_rt_clif::runtime_symbols()),
+            ));
+    let (output, timing, host_compile_ns) =
+        match radix::program::emit::compile_package_clif_with_timing(
+            &config,
+            input,
+            &crate::package::mir::faber_mir_seams(),
+        ) {
+            Ok(result) => result,
+            Err(diagnostics) => {
+                crate::postprocess::print_diagnostics(
+                    &diagnostics,
+                    diagnostic_mode,
+                    locale_pack.as_ref(),
+                );
+                eprintln!("compilation failed");
+                crate::exit_status::exit_for_compile_failure(&diagnostics);
+            }
+        };
+    let radix::module::Output::ClifJit(image) = output else {
+        eprintln!("error: timed CLIF-JIT compilation produced no runnable image");
+        crate::exit_status::exit_software();
+    };
+    if !image.program.has_entry() {
+        eprintln!("error: {}", radix_mir::names::NO_ENTRY_FUNCTION);
+        crate::exit_status::exit_software();
+    }
+    let execution_started = Instant::now();
+    // SAFETY: the owned JIT image keeps its entry and runtime symbols alive through this call.
+    let status =
+        unsafe { faber_rt_clif::run_program(program_args.to_vec(), image.program.incipit()) };
+    let execution_ns = u64::try_from(execution_started.elapsed().as_nanos()).unwrap_or(u64::MAX);
+    let wall_ms = u64::try_from(wall_started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    let timing = combined_preparation_timing(route_timing, timing);
+    stats_reporter((
+        timing.package_analysis_ns,
+        timing.mir_lowering_ns,
+        host_compile_ns,
+        execution_ns,
+        wall_ms,
+        status,
+    ));
+    std::process::exit(status);
+}
+
+fn combined_preparation_timing(
+    route: Option<radix::program::mir::MirPreparationTiming>,
+    compile: radix::program::mir::MirPreparationTiming,
+) -> radix::program::mir::MirPreparationTiming {
+    let route = route.unwrap_or_default();
+    radix::program::mir::MirPreparationTiming {
+        package_analysis_ns: route
+            .package_analysis_ns
+            .saturating_add(compile.package_analysis_ns),
+        mir_lowering_ns: route
+            .mir_lowering_ns
+            .saturating_add(compile.mir_lowering_ns),
+    }
+}
+
+#[cfg(test)]
+#[path = "clif_jit_timing_test.rs"]
+mod timing_tests;
 
 /// How the default engine left a run it did not execute on the JIT.
 ///
@@ -539,6 +663,10 @@ enum KernelEntry<'a> {
         diagnostic_mode: radix::services::DiagnosticMode,
         /// The entry declares an `@ cli` surface the JIT must bind.
         package_prep: bool,
+        /// Refuse bridge routes that cannot report host cold-start phases.
+        stats: bool,
+        /// Preparation clocks from route selection, if it reaches validated MIR.
+        route_timing: &'a std::cell::Cell<Option<radix::program::mir::MirPreparationTiming>>,
     },
     /// The default engine: a refused host half is refused with `ENGINE001`.
     Default {
@@ -572,7 +700,12 @@ fn try_kernel_route(
                 selection,
                 shape,
                 package_prep,
+                stats,
+                route_timing,
             } => {
+                if stats && analysis.is_none() {
+                    refuse_stats(diagnostic_mode);
+                }
                 run_if_kernel_package(
                     analysis,
                     input,
@@ -581,7 +714,12 @@ fn try_kernel_route(
                     shape,
                     diagnostic_mode,
                     package_prep,
+                    stats,
+                    route_timing,
                 );
+                if stats && route_timing.get().is_none() {
+                    refuse_stats(diagnostic_mode);
+                }
                 Ok(())
             }
             KernelEntry::Default { routing, note } => match run_default_kernel_package(

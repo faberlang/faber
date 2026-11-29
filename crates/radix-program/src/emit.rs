@@ -796,6 +796,62 @@ pub fn compile_package_clif(
     }
 }
 
+/// Compile a package to CLIF while preserving source-analysis, MIR-preparation, and backend-emission
+/// timings for host-JIT run statistics.
+#[cfg(feature = "mir-clif")]
+#[must_use]
+pub fn compile_package_clif_with_timing(
+    config: &Config,
+    input: &Path,
+    mir_seams: &crate::mir::MirSeams,
+) -> Result<(radix_module::Output, crate::mir::MirPreparationTiming, u64), Vec<Diagnostic>> {
+    let emitted = crate::mir::with_interpreted_lowered_package_mir_with_timing(
+        config,
+        input,
+        mir_seams,
+        |lowered, timing| {
+            if let Some(diagnostic) = clif_leaf_gate(lowered, input) {
+                return Err(vec![diagnostic]);
+            }
+            let started = std::time::Instant::now();
+            let declined = |error: radix_mir_clif::ClifError| {
+                vec![
+                    crate::package_diagnostic_error(error.message)
+                        .with_file(input.display().to_string())
+                        .with_arg("issue", error.category)
+                        .with_arg("shape", error.shape),
+                ]
+            };
+            let output = match &config.clif_engine {
+                radix_module::ClifEngine::Object => {
+                    radix_mir_clif::emit_object(&lowered.validated, &lowered.interner)
+                        .map(|object| {
+                            radix_module::Output::ClifObject(radix_module::ClifObjectOutput {
+                                bytes: object.bytes,
+                            })
+                        })
+                        .map_err(declined)
+                }
+                radix_module::ClifEngine::Jit(runtime) => radix_mir_clif::emit_jit(
+                    &lowered.validated,
+                    &lowered.interner,
+                    &runtime.symbols(),
+                )
+                .map(|program| {
+                    radix_module::Output::ClifJit(radix_module::ClifJitOutput { program })
+                })
+                .map_err(declined),
+            };
+            let host_compile_ns = u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
+            output.map(|output| (output, timing, host_compile_ns))
+        },
+    );
+    match emitted {
+        Ok(result) => result,
+        Err(diagnostics) => Err(diagnostics),
+    }
+}
+
 /// Emit one runnable Racket program from linked, validated package MIR.
 ///
 /// Supply an absolute source-file, package-directory, or `faber.toml` input and

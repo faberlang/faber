@@ -1,0 +1,72 @@
+use super::combined_preparation_timing;
+use radix::program::mir::MirPreparationTiming;
+
+#[cfg(all(feature = "run", feature = "device-runtime"))]
+#[test]
+fn route_selection_timing_reaches_host_stats() {
+    use super::{KernelEntry, try_kernel_route};
+    let dir = tempfile::tempdir().expect("temp dir");
+    let entry = dir.path().join("main.fab");
+    std::fs::write(&entry, "main { print \"hello\" }").expect("write source");
+    let config = radix::module::driver::Config::default()
+        .with_target(radix::module::codegen::Target::MirFmirBinary);
+    let route_timing = std::cell::Cell::new(None);
+    let wall_started = std::time::Instant::now();
+    let result = try_kernel_route(
+        KernelEntry::Explicit {
+            analysis: Some((config, None)),
+            diagnostic_mode: radix::services::DiagnosticMode::Normal,
+            selection: radix::program::mir::DeviceSelection::Cpu,
+            shape: crate::package::mir::CpuDeviceShape::default(),
+            package_prep: false,
+            stats: true,
+            route_timing: &route_timing,
+        },
+        &entry,
+        &[],
+    );
+    assert!(result.is_ok());
+    let route = route_timing.get().expect("route clocks");
+    assert!(route.package_analysis_ns > 0);
+    assert!(route.mir_lowering_ns > 0);
+    let compile = MirPreparationTiming {
+        package_analysis_ns: 31,
+        mir_lowering_ns: 41,
+    };
+    let total = combined_preparation_timing(route_timing.get(), compile);
+    assert_eq!(total.package_analysis_ns, route.package_analysis_ns + 31);
+    assert_eq!(total.mir_lowering_ns, route.mir_lowering_ns + 41);
+    assert!(
+        wall_started.elapsed().as_nanos()
+            >= u128::from(route.package_analysis_ns) + u128::from(route.mir_lowering_ns)
+    );
+}
+
+#[test]
+fn host_stats_include_route_and_compile_preparation() {
+    let route = MirPreparationTiming {
+        package_analysis_ns: 13,
+        mir_lowering_ns: 23,
+    };
+    let compile = MirPreparationTiming {
+        package_analysis_ns: 31,
+        mir_lowering_ns: 41,
+    };
+    let total = combined_preparation_timing(Some(route), compile);
+    assert_eq!(total.package_analysis_ns, 44);
+    assert_eq!(total.mir_lowering_ns, 64);
+    assert_eq!(combined_preparation_timing(None, compile), compile);
+    assert_eq!(
+        combined_preparation_timing(
+            Some(route),
+            MirPreparationTiming {
+                package_analysis_ns: u64::MAX,
+                mir_lowering_ns: u64::MAX,
+            }
+        ),
+        MirPreparationTiming {
+            package_analysis_ns: u64::MAX,
+            mir_lowering_ns: u64::MAX,
+        }
+    );
+}

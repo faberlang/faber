@@ -143,6 +143,8 @@ pub(super) fn run_if_kernel_package(
     shape: CpuDeviceShape,
     diagnostic_mode: radix::services::DiagnosticMode,
     package_prep: bool,
+    stats: bool,
+    route_timing: &std::cell::Cell<Option<radix::program::mir::MirPreparationTiming>>,
 ) {
     let Some((config, pack)) = analysis else {
         // The generic compile reports the configuration failure.
@@ -160,9 +162,15 @@ pub(super) fn run_if_kernel_package(
         shape,
         Route::Explicit {
             rendering: &rendering,
+            stats,
+            route_timing,
         },
         package_prep,
     );
+    if stats && let DeviceJitOutcome::Refused(ref diagnostics) = outcome {
+        crate::postprocess::print_diagnostics(diagnostics, diagnostic_mode, pack.as_ref());
+        crate::exit_status::exit_for_run_diagnostic(&diagnostics[0]);
+    }
     match outcome {
         DeviceJitOutcome::KernelFree => {}
         DeviceJitOutcome::PrepareFailed(diagnostics)
@@ -276,6 +284,10 @@ enum Route<'a> {
     Explicit {
         /// How a device failure the running program raises is rendered.
         rendering: &'a FailureRendering,
+        /// Whether unmetered bridge execution must be refused.
+        stats: bool,
+        /// Route-selection preparation clocks for the host-only stats path.
+        route_timing: &'a std::cell::Cell<Option<radix::program::mir::MirPreparationTiming>>,
     },
     /// The default engine: admission is silent, the receipt prints just before the program runs,
     /// and a refusal of the host half is an `ENGINE001` refusal.
@@ -293,7 +305,7 @@ impl Route<'_> {
     /// How a device failure the running program raises is rendered.
     fn rendering(&self) -> &FailureRendering {
         match self {
-            Self::Explicit { rendering } | Self::Default { rendering, .. } => rendering,
+            Self::Explicit { rendering, .. } | Self::Default { rendering, .. } => rendering,
         }
     }
 }
@@ -405,6 +417,20 @@ fn run_clif_jit_on_device_with(
         &crate::package::mir::faber_mir_seams(),
         |lowered, validated, exit_code, _host, preparation_timing| {
             let prepare_ns = wall_nanoseconds(prepare_started);
+            if let Route::Explicit { route_timing, .. } = &route {
+                route_timing.set(Some(preparation_timing));
+            }
+            if matches!(&route, Route::Explicit { stats: true, .. })
+                && ((crate::package::mir::lowered_declares_kernels(lowered)
+                    && has_reachable_kernels(validated, lowered))
+                    || has_host_tensors(validated))
+            {
+                return Ok(DeviceJitOutcome::Refused(vec![
+                    crate::engine_route::host_interpreter_diagnostic(
+                        &crate::engine_route::HostFallback::Stats,
+                    ),
+                ]));
+            }
             if !crate::package::mir::lowered_declares_kernels(lowered)
                 || !has_reachable_kernels(validated, lowered)
             {
@@ -2588,3 +2614,7 @@ mod log_test;
 #[cfg(all(feature = "interpreter", test))]
 #[path = "clif_device_test.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "clif_device_stats_test.rs"]
+mod stats_test;

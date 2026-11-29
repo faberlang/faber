@@ -309,6 +309,69 @@ pub(super) fn cmd_run(args: &RunArgs) {
                     std::process::exit(status);
                 }
             };
+            let stats_reporter = if args.stats || args.stats_file.is_some() {
+                let package = match run_stats::package_metadata(&input_path) {
+                    Ok(metadata) => metadata,
+                    Err(diagnostic) => {
+                        let status = exit_status::status_for_run_diagnostic(&diagnostic);
+                        eprint_run_diagnostics(
+                            std::slice::from_ref(&*diagnostic),
+                            diagnostic_mode,
+                            None,
+                            eprint_route_diagnostics,
+                        );
+                        std::process::exit(status);
+                    }
+                };
+                let stats_file = args.stats_file.clone();
+                let stdout_stats = args.stats;
+                Some(Box::new(
+                    move |(
+                        analysis_ns,
+                        lowering_ns,
+                        host_compile_ns,
+                        execution_ns,
+                        wall_ms,
+                        status,
+                    )| {
+                        let cold_start = run_stats::ColdStartMetadata {
+                            host_compile_ns,
+                            package_analysis_ns: analysis_ns,
+                            mir_lowering_ns: lowering_ns,
+                            image_kernel_construction_ns: std::collections::BTreeMap::new(),
+                            image_build_ns: 0,
+                            image_kernel_count: 0,
+                            image_build_ns_per_kernel: 0,
+                            emission_ns: 0,
+                            ptx_compile_ns: 0,
+                            metal_library_compile_ns: 0,
+                            metal_pipeline_compile_ns: 0,
+                            module_compile_ns: 0,
+                            cuda_driver_module_load_ns: 0,
+                            model_upload_ns: 0,
+                            model_bytes_uploaded: 0,
+                            session_reuse: false,
+                            execution_ns,
+                        };
+                        let artifact = RunStatsArtifact::new(
+                            package,
+                            radix_mir_values::RunnerStats::default(),
+                            wall_ms,
+                            status,
+                        )
+                        .with_engine("clif-jit", None, None)
+                        .with_cold_start(cold_start);
+                        if let Err(error) =
+                            run_stats::emit(&artifact, stdout_stats, stats_file.as_ref())
+                        {
+                            run_stats::exit_for_emit_error("run statistics", &error);
+                        }
+                    },
+                )
+                    as Box<dyn FnOnce((u64, u64, u64, u64, u64, i32))>)
+            } else {
+                None
+            };
             package::cmd_run_clif_jit(
                 &input_path,
                 args.source.locale.as_deref(),
@@ -335,6 +398,7 @@ pub(super) fn cmd_run(args: &RunArgs) {
                             .is_some()),
                 host_routing,
                 &args.args,
+                stats_reporter,
                 diagnostic_mode,
             );
             None

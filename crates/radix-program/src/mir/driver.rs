@@ -140,6 +140,18 @@ pub fn with_interpreted_lowered_package_mir<R>(
     seams: &MirSeams,
     run: impl for<'a> FnOnce(&LoweredMirUnit<'a>) -> R,
 ) -> Result<R, Vec<Diagnostic>> {
+    with_interpreted_lowered_package_mir_with_timing(config, input, seams, |lowered, _| {
+        run(lowered)
+    })
+}
+
+/// [`with_interpreted_lowered_package_mir`] that lends package-analysis and MIR-preparation times.
+pub fn with_interpreted_lowered_package_mir_with_timing<R>(
+    config: &Config,
+    input: &Path,
+    seams: &MirSeams,
+    run: impl for<'a> FnOnce(&LoweredMirUnit<'a>, super::MirPreparationTiming) -> R,
+) -> Result<R, Vec<Diagnostic>> {
     with_prepared_package_mir_with_cli_mode_and_consumer(
         config,
         input,
@@ -147,7 +159,7 @@ pub fn with_interpreted_lowered_package_mir<R>(
         CliPlanningMode::Parsed,
         PackageMirConsumer::Interpreted,
         seams,
-        |_, lowered| Ok(run(lowered)),
+        |prepared, lowered| Ok(run(lowered, prepared.timing)),
     )
 }
 

@@ -841,6 +841,70 @@ main {
 }
 
 #[test]
+#[ignore = "toolchain test: runs the faber binary; the pipeline verifies the clif-jit cpu command"]
+fn clif_jit_stats_file_writes_all_cold_start_phases_for_a_bare_fab() {
+    let stats = temp_dir("clif-jit-cold-start").join("stats.json");
+    let stats_arg = stats.to_str().expect("UTF-8 stats path");
+    let entry =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/bench/integer-collatz/main.fab");
+    let output = Command::new(crate::commands::format_test::faber_binary())
+        .arg("run")
+        .arg("--target")
+        .arg("clif-jit")
+        .arg("--device")
+        .arg("cpu")
+        .arg(&entry)
+        .arg("--stats-file")
+        .arg(stats_arg)
+        .output()
+        .expect("run faber binary");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let artifact: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&stats).expect("stats file")).expect("stats JSON");
+    assert_eq!(artifact["kind"], "faber-run-stats");
+    for field in [
+        "package_analysis_ns",
+        "mir_lowering_ns",
+        "host_compile_ns",
+        "execution_ns",
+    ] {
+        assert!(
+            artifact["cold_start"][field].as_u64().is_some(),
+            "missing {field}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "toolchain test: runs the faber binary; unsupported stats routes must refuse before execution"]
+fn clif_jit_stats_file_refuses_no_package_inputs_without_artifact() {
+    let dir = temp_dir("clif-jit-stats-no-package");
+    let entry = dir.join("main.fab");
+    let stats = dir.join("stats.json");
+    std::fs::write(&entry, "main { print \"must-not-run\" }\n").expect("write source");
+    let output = Command::new(crate::commands::format_test::faber_binary())
+        .arg("run")
+        .arg("--target")
+        .arg("clif-jit")
+        .arg("--device")
+        .arg("cpu")
+        .arg("--no-package")
+        .arg(&entry)
+        .arg("--stats-file")
+        .arg(&stats)
+        .output()
+        .expect("run faber binary");
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("ENGINE001"));
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("must-not-run"));
+    assert!(!stats.exists(), "refusal must not leave a phase artifact");
+}
+
+#[test]
 #[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn run_reports_engine_for_explicit_clif_and_reference_routes() {
     let dir = temp_dir("engine-lines");

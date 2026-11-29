@@ -130,6 +130,20 @@ fn interpreted_bound_route_reports_analysis_and_mir_phase_timings() {
 }
 
 #[test]
+fn interpreted_lowered_route_exposes_analysis_and_mir_timings() {
+    let (_dir, entry) = package("routes-lowered-timed", "main { print \"timed\" }\n");
+    let timing = with_interpreted_lowered_package_mir_with_timing(
+        &Config::default(),
+        &entry,
+        &crate::test_support::test_mir_seams(),
+        |_lowered, timing| timing,
+    )
+    .expect("source package preparation succeeds");
+    assert!(timing.package_analysis_ns > 0);
+    assert!(timing.mir_lowering_ns > 0);
+}
+
+#[test]
 fn device_bearing_package_is_refused_by_auto_but_cpu_selection_runs_host_form() {
     let (_dir, entry) = package("routes-device-policy", "main {\n    print \"host\"\n}\n");
     let mut seams = crate::test_support::test_mir_seams();

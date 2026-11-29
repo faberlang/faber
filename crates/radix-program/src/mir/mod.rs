@@ -775,6 +775,8 @@ pub use driver::with_check_lowered_package_mir;
 pub use driver::with_interpreted_lowered_package_mir;
 /// [`with_interpreted_lowered_package_mir`] that also lends the entry's native `--help` text.
 pub use driver::with_interpreted_lowered_package_mir_and_native_help;
+/// [`with_interpreted_lowered_package_mir`] with package-analysis and MIR-preparation timings.
+pub use driver::with_interpreted_lowered_package_mir_with_timing;
 /// [`with_linked_test_package_mir`] with the whole lowered unit (device
 /// session test routes).
 pub use driver::with_linked_test_package_lowered_mir;
