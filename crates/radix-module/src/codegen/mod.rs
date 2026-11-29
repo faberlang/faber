@@ -836,6 +836,11 @@ fn register_cross_file_defids(
             );
         }
     }
+    // An `obj.m(..)` call on an imported nominal: the same gap as the
+    // namespace case, keyed by the nominal's consumer definition.
+    for (owner, member) in resolver.imported_file_failable_methods() {
+        r#gen.register_external_failable_method(owner, member);
+    }
     // A `ns.f(..)` call to an imported failable function: the importing
     // module's own function facts do not cover the callee, so its `⇥` channel
     // is read from the file interface.

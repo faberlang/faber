@@ -1814,6 +1814,35 @@ impl Resolver {
             .collect()
     }
 
+    /// Imported genus/contract methods that declare a `⇥` channel, each paired
+    /// with the consumer `DefId` of the nominal that owns it.
+    ///
+    /// A call on an imported receiver resolves its channel here because the
+    /// importing module's own function facts do not cover the callee. Absent
+    /// namespaces or methods contribute nothing; order is unspecified.
+    #[must_use]
+    pub fn imported_file_failable_methods(&self) -> Vec<(DefId, LexSymbol)> {
+        self.file_interfaces
+            .values()
+            .flat_map(|interface| interface.exports.values())
+            .flat_map(|export| match export {
+                ImportedFileExport::Struct(strukt) => {
+                    Some((strukt.def_id, strukt.methods.as_slice()))
+                }
+                ImportedFileExport::Type(ty) => {
+                    ty.def_id.map(|def_id| (def_id, ty.methods.as_slice()))
+                }
+                ImportedFileExport::Function(..) | ImportedFileExport::Type(_) => None,
+            })
+            .flat_map(|(def_id, methods)| {
+                methods
+                    .iter()
+                    .filter(|method| method.sig.err.is_some())
+                    .map(move |method| (def_id, method.name))
+            })
+            .collect()
+    }
+
     /// Interned binding for an installed file interface, looked up by name
     /// without requiring a mutable interner.
     ///

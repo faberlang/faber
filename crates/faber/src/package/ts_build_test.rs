@@ -432,3 +432,16 @@ fn sibling_module_kernel_runs_on_node_with_multiple_workers() {
     );
     assert_eq!(String::from_utf8_lossy(&output.stdout), "2\n9\n");
 }
+
+#[test]
+#[ignore = "toolchain test: spawns a shell; run with scripta/toolchain-tests"]
+fn an_imported_failable_method_builds_and_runs_on_ts() {
+    // The call site is in the entry unit and the `⇥` channel belongs to a
+    // method of a class the sibling module exports: the entry's own function
+    // facts do not cover it, so the unwrap must come from the file interface.
+    let stdout = build_and_run_corpus_product("imported-failable-method-keeps-its-handler");
+    let expected = stdout_section(
+        &corpus_product("imported-failable-method-keeps-its-handler").join("main.fab"),
+    );
+    assert_eq!(stdout, expected);
+}
