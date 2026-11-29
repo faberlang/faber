@@ -2265,7 +2265,11 @@ pub unsafe extern "C" fn __faber_clif_v1_packed_tensor_from_bytes(
     }
     let big_endian = big_endian != 0;
     let mut image = Vec::with_capacity(layout.words);
-    for chunk in cells.chunks_exact(4) {
+    let (chunks, remainder) = cells.as_chunks::<4>();
+    if !remainder.is_empty() {
+        exit_trap(BYTES_TENSOR_LENGTH_MISMATCH, TrapKind::ProgramLogic);
+    }
+    for chunk in chunks {
         let mut encoded = [0u8; 4];
         for (slot, &(_, bits)) in encoded.iter_mut().zip(chunk) {
             *slot = u8::try_from(bits).unwrap_or_else(|_| {
