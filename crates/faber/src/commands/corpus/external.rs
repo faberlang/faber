@@ -694,8 +694,15 @@ fn run_case(
     // A package-directory input has no single source file to emit: `faber build`
     // emits and links the package in one step and prints the artifact path, so the
     // file-shaped emit and the recipe build are both replaced by that command.
-    let package_build =
-        (case.input.is_dir() || recipe.product) && matches!(mode, "external" | "build");
+    let package_build = (case.input.is_dir()
+        || recipe.product
+        || (target == "ts"
+            && faber_cli::package::use_package_compiler_for_build(
+                radix::module::Target::HirTypeScript,
+                &case.input,
+                false,
+            )))
+        && matches!(mode, "external" | "build");
     // What the package build produced decides which recipe steps still apply: a
     // linked artifact replaces them, an emitted source file or a module set goes
     // through the same recipe build (and run) as a single-file emit.

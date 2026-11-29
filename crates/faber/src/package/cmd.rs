@@ -1220,15 +1220,14 @@ pub fn use_package_compiler_with_locale(
     false
 }
 
-/// Build-only package routing: [`use_package_compiler`] plus the C build's
-/// wider rule.
+/// Build-only package routing: [`use_package_compiler`] plus the C and
+/// TypeScript builds' wider rule.
 ///
-/// `faber build --target c` sends a lone importing `.fab` to the C package
-/// builder, because a build must link: a single translation unit carries no
-/// sibling code, so the imported call would decline as CODEGEN001
-/// (`import (library modules)`) and no binary could come out. Emit and check
-/// keep the shared single-file route and its named refusal — emission is an
-/// inspection surface, not a link step.
+/// `faber build --target c` and `faber build --target ts` send a lone
+/// importing `.fab` to the package builder, because a build must link/compile
+/// sibling modules: a single translation unit or TypeScript file carries no
+/// sibling code, so the imported reference would fail to link (`CODEGEN001` in
+/// C, `TS2307` in TypeScript). Emit and check keep the shared single-file route.
 ///
 /// The extra case uses the same source-reading import probe as `clif`: kernel and `norma:`
 /// imports alone do not widen the route, and probe failures do not become diagnostics here.
@@ -1252,7 +1251,7 @@ pub fn use_package_compiler_for_build_with_locale(
     if use_package_compiler_with_locale(target, path, force_package, locale) {
         return true;
     }
-    target == Target::HirC
+    matches!(target, Target::HirC | Target::HirTypeScript)
         && path.extension().is_some_and(|ext| ext == "fab")
         && super::manifestless_file_declares_non_kernel_import_with_locale(path, locale)
 }

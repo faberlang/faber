@@ -4,12 +4,10 @@ use super::build_layout::is_manifestless_single_file;
 use super::discover_build_layout;
 #[cfg(feature = "hir-rust")]
 use crate::package::cargo::{RustRuntimePlan, emit_generated_crate_with_runtime_plan};
-#[cfg(feature = "hir-rust")]
 use crate::package::test_support::test_temp_dir;
 use radix::module::codegen::Target;
 #[cfg(feature = "hir-rust")]
 use std::collections::BTreeSet;
-#[cfg(feature = "hir-rust")]
 use std::fs;
 
 #[cfg(feature = "hir-rust")]
@@ -303,4 +301,39 @@ functio lane_host(varia tensor<f32, [4]> out, de tensor<f32, [4]> src) → vacuu
             output.code
         );
     }
+}
+
+#[test]
+fn an_import_declaring_entry_file_is_package_shaped_for_a_ts_build() {
+    let dir = test_temp_dir("ts-build-routing");
+    let lib = dir.path().join("lib.fab");
+    let entry = dir.path().join("main.fab");
+    let plain = dir.path().join("plain.fab");
+    fs::write(
+        &lib,
+        "@ public\nfn greet() → string {\n    return \"hi\"\n}\n",
+    )
+    .expect("write lib");
+    fs::write(
+        &entry,
+        "import from \"./lib\" let mylib\nmain {\n    print mylib.greet()\n}\n",
+    )
+    .expect("write entry");
+    fs::write(&plain, "main {\n    print 1\n}\n").expect("write plain");
+
+    assert!(super::use_package_compiler_for_build(
+        Target::HirTypeScript,
+        &entry,
+        false,
+    ));
+    assert!(!super::use_package_compiler_for_build(
+        Target::HirTypeScript,
+        &plain,
+        false,
+    ));
+    assert!(!super::use_package_compiler(
+        Target::HirTypeScript,
+        &entry,
+        false,
+    ));
 }
