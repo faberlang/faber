@@ -2430,7 +2430,7 @@ pub enum HirExpressionKind {
         value: Box<HirExpression>,
     },
 
-    /// Sink-into: `sink ⇇ item` (U+21DC).
+    /// Sink-into: `sink ⇇ item` (U+21C7).
     ///
     /// The operator form of `sink.sink(item)`. A failed write dies here, while
     /// the method form reports it. The expression is a statement with no value
@@ -2476,7 +2476,8 @@ pub enum HirExpressionKind {
         /// Named coordinates of the source, from the `apud` clause.
         coordinates: Vec<(DefId, Symbol)>,
 
-        /// Synthetic walk coordinates filled by typecheck when no `apud` was authored.
+        /// Synthetic walk coordinates filled by typecheck when no `apud` was authored;
+        /// empty until the lockstep typecheck lands.
         walk_coordinates: Vec<(DefId, Symbol)>,
 
         /// Grouping key, when the reduction is grouped.
