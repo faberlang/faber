@@ -57,6 +57,18 @@ fn retired_fragment_behavior_fixtures_report_retirement() {
             "../../../corpus/behavior/nucleum-annotation/rejects-kernel-fragment-combined-with-graphics-fragment/main.fab"
         ),
         include_str!(
+            "../../../corpus/behavior/nucleum-annotation/rejects-kernel-plus-kernel-fragment/main.fab"
+        ),
+        include_str!(
+            "../../../corpus/behavior/nucleum-head/kernel-head-fragment-mode-retired/main.fab"
+        ),
+        include_str!(
+            "../../../corpus/behavior/nucleum-head/kernel-head-mode-misuse-keeps-the-annotation-form-refusals-3/main.fab"
+        ),
+        include_str!(
+            "../../../corpus/behavior/nucleum-head/kernel-head-mode-misuse-keeps-the-annotation-form-refusals-4/main.fab"
+        ),
+        include_str!(
             "../../../corpus/behavior/nucleum-head/kernel-head-with-graphics-fragment-annotation/main.fab"
         ),
     ] {
