@@ -339,6 +339,15 @@ fn vel_binds_tighter_than_multiplicative() {
 // ---------------------------------------------------------------------------
 
 #[test]
+fn minmax_glyphs_do_not_admit_rounded_type_operators_as_values() {
+    for glyph in ["∪", "∩"] {
+        let source = format!("sit _ value ← a {glyph} b");
+        let result = parse_program_la(&source);
+        assert!(!result.success(), "unexpectedly admitted: {source}");
+    }
+}
+
+#[test]
 fn minmax_glyphs_bind_at_additive_precedence() {
     let result = parse_ok_la("sit _ value ← a ⊔ b * c + d ⊓ e");
     let program = result.program.as_ref().expect("program");
