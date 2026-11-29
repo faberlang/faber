@@ -319,6 +319,14 @@ fn byte_slice_view_classification_is_not_a_copy_or_atomic_operation() {
     assert!(view.failable);
     assert_eq!(view.generic[0].sort, GenericParamSort::Magnitudo);
     assert_eq!(view.missing_generic_issue, Some("slice_view_size_required"));
+    assert_eq!(view.params, &[IntrinsicParamKind::NumerusIndex]);
+    assert_eq!(view.return_kind, IntrinsicReturnKind::SameAsReceiver);
+    assert_eq!(view.excess_generic_issue, None);
+    assert_eq!(view.value_arity_issue, None);
+    assert_eq!(view.range_checked_arg, None);
+    assert_eq!(view.axis_arg, None);
+    assert!(slice.generic.is_empty());
+    assert_eq!(slice.arg_count, 2);
 }
 
 #[test]

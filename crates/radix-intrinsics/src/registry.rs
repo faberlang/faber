@@ -722,20 +722,17 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     // zero-copy byte view. It shares the canonical spelling with the copy-out
     // window above but has its own generic/value arity and lowering tag.
     MethodIntrinsic {
-        receiver: IntrinsicReceiver::Lista,
-        faber_name: "sectio",
         generic: &[CatalogGenericParam::magnitudo("N")],
-        valid_via_words: &[],
-        arg_count: 1,
-        params: &[IntrinsicParamKind::NumerusIndex],
-        return_kind: IntrinsicReturnKind::SameAsReceiver,
-        mir_kind: IntrinsicMirKind::ByteSliceView,
         missing_generic_issue: Some("slice_view_size_required"),
-        excess_generic_issue: None,
-        value_arity_issue: None,
         failable: true,
-        range_checked_arg: None,
-        axis_arg: None,
+        ..intrinsic_row!(
+            Lista,
+            "sectio",
+            1,
+            &[IntrinsicParamKind::NumerusIndex],
+            SameAsReceiver,
+            IntrinsicMirKind::ByteSliceView
+        )
     },
     intrinsic!(Lista, "summa", 0, &[], NumericSum, collection Sum),
     // The 2026-11-25 ruling reports a negative or past-the-end count on `⇥`, not a
