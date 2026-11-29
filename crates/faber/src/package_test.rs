@@ -189,7 +189,7 @@ fn run_mir_artifact_for_faber<H: Host + ?Sized>(
         host,
     )
 }
-#[cfg(feature = "hir-rust")]
+#[cfg(any(feature = "hir-rust", feature = "hir-go", feature = "hir-ts"))]
 use radix::module::Output;
 use radix::module::codegen::Target;
 use radix::module::diagnostics::{Diagnostic, DiagnosticArg, DiagnosticPhase};
