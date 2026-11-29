@@ -477,13 +477,13 @@ flag under the element walk: `if i ≻ 0 { out ← out + "," }` inside `for excl
 `for from f let dim`. This is the flat-carrier sibling of the rank-2
 container-walk rule above.
 
-### 5. Keep-class: `for range` stays when the index is the value, on zips, and on byte lists
+### 5. Keep-class: `for range` stays when the index is the value, on zips, and when a byte list needs its index
 
 The leftover class is correct, not missed:
 
 - **Index is identity** — the index feeds a lookup that is not `xs.get(i)` on the same list (e.g. `tokenizer.is_eog(i)` vocab ids, best-index returns).
 - **Write-back** — the index writes into a collection, or feeds arithmetic on a different carrier.
-- **Byte-list walks** — `for from o` over `list<b8>` now checks and binds `u8`, but the MIR runner rejects it (`unsupported MIR lowering: itera collection before iterator MIR lowering`); a byte-list helper keeps `for range` + `get(i) coalesce 0 ∷ u8`.
+- **Byte-list walks** — a `list<b8>` walk no longer needs an index: `for from o` runs and binds `b8`, and the number comes from `o ↦ u8`, so a byte-list helper can walk the list directly (`corpus/behavior/octeti-itera/byte-iteration-runs-decoder-in-order-and-handles-empty/`). Keep `for range` + `get(i) coalesce 0 ∷ u8` when the index itself is used.
 
 Aligned collections use the lockstep walk
 `for from a with b let x with y` (`corpus/reference/keyword/itera/lockstep-n2.fab`,

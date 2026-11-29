@@ -366,10 +366,10 @@ included; fusion's host input path fell 19.185 s → 4.296 s with identical GPU
 time. Run-time extents are supported (a literal or an in-scope `size`
 binding); the Rust emitter declines a `size` *parameter* or an expression
 extent — read a local binding instead. The reverse encode
-(`tensor ↦ list<b8> via le|be`) is shipped on the runner and Rust; vector
-elements are refused (`tensor_to_list_b8_element_unsupported`) and clif-jit
-refuses the encode, so a big vector-state readback still pays per element
-there — compute on the device and read the small result instead.
+(`tensor ↦ list<b8> via le|be`) supports bulk conversion of tensors with
+supported scalar element types on the runner, Rust and clif-jit. Vector element
+types are refused (`tensor_to_list_b8_element_unsupported`); compute on the
+device and read a small result instead.
 
 ## Numeric facts at the store
 
@@ -398,9 +398,10 @@ than guessing.
   `wrapping<u32, 0 ‥ 5>`) are admitted in kernels and their policies are
   enforced in device lowering; ranged *float* cells are refused in kernels
   (`SEM008 nucleum_ranged_policy_not_built`). On host targets, ranged integer
-  stores run on `clif-jit` and Rust, and ranged float stores run on `clif-jit`
-  (Rust pending); other executable targets decline by name
-  (`ranged_policy_target_unsupported`). A range is applied once, at the store.
+  stores run in the MIR interpreter, on `clif-jit` and in Rust, and ranged
+  float stores run on `clif-jit` and in Rust; other executable targets decline
+  by name (`ranged_policy_target_unsupported`). A range is applied once, at
+  the store.
 - Cross-policy stores need no conversion: a value of any integer policy stores
   into a cell and the destination's policy applies to the exact value
   (ruling 51, built). `↦` stays legal, and crossing number families (integer /
