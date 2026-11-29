@@ -1772,7 +1772,7 @@ fn analyze_cached_library_interface_body(
 fn install_library_file_interface(
     import: &LibraryImportBinding,
     key: &LibraryIdentityKey,
-    analysis: AnalyzedModule,
+    mut analysis: AnalyzedModule,
     expanded: Vec<LibraryImportBinding>,
     library_resolver: &LibraryResolver,
     library_cache: &mut LibraryInterfaceCache,
@@ -1788,6 +1788,11 @@ fn install_library_file_interface(
         package: Some(import.module.package.clone()),
         module_path: import.module.module_path.clone(),
     };
+    analysis.module_identity = Some(radix_module::file_interface::InterfaceLibraryIdentity {
+        provider: export_identity.provider.clone(),
+        package: export_identity.package.clone(),
+        module_path: export_identity.module_path.clone(),
+    });
     let mut file_interface = crate::file_interface::extract_file_interface_with_identity(
         &analysis,
         &export_names,

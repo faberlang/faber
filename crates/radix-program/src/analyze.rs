@@ -1047,6 +1047,11 @@ fn analyze_package_spec_with_deadline(
             package: package_name.clone(),
             module_path: file.module_segments.clone(),
         };
+        analysis.module_identity = Some(radix_module::file_interface::InterfaceLibraryIdentity {
+            provider: export_identity.provider.clone(),
+            package: export_identity.package.clone(),
+            module_path: export_identity.module_path.clone(),
+        });
         // `allow(unused_mut)`: only the JIT-gated deferred evaluation below
         // re-extracts the interface, so builds without `mir-clif` never reassign.
         #[cfg_attr(not(feature = "mir-clif"), allow(unused_mut))]

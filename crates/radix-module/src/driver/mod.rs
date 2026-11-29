@@ -2020,6 +2020,10 @@ pub struct AnalyzedModule {
     /// stay trivia-blind by construction.
     pub presentation: HirPresentation,
 
+    /// Package-declared module identity (`provider`, `package`, `module_path`),
+    /// when this unit was analyzed as part of a package or library module.
+    pub module_identity: Option<semantic::file_interface::InterfaceLibraryIdentity>,
+
     /// Runnable CLI contract discovered from source or supplied by package mode.
     /// `None` selects ordinary module emission rather than the CLI handoff.
     pub cli_program: Option<crate::cli::CliProgram>,
@@ -2196,6 +2200,7 @@ impl AnalyzedModule {
             qualified_identities,
             provenance,
             package_import_identities: None,
+            module_identity: None,
             provider_units: ProviderUnitView::default(),
             radix_lanes,
             gpu_builtins,
@@ -2292,6 +2297,10 @@ impl CodegenAnalysis for AnalyzedModule {
 
     fn radix_lanes(&self) -> Option<&semantic::RadixLaneMetadata> {
         Some(&self.radix_lanes)
+    }
+
+    fn module_identity(&self) -> Option<&semantic::file_interface::InterfaceLibraryIdentity> {
+        self.module_identity.as_ref()
     }
 
     fn shape_obligations(&self) -> &semantic::ShapeObligationTable {
@@ -3770,6 +3779,7 @@ fn analyzed_unit_from_semantic(
         qualified_identities: fields.qualified_identities,
         provenance: fields.provenance,
         package_import_identities: None,
+        module_identity: None,
         provider_units: ProviderUnitView::default(),
         radix_lanes: fields.radix_lanes,
         gpu_builtins: fields.gpu_builtins,

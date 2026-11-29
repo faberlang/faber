@@ -546,6 +546,9 @@ pub fn generate_from_analyzed_with_host(
                     r#gen.set_host_worker_count(count);
                 }
                 r#gen.set_ordo_order_rows(&analysis.tensor_edge_policies().ordo_order.comparisons);
+                if let Some(identity) = analysis.module_identity() {
+                    r#gen.set_module_identity(format_module_identity(identity));
+                }
                 register_cross_file_defids(
                     &mut r#gen,
                     hir,
@@ -751,6 +754,26 @@ mod cross_locale_import_names_test;
 /// through `Resolver::imported_export_canonical_name` exactly as the Rust
 /// backend does. Library items keep their library-registry spelling: the
 /// bindingless walk skips them so a file interface cannot shadow `libraries`.
+/// Collision-free length-prefixed encoding of a module's full identity
+/// (`provider`, optional `package`, and `module_path`), used to keep runtime
+/// TypeScript enum markers distinct even when different directories share a
+/// final segment (e.g. `a/kit` vs `b/kit`).
+#[cfg(feature = "hir-ts")]
+pub(crate) fn format_module_identity(identity: &crate::file_interface::InterfaceLibraryIdentity) -> String {
+    let mut out = format!("{}:{}:", identity.provider.len(), identity.provider);
+    match &identity.package {
+        Some(package) => {
+            out.push_str(&format!("1:{}:{}:", package.len(), package));
+        }
+        None => out.push_str("0:"),
+    }
+    out.push_str(&format!("{}", identity.module_path.len()));
+    for segment in &identity.module_path {
+        out.push_str(&format!(":{}:{}", segment.len(), segment));
+    }
+    out
+}
+
 #[cfg(feature = "hir-ts")]
 fn register_cross_file_defids(
     r#gen: &mut ts::TsCodegen<'_>,
@@ -793,6 +816,10 @@ fn register_cross_file_defids(
             .iter()
             .map(|field| field.name)
             .collect();
+        let enum_module = resolver
+            .nominal_module_identity(enum_def)
+            .as_ref()
+            .map(format_module_identity);
         for variant in variants {
             let fields = commune
                 .iter()
@@ -800,6 +827,8 @@ fn register_cross_file_defids(
                 .chain(variant.fields.iter().map(|field| field.name))
                 .collect();
             r#gen.register_external_variant(
+                enum_def,
+                enum_module.as_deref(),
                 variant.def_id,
                 variant.name,
                 fields,

@@ -89,6 +89,11 @@ pub trait CodegenAnalysis {
         None
     }
 
+    /// Declaring module identity for this unit when analyzed as part of a package.
+    fn module_identity(&self) -> Option<&crate::file_interface::InterfaceLibraryIdentity> {
+        None
+    }
+
     /// Runtime shape equalities and related guards retained at checked boundaries.
     /// Consumers must use the matching HIR/type arena rather than reconstruct shapes.
     fn shape_obligations(&self) -> &ShapeObligationTable;
