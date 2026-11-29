@@ -72,6 +72,10 @@ mod corpus_reemit_gate_test;
 #[path = "field_modifier_roundtrip_test.rs"]
 mod field_modifier_roundtrip_test;
 #[cfg(test)]
+#[path = "import_target_reemit_test.rs"]
+mod import_target_reemit_test;
+
+#[cfg(test)]
 #[path = "lossless_reemit_test.rs"]
 mod lossless_reemit_test;
 #[cfg(test)]
