@@ -193,11 +193,6 @@ mod packed_tensor_jit_real_bridge {
         pub(super) reads: Vec<(Vec<i64>, i64)>,
         /// Linear ordinal reads: the ordinal and the widened value it must return.
         pub(super) ordinals: Vec<(i64, i64)>,
-        /// Weighted raw reads build the assertion result when set; weighted
-        /// read-minus-expectation sums (zero when every read matches) otherwise.
-        pub(super) raw: bool,
-        /// The entry's explicit assertion result.
-        pub(super) expected: i64,
     }
 
     /// An armed real-bridge run: the JIT image to enter, the storage expectation, and the
@@ -316,6 +311,7 @@ mod packed_tensor_jit_real_bridge {
         let element_ty = radix_mir::MirType::semantic(element);
         let integer = types.primitive(Primitive::Numerus);
         let number = radix_mir::MirType::semantic(integer);
+        let boolean = radix_mir::MirType::semantic(types.primitive(Primitive::Bivalens));
         let vacuum = types.primitive(Primitive::Vacuum);
         let rank = types.intern_index(IndexExpr::Literal(
             u64::try_from(case.dims.len()).expect("rank"),
@@ -516,90 +512,65 @@ mod packed_tensor_jit_real_bridge {
             read_locals.push(read);
         }
 
-        // The assertion result: weighted raw reads, or weighted read-minus-expectation sums
-        // whose zero is the pass mark when a widened carrier would not fit a weight product.
-        let mut terms = Vec::new();
-        let mut expected_reads = case
+        // Every equality must hold; no arithmetic on cell values can overflow or cancel.
+        let expected_reads = case
             .reads
             .iter()
             .map(|(_, expected)| expected)
             .chain(case.ordinals.iter().map(|(_, expected)| expected));
-        for (position, (read, expected)) in
-            read_locals.into_iter().zip(&mut expected_reads).enumerate()
-        {
-            let weight = 8_i64
-                .checked_pow(u32::try_from(position).expect("term index"))
-                .expect("assertion weight");
-            let term = fresh_local(&mut locals, &mut next_local, number, span);
-            if case.raw {
+        let mut all = None;
+        for (read, expected) in read_locals.into_iter().zip(expected_reads) {
+            let equal = fresh_local(&mut locals, &mut next_local, boolean, span);
+            assign_value(
+                &mut statements,
+                &mut values,
+                equal,
+                MirValueKind::Binary {
+                    op: MirBinOp::Eq,
+                    lhs: MirOperand::Place(MirPlace::local(read)),
+                    rhs: MirOperand::Constant(MirConstant::Int(*expected)),
+                },
+                boolean,
+                span,
+            );
+            all = Some(if let Some(previous) = all {
+                let both = fresh_local(&mut locals, &mut next_local, boolean, span);
                 assign_value(
                     &mut statements,
                     &mut values,
-                    term,
+                    both,
                     MirValueKind::Binary {
-                        op: MirBinOp::Mul,
-                        lhs: MirOperand::Place(MirPlace::local(read)),
-                        rhs: MirOperand::Constant(MirConstant::Int(weight)),
+                        op: MirBinOp::And,
+                        lhs: MirOperand::Place(MirPlace::local(previous)),
+                        rhs: MirOperand::Place(MirPlace::local(equal)),
                     },
-                    number,
+                    boolean,
                     span,
                 );
+                both
             } else {
-                let difference = fresh_local(&mut locals, &mut next_local, number, span);
-                assign_value(
-                    &mut statements,
-                    &mut values,
-                    difference,
-                    MirValueKind::Binary {
-                        op: MirBinOp::Sub,
-                        lhs: MirOperand::Place(MirPlace::local(read)),
-                        rhs: MirOperand::Constant(MirConstant::Int(*expected)),
-                    },
-                    number,
-                    span,
-                );
-                assign_value(
-                    &mut statements,
-                    &mut values,
-                    term,
-                    MirValueKind::Binary {
-                        op: MirBinOp::Mul,
-                        lhs: MirOperand::Place(MirPlace::local(difference)),
-                        rhs: MirOperand::Constant(MirConstant::Int(weight)),
-                    },
-                    number,
-                    span,
-                );
-            }
-            terms.push(term);
+                equal
+            });
         }
-        let result = if terms.is_empty() {
-            None
-        } else {
-            let mut running = terms[0];
-            for term in &terms[1..] {
-                let sum = fresh_local(&mut locals, &mut next_local, number, span);
-                assign_value(
-                    &mut statements,
-                    &mut values,
-                    sum,
-                    MirValueKind::Binary {
-                        op: MirBinOp::Add,
-                        lhs: MirOperand::Place(MirPlace::local(running)),
-                        rhs: MirOperand::Place(MirPlace::local(*term)),
-                    },
-                    number,
-                    span,
-                );
-                running = sum;
-            }
-            Some(running)
-        };
         let terminator = MirTerminator {
-            kind: MirTerminatorKind::Return(Some(match result {
-                Some(local) => MirOperand::Place(MirPlace::local(local)),
-                None => MirOperand::Constant(MirConstant::Int(0)),
-            })),
+            kind: MirTerminatorKind::Branch {
+                condition: all.map_or(MirOperand::Constant(MirConstant::Bool(true)), |local| {
+                    MirOperand::Place(MirPlace::local(local))
+                }),
+                then_block: MirBlockId(1),
+                else_block: MirBlockId(2),
+            },
+            span,
+        };
+        let result_block = |id, result| MirBlock {
+            id: MirBlockId(id),
+            statements: vec![],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Constant(MirConstant::Int(
+                    result,
+                )))),
+                span,
+            },
             span,
         };
         MirProgram {
@@ -610,12 +581,16 @@ mod packed_tensor_jit_real_bridge {
                 params: vec![],
                 locals,
                 temps: vec![],
-                blocks: vec![MirBlock {
-                    id: MirBlockId(0),
-                    statements,
-                    terminator,
-                    span,
-                }],
+                blocks: vec![
+                    MirBlock {
+                        id: MirBlockId(0),
+                        statements,
+                        terminator,
+                        span,
+                    },
+                    result_block(1, 0),
+                    result_block(2, 1),
+                ],
                 return_ty: number,
                 error_ty: None,
                 is_async: false,
@@ -743,8 +718,6 @@ mod packed_tensor_jit_real_bridge {
                 writes: vec![(vec![0, 0], 1), (vec![1, 2], 1)],
                 reads: vec![(vec![0, 0], 1), (vec![1, 2], 1), (vec![0, 1], 0)],
                 ordinals: vec![(3, 0)],
-                raw: true,
-                expected: 1 + 8,
             },
             PackedBridgeCase {
                 name: "packed-u1-rank-three",
@@ -754,8 +727,6 @@ mod packed_tensor_jit_real_bridge {
                 writes: vec![(vec![1, 1, 2], 1)],
                 reads: vec![(vec![1, 1, 2], 1), (vec![0, 0, 0], 0)],
                 ordinals: vec![(18, 1), (22, 0)],
-                raw: true,
-                expected: 65,
             },
             PackedBridgeCase {
                 name: "packed-i2-sign-extension",
@@ -765,12 +736,6 @@ mod packed_tensor_jit_real_bridge {
                 writes: vec![(vec![0], -2), (vec![2], 1)],
                 reads: vec![(vec![0], -2), (vec![1], 0), (vec![2], 1)],
                 ordinals: vec![(2, 1)],
-                // Raw weighted reads would sum to 574, outside the 0..=255 `main exit`
-                // range the entry shim and the interpreter both enforce; the
-                // read-minus-expectation sum keeps the same per-read guarantee (a wrong
-                // widened carrier moves the sum off zero) with a zero pass mark.
-                raw: false,
-                expected: 0,
             },
             PackedBridgeCase {
                 name: "packed-u63-extremum",
@@ -780,8 +745,6 @@ mod packed_tensor_jit_real_bridge {
                 writes: vec![(vec![0], top)],
                 reads: vec![(vec![0], top), (vec![1], 0)],
                 ordinals: vec![],
-                raw: false,
-                expected: 0,
             },
             PackedBridgeCase {
                 name: "packed-i63-signed-extrema",
@@ -791,8 +754,6 @@ mod packed_tensor_jit_real_bridge {
                 writes: vec![(vec![0], i63_min), (vec![1], i63_max)],
                 reads: vec![(vec![0], i63_min), (vec![1], i63_max)],
                 ordinals: vec![],
-                raw: false,
-                expected: 0,
             },
         ];
         for case in &cases {
@@ -800,22 +761,41 @@ mod packed_tensor_jit_real_bridge {
             assert!(result.is_ok(), "interpreter outcome for {}", case.name);
             assert_eq!(
                 return_value,
-                Some(Value::Int(case.expected)),
+                Some(Value::Int(0)),
                 "interpreter assertion result for {}",
                 case.name
             );
-            assert_eq!(
-                status,
-                i32::try_from(case.expected).expect("assertion fits a status"),
-                "JIT status for {}",
-                case.name
-            );
+            assert_eq!(status, 0, "JIT status for {}", case.name);
             assert_eq!(
                 return_value,
                 Some(Value::Int(i64::from(status))),
                 "JIT and interpreter assertion result for {}",
                 case.name
             );
+        }
+    }
+
+    #[test]
+    fn packed_tensor_jit_real_bridge_rejects_incorrect_read_expectations() {
+        // The first two differences are 8 and -1: the former weighted sum was zero.
+        for (reads, ordinals) in [
+            (vec![(vec![0], 0), (vec![1], 1)], vec![]),
+            (vec![(vec![0], 8)], vec![(1, 1)]),
+            (vec![(vec![0], 7)], vec![]),
+        ] {
+            let case = PackedBridgeCase {
+                name: "incorrect-expectations",
+                bits: 63,
+                signed: true,
+                dims: vec![2],
+                writes: vec![(vec![0], 8)],
+                reads,
+                ordinals,
+            };
+            let (status, return_value, result) = run_packed_bridge_case(&case);
+            assert!(result.is_ok());
+            assert_eq!(status, 1);
+            assert_eq!(return_value, Some(Value::Int(1)));
         }
     }
 
@@ -831,8 +811,6 @@ mod packed_tensor_jit_real_bridge {
             writes: vec![],
             reads: vec![],
             ordinals: vec![],
-            raw: false,
-            expected: 0,
         };
         let (status, return_value, result) = run_packed_bridge_case(&case);
         assert!(result.is_ok(), "interpreter outcome");
@@ -921,8 +899,6 @@ mod packed_tensor_jit_write_traps {
             writes: vec![(vec![1], trap.value)],
             reads: vec![],
             ordinals: vec![],
-            raw: false,
-            expected: 0,
         }
     }
 
