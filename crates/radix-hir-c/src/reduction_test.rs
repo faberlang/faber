@@ -1149,7 +1149,7 @@ fn implied_lockstep_reductions_exclusive_source() {
 fn mixed_source_lockstep_reductions_execute_both_orders() {
     use radix_codegen_shared::Codegen;
     use radix_module::driver::{AnalyzeRequest, Config, Session, analyze_source};
-    let source = "main {\n let tensor<int, [3]> xs ← [1, 2, 3] ↦ tensor<int, [3]>\n print reduce via sum from xs and exclusive 3 let i and j { return i + j }\n print reduce via sum exclusive 3 and xs let j and i { return i + j }\n print reduce via max from xs and exclusive 3 let i and j { return i - j }\n print reduce via count from xs and exclusive 3 let i and j { return i ≻ j }\n print reduce via first from xs and exclusive 3 let i and j { return i ≻ 1 }\n}";
+    let source = "main {\n let tensor<int, [3]> xs ← [1, 2, 3] ↦ tensor<int, [3]>\n print reduce via sum from xs and exclusive 3 let i and j { return i + j }\n print reduce via sum exclusive 3 and xs let j and i { return i + j }\n print reduce via max from xs and exclusive 3 let i and j { return i - j }\n print reduce via count from xs and exclusive 3 let i and j { return i ≻ j }\n print reduce via first from xs and exclusive 3 let i and j { return i ≻ 1 }\n print reduce via first exclusive 3 and xs let j and i { return i ≻ 1 }\n}";
     let session = Session::new(
         Config::default()
             .with_dev_locale_root()
@@ -1166,7 +1166,7 @@ fn mixed_source_lockstep_reductions_execute_both_orders() {
         .generate(&analyzed.hir, &analyzed.types, &analyzed.interner)
         .unwrap()
         .code;
-    assert_eq!(crate::test_support::run_c_code(&code), "9\n9\n1\n3\n2\n");
+    assert_eq!(crate::test_support::run_c_code(&code), "9\n9\n1\n3\n2\n1\n");
 
     // A static length mismatch between the tensor and its range companion is
     // refused by the admission law before any target sees the head.
