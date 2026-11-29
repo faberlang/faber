@@ -903,6 +903,12 @@ main {
     let code = program("lane-region-with", &inline(BODY));
     assert!(code.contains("faber_lane_launch("), "{code}");
     assert!(code.contains("faber_lane_chunk_"), "{code}");
+    assert_eq!(
+        code.matches("for (size_t linear = lo; linear < hi; linear++)")
+            .count(),
+        1,
+        "one lane loop is emitted for one directed region:\n{code}"
+    );
     assert!(
         code.contains("for (size_t linear = lo; linear < hi; linear++)"),
         "the chunk callback names its lane parameter `linear`:\n{code}"
