@@ -3025,7 +3025,7 @@ pub enum AnnotationKind {
     RadixTypusDomain(RadixTypusDomainAnnotation),
     /// `@ radix lane "air" / "mir" / "hir-direct"`
     RadixLane(RadixLaneAnnotation),
-    /// `@ nucleum` / `@ nucleum fragment` — typed modifier data, not an untyped argument.
+    /// `@ nucleum` — typed modifier data, not an untyped argument.
     Nucleum(NucleumAnnotation),
     /// `@ conversio` marker on a standalone function declaration. The ordered
     /// concrete `(source, destination)` pair is derived from the function
