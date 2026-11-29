@@ -135,6 +135,96 @@ pub fn host_lane_plan(
     }
 }
 
+/// Structural candidate for a list-copy host lane lowering.
+///
+/// This does not establish disjointness, destination bounds, or authorize a launch.
+/// The emitter must prove those separately and retain the sequential fallback.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HostLaneCopy {
+    /// Source list root.
+    pub source: DefId,
+    /// Destination list root.
+    pub destination: DefId,
+}
+
+/// Recognize the trap-free body of a narrow scalar list-copy candidate.
+///
+/// Only the body is proved: the destination still needs a length guard, and
+/// distinct root identities alone do not prove that their storage is disjoint.
+#[must_use]
+pub fn host_lane_copy_candidate(
+    loop_expr: &HirExpression,
+    types: &TypeTable,
+) -> Option<HostLaneCopy> {
+    let HirExpressionKind::Itera {
+        mode: HirIteraMode::Ex,
+        filum: Some(_),
+        coordinates,
+        binding,
+        binding_ty: Some(binding_ty),
+        mutable: false,
+        iter,
+        body,
+        ..
+    } = &loop_expr.kind
+    else {
+        return None;
+    };
+    let [(coordinate, _)] = coordinates.as_slice() else {
+        return None;
+    };
+    let HirExpressionKind::Path(source) = iter.kind else {
+        return None;
+    };
+    let Type::Array(element) = resolved_type(types, iter.ty?) else {
+        return None;
+    };
+    if *element != *binding_ty
+        || !matches!(
+            resolved_type(types, *element),
+            Type::Primitive(
+                Primitive::Numerus | Primitive::Fractus | Primitive::Bivalens | Primitive::Littera
+            )
+        )
+    {
+        return None;
+    }
+    if body.expr.is_some() || body.breakable.is_some() {
+        return None;
+    }
+    let [statement] = body.statements.as_slice() else {
+        return None;
+    };
+    let HirStatementKind::Expr(assignment) = &statement.kind else {
+        return None;
+    };
+    let HirExpressionKind::Assign(target, value) = &assignment.kind else {
+        return None;
+    };
+    let HirExpressionKind::Path(value_id) = value.kind else {
+        return None;
+    };
+    if value_id != *binding || value.ty != Some(*element) {
+        return None;
+    }
+    let HirExpressionKind::Index(object, index) = &target.kind else {
+        return None;
+    };
+    let HirExpressionKind::Path(destination) = object.kind else {
+        return None;
+    };
+    if !matches!(index.kind, HirExpressionKind::Path(id) if id == *coordinate)
+        || target.ty != Some(*element)
+        || !matches!(object.ty.map(|ty| resolved_type(types, ty)), Some(Type::Array(dest_element)) if *dest_element == *element)
+    {
+        return None;
+    }
+    Some(HostLaneCopy {
+        source,
+        destination,
+    })
+}
+
 struct ScanState<'a> {
     types: &'a TypeTable,
     interner: &'a Interner,

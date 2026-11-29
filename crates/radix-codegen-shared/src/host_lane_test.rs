@@ -448,3 +448,84 @@ fn inner_counted_loop_uses_two_lane_threshold() {
         }
     );
 }
+
+#[test]
+fn host_lane_copy_candidate_requires_a_single_binder_store() {
+    let f = Fixture::new();
+    let copy = || f.store(OUTPUT, f.coordinate(), f.path(42, ELEMENT, f.scalar));
+    let candidate = |body| super::host_lane_copy_candidate(&f.lane_loop(body), &f.types);
+    assert_eq!(
+        candidate(empty_block(vec![copy()], None)),
+        Some(super::HostLaneCopy {
+            source: INPUT,
+            destination: OUTPUT
+        })
+    );
+    // A third-input read can trap even when the output has enough capacity.
+    assert_eq!(
+        candidate(empty_block(
+            vec![f.store(
+                OUTPUT,
+                f.coordinate(),
+                f.index(31, DefId(15), f.coordinate()),
+            )],
+            None
+        )),
+        None
+    );
+    // The broad planner admits arithmetic, but it can overflow before a store.
+    let sum = f.expr(
+        46,
+        HirExpressionKind::Binary(
+            radix_hir::HirBinOp::Add,
+            Box::new(f.path(47, ELEMENT, f.scalar)),
+            Box::new(f.path(48, ELEMENT, f.scalar)),
+        ),
+        Some(f.scalar),
+    );
+    let arithmetic = f.lane_loop(empty_block(
+        vec![f.store(OUTPUT, f.coordinate(), sum)],
+        None,
+    ));
+    assert!(matches!(
+        plan(&f, &arithmetic),
+        HostLanePlan::Parallel { .. }
+    ));
+    assert_eq!(super::host_lane_copy_candidate(&arithmetic, &f.types), None);
+    assert_eq!(candidate(empty_block(vec![copy(), copy()], None)), None);
+    assert_eq!(
+        candidate(empty_block(
+            vec![copy()],
+            Some(f.path(43, ELEMENT, f.scalar))
+        )),
+        None
+    );
+    let zero = f.expr(
+        44,
+        HirExpressionKind::Literal(radix_hir::HirLiteral::Int(0)),
+        Some(f.scalar),
+    );
+    assert_eq!(
+        candidate(empty_block(
+            vec![f.store(OUTPUT, zero, f.path(45, ELEMENT, f.scalar))],
+            None
+        )),
+        None
+    );
+}
+
+#[test]
+fn host_lane_copy_candidate_does_not_claim_disjointness() {
+    let f = Fixture::new();
+    let body = empty_block(
+        vec![f.store(INPUT, f.coordinate(), f.path(42, ELEMENT, f.scalar))],
+        None,
+    );
+    assert_eq!(
+        super::host_lane_copy_candidate(&f.lane_loop(body), &f.types),
+        Some(super::HostLaneCopy {
+            source: INPUT,
+            destination: INPUT
+        })
+    );
+}
