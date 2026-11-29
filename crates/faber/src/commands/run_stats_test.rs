@@ -270,7 +270,33 @@ fn device_stats_artifact_round_trips_counters_phases_and_entries() {
 
     artifact.device = Some(run_stats::DeviceMetadata {
         cluster: None,
-        kir: None,
+        kir: Some(run_stats::DeviceKirMetadata {
+            launches: vec![],
+            not_yet: vec![run_stats::DeviceKirNotYetMetadata {
+                entry: "k0".into(),
+                form: "lane".into(),
+                class: Some("internal".into()),
+            }],
+            stage_launches: 0,
+            old_path: vec![
+                run_stats::DeviceOldPathMetadata {
+                    entry: "k0".into(),
+                    target: "cpu".into(),
+                    calls: 1,
+                    launches: 1,
+                    reason: "lane".into(),
+                    class: Some("internal".into()),
+                },
+                run_stats::DeviceOldPathMetadata {
+                    entry: "k1".into(),
+                    target: "cpu".into(),
+                    calls: 1,
+                    launches: 1,
+                    reason: "other".into(),
+                    class: None,
+                },
+            ],
+        }),
         stream: run_stats::DeviceStreamMetadata {
             launches: 3,
             chunks: 5,
@@ -352,6 +378,9 @@ fn device_stats_artifact_round_trips_counters_phases_and_entries() {
     let encoded = run_stats::encode(&artifact).expect("encode device artifact");
     let mut value: Value = serde_json::from_str(&encoded).expect("device artifact JSON");
     assert!(value["device"].is_object());
+    assert_eq!(value["device"]["kir"]["not_yet"][0]["class"], "internal");
+    assert_eq!(value["device"]["kir"]["old_path"][0]["class"], "internal");
+    assert!(value["device"]["kir"]["old_path"][1].get("class").is_none());
     assert_eq!(value["device"]["entries"][0]["entry"], "quadratum");
     assert_eq!(value["device"]["gpu_busy_ns"], 18);
     assert_eq!(value["device"]["host_encode_ns"], 16);
@@ -417,9 +446,21 @@ fn device_stats_artifact_round_trips_counters_phases_and_entries() {
         .as_object_mut()
         .expect("runtime object")
         .remove("gpu_steps");
+    value["device"]["kir"]["not_yet"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("class");
+    value["device"]["kir"]["old_path"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("class");
     let old_decoded: RunStatsArtifact =
         serde_json::from_value(value).expect("old device artifact without sampling metadata");
     let old_device = old_decoded.device.expect("old device metadata");
+    let old_kir = old_device.kir.as_ref().unwrap();
+    assert_eq!(old_kir.not_yet[0].class, None);
+    assert_eq!(old_kir.old_path[0].class, None);
+    assert_eq!(old_kir.old_path[1].class, None);
     assert_eq!(old_device.gpu_timer_available, None);
     assert_eq!(old_device.gpu_sample_launch_capacity, None);
     assert_eq!(
@@ -1754,6 +1795,7 @@ fn the_old_path_rows_round_trip() {
             calls: 4,
             launches: 4,
             reason: "the CPU device runs matrix product kernels on their native body".into(),
+            class: None,
         }],
     };
     let text = serde_json::to_string(&kir).unwrap();

@@ -675,6 +675,7 @@ pub struct StreamFallbackReceipt {
 }
 
 /// Kernel calls that ran an older body instead of a KIR class program.
+#[cfg(all(feature = "run", feature = "device-runtime"))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OldPathLaunch {
     /// The kernel's entry.
@@ -687,6 +688,8 @@ pub struct OldPathLaunch {
     pub calls: u64,
     /// The session launches those calls made (a call can launch several stages or none).
     pub launches: u64,
+    /// Refusal class when KIR declined the entry.
+    pub class: Option<super::device::DeviceRefusalClass>,
 }
 
 /// Calls of one kernel that KIR launched through one class program.
@@ -703,12 +706,15 @@ pub struct KirLaunch {
 }
 
 /// A row kernel in a form KIR does not lower yet.
+#[cfg(all(feature = "run", feature = "device-runtime"))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KirNotYet {
     /// The kernel's entry.
     pub entry: String,
     /// The form, by name.
     pub form: String,
+    /// The KIR refusal class.
+    pub class: super::device::DeviceRefusalClass,
 }
 
 /// One audit explanation of avoidable synchronization for an emitted kernel entry.
@@ -1361,13 +1367,16 @@ pub(crate) fn old_path(receipt: &super::device::DispatcherReceipt) -> Vec<OldPat
     receipt
         .old_path
         .iter()
-        .map(|(entry, target, reason, calls, launches)| OldPathLaunch {
-            entry: entry.clone(),
-            target: target.clone(),
-            reason: reason.clone(),
-            calls: *calls,
-            launches: *launches,
-        })
+        .map(
+            |(entry, target, reason, calls, launches, class)| OldPathLaunch {
+                entry: entry.clone(),
+                target: target.clone(),
+                reason: reason.clone(),
+                calls: *calls,
+                launches: *launches,
+                class: *class,
+            },
+        )
         .collect()
 }
 
@@ -1377,9 +1386,10 @@ pub(crate) fn kir_not_yet(receipt: &super::device::DispatcherReceipt) -> Vec<Kir
     receipt
         .kir_not_yet
         .iter()
-        .map(|(entry, form)| KirNotYet {
+        .map(|(entry, form, class)| KirNotYet {
             entry: entry.clone(),
             form: form.clone(),
+            class: *class,
         })
         .collect()
 }

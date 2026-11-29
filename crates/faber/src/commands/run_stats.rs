@@ -366,6 +366,9 @@ pub(crate) struct DeviceOldPathMetadata {
     /// reduction fused into its producer's launch).
     pub(crate) launches: u64,
     pub(crate) reason: String,
+    /// KIR refusal class (impossible, not_yet, internal), if KIR declined this entry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) class: Option<String>,
 }
 
 /// Calls of one kernel that KIR launched through one class program.
@@ -384,6 +387,9 @@ pub(crate) struct DeviceKirLaunchMetadata {
 pub(crate) struct DeviceKirNotYetMetadata {
     pub(crate) entry: String,
     pub(crate) form: String,
+    /// KIR refusal class: impossible, not_yet, or internal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) class: Option<String>,
 }
 
 impl DeviceKirMetadata {
@@ -413,6 +419,7 @@ impl DeviceKirMetadata {
                 .map(|row| DeviceKirNotYetMetadata {
                     entry: row.entry.clone(),
                     form: row.form.clone(),
+                    class: Some(row.class.as_str().to_owned()),
                 })
                 .collect(),
             stage_launches: receipt.kir_stage_launches,
@@ -425,6 +432,7 @@ impl DeviceKirMetadata {
                     calls: row.calls,
                     launches: row.launches,
                     reason: row.reason.clone(),
+                    class: row.class.map(|c| c.as_str().to_owned()),
                 })
                 .collect(),
         })
