@@ -1617,6 +1617,51 @@ main {}
     );
 }
 
+/// The broader trapping form: the same gather over an implicit store into
+/// a trapping ranged cell rather than a `saturating` conversion. Metal emits
+/// a run-time range guard for the checked store and faults when the loaded
+/// id leaves the declared range, so its row admits the kernel; the device
+/// targets that do not lower that guard keep their refusal.
+#[test]
+fn trapping_dynamic_gather_is_admitted_on_metal_with_its_guard_boundary() {
+    let fixture = analyze_en(
+        r"
+@ kernel
+@ public
+fn gather_dyn_i32(tensor<i32, [4]> idx, tensor<f32, [4, 8]> w, mut tensor<f32, [4]> out) → void {
+    for from out at [t] thread lane let old {
+        let trapping<i32, 0 ‥ 4> e ← idx[[t]]
+        out[[t]] ← w[[e, t]]
+    }
+}
+main {}
+",
+    );
+    assert!(fixture.is_ok(), "{:?}", fixture.diagnostics);
+    assert!(
+        !fixture
+            .diagnostics
+            .iter()
+            .any(|error| error.issue() == Some("unproven_kernel_index")),
+        "the ranged store proves the index: {:?}",
+        fixture.diagnostics
+    );
+    let metal = target_row(&fixture, "gather_dyn_i32", Target::MirMetal);
+    assert!(metal.admitted, "Metal: {:?}", metal.failures);
+    assert!(metal.failures.is_empty(), "Metal: {:?}", metal.failures);
+    for target in [Target::MirAmd, Target::MirWgsl] {
+        let row = target_row(&fixture, "gather_dyn_i32", target);
+        assert!(
+            row.failures.iter().any(|failure| matches!(
+                failure,
+                crate::passes::kernel_requirements::KernelRequirementFailure::CheckedStoreLoweringUnsupported { .. }
+            )),
+            "{target:?} keeps its checked-store refusal: {:?}",
+            row.failures
+        );
+    }
+}
+
 /// The neighbour the fix must not open: the same gather over an un-ranged
 /// `i32` expert id keeps its wide-intermediate refusal until its address-range
 /// safety is established separately.

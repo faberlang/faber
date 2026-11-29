@@ -243,7 +243,7 @@ fn unsafe_argument(
                 });
             }
             args.iter().any(|arg| match arg {
-                AppliedArg::Size(_) => true,
+                AppliedArg::Size(_) | AppliedArg::Via(_) => true,
                 AppliedArg::Type(arg) => child(*arg, seen),
             })
         }
@@ -282,3 +282,7 @@ fn unsafe_argument(
         _ => false,
     }
 }
+
+#[cfg(test)]
+#[path = "instance_test.rs"]
+mod tests;
