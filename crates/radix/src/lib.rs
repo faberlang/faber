@@ -164,15 +164,14 @@ pub mod program {
 
 /// Typed tooling services returning values, diagnostic collections, or inspection text.
 ///
-/// [`radix_module::services`] owns command request models, checks, inspections, verification,
+/// [`radix_module::services`] owns command request models, checks, inspections,
 /// output extraction, and target metadata; [`radix_module::program`] supplies CLI input policy.
 /// Callers choose how to present results and whether to exit. Inspection success proves only
 /// the requested phase: HIR inspection lowers after collect/resolve but does not fully typecheck.
 /// Likewise, permissive checking is not admission to backend emission.
 ///
 /// These are not uniformly pure operations. Path-aware services can discover imports and read
-/// locale packs, CLI input helpers can read stdin, and verification with a configured Lean checker
-/// writes temporary projects and launches tools. Failures are returned rather than printed or
+/// locale packs, and CLI input helpers can read stdin. Failures are returned rather than printed or
 /// converted to process exit; inspect each result's success flag and diagnostics/error payload.
 pub mod services {
     /// CLI input/path/source compilation and package-mode detection from [`radix_module::program`].
