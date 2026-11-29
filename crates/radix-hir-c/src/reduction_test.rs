@@ -1016,6 +1016,30 @@ fn implied_lockstep_reductions() {
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("range step must be positive"));
 
+    // A negative late step takes precedence over an earlier length mismatch.
+    let mut negative_step = analyzed.hir.clone();
+    let E::Reduction { lockstep, .. } = &mut reduction_mut(&mut negative_step, 0).kind else {
+        panic!("reduction")
+    };
+    lockstep.push(lockstep[0].clone());
+    let E::Intervallum { end, .. } = &mut lockstep[0].source.kind else {
+        panic!("range")
+    };
+    integer(end, 2);
+    let E::Intervallum { end, step, .. } = &mut lockstep[1].source.kind else {
+        panic!("range")
+    };
+    let mut negative = (**end).clone();
+    negative.kind = E::Unary(radix_hir::HirUnOp::Neg, Box::new(negative.clone()));
+    *step = Some(Box::new(negative));
+    let code = crate::CCodegen::new(&negative_step, &analyzed.interner)
+        .generate(&negative_step, &analyzed.types, &analyzed.interner)
+        .unwrap()
+        .code;
+    let output = crate::test_support::run_c_output(&code);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("range step must be positive"));
+
     // A mismatch in the third axis must not be overlooked.
     let mut late_mismatch = analyzed.hir.clone();
     let E::Reduction { lockstep, .. } = &mut reduction_mut(&mut late_mismatch, 0).kind else {
