@@ -102,6 +102,39 @@ fn kernel_call_default_snapshots_device_coordinates_once() {
 }
 
 #[test]
+fn kernel_call_default_snapshots_mutable_coordinate() {
+    for source in [CALL_DEFAULT_KERNEL, CALL_DEFAULT_RANK2_KERNEL] {
+        let source = source
+            .replace(
+                "dst[[i]] ← src.get([i + 1])",
+                "mut i32 coordinate ← 0\n        coordinate ← 1\n        dst[[i]] ← src.get([coordinate])",
+            )
+            .replace(
+                "dst[[i, j]] ← src.get([i, j + 1])",
+                "mut i32 coordinate ← 0\n        coordinate ← 1\n        dst[[i, j]] ← src.get([i, coordinate])",
+            );
+        let dump = lower(&source, KernelLowering::Device).unwrap_or_else(|errors| panic!("{errors:?}"));
+        let assignment = dump
+            .lines()
+            .find(|line| line.contains("= const int 1:"))
+            .expect("mutation");
+        let local = assignment.trim().split(" = ").next().unwrap();
+        let snapshot_line = dump
+            .lines()
+            .find(|line| line.contains(&format!("= {local}:")))
+            .expect("snapshot");
+        let snapshot = snapshot_line.trim().split(" = ").next().unwrap();
+        assert!(snapshot.starts_with('%'), "expected temporary snapshot:\n{dump}");
+        assert!(dump.contains(&format!("{snapshot} >= const int 0")), "{dump}");
+        assert!(dump.contains(&format!("{snapshot} < %")), "{dump}");
+        assert!(
+            dump.contains(&format!("[{snapshot}]")) || dump.contains(&format!("+ {snapshot}:")),
+            "{dump}"
+        );
+    }
+}
+
+#[test]
 fn kernel_call_default_evaluates_rank_two_coordinates_in_order_once() {
     let source = CALL_DEFAULT_RANK2_KERNEL.replace("src.get([i, j + 1])", "src.get([i + 2, j + 1])");
     let dump = lower(&source, KernelLowering::Device).unwrap_or_else(|errors| panic!("{errors:?}"));
