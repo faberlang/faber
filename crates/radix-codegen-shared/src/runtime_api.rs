@@ -865,6 +865,12 @@ pub const TENSOR_TENSOR: RuntimeItem = RuntimeItem {
 /// `tensor.element_count`: Go shape-to-element-count helper entry.
 pub const TENSOR_ELEMENT_COUNT: RuntimeItem =
     shaped_row(Namespace::Tensor, "element_count", RuntimeKind::Fn);
+/// `tensor.shape_matches_byte_count`: Go bytes-to-tensor length check entry.
+pub const TENSOR_SHAPE_MATCHES_BYTE_COUNT: RuntimeItem = shaped_row(
+    Namespace::Tensor,
+    "shape_matches_byte_count",
+    RuntimeKind::Fn,
+);
 /// `tensor.to_sparsa`: Go dense-to-sparse tensor conversion entry.
 pub const TENSOR_TO_SPARSA: RuntimeItem =
     shaped_row(Namespace::Tensor, "to_sparsa", RuntimeKind::Fn);
@@ -1717,6 +1723,7 @@ pub const TABLE: &[RuntimeItem] = &[
     VECTOR_NORMALIZE,
     VECTOR_NORM,
     TENSOR_ELEMENT_COUNT,
+    TENSOR_SHAPE_MATCHES_BYTE_COUNT,
     TENSOR_TO_SPARSA,
     TENSOR_EDGE_CLAMP,
     TENSOR_EDGE_REFLECT,
