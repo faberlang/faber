@@ -304,3 +304,44 @@ fn generic_call_conversion_assignment_keeps_via_on_assignment() {
     let via = assignment.via.as_ref().expect("conversion hint");
     assert_eq!(result.interner.resolve(via.word.name), "hex");
 }
+
+#[test]
+fn generic_call_shaped_conversion_arrows_remain_rejected() {
+    // The shaped arrows are not admitted yet, including after generic calls.
+    for source in [
+        "sit _ x ← f<numerus, magnitudo 2>(value) ↠ u32 via hex",
+        "sit u32 x ↞ f<numerus, magnitudo 2>(value) via hex",
+        "x ↞ receiver.f<numerus>(value) via hex",
+    ] {
+        let result = crate::test_support::parse_program_la(source);
+        assert!(!result.success(), "unexpectedly admitted: {source}");
+    }
+}
+
+#[test]
+fn generic_call_followed_by_via_on_next_line_is_a_separate_call() {
+    let result = parse_ok_la("sit _ x ← f<via, magnitudo 2>(value)\nvia(x)");
+    let program = result.program.as_ref().expect("program");
+    assert_eq!(program.statements.len(), 2);
+    let StmtKind::Var(var) = &program.statements[0].kind else {
+        panic!("expected variable declaration");
+    };
+    let ExprKind::Call(call) = &var.init.as_ref().expect("initializer").kind else {
+        panic!("expected generic call");
+    };
+    assert_eq!(call.type_args.len(), 2);
+    assert!(matches!(
+        generic_arg_type(&call.type_args[0]).kind,
+        TypeExprKind::Named(_, _)
+    ));
+    let StmtKind::Expr(stmt) = &program.statements[1].kind else {
+        panic!("expected separate expression statement");
+    };
+    let ExprKind::Call(next_call) = &stmt.expr.kind else {
+        panic!("expected separate call");
+    };
+    let ExprKind::Ident(name) = &next_call.callee.kind else {
+        panic!("expected identifier callee");
+    };
+    assert_eq!(result.interner.resolve(name.name), "via");
+}
