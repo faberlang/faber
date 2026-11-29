@@ -729,7 +729,7 @@ pub fn analyze_with_cli(
 
     // Seed builtin genera and conversion rows before collecting user declarations
     // so enrollment checks see the compiler-owned rows and cannot shadow them.
-    crate::builtins::register(&mut resolver, &mut types, interner);
+    crate::builtins::register_for_analysis(&mut resolver, &mut types, interner);
     crate::builtins::register_frame_types_if_needed(
         program,
         &mut resolver,

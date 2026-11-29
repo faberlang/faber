@@ -322,3 +322,50 @@ fn family_type_stays_unavailable_for_a_user_owned_name() {
         "a user-owned family name delivers no sink type"
     );
 }
+
+/// Programs without any fault-family spelling skip prelude registration during analysis.
+#[test]
+fn register_for_analysis_skips_fault_families_when_unreferenced() {
+    let mut types = crate::TypeTable::new();
+    let mut resolver = crate::Resolver::new();
+    let mut interner = radix_lexer::Interner::new();
+    interner.intern("incipit");
+    assert!(!super::program_may_use_faults(&interner));
+
+    crate::builtins::register_for_analysis(&mut resolver, &mut types, &mut interner);
+    for kind in FaultFamilyKind::ALL {
+        assert!(
+            interner.lookup(kind.latin()).is_none(),
+            "skipping registration must not intern {}",
+            kind.latin()
+        );
+        assert!(
+            family_type(&resolver, &mut types, &mut interner, kind).is_none(),
+            "unreferenced {} must not be registered",
+            kind.latin()
+        );
+    }
+
+    // Once any family spelling is present in the interner, analysis registration installs them.
+    let mut with_fault_types = crate::TypeTable::new();
+    let mut with_fault_resolver = crate::Resolver::new();
+    let mut with_fault_interner = radix_lexer::Interner::new();
+    with_fault_interner.intern("IndexFault");
+    assert!(super::program_may_use_faults(&with_fault_interner));
+
+    crate::builtins::register_for_analysis(
+        &mut with_fault_resolver,
+        &mut with_fault_types,
+        &mut with_fault_interner,
+    );
+    assert!(
+        family_type(
+            &with_fault_resolver,
+            &mut with_fault_types,
+            &mut with_fault_interner,
+            FaultFamilyKind::Index
+        )
+        .is_some(),
+        "referenced fault family must be registered"
+    );
+}

@@ -93,6 +93,12 @@ struct FamilyShape {
     variants: Vec<VariantShape>,
 }
 
+/// Read and cache the embedded fault source into family shapes.
+fn families() -> &'static [FamilyShape] {
+    static FAMILIES: std::sync::OnceLock<Vec<FamilyShape>> = std::sync::OnceLock::new();
+    FAMILIES.get_or_init(read_families)
+}
+
 /// Read the embedded fault source into family shapes.
 ///
 /// Tolerant of comments, blank lines, annotations, and whitespace; strict
@@ -228,6 +234,18 @@ fn primitive_for(type_word: &str) -> Option<Primitive> {
     }
 }
 
+/// Return `true` when `interner` contains any built-in fault family's canonical spelling.
+///
+/// Because lexing/parsing interns every identifier (and normalizes localized type spellings
+/// such as `ConversionFault` to `ConversioFault`), a program whose `interner` lacks all five
+/// family spellings cannot reference any built-in fault union.
+#[must_use]
+pub fn program_may_use_faults(interner: &Interner) -> bool {
+    FaultFamilyKind::ALL
+        .into_iter()
+        .any(|kind| interner.lookup(kind.latin()).is_some())
+}
+
 /// Register the five built-in fault unions in the resolver.
 ///
 /// Call with coherent analysis tables before user declaration collection, like
@@ -242,7 +260,7 @@ fn primitive_for(type_word: &str) -> Option<Primitive> {
 /// In debug builds, panics if defining a family fails or a variant name is
 /// already registered under the fresh parent.
 pub fn register(resolver: &mut Resolver, types: &mut TypeTable, interner: &mut Interner) {
-    for shape in read_families() {
+    for shape in families() {
         let name = interner.intern(shape.kind.latin());
         if resolver.lookup_type(name).is_some() {
             continue;
@@ -375,6 +393,9 @@ fn family_usage(
         }
     }
 
+    if !program_may_use_faults(interner) {
+        return [false; FaultFamilyKind::ALL.len()];
+    }
     let names: [radix_lexer::Symbol; FaultFamilyKind::ALL.len()] =
         FaultFamilyKind::ALL.map(|kind| interner.intern(kind.latin()));
     let mut visitor = FaultUsageVisitor {
@@ -412,10 +433,7 @@ fn inject_hir_item(
     if items.iter().any(|item| item.def_id == def_id) {
         return;
     }
-    let Some(shape) = read_families()
-        .into_iter()
-        .find(|family| family.kind == kind)
-    else {
+    let Some(shape) = families().iter().find(|family| family.kind == kind) else {
         return;
     };
     let mut variants = Vec::with_capacity(shape.variants.len());

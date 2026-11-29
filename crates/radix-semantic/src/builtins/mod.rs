@@ -52,11 +52,32 @@ use radix_lexer::Interner;
 /// Duplicate conversion errors are ignored in release builds, not returned as diagnostics; this
 /// does not make repeated calls a supported contract.
 pub fn register(resolver: &mut Resolver, types: &mut TypeTable, interner: &mut Interner) {
+    register_core(resolver, types, interner);
+    faults::register(resolver, types, interner);
+}
+
+/// Seed unconditional builtin symbols and conversion rows, registering the built-in
+/// fault-union prelude only when `interner` carries at least one fault-family spelling.
+///
+/// # Panics
+///
+/// Same as [`register`].
+pub fn register_for_analysis(
+    resolver: &mut Resolver,
+    types: &mut TypeTable,
+    interner: &mut Interner,
+) {
+    register_core(resolver, types, interner);
+    if faults::program_may_use_faults(interner) {
+        faults::register(resolver, types, interner);
+    }
+}
+
+fn register_core(resolver: &mut Resolver, types: &mut TypeTable, interner: &mut Interner) {
     forma::register(resolver, types, interner);
     gpu::register(resolver, types, interner);
     erratum::register(resolver, types, interner);
     trapped::register(resolver, types, interner);
-    faults::register(resolver, types, interner);
     register_builtin_conversion_rows(resolver, types);
 }
 
