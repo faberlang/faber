@@ -92,6 +92,7 @@ Usage:
   {program} [OPTIONS] -c <STMTS|-> [ARGS...]
   {program} [OPTIONS] -e <PROGRAM|-> [ARGS...]
   {program} [OPTIONS] - [ARGS...]
+  {program} [OPTIONS]                           Start interactive paste sandbox on a TTY (or run piped stdin)
 
 Options:
   -c, --command <STMTS|->     Wrap statements in the locale entry point (`main`, `incipit`, ...) and run
@@ -357,8 +358,18 @@ fn execute_shell(program: &str, request: ShellRequest) {
     let source = match request.source {
         ShellSource::ImplicitStdinOrInteractive => {
             if std::io::stdin().is_terminal() {
-                eprintln!("{}", usage_text(program));
-                exit_status::exit_usage();
+                #[cfg(feature = "mir-clif")]
+                {
+                    super::shell_interactive::run_interactive(program, &request);
+                    return;
+                }
+                #[cfg(not(feature = "mir-clif"))]
+                {
+                    eprintln!(
+                        "error: this faber build has no Cranelift JIT; rebuild with feature `mir-clif`"
+                    );
+                    exit_status::exit_unavailable();
+                }
             }
             ShellSource::StdinRaw
         }

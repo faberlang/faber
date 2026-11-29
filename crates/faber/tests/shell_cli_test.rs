@@ -397,3 +397,381 @@ fn inline_and_stdin_resolve_relative_imports_in_read_only_working_directory() {
     assert_eq!(String::from_utf8_lossy(&stdin_out.stdout), "ro:stdin\n");
     assert_eq!(String::from_utf8_lossy(&stdin_out.stderr), "");
 }
+
+#[cfg(unix)]
+#[test]
+fn interactive_pty_paste_rerun_save_test_and_locale_end_to_end() {
+    use std::io::Read;
+    use std::os::unix::io::{FromRawFd, OwnedFd};
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    let temp = tempfile::tempdir().expect("temp dir");
+    // Hard-link `faber` as `fsh` on the same filesystem so `current_exe()` resolves to `.../fsh`
+    // (not `.../faber`), proving both interactive execution and `:test` work even when `fsh` is
+    // not a symlink to a sibling `faber` binary.
+    let exe_dir = faber_bin()
+        .parent()
+        .map(PathBuf::from)
+        .unwrap_or_else(|| temp.path().to_path_buf());
+    let link_dir = tempfile::Builder::new()
+        .prefix("fsh-hardlink-")
+        .tempdir_in(&exe_dir)
+        .expect("hardlink temp dir");
+    let fsh = link_dir.path().join("fsh");
+    if fs::hard_link(faber_bin(), &fsh).is_err() {
+        std::os::unix::fs::symlink(faber_bin(), &fsh).expect("create fsh symlink fallback");
+    }
+
+    let mut master_raw: libc::c_int = -1;
+    let mut slave_raw: libc::c_int = -1;
+    // SAFETY: `openpty` writes two valid file descriptors when returning 0.
+    let rc = unsafe {
+        libc::openpty(
+            &raw mut master_raw,
+            &raw mut slave_raw,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    assert_eq!(rc, 0, "openpty failed");
+    // SAFETY: `openpty` returned 0, so both descriptors are owned and open.
+    let master_fd = unsafe { OwnedFd::from_raw_fd(master_raw) };
+    // SAFETY: `openpty` returned 0, so `slave_raw` is owned and open.
+    let slave_fd = unsafe { OwnedFd::from_raw_fd(slave_raw) };
+
+    let stdin_fd = slave_fd.try_clone().expect("clone slave stdin");
+    let stdout_fd = slave_fd.try_clone().expect("clone slave stdout");
+    let stderr_fd = slave_fd.try_clone().expect("clone slave stderr");
+
+    let mut cmd = Command::new(&fsh);
+    cmd.current_dir(temp.path())
+        .stdin(Stdio::from(stdin_fd))
+        .stdout(Stdio::from(stdout_fd))
+        .stderr(Stdio::from(stderr_fd));
+    {
+        use std::os::unix::process::CommandExt;
+        // Make the slave PTY the child's controlling terminal so writing `\x03` (Ctrl-C) to the
+        // master delivers a real kernel SIGINT to the foreground process group.
+        // SAFETY: `setsid` and `ioctl(0, TIOCSCTTY, 0)` are async-signal-safe in `pre_exec`.
+        unsafe {
+            cmd.pre_exec(|| {
+                let _sid = libc::setsid();
+                let _ctty = libc::ioctl(0, libc::TIOCSCTTY.into(), 0);
+                Ok(())
+            });
+        }
+    }
+    let mut child = cmd.spawn().expect("spawn interactive fsh in pty");
+    drop(slave_fd);
+
+    let mut master_writer = std::fs::File::from(master_fd.try_clone().expect("clone master"));
+    let mut master_reader = std::fs::File::from(master_fd);
+
+    // Disable blocking hang on reader thread drop by keeping reads bounded to EOF when child exits.
+    let (tx, rx) = mpsc::channel::<Vec<u8>>();
+    let reader_handle = std::thread::spawn(move || {
+        let mut buf = [0_u8; 1024];
+        loop {
+            match master_reader.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    if tx.send(buf[..n].to_vec()).is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+    });
+
+    let mut transcript = String::new();
+    let wait_for = |buf: &mut String, needle: &str, min_offset: usize| -> usize {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            if let Some(pos) = buf[min_offset..].find(needle) {
+                return min_offset + pos + needle.len();
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            assert!(
+                !remaining.is_zero(),
+                "timed out waiting for `{needle}` after offset {min_offset}; transcript so far:\n{buf:?}"
+            );
+            match rx.recv_timeout(remaining.min(Duration::from_millis(200))) {
+                Ok(chunk) => buf.push_str(&String::from_utf8_lossy(&chunk)),
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    assert!(
+                        buf[min_offset..].contains(needle),
+                        "pty closed before `{needle}` appeared; transcript:\n{buf:?}"
+                    );
+                }
+            }
+        }
+    };
+
+    // 1. Opening banner, bracketed-paste enable sequence, and prompt.
+    let mut cursor = wait_for(&mut transcript, "fsh> ", 0);
+    assert!(
+        transcript.contains("\x1b[?2004h"),
+        "expected bracketed paste enable sequence in:\n{transcript:?}"
+    );
+    assert!(transcript.contains("paste a Faber snippet to run"));
+
+    // 2. Bracketed paste with markdown fences and Unicode glyphs (`←`).
+    master_writer
+        .write_all(b"\x1b[200~```faber\nlet int x \xe2\x86\x90 6 * 7\nprint x\n```\x1b[201~")
+        .expect("write bracketed paste");
+    master_writer.flush().expect("flush paste");
+    cursor = wait_for(&mut transcript, "[pasted 2 lines]", cursor);
+    cursor = wait_for(&mut transcript, "42", cursor);
+    cursor = wait_for(&mut transcript, "fsh> ", cursor);
+
+    // 3. `:rerun` replays last snippet in a fresh JIT child process.
+    master_writer.write_all(b":rerun\r").expect("write :rerun");
+    master_writer.flush().expect("flush :rerun");
+    cursor = wait_for(&mut transcript, "42", cursor);
+    cursor = wait_for(&mut transcript, "fsh> ", cursor);
+
+    // 3b. Pasted program inherits terminal stdin and can read interactive input via read_line().
+    let interactive_stdin_snippet = concat!(
+        "\x1b[200~",
+        "import from \"norma:console\"\n",
+        "main {\n",
+        "    console.write_line(\"ASK:\")\n",
+        "    let string ∪ none got ← console.read_line()\n",
+        "    print \"ECHO:\" + (got coalesce \"<eof>\")\n",
+        "}\n",
+        "\x1b[201~",
+    );
+    master_writer
+        .write_all(interactive_stdin_snippet.as_bytes())
+        .expect("write interactive stdin paste");
+    master_writer
+        .flush()
+        .expect("flush interactive stdin paste");
+    cursor = wait_for(&mut transcript, "ASK:", cursor);
+    master_writer
+        .write_all(b"from-tty\r")
+        .expect("write child stdin line");
+    master_writer.flush().expect("flush child stdin line");
+    cursor = wait_for(&mut transcript, "ECHO:from-tty", cursor);
+    cursor = wait_for(&mut transcript, "fsh> ", cursor);
+
+    // 3c. Ctrl-C during a blocking child interrupts the child (`[exit 130]`) and keeps fsh alive.
+    let blocking_snippet = concat!(
+        "\x1b[200~",
+        "import from \"norma:console\"\n",
+        "main {\n",
+        "    console.write_line(\"WAIT:\")\n",
+        "    let string ∪ none ? ← console.read_line()\n",
+        "}\n",
+        "\x1b[201~",
+    );
+    master_writer
+        .write_all(blocking_snippet.as_bytes())
+        .expect("write blocking paste");
+    master_writer.flush().expect("flush blocking paste");
+    cursor = wait_for(&mut transcript, "WAIT:", cursor);
+    master_writer.write_all(&[0x03]).expect("send ctrl-c");
+    master_writer.flush().expect("flush ctrl-c");
+    cursor = wait_for(&mut transcript, "[exit 130]", cursor);
+    cursor = wait_for(&mut transcript, "fsh> ", cursor);
+
+    // 4. `:locale la` switches default locale and prompt.
+    master_writer
+        .write_all(b":locale la\r")
+        .expect("write :locale la");
+    master_writer.flush().expect("flush :locale");
+    cursor = wait_for(&mut transcript, "locale set to la (entry: incipit)", cursor);
+    cursor = wait_for(&mut transcript, "fsh[la]> ", cursor);
+
+    // 5. Latin bare statement paste wraps in `incipit { ... }`.
+    master_writer
+        .write_all(b"\x1b[200~scribe \"salve-pty\"\x1b[201~")
+        .expect("write la paste");
+    master_writer.flush().expect("flush la paste");
+    cursor = wait_for(&mut transcript, "salve-pty", cursor);
+    cursor = wait_for(&mut transcript, "fsh[la]> ", cursor);
+
+    // 5b. Unmarked structured Latin `+++ faber` + `+++ faber test` inherits session `:locale la`.
+    let unmarked_la_test = concat!(
+        "\x1b[200~",
+        "+++ faber\n",
+        "@ publica\n",
+        "functio bis(numerus n) → numerus {\n",
+        "    redde n * 2\n",
+        "}\n\n",
+        "+++ faber test\n",
+        "proba \"bis\" {\n",
+        "    adfirma bis(3) ≡ 6\n",
+        "}\n",
+        "\x1b[201~",
+    );
+    master_writer
+        .write_all(unmarked_la_test.as_bytes())
+        .expect("write unmarked la structured test");
+    master_writer
+        .flush()
+        .expect("flush unmarked la structured test");
+    cursor = wait_for(&mut transcript, "1 passed", cursor);
+    cursor = wait_for(&mut transcript, "fsh[la]> ", cursor);
+
+    // 6. `:save` persists the last snippet to disk.
+    let saved_path = temp.path().join("saved-la.fab");
+    master_writer
+        .write_all(format!(":save {}\r", saved_path.display()).as_bytes())
+        .expect("write :save");
+    master_writer.flush().expect("flush :save");
+    cursor = wait_for(&mut transcript, "saved ", cursor);
+    cursor = wait_for(&mut transcript, "fsh[la]> ", cursor);
+    assert!(
+        fs::read_to_string(&saved_path)
+            .expect("read saved snippet")
+            .contains("functio bis(numerus n)"),
+        "expected saved snippet to contain last pasted Latin test module"
+    );
+
+    // 7. Manual `:paste` mode with a test-only English frontmatter snippet auto-runs `faber test`.
+    master_writer.write_all(b":paste\r").expect("write :paste");
+    master_writer.flush().expect("flush :paste");
+    cursor = wait_for(&mut transcript, "...> ", cursor);
+    let manual_test_snippet = concat!(
+        "+++ toml\r",
+        "locale = \"en\"\r",
+        "\r",
+        "+++ faber\r",
+        "@ public\r",
+        "fn dbl(int n) → int {\r",
+        "    return n * 2\r",
+        "}\r",
+        "\r",
+        "+++ faber test\r",
+        "test \"dbl\" {\r",
+        "    assert dbl(21) ≡ 42\r",
+        "}\r",
+        ":run\r",
+    );
+    master_writer
+        .write_all(manual_test_snippet.as_bytes())
+        .expect("write manual paste");
+    master_writer.flush().expect("flush manual paste");
+    cursor = wait_for(&mut transcript, "1 passed", cursor);
+    wait_for(&mut transcript, "fsh[la]> ", cursor);
+
+    // 8. `:quit` exits cleanly and restores bracketed paste mode.
+    master_writer.write_all(b":quit\r").expect("write :quit");
+    master_writer.flush().expect("flush :quit");
+    let status = child.wait().expect("wait for interactive fsh");
+    // Drain any remaining PTY output before joining.
+    drop(master_writer);
+    while let Ok(chunk) = rx.recv_timeout(Duration::from_millis(500)) {
+        transcript.push_str(&String::from_utf8_lossy(&chunk));
+    }
+    drop(reader_handle.join());
+
+    assert!(
+        status.success(),
+        "interactive fsh exited {status:?}\n{transcript:?}"
+    );
+    assert!(
+        transcript.contains("\x1b[?2004l"),
+        "expected bracketed paste disable sequence on exit:\n{transcript:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn canary_complexity_report_fab_passes_tests_and_runs_via_fsh_shebang() {
+    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let repo_root = manifest_dir
+        .parent()
+        .and_then(|p| p.parent())
+        .expect("repo root");
+    let script = repo_root.join("scripta/complexity-report.fab");
+    assert!(
+        script.is_file(),
+        "missing canary script {}",
+        script.display()
+    );
+
+    // 1. Co-located `+++ faber test` suite passes.
+    let test_out = Command::new(faber_bin())
+        .args(["test", &script.display().to_string()])
+        .output()
+        .expect("faber test complexity-report.fab");
+    assert!(
+        test_out.status.success(),
+        "faber test failed: stdout={} stderr={}",
+        String::from_utf8_lossy(&test_out.stdout),
+        String::from_utf8_lossy(&test_out.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&test_out.stdout).contains("5 passed"),
+        "expected 5 passing tests, got:\n{}",
+        String::from_utf8_lossy(&test_out.stdout)
+    );
+
+    // 2. Direct execution via `#!/usr/bin/env fsh` with temp `fsh` symlink on PATH.
+    let temp = tempfile::tempdir().expect("temp dir");
+    let bin_dir = temp.path().join("bin");
+    fs::create_dir_all(&bin_dir).expect("bin dir");
+    let _fsh = create_fsh_symlink(&bin_dir);
+    let existing_path = std::env::var_os("PATH").unwrap_or_default();
+    let mut path_entries = vec![bin_dir];
+    path_entries.extend(std::env::split_paths(&existing_path));
+    let joined_path = std::env::join_paths(path_entries).expect("join PATH");
+
+    let sample = concat!(
+        r#"{"name":"crates/faber/src/a.rs","kind":"unit","spaces":[{"name":"big_fn","kind":"function","start_line":10,"metrics":{"cyclomatic":{"sum":18.0}},"spaces":[{"name":"nested","kind":"function","start_line":15,"metrics":{"cyclomatic":{"sum":4.0}},"spaces":[]}]},{"name":"small_fn","kind":"function","start_line":30,"metrics":{"cyclomatic":{"sum":3.0}},"spaces":[]}]}"#,
+        "\n",
+        r#"{"name":"crates/radix-lexer/src/lex.rs","kind":"unit","spaces":[{"name":"scan","kind":"function","start_line":5,"metrics":{"cyclomatic":{"sum":14.0}},"spaces":[]}]}"#,
+        "\n",
+        r#"{"name":"crates/faber/src/a_test.rs","kind":"unit","spaces":[{"name":"test_it","kind":"function","start_line":7,"metrics":{"cyclomatic":{"sum":6.0}},"spaces":[]}]}"#,
+        "\n",
+    );
+
+    // Gate mode exits 1 when over budget and prints separate test census + truncation.
+    let mut child = Command::new(&script)
+        .args(["--budget", "5", "--top", "1", "--include-tests", "--gate"])
+        .env("PATH", &joined_path)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("exec complexity-report.fab");
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin.write_all(sample.as_bytes()).expect("write jsonl");
+    }
+    let out = child.wait_with_output().expect("wait canary");
+    assert_eq!(out.status.code(), Some(1), "gate should exit 1: {out:?}");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains("=== complexity census · 3 files"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("POOLED (production)"), "{stdout}");
+    assert!(
+        stdout.contains("big_fn  (crates/faber/src/a.rs:10)"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("... and 1 more"), "{stdout}");
+    assert!(
+        stdout.contains("=== test surfaces (separate census) ==="),
+        "{stdout}"
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stderr), "");
+
+    // Empty input exits 2 with a clear stderr message.
+    let mut empty_child = Command::new(&script)
+        .env("PATH", &joined_path)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("exec complexity-report.fab on empty stdin");
+    drop(empty_child.stdin.take());
+    let empty_out = empty_child.wait_with_output().expect("wait empty canary");
+    assert_eq!(empty_out.status.code(), Some(2), "{empty_out:?}");
+    assert!(String::from_utf8_lossy(&empty_out.stderr).contains("no production functions scored"));
+}

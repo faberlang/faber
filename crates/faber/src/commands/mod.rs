@@ -104,6 +104,10 @@ mod run_stats;
 #[path = "run_stats_test.rs"]
 mod run_stats_test;
 mod shell;
+mod shell_interactive;
+#[cfg(test)]
+#[path = "shell_interactive_test.rs"]
+mod shell_interactive_test;
 #[cfg(test)]
 #[path = "shell_test.rs"]
 mod shell_test;
