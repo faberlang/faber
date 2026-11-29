@@ -63,6 +63,8 @@ pub(crate) mod remap;
 mod link_order_test;
 #[cfg(test)]
 mod remap_test;
+#[cfg(test)]
+mod runtime_extent_itera_link_test;
 
 #[cfg(test)]
 mod remap_sentinel_test;

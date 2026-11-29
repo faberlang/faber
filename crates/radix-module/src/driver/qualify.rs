@@ -29,6 +29,30 @@ use crate::diagnostics::{Diagnostic, DiagnosticConvert};
 use crate::driver::{AnalyzedModule, Config, praefixum};
 use crate::semantic::passes::{float_literal_fold, float_widen, import_target};
 
+// Numeric specialization assigns fresh expression IDs. Until expression-keyed shape
+// obligations are remapped, do not admit runtime-size clones that would lose checks.
+fn has_expression_shape_obligations(
+    function: &radix_hir::HirFunction,
+    obligations: &crate::semantic::ShapeObligationTable,
+) -> bool {
+    use radix_hir::visit::HirVisitor;
+    struct Find<'a> {
+        obligations: &'a crate::semantic::ShapeObligationTable,
+        found: bool,
+    }
+    impl radix_hir::visit::HirVisitor for Find<'_> {
+        fn visit_expr(&mut self, expr: &radix_hir::HirExpression) {
+            self.found |= self.obligations.calls.contains_key(&expr.id)
+                || self.obligations.call_size_bindings.contains_key(&expr.id)
+                || self.obligations.stores.contains_key(&expr.id);
+            radix_hir::visit::walk_expr(self, expr);
+        }
+    }
+    let mut find = Find { obligations, found: false };
+    find.visit_function(function);
+    find.found
+}
+
 /// Whether `target` preserves authored constant forms during qualification.
 ///
 /// Faber re-emission and the target-neutral FHIR artifact neither fold floats nor evaluate
@@ -127,6 +151,31 @@ pub fn qualify_for_target(
             })
             .collect());
     }
+    let original_params: handroll::FxHashMap<_, _> = unit
+        .hir
+        .items
+        .iter()
+        .filter_map(|item| {
+            if !unit
+                .shape_obligations
+                .function_size_bindings
+                .contains_key(&item.def_id)
+            {
+                return None;
+            }
+            if let radix_hir::HirItemKind::Function(function) = &item.kind {
+                Some((
+                    item.def_id,
+                    (
+                        function.type_params.clone(),
+                        has_expression_shape_obligations(function, &unit.shape_obligations),
+                    ),
+                ))
+            } else {
+                None
+            }
+        })
+        .collect();
     let float_instances = if !keeps_authored_form(target) {
         let (refuse_cross_module, remove_unused_templates) = match config.cross_module_numeric_specialize {
             crate::driver::CrossModuleNumericSpecializePolicy::RefuseAndPrune => (true, true),
@@ -152,6 +201,64 @@ pub fn qualify_for_target(
     } else {
         crate::semantic::passes::air_specialize::AirSpecializationReport::default()
     };
+    for (key, instance) in &float_instances.instance_defs {
+        let Some((original, has_expression_obligations)) = original_params.get(&key.template) else {
+            continue;
+        };
+        let Some(function) = unit.hir.items.iter().find_map(|item| {
+            if item.def_id != *instance {
+                return None;
+            }
+            if let radix_hir::HirItemKind::Function(function) = &item.kind {
+                Some(function)
+            } else {
+                None
+            }
+        }) else {
+            continue;
+        };
+        // Keep the missing-witness refusal when refreshed expression IDs would lose checks.
+        if *has_expression_obligations
+            || unit
+                .shape_obligations
+                .functions
+                .get(&key.template)
+                .is_some_and(|relations| {
+                    relations
+                        .iter()
+                        .any(|relation| relation.boundary == crate::semantic::ShapeRelationBoundary::FunctionReturn)
+                })
+        {
+            continue;
+        }
+        if let Some(bindings) = unit
+            .shape_obligations
+            .function_size_bindings
+            .get(&key.template)
+            .cloned()
+        {
+            let bindings = bindings
+                .into_iter()
+                .filter_map(|mut binding| {
+                    let parameter = original.get(usize::try_from(binding.parameter).ok()?)?;
+                    let ordinal = function
+                        .type_params
+                        .iter()
+                        .position(|candidate| candidate.name == parameter.name && candidate.kind == parameter.kind)?;
+                    binding.parameter = u32::try_from(ordinal).ok()?;
+                    Some(binding)
+                })
+                .collect();
+            unit.shape_obligations
+                .function_size_bindings
+                .insert(*instance, bindings);
+        }
+        if let Some(relations) = unit.shape_obligations.functions.get(&key.template).cloned() {
+            unit.shape_obligations
+                .functions
+                .insert(*instance, relations);
+        }
+    }
     // Loaded typed HIR is proof input, not permission to reuse a producer's
     // compilation policy. Requalify required device scopes under this build.
     let mut helpers = if config.device_mode == crate::driver::DeviceMode::Eligible {
