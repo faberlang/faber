@@ -2,6 +2,30 @@ use super::*;
 use radix_types::{GenericPolicyArg, IndexExpr, Primitive};
 
 #[test]
+fn non_type_application_arguments_are_unsafe() {
+    let mut types = TypeTable::new();
+    let number = types.primitive(Primitive::Numerus);
+    let size = types.intern_index(IndexExpr::Literal(3));
+    let arguments = [
+        (AppliedArg::Type(number), false),
+        (AppliedArg::Size(size), true),
+        (AppliedArg::Via(GenericPolicyArg::Policy(Symbol(0))), true),
+        (AppliedArg::Via(GenericPolicyArg::Param(Symbol(1))), true),
+    ];
+    for (argument, expected) in arguments {
+        let application = types.intern(Type::Applied(number, vec![argument]));
+        let actual = unsafe_argument(
+            &types,
+            application,
+            &FxHashMap::default(),
+            &mut Vec::new(),
+            &FxHashMap::default(),
+        );
+        assert_eq!(actual, expected, "{argument:?}");
+    }
+}
+
+#[test]
 fn unsafe_argument_refuses_policy_arguments() {
     let mut types = TypeTable::new();
     let base = types.primitive(Primitive::Numerus);

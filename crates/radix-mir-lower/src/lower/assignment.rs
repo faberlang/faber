@@ -390,7 +390,6 @@ impl FunctionBuilder<'_> {
                     .rev()
                     .find(|candidate| candidate.id == local)
                     .map(|local| local.ty),
-                _ => None,
             },
             _ => None,
         }
