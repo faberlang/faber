@@ -228,7 +228,7 @@ An untagged stdin document has no manifest context and therefore reads as
 English unless `--from` or frontmatter selects another pack:
 
 ```bash
-printf 'main { print "ok" }\n' | faber convert --stdin --to la
+printf 'main { print "ok" }\n' | faber convert --to la -
 faber convert source.fab --from en --to la --stdout
 ```
 

@@ -1209,11 +1209,11 @@ fn convert_round_trip_preserves_the_kernel_head_in_every_locale() {
             // …and the trip back is the canonical document again.
             let back = faber()
                 .arg("convert")
-                .arg("--stdin")
                 .arg("--from")
                 .arg(locale)
                 .arg("--to")
                 .arg("en")
+                .arg("-")
                 .stdin(std::process::Stdio::piped())
                 .stdout(std::process::Stdio::piped())
                 .stderr(std::process::Stdio::piped())

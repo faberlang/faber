@@ -71,8 +71,9 @@ pub struct EmitArgs {
     #[arg(short = 'o', long = "output")]
     pub output: Option<PathBuf>,
 
-    /// Input file or package path; empty or a first argument of `-` selects stdin on the
-    /// single-file route. Consumers use the first element, not a batch of sources.
+    /// Input file or package path, or `-` to read one source document from stdin.
+    /// Consumers use the first element, not a batch of sources.
+    #[arg(required = true, value_name = "PATH")]
     pub input: Vec<String>,
 
     /// Library-home override for import resolution, shared with the other

@@ -134,7 +134,7 @@ fn cli_build_help_preserves_single_input_usage() {
         .expect("build subcommand");
     let help = build.render_long_help().to_string();
 
-    assert!(help.contains("Usage: faber build [OPTIONS] <INPUT>"));
+    assert!(help.contains("Usage: faber build [OPTIONS] [PATH]"));
     assert!(!help.contains("Usage: faber build [OPTIONS] <INPUT>..."));
 }
 
@@ -823,7 +823,7 @@ fn cli_build_rejects_extra_direct_inputs() {
         .expect_err("build extra direct inputs");
     let rendered = error.to_string();
     assert!(rendered.contains("unexpected argument 'other.fab'"));
-    assert!(rendered.contains("Usage: faber build [OPTIONS] <INPUT>"));
+    assert!(rendered.contains("Usage: faber build [OPTIONS] [PATH]"));
 }
 
 #[test]
@@ -874,7 +874,6 @@ fn cli_format_default_mode_is_report_only() {
     assert!(!args.write);
     assert!(!args.check);
     assert!(!args.stdout);
-    assert!(!args.stdin);
 }
 
 #[test]
@@ -897,13 +896,147 @@ fn cli_rejects_format_write_with_check() {
 }
 
 #[test]
-fn cli_rejects_format_stdin_with_write_or_stdout() {
-    for other in ["--write", "--stdout"] {
-        let error = Cli::try_parse_from(["faber", "format", "--stdin", other])
-            .expect_err("format --stdin conflicts with the other modes");
-        let rendered = error.to_string();
-        assert!(rendered.contains("--stdin"), "{rendered}");
-        assert!(rendered.contains(other), "{rendered}");
+fn cli_path_defaults_to_current_directory() {
+    let check = Cli::try_parse_from(["faber", "check"]).expect("parse bare check");
+    let Some(crate::cli::Command::Check(check_args)) = check.command else {
+        panic!("expected check subcommand");
+    };
+    assert_eq!(check_args.input, vec!["."]);
+
+    let build = Cli::try_parse_from(["faber", "build"]).expect("parse bare build");
+    let Some(crate::cli::Command::Build(build_args)) = build.command else {
+        panic!("expected build subcommand");
+    };
+    assert_eq!(build_args.input, ".");
+
+    let doc = Cli::try_parse_from(["faber", "doc"]).expect("parse bare doc");
+    let Some(crate::cli::Command::Doc(doc_args)) = doc.command else {
+        panic!("expected doc subcommand");
+    };
+    assert_eq!(doc_args.input, std::path::PathBuf::from("."));
+
+    let cost = Cli::try_parse_from(["faber", "cost"]).expect("parse bare cost");
+    let Some(crate::cli::Command::Cost(cost_args)) = cost.command else {
+        panic!("expected cost subcommand");
+    };
+    assert_eq!(cost_args.input, vec!["."]);
+
+    let verify =
+        Cli::try_parse_from(["faber", "library", "verify"]).expect("parse bare library verify");
+    let Some(crate::cli::Command::Library(crate::cli::LibraryArgs {
+        command: crate::cli::LibraryCommand::Verify(verify_args),
+    })) = verify.command
+    else {
+        panic!("expected library verify subcommand");
+    };
+    assert_eq!(verify_args.input, std::path::PathBuf::from("."));
+
+    let mut root = Cli::command();
+    for name in [
+        "build", "check", "doc", "cost", "emit", "run", "test", "init",
+    ] {
+        let help = root
+            .find_subcommand_mut(name)
+            .unwrap_or_else(|| panic!("{name} subcommand"))
+            .render_help()
+            .to_string();
+        assert!(
+            help.contains("PATH"),
+            "{name} help must use PATH placeholder:\n{help}"
+        );
+    }
+}
+
+#[test]
+fn cli_explicit_stdin_and_mixed_input_validation() {
+    // Emit and source-reading debug phases require explicit input (never silently block on stdin).
+    assert!(Cli::try_parse_from(["faber", "emit"]).is_err());
+    for phase in ["lex", "parse", "hir", "mir", "cli-ir"] {
+        assert!(
+            Cli::try_parse_from(["faber", "debug", phase]).is_err(),
+            "debug {phase} without input must fail"
+        );
+        Cli::try_parse_from(["faber", "debug", phase, "-"])
+            .unwrap_or_else(|err| panic!("debug {phase} - must parse: {err}"));
+    }
+    // `debug hir --load <file>` stays valid without a source path, while non-HIR phases reject `--load`.
+    for non_hir in ["lex", "parse", "mir", "cli-ir"] {
+        assert!(
+            Cli::try_parse_from(["faber", "debug", non_hir, "--load", "unit.fhir"]).is_err(),
+            "debug {non_hir} must reject --load"
+        );
+    }
+    let hir_load = Cli::try_parse_from(["faber", "debug", "hir", "--load", "unit.fhir"])
+        .expect("debug hir --load must parse without source path");
+    let Some(crate::cli::Command::Debug(crate::cli::DebugArgs {
+        command: crate::cli::DebugCommand::Hir(hir_args),
+    })) = hir_load.command
+    else {
+        panic!("expected debug hir subcommand");
+    };
+    assert_eq!(hir_args.load, Some(std::path::PathBuf::from("unit.fhir")));
+    assert!(hir_args.input.is_empty());
+
+    // Retired `--stdin` flag is rejected on format and convert.
+    assert!(Cli::try_parse_from(["faber", "format", "--stdin"]).is_err());
+    assert!(Cli::try_parse_from(["faber", "convert", "--to", "la", "--stdin"]).is_err());
+
+    // Explicit `-` parses on format, convert, check, and emit.
+    let fmt_dash = Cli::try_parse_from(["faber", "format", "-"]).expect("parse format -");
+    let Some(crate::cli::Command::Format(fmt_args)) = fmt_dash.command else {
+        panic!("expected format subcommand");
+    };
+    assert_eq!(fmt_args.paths, vec![std::path::PathBuf::from("-")]);
+
+    // Helper rejects mixed `-` + path in both orders for source commands.
+    assert!(
+        crate::commands::validate_source_inputs(&["-".into(), "a.fab".into()], "check").is_err()
+    );
+    assert!(
+        crate::commands::validate_source_inputs(&["a.fab".into(), "-".into()], "check").is_err()
+    );
+    assert!(crate::commands::validate_source_inputs(&["-".into()], "check").is_ok());
+
+    // Helper resolves sole `-` for format/convert and rejects mixed paths or mode flags.
+    let (paths, is_stdin) =
+        crate::commands::resolve_rewrite_stdin(vec!["-".into()], false, false, false, "format")
+            .expect("sole - resolves to stdin");
+    assert!(paths.is_empty() && is_stdin);
+    assert!(
+        crate::commands::resolve_rewrite_stdin(
+            vec!["-".into(), "a.fab".into()],
+            false,
+            false,
+            false,
+            "format"
+        )
+        .is_err()
+    );
+    assert!(
+        crate::commands::resolve_rewrite_stdin(
+            vec!["a.fab".into(), "-".into()],
+            false,
+            false,
+            false,
+            "format"
+        )
+        .is_err()
+    );
+    for (check, stdout, write) in [
+        (true, false, false),
+        (false, true, false),
+        (false, false, true),
+    ] {
+        assert!(
+            crate::commands::resolve_rewrite_stdin(
+                vec!["-".into()],
+                check,
+                stdout,
+                write,
+                "format"
+            )
+            .is_err()
+        );
     }
 }
 
@@ -924,37 +1057,6 @@ fn format_help_states_report_default_and_write_flag() {
         words.contains("Write formatted source back to the file (default is report-only)"),
         "{format}"
     );
-}
-
-#[test]
-fn cli_parses_format_stdin_flag() {
-    let format = Cli::try_parse_from(["faber", "format", "--stdin"]).expect("parse format --stdin");
-    let Some(crate::cli::Command::Format(args)) = format.command else {
-        panic!("expected format subcommand");
-    };
-    assert!(args.stdin);
-    assert!(args.paths.is_empty());
-}
-
-#[test]
-fn cli_rejects_format_stdin_with_paths() {
-    let error = Cli::try_parse_from(["faber", "format", "--stdin", "main.fab"])
-        .expect_err("format --stdin takes no paths");
-    let rendered = error.to_string();
-    assert!(rendered.contains("--stdin"));
-    assert!(
-        rendered.contains("[PATH]"),
-        "the conflict must name the path argument: {rendered}"
-    );
-}
-
-#[test]
-fn cli_rejects_format_stdin_with_check() {
-    let error = Cli::try_parse_from(["faber", "format", "--stdin", "--check"])
-        .expect_err("format --stdin conflicts with --check");
-    let rendered = error.to_string();
-    assert!(rendered.contains("--stdin"));
-    assert!(rendered.contains("--check"));
 }
 
 #[test]
@@ -1331,9 +1433,12 @@ fn cli_rejects_unknown_subcommand() {
 }
 
 #[test]
-fn cli_rejects_build_without_input() {
-    let err = Cli::try_parse_from(["faber", "build"]).expect_err("build requires an input");
-    assert_eq!(err.kind(), clap::error::ErrorKind::MissingRequiredArgument);
+fn cli_build_defaults_to_current_directory() {
+    let cli = Cli::try_parse_from(["faber", "build"]).expect("build defaults to current dir");
+    let Some(crate::cli::Command::Build(args)) = cli.command else {
+        panic!("expected build subcommand");
+    };
+    assert_eq!(args.input, ".");
 }
 
 #[test]
@@ -1572,8 +1677,8 @@ fn convert_installs_embedded_library_fallback_and_probes_input() {
         "convert must install the embedded library fallback"
     );
 
-    let cli = Cli::try_parse_from(["faber", "convert", "--to", "la", "--stdin"])
-        .expect("parse convert stdin");
+    let cli =
+        Cli::try_parse_from(["faber", "convert", "--to", "la", "-"]).expect("parse convert stdin");
     assert!(
         cli.command
             .expect("convert stdin subcommand")

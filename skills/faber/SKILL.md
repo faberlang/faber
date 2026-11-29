@@ -374,7 +374,7 @@ Before diagnosing syntax, generating source, or translating an exemplar:
 The product default for an untagged file, package, stdin source or `faber -c` source
 is `en`; there is no Latin exception on any route, so a Latin file must say
 `locale = "la"` in frontmatter or the package
-manifest. `format --stdin` and `convert --stdin` also default to `en`. Converting between locale
+manifest. `format -` and `convert --to <locale> -` also default to `en`. Converting between locale
 surfaces is `faber convert <path> --to <LOCALE>` — not `format` (formatting
 reflows; converting translates the surface; both report only until `--write`). Code locale and diagnostics
 locale are separate; error-message language is not evidence of source locale.
@@ -398,7 +398,7 @@ main {
 Use these live routes:
 
 ```bash
-printf 'main { print "ok" }\n' | faber convert --stdin --to la
+printf 'main { print "ok" }\n' | faber convert --to la -
 faber convert source.fab --to la --stdout
 faber convert source.fab --from en --to la --stdout  # repair stale metadata
 faber convert src/ --to zh-Hans             # report only

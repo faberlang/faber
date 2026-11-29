@@ -129,7 +129,7 @@ Common flows:
     faber format path/to/file.fab --stdout
     faber convert path/to/file.fab --to la --stdout
     faber convert path/to/file.fab --from en --to la --stdout
-    printf 'main { print "ok" }\n' | faber convert --stdin --to la
+    printf 'main { print "ok" }\n' | faber convert --to la -
 
     `format` selects each file's source locale from frontmatter, then the
     package manifest, then product-default `en`; `<stdin>` uses `en` without

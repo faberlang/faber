@@ -383,21 +383,78 @@ pub fn run() {
     dispatch(command);
 }
 
+/// Reject mixing explicit stdin (`-`) with filesystem paths in either order.
+pub(crate) fn validate_source_inputs(input: &[String], command_name: &str) -> Result<(), String> {
+    if input.len() > 1 && input.iter().any(|item| item == "-") {
+        return Err(format!(
+            "`{command_name}` cannot mix `-` (stdin) with file or package paths"
+        ));
+    }
+    Ok(())
+}
+
+/// Resolve `-` stdin selection for `format` and `convert`, rejecting mixed paths or modes.
+pub(crate) fn resolve_rewrite_stdin(
+    paths: Vec<std::path::PathBuf>,
+    check: bool,
+    stdout: bool,
+    write: bool,
+    command_name: &str,
+) -> Result<(Vec<std::path::PathBuf>, bool), String> {
+    let has_stdin = paths
+        .iter()
+        .any(|path| path.as_path() == std::path::Path::new("-"));
+    if !has_stdin {
+        return Ok((paths, false));
+    }
+    if paths.len() > 1 {
+        return Err(format!(
+            "`{command_name}` cannot mix `-` (stdin) with file or directory paths"
+        ));
+    }
+    if check || stdout || write {
+        return Err(format!(
+            "`{command_name} -` cannot be combined with `--check`, `--write`, or `--stdout`"
+        ));
+    }
+    Ok((Vec::new(), true))
+}
+
+fn reject_mixed_stdin(input: &[String], command_name: &str) {
+    if let Err(message) = validate_source_inputs(input, command_name) {
+        eprintln!("error: {message}");
+        exit_status::exit_usage();
+    }
+}
+
 /// Dispatch commands whose public spelling is intentionally limited to the developer namespace.
 fn dispatch_debug_command(command: crate::cli::DebugCommand) {
     use crate::cli::DebugCommand;
 
     match command {
-        DebugCommand::Lex(args) => cmd_inspect_lex(&args.input),
-        DebugCommand::Parse(args) => cmd_inspect_parse(&args.input),
-        DebugCommand::Hir(args) => cmd_inspect_hir(&args.input, args.load),
+        DebugCommand::Lex(args) => {
+            reject_mixed_stdin(&args.input, "debug lex");
+            cmd_inspect_lex(&args.input);
+        }
+        DebugCommand::Parse(args) => {
+            reject_mixed_stdin(&args.input, "debug parse");
+            cmd_inspect_parse(&args.input);
+        }
+        DebugCommand::Hir(args) => {
+            reject_mixed_stdin(&args.input, "debug hir");
+            cmd_inspect_hir(&args.input, args.load);
+        }
         #[cfg(feature = "run")]
         DebugCommand::Mir(args) => {
-            cmd_inspect_mir(&args.input.input, args.library.library_home.as_deref())
+            reject_mixed_stdin(&args.input.input, "debug mir");
+            cmd_inspect_mir(&args.input.input, args.library.library_home.as_deref());
         }
         #[cfg(not(feature = "run"))]
         DebugCommand::Mir(_) => exit_runner_feature_unavailable("debug mir"),
-        DebugCommand::CliIr(args) => cmd_inspect_cli_ir(&args.input),
+        DebugCommand::CliIr(args) => {
+            reject_mixed_stdin(&args.input, "debug cli-ir");
+            cmd_inspect_cli_ir(&args.input);
+        }
         DebugCommand::Abi(args) => abi::cmd_abi(args),
         DebugCommand::DeviceKernels(args) => cmd_device_kernels(&args),
     }
@@ -548,6 +605,7 @@ fn dispatch(command: Command) {
         Command::Debug(args) => dispatch_debug_command(args.command),
         Command::Emit(args) => {
             reject_in_memory_engine(Some(args.target));
+            reject_mixed_stdin(&args.input, "emit");
             let fhir_package_input = args.target == crate::cli::FaberCliTarget::HirFhir
                 && is_fhir_package_input(&args.input, args.package);
             let emit_command = EmitCommand {
@@ -612,29 +670,59 @@ fn dispatch(command: Command) {
                 emit::cmd_emit_with_locale(emit_command, args.threads, args.format, args.linter);
             }
         }
-        Command::Convert(args) => cmd_convert(&convert::ConvertCommand {
-            diagnostic_mode: diagnostic_mode(args.no_diagnostics),
-            paths: args.paths,
-            library_home: args.library.library_home,
-            to: args.to,
-            from: args.from,
-            check: args.check,
-            stdout: args.stdout,
-            write: args.write,
-            stdin: args.stdin,
-            normalize_kernel_heads: args.normalize_kernel_heads,
-        }),
-        Command::Format(args) => cmd_format(&format::FormatCommand {
-            diagnostic_mode: diagnostic_mode(args.no_diagnostics),
-            paths: args.paths,
-            library_home: args.library.library_home,
-            check: args.check,
-            stdout: args.stdout,
-            write: args.write,
-            stdin: args.stdin,
-            width: args.width.and_then(std::num::NonZeroU32::new),
-            normalize_kernel_heads: args.normalize_kernel_heads,
-        }),
+        Command::Convert(args) => {
+            let (paths, stdin) = match resolve_rewrite_stdin(
+                args.paths,
+                args.check,
+                args.stdout,
+                args.write,
+                "convert",
+            ) {
+                Ok(resolved) => resolved,
+                Err(message) => {
+                    eprintln!("error: {message}");
+                    exit_status::exit_usage();
+                }
+            };
+            cmd_convert(&convert::ConvertCommand {
+                diagnostic_mode: diagnostic_mode(args.no_diagnostics),
+                paths,
+                library_home: args.library.library_home,
+                to: args.to,
+                from: args.from,
+                check: args.check,
+                stdout: args.stdout,
+                write: args.write,
+                stdin,
+                normalize_kernel_heads: args.normalize_kernel_heads,
+            });
+        }
+        Command::Format(args) => {
+            let (paths, stdin) = match resolve_rewrite_stdin(
+                args.paths,
+                args.check,
+                args.stdout,
+                args.write,
+                "format",
+            ) {
+                Ok(resolved) => resolved,
+                Err(message) => {
+                    eprintln!("error: {message}");
+                    exit_status::exit_usage();
+                }
+            };
+            cmd_format(&format::FormatCommand {
+                diagnostic_mode: diagnostic_mode(args.no_diagnostics),
+                paths,
+                library_home: args.library.library_home,
+                check: args.check,
+                stdout: args.stdout,
+                write: args.write,
+                stdin,
+                width: args.width.and_then(std::num::NonZeroU32::new),
+                normalize_kernel_heads: args.normalize_kernel_heads,
+            });
+        }
         Command::Host(args) => cmd_host(args.command),
         Command::Model(args) => cmd_model(args.command),
         Command::Update(args) => cmd_update(&args),
@@ -651,6 +739,7 @@ fn dispatch(command: Command) {
 /// the package route. Package compilation and optional target refusals remain in
 /// `faber_cli::package`; this function neither lowers nor executes a program itself.
 fn cmd_check(args: crate::cli::CheckArgs) {
+    reject_mixed_stdin(&args.input, "check");
     reject_reader_locale_without_package(args.source.locale.as_deref(), &args.input, args.package);
     validate_deny_codes(&args.deny);
     let check_target = args.target.map(crate::cli::FaberCliTarget::to_radix);

@@ -260,8 +260,8 @@ fn unreadable_stdin_exits_66() {
     let dir = tempfile::tempdir().expect("scratch");
     for args in [
         vec!["check", "-"],
-        vec!["format", "--stdin"],
-        vec!["convert", "--to", "la", "--stdin"],
+        vec!["format", "-"],
+        vec!["convert", "--to", "la", "-"],
     ] {
         let stdin = fs::File::open(dir.path()).expect("open directory");
         let (code, stderr) = faber_with_stdin(&args, Stdio::from(stdin));

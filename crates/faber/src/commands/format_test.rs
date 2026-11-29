@@ -759,7 +759,7 @@ fn format_stdin_preserves_comments_in_expression_owned_blocks() {
 
 fn run_faber_format_stdin(source: &str) -> (String, String, bool) {
     let mut child = Command::new(faber_binary())
-        .args(["format", "--stdin"])
+        .args(["format", "-"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -1236,7 +1236,7 @@ fn format_preserves_suite_hooks_in_every_mode() {
         HOOK_SOURCE
     );
 
-    let stdin = run_faber_capture(&["format", "--stdin"], Some(HOOK_SOURCE));
+    let stdin = run_faber_capture(&["format", "-"], Some(HOOK_SOURCE));
     assert!(
         stdin.status.success(),
         "{}",
@@ -1621,7 +1621,7 @@ fn format_text_modes_print_no_summary() {
     );
     assert_eq!(fs::read_to_string(&path).expect("read"), DRIFT_SOURCE);
 
-    let stdin_mode = run_faber_capture(&["format", "--stdin"], Some(DRIFT_SOURCE));
+    let stdin_mode = run_faber_capture(&["format", "-"], Some(DRIFT_SOURCE));
     assert_eq!(stdin_mode.status.code(), Some(0));
     assert_eq!(stdin_mode.stdout, stdout_mode.stdout);
 }
@@ -1676,7 +1676,7 @@ fn format_stdin_keeps_a_negated_glyph_membership_as_a_negation() {
 #[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn convert_keeps_membership_glyphs_across_locales() {
     let (stdout, stderr, success) = run_faber_capture_stdout(
-        &["convert", "--from", "en", "--to", "la", "--stdin"],
+        &["convert", "--from", "en", "--to", "la", "-"],
         MEMBERSHIP_EN_SOURCE,
     );
     assert!(success, "{stderr}");
@@ -1778,14 +1778,14 @@ fn format_width_invalid_manifest_value_is_refused() {
 fn format_width_stdin_uses_only_the_flag() {
     // Stdin has no package, so the source names its own locale.
     let source = format!("+++ toml\nlocale = \"la\"\n\n+++ faber\n{WIDTH_SOURCE}");
-    let plain = run_faber_capture(&["format", "--stdin"], Some(&source));
+    let plain = run_faber_capture(&["format", "-"], Some(&source));
     assert!(plain.status.success(), "{plain:?}");
     assert!(
         stdout_of(&plain).contains(
             "functio f(textus alpha, textus beta, textus gamma, textus delta) → textus {"
         )
     );
-    let wrapped = run_faber_capture(&["format", "--stdin", "--width", "40"], Some(&source));
+    let wrapped = run_faber_capture(&["format", "--width", "40", "-"], Some(&source));
     assert!(wrapped.status.success(), "{wrapped:?}");
     assert!(
         max_line(&stdout_of(&wrapped)) <= 40,
@@ -2253,11 +2253,11 @@ fn format_reindents_a_program_section_and_keeps_every_other_section() {
     let source = format!(
         "{header}+++ faber\n\n    functio f(numerus x) → numerus {{\n        redde x\n    }}\n\n    incipit {{\n        nota f(1)\n    }}\n"
     );
-    let (stdout, stderr, success) = run_faber_capture_stdout(&["format", "--stdin"], &source);
+    let (stdout, stderr, success) = run_faber_capture_stdout(&["format", "-"], &source);
     assert!(success, "{stderr}");
     let canonical_header = "+++ toml\norigin = \"extracted\"\nlocale = \"la\"\n\n+++ faber\nfunctio f(numerus x) → numerus {\n    redde x\n}\n\nincipit {\n    nota f(1)\n}\n\n+++ text stdout\n1  \n\n+++ text stderr\nwarn\n";
     assert_eq!(stdout, canonical_header);
-    let (again, stderr, success) = run_faber_capture_stdout(&["format", "--stdin"], &stdout);
+    let (again, stderr, success) = run_faber_capture_stdout(&["format", "-"], &stdout);
     assert!(success, "{stderr}");
     assert_eq!(
         again, stdout,

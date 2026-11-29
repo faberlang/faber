@@ -94,13 +94,13 @@ neither, check runs semantic analysis only.
 const FORMAT_LONG_ABOUT: &str = "\
 Format complete Faber source units through the canonical HIR re-emitter. Each
 file selects its source reader locale independently: frontmatter, then the
-package manifest, then the product default en. --stdin has no package context
-and therefore uses en when it has no frontmatter locale. Format preserves the
-frontmatter metadata and does not translate between reader locales. For source
-conversion use `faber convert --to <LOCALE>`. A local declaration must be inside
-a complete function or `main` unit; format does not accept fragments. Does not
-write unless `--write` is given: the default reports each file that would change
-and exits 1 when any would.
+package manifest, then the product default en. Reading from stdin (`-`) has no
+package context and therefore uses en when it has no frontmatter locale. Format
+preserves the frontmatter metadata and does not translate between reader locales.
+For source conversion use `faber convert --to <LOCALE>`. A local declaration must
+be inside a complete function or `main` unit; format does not accept fragments.
+Does not write unless `--write` is given: the default reports each file that
+would change and exits 1 when any would.
 
 Output is not wrapped: canonical lines keep no width limit. `--width N` (or the
 package manifest key `[format] width = N`) opts in to wrapping lines wider than
@@ -110,7 +110,7 @@ boundaries onto a new line; it never splits a token, string or comment, and
 never breaks where a newline changes meaning (annotation sugar, schema
 columns, the `if` of a guarded `throw`/`panic`, the `from` of copy-with-changes, a
 `return` value, `write` and extraction lists). An unbreakable span wider than N
-overflows. `--stdin` has no package, so only the flag applies.
+overflows. Reading from stdin (`-`) has no package, so only the flag applies.
 
 Library resolution: a library package's own `<provider>:*` imports resolve from
 its source root directly. External provider imports search `--library-home`
@@ -126,8 +126,8 @@ uses frontmatter, then its package manifest, then the product default en. --to
 is one command-wide target pack. Successful output replaces or inserts
 frontmatter `locale = \"<target>\"` while preserving unrelated metadata. Use a
 wrapper such as `main { let list<u32> values ← empty }` when probing a
-local declaration; fragments are not accepted. --stdout and --stdin emit one
-complete converted document. Does not write unless `--write` is given: the
+local declaration; fragments are not accepted. `--stdout` and `-` (stdin) emit
+one complete converted document. Does not write unless `--write` is given: the
 default (spelled `--check`) reports files that would change and exits 1 if any
 would.
 ";
@@ -283,7 +283,7 @@ pub struct Cli {
 #[derive(Subcommand, Debug)]
 pub enum Command {
     /// Compile a file or package and write output to disk
-    #[command(override_usage = "faber build [OPTIONS] <INPUT>")]
+    #[command(override_usage = "faber build [OPTIONS] [PATH]")]
     Build(BuildArgs),
 
     /// Verify a corpus case or suite against the sections in its input files
@@ -385,33 +385,52 @@ impl Command {
             Self::Perf(args) => (args.library.library_home.clone(), args.directory.clone()),
             Self::Check(args) => (
                 args.library.library_home.clone(),
-                args.input.first().map(PathBuf::from),
+                args.input
+                    .first()
+                    .filter(|s| s.as_str() != "-")
+                    .map(PathBuf::from),
             ),
             Self::Emit(args) => (
                 args.library.library_home.clone(),
-                args.input.first().map(PathBuf::from),
+                args.input
+                    .first()
+                    .filter(|s| s.as_str() != "-")
+                    .map(PathBuf::from),
             ),
             Self::Run(args) => (args.library.library_home.clone(), Some(args.path.clone())),
             Self::Test(args) => (args.library.library_home.clone(), Some(args.path.clone())),
             Self::Format(args) => (
                 args.library.library_home.clone(),
-                args.paths.first().cloned(),
+                args.paths
+                    .first()
+                    .filter(|p| p.as_path() != std::path::Path::new("-"))
+                    .cloned(),
             ),
             Self::Doc(args) => (args.library.library_home.clone(), Some(args.input.clone())),
             Self::Cost(args) => (
                 args.library.library_home.clone(),
-                args.input.first().map(PathBuf::from),
+                args.input
+                    .first()
+                    .filter(|s| s.as_str() != "-")
+                    .map(PathBuf::from),
             ),
             Self::Debug(DebugArgs {
                 command: DebugCommand::Mir(args),
             }) => (
                 args.library.library_home.clone(),
-                args.input.input.first().map(PathBuf::from),
+                args.input
+                    .input
+                    .first()
+                    .filter(|s| s.as_str() != "-")
+                    .map(PathBuf::from),
             ),
             Self::Corpus(args) => (args.library.library_home.clone(), Some(args.input.clone())),
             Self::Convert(args) => (
                 args.library.library_home.clone(),
-                args.paths.first().cloned(),
+                args.paths
+                    .first()
+                    .filter(|p| p.as_path() != std::path::Path::new("-"))
+                    .cloned(),
             ),
             Self::Library(LibraryArgs {
                 command: LibraryCommand::Check(args),
@@ -436,11 +455,7 @@ impl Command {
     #[cfg(test)]
     pub fn installs_embedded_library_fallback(&self) -> bool {
         match self {
-            Self::Check(args) => {
-                args.air
-                    || args.input.is_empty()
-                    || args.input.first().is_some_and(|input| input == "-")
-            }
+            Self::Check(args) => args.air || args.input.first().is_some_and(|input| input == "-"),
             Self::Emit(_) | Self::Format(_) | Self::Convert(_) | Self::Test(_) => true,
             Self::Build(args) => build_installs_embedded_library_fallback(args),
             _ => false,
@@ -497,7 +512,7 @@ pub enum DebugCommand {
     /// Parse source and output AST as JSON
     Parse(InputArgs),
     /// Lower AST to HIR and output as JSON
-    Hir(InputArgs),
+    Hir(HirInputArgs),
     /// Lower checked HIR to MIR and output a deterministic text dump
     Mir(MirInputArgs),
     /// Validate and output normalized CLI IR as JSON
@@ -512,7 +527,8 @@ pub enum DebugCommand {
 /// Device compiler inspection; never opens a runtime or executes user code.
 #[derive(clap::Args, Debug)]
 pub struct DeviceKernelsArgs {
-    /// Source file or package to inspect.
+    /// Source file or package to inspect (default: current directory).
+    #[arg(default_value = ".", value_name = "PATH")]
     pub input: PathBuf,
 }
 
@@ -550,9 +566,8 @@ pub struct DoctorArgs {
 /// Arguments for `faber doc`.
 #[derive(clap::Args, Debug)]
 pub struct DocArgs {
-    /// A `.fab` file, or a package directory / `faber.toml` (every package
-    /// source file under its source root)
-    #[arg(value_name = "PATH")]
+    /// A `.fab` file, or a package directory / `faber.toml` (default: current directory)
+    #[arg(default_value = ".", value_name = "PATH")]
     pub input: PathBuf,
 
     /// Emit one JSON document (`schema_version` 1) instead of plain text
@@ -579,7 +594,8 @@ pub struct FormatArgs {
     #[arg(long)]
     pub no_diagnostics: bool,
 
-    /// Files or directories to format (default: current package directory).
+    /// Files or directories to format (default: current package directory), or `-`
+    /// to read one source document from stdin and print the formatted result to stdout.
     ///
     /// Each root resolves the package that contains it (nearest faber.toml,
     /// walking up).
@@ -605,11 +621,6 @@ pub struct FormatArgs {
     /// Write formatted source back to the file (default is report-only)
     #[arg(long, conflicts_with_all = ["check", "stdout"])]
     pub write: bool,
-
-    /// Read exactly one source document from stdin and print the formatted
-    /// result to stdout (incompatible with path arguments and the other modes)
-    #[arg(long, conflicts_with_all = ["check", "write", "stdout", "paths"])]
-    pub stdin: bool,
 
     /// Wrap lines wider than N display columns (indentation included) at
     /// legal token boundaries. Wins over the manifest `[format] width`; with
@@ -638,7 +649,8 @@ pub struct ConvertArgs {
     #[arg(long)]
     pub no_diagnostics: bool,
 
-    /// Files or directories to convert (default: current directory)
+    /// Files or directories to convert (default: current directory), or `-`
+    /// to read one source document from stdin and print the converted result to stdout
     #[arg(value_name = "PATH")]
     pub paths: Vec<PathBuf>,
 
@@ -669,11 +681,6 @@ pub struct ConvertArgs {
     /// Write converted source back to the file (default is report-only)
     #[arg(long, conflicts_with_all = ["check", "stdout"])]
     pub write: bool,
-
-    /// Read exactly one source document from stdin and print the converted
-    /// result to stdout (incompatible with path arguments and the other modes)
-    #[arg(long, conflicts_with_all = ["check", "write", "stdout", "paths"])]
-    pub stdin: bool,
 
     /// Normalize kernel declarations to the keyword head: every kernel
     /// written as `@ kernel fn name(..)` re-emits as `kernel name(..) [mode]`,
@@ -753,8 +760,8 @@ pub struct BuildArgs {
     #[command(flatten)]
     pub source: SourcePolicyArgs,
 
-    /// Input file or package path
-    #[arg(value_name = "INPUT")]
+    /// Input file or package path (default: current directory)
+    #[arg(default_value = ".", value_name = "PATH")]
     pub input: String,
 
     /// Library-home override for import resolution (`LibraryHomeArgs`);
@@ -769,7 +776,7 @@ pub struct BuildArgs {
 #[derive(clap::Args, Debug)]
 pub struct PerfArgs {
     /// Scenario directory, corpus suite directory, or single `.fab` file (required unless `--compare` or `--report` is used)
-    #[arg(value_name = "DIR", required_unless_present_any = ["compare", "report"])]
+    #[arg(value_name = "PATH", required_unless_present_any = ["compare", "report"])]
     pub directory: Option<PathBuf>,
 
     /// Library-home override for package compilation; `None` defers to each package manifest.
@@ -869,6 +876,7 @@ pub enum PerfRemote {
 pub struct CorpusArgs {
     /// Faber source, package directory, or suite directory containing corpus.toml. The
     /// expected output is read from the input's own sections (`+++ text stdout`, ...)
+    #[arg(value_name = "PATH")]
     pub input: PathBuf,
 
     /// Library-home override forwarded to source-running case commands; `None` uses each case manifest.
@@ -908,19 +916,28 @@ pub struct CorpusArgs {
     pub device: String,
 }
 
-/// Shared source-input grammar for phase inspection commands.
+/// Shared source-input grammar for phase inspection commands (`lex`, `parse`, `mir`, `cli-ir`).
 ///
 /// These commands inspect one source rather than a linked package. `commands/mod.rs` delegates
-/// lex/parse/HIR/CLI inspection to compiler services; MIR inspection uses analyzed input. Path
+/// lex/parse/CLI inspection to compiler services; MIR inspection uses analyzed input. Path
 /// reading and service failures are diagnosed by those adapters, not clap.
 #[derive(clap::Args, Debug)]
 pub struct InputArgs {
-    /// Load an analyzed `.fhir` unit instead of lowering source input (HIR only).
+    /// Input file path, or `-` to read one source document from stdin
+    #[arg(required = true, value_name = "PATH")]
+    pub input: Vec<String>,
+}
+
+/// Source or analyzed-artifact input grammar for `faber debug hir`.
+#[derive(clap::Args, Debug)]
+pub struct HirInputArgs {
+    /// Load an analyzed `.fhir` unit instead of lowering source input.
     /// `None` selects source inspection.
     #[arg(long, value_name = "FILE")]
     pub load: Option<PathBuf>,
 
-    /// Input file path, or '-' / omitted for stdin
+    /// Input file path, or `-` to read one source document from stdin
+    #[arg(required_unless_present = "load", value_name = "PATH")]
     pub input: Vec<String>,
 }
 
@@ -993,7 +1010,8 @@ pub struct CostArgs {
     #[arg(long)]
     pub package: bool,
 
-    /// Input file or package path
+    /// Input file or package path (default: current directory)
+    #[arg(default_value = ".", value_name = "PATH")]
     pub input: Vec<String>,
 
     /// Library-home override for import resolution (`LibraryHomeArgs`).
@@ -1110,7 +1128,8 @@ pub struct CheckArgs {
     #[arg(short = 't', long = "target", value_enum, conflicts_with_all = ["air"])]
     pub target: Option<FaberCliTarget>,
 
-    /// Input file or package path, or '-' / omitted for stdin
+    /// Input file or package path (default: current directory), or `-` for stdin
+    #[arg(default_value = ".", value_name = "PATH")]
     pub input: Vec<String>,
 
     /// Library-home override for import resolution (`LibraryHomeArgs`);
@@ -1124,7 +1143,7 @@ pub struct CheckArgs {
 #[derive(clap::Args, Debug)]
 pub struct InitArgs {
     /// Target directory for the new package
-    #[arg(default_value = ".")]
+    #[arg(default_value = ".", value_name = "PATH")]
     pub path: PathBuf,
 }
 
@@ -1253,7 +1272,7 @@ pub struct RunArgs {
     pub no_diagnostics: bool,
 
     /// Path to run (defaults to current directory)
-    #[arg(default_value = ".")]
+    #[arg(default_value = ".", value_name = "PATH")]
     pub path: PathBuf,
 
     /// Library-home override for import resolution (`LibraryHomeArgs`);
@@ -1438,7 +1457,7 @@ pub struct TestArgs {
     pub no_diagnostics: bool,
 
     /// Package path or single `.fab` / `.proba` file to test
-    #[arg(default_value = ".")]
+    #[arg(default_value = ".", value_name = "PATH")]
     pub path: PathBuf,
 
     /// Library-home override for import resolution (`LibraryHomeArgs`);

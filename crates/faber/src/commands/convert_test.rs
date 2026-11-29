@@ -830,7 +830,7 @@ fn convert_from_override_reads_mislabeled_english_source() {
 
 fn run_faber_convert_stdin(to: &str, source: &str) -> (String, String, bool) {
     let mut child = Command::new(faber_binary())
-        .args(["convert", "--to", to, "--stdin"])
+        .args(["convert", "--to", to, "-"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -1574,7 +1574,7 @@ fn cli_convert_default_mode_is_report_only() {
     let Some(crate::cli::Command::Convert(args)) = cli.command else {
         panic!("expected convert command");
     };
-    assert!(!args.write && !args.check && !args.stdout && !args.stdin);
+    assert!(!args.write && !args.check && !args.stdout);
 }
 
 #[test]
@@ -1584,8 +1584,6 @@ fn cli_convert_modes_conflict() {
         ["--write", "--check"],
         ["--write", "--stdout"],
         ["--check", "--stdout"],
-        ["--stdin", "--write"],
-        ["--stdin", "--stdout"],
     ] {
         let result =
             crate::cli::Cli::try_parse_from(["faber", "convert", "--to", "en", pair[0], pair[1]]);
