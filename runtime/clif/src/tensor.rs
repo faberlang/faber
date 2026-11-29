@@ -37,10 +37,11 @@
 
 use radix_runtime_contract::tensor::{
     ERR_ACCIPE_INVALID_INDEX, ERR_BROADCAST_SHAPE, ERR_CREA_INVALID_SHAPE,
-    ERR_ELEMENT_COUNT_OVERFLOW, ERR_INDEX_OUT_OF_BOUNDS, ERR_MATMUL_ARGUMENT_RANK,
-    ERR_MATMUL_BATCH_DIMENSION, ERR_MATMUL_INNER_DIMENSION, ERR_MATMUL_RECEIVER_RANK,
-    ERR_PONDE_INVALID_INDEX, ERR_TENSOR_COPY_INTO_SHAPE_MISMATCH, tensor_flat_offset,
-    tensor_shape_element_count,
+    ERR_ELEMENT_COUNT_OVERFLOW, ERR_FORMA_LAYOUT_NOT_VIEWABLE, ERR_FORMA_RESHAPE_COUNT,
+    ERR_INDEX_OUT_OF_BOUNDS, ERR_MATMUL_ARGUMENT_RANK, ERR_MATMUL_BATCH_DIMENSION,
+    ERR_MATMUL_INNER_DIMENSION, ERR_MATMUL_RECEIVER_RANK, ERR_NEGATIVE_DIM,
+    ERR_PONDE_INVALID_INDEX, ERR_SECTIO_INVALID_SLICE_BOUNDS, ERR_TENSOR_COPY_INTO_SHAPE_MISMATCH,
+    ERR_TENSOR_EDGE_READ_ONLY, tensor_flat_offset, tensor_shape_element_count,
 };
 use radix_runtime_contract::trap::TrapKind;
 use radix_runtime_contract::trap::text::{
@@ -53,7 +54,9 @@ use crate::arena_region::{
 };
 use allocator_api2::boxed::Box as RegionBox;
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use crate::{Arena, List, exit_trap, list_new_from, list_ref, text_new};
 
@@ -124,6 +127,7 @@ impl DenseKind {
 }
 
 /// Checked row-padded layout for a packed tensor allocation.
+#[derive(Clone, Copy)]
 struct PackedLayout {
     len: usize,
     inner: usize,
@@ -169,11 +173,12 @@ impl PackedLayout {
 
 /// Row-padded packed cells: the shared backing of the packed ABI's coordinate
 /// and linear access.
+#[derive(Clone)]
 struct PackedStorage {
     layout: PackedLayout,
     width: u8,
     signed: bool,
-    words: RegionVec<u32>,
+    words: Rc<RefCell<RegionVec<u32>>>,
 }
 
 impl PackedStorage {
@@ -184,7 +189,7 @@ impl PackedStorage {
             layout,
             width,
             signed,
-            words,
+            words: Rc::new(RefCell::new(words)),
         })
     }
 
@@ -207,7 +212,7 @@ impl PackedStorage {
             layout,
             width,
             signed,
-            words,
+            words: Rc::new(RefCell::new(words)),
         }
     }
 
@@ -227,10 +232,11 @@ impl PackedStorage {
         let mut remaining = u32::from(self.width);
         let mut shift = 0;
         let mut value = 0u64;
+        let words = self.words.borrow();
         while remaining != 0 {
             let take = remaining.min(32 - bit);
             let mask = (1u64 << take) - 1;
-            value |= ((u64::from(self.words[word]) >> bit) & mask) << shift;
+            value |= ((u64::from(words[word]) >> bit) & mask) << shift;
             remaining -= take;
             shift += take;
             word += 1;
@@ -272,11 +278,12 @@ impl PackedStorage {
         };
         let mut remaining = u32::from(self.width);
         let mut shift = 0;
+        let mut words = self.words.borrow_mut();
         while remaining != 0 {
             let take = remaining.min(32 - bit);
             let mask = ((1u64 << take) - 1) as u32;
-            self.words[word] =
-                (self.words[word] & !(mask << bit)) | (((value >> shift) as u32 & mask) << bit);
+            words[word] =
+                (words[word] & !(mask << bit)) | (((value >> shift) as u32 & mask) << bit);
             remaining -= take;
             shift += take;
             word += 1;
@@ -308,17 +315,278 @@ fn zero_row_padding(words: &mut [u32], layout: &PackedLayout, width: u8) {
 
 /// One packed host tensor: a shape over row-padded packed cells, reached only
 /// through the packed ABI entries.
+#[derive(Clone)]
+struct PackedView {
+    axes: Vec<(usize, usize)>,
+    constant_rows: usize,
+    outer_dims: Vec<usize>,
+}
+
+impl PackedView {
+    fn source_row(&self, mut view_row: usize) -> usize {
+        let mut row = self.constant_rows;
+        for axis in (0..self.axes.len()).rev() {
+            let extent = self.outer_dims[axis];
+            let coordinate = view_row % extent;
+            view_row /= extent;
+            let (stride, base) = self.axes[axis];
+            row += base + coordinate * stride;
+        }
+        row
+    }
+}
+
 struct PackedTensor {
     shape: RegionVec<i64>,
     storage: PackedStorage,
+    view: Option<PackedView>,
 }
 
 impl PackedTensor {
+    fn logical_len(&self) -> usize {
+        tensor_shape_element_count(&self.shape).unwrap_or(0)
+    }
+
+    fn map_offset(&self, index: usize) -> Option<usize> {
+        if index >= self.logical_len() {
+            return None;
+        }
+        let inner = self.storage.layout.inner;
+        if inner == 0 {
+            return None;
+        }
+        let row = index / inner;
+        let source_row = self.view.as_ref().map_or(row, |view| view.source_row(row));
+        source_row.checked_mul(inner)?.checked_add(index % inner)
+    }
+
+    fn get(&self, index: usize) -> Option<i64> {
+        self.storage.get(self.map_offset(index)?)
+    }
+
+    fn set(&mut self, index: usize, tag: i32, bits: i64) -> Result<(), &'static str> {
+        if self.view.is_some() {
+            return Err(ERR_TENSOR_EDGE_READ_ONLY);
+        }
+        self.storage.set(index, tag, bits)
+    }
+
+    fn view_with_shape(&self, alloc: RegionAllocator, shape: &[i64], view: PackedView) -> Self {
+        Self {
+            shape: collect(alloc, shape.iter().copied()),
+            storage: self.storage.clone(),
+            view: Some(view),
+        }
+    }
+
+    fn reshape(&self, alloc: RegionAllocator, shape: &[i64]) -> Result<Self, &'static str> {
+        let layout = PackedLayout::new(shape, self.storage.width, self.storage.signed)
+            .ok_or(ERR_ELEMENT_COUNT_OVERFLOW)?;
+        if layout.len != self.logical_len() {
+            return Err(ERR_FORMA_RESHAPE_COUNT);
+        }
+        if layout.inner != self.storage.layout.inner {
+            return Err(ERR_FORMA_LAYOUT_NOT_VIEWABLE);
+        }
+        if self.view.is_some() && shape != self.shape.as_slice() {
+            return Err(ERR_FORMA_LAYOUT_NOT_VIEWABLE);
+        }
+        Ok(Self {
+            shape: collect(alloc, shape.iter().copied()),
+            storage: self.storage.clone(),
+            view: self.view.clone(),
+        })
+    }
+
+    fn composed_axes(&self) -> (Vec<(usize, usize)>, usize) {
+        if let Some(view) = &self.view {
+            return (view.axes.clone(), view.constant_rows);
+        }
+        let mut axes = vec![(0, 0); self.shape.len().saturating_sub(1)];
+        let mut stride = 1usize;
+        for axis in (0..axes.len()).rev() {
+            axes[axis] = (stride, 0);
+            stride = stride.saturating_mul(self.shape[axis] as usize);
+        }
+        (axes, 0)
+    }
+
+    fn slice_axis0(
+        &self,
+        alloc: RegionAllocator,
+        start: i64,
+        end: i64,
+        step: i64,
+    ) -> Result<Self, &'static str> {
+        if step <= 0 {
+            return Err(ERR_SECTIO_INVALID_SLICE_BOUNDS);
+        }
+        let extent = usize::try_from(*self.shape.first().ok_or(ERR_INDEX_OUT_OF_BOUNDS)?)
+            .map_err(|_| ERR_INDEX_OUT_OF_BOUNDS)?;
+        let start = usize::try_from(start).map_err(|_| ERR_INDEX_OUT_OF_BOUNDS)?;
+        let end = usize::try_from(end).map_err(|_| ERR_INDEX_OUT_OF_BOUNDS)?;
+        let step = usize::try_from(step).map_err(|_| ERR_SECTIO_INVALID_SLICE_BOUNDS)?;
+        if end < start || end > extent {
+            return Err(ERR_INDEX_OUT_OF_BOUNDS);
+        }
+        if self.shape.len() == 1 && (start != 0 || end != extent || step != 1) {
+            return Err(ERR_FORMA_LAYOUT_NOT_VIEWABLE);
+        }
+        let range = end - start;
+        let mut shape = self.shape.to_vec();
+        shape[0] = (range / step + usize::from(range % step != 0)) as i64;
+        let (mut axes, constant_rows) = self.composed_axes();
+        if let Some((stride, base)) = axes.first_mut() {
+            *base = base
+                .checked_add(
+                    start
+                        .checked_mul(*stride)
+                        .ok_or(ERR_ELEMENT_COUNT_OVERFLOW)?,
+                )
+                .ok_or(ERR_ELEMENT_COUNT_OVERFLOW)?;
+            *stride = stride.checked_mul(step).ok_or(ERR_ELEMENT_COUNT_OVERFLOW)?;
+        }
+        let outer_dims = shape[..shape.len() - 1]
+            .iter()
+            .map(|&d| d as usize)
+            .collect();
+        Ok(self.view_with_shape(
+            alloc,
+            &shape,
+            PackedView {
+                axes,
+                constant_rows,
+                outer_dims,
+            },
+        ))
+    }
+
+    fn slice_nd(
+        &self,
+        alloc: RegionAllocator,
+        starts: &[i64],
+        ends: &[i64],
+        steps: &[i64],
+        keeps: &[bool],
+        inclusives: &[bool],
+    ) -> Result<Self, &'static str> {
+        let rank = self.shape.len();
+        if [
+            starts.len(),
+            ends.len(),
+            steps.len(),
+            keeps.len(),
+            inclusives.len(),
+        ]
+        .iter()
+        .any(|&n| n != rank)
+        {
+            return Err(ERR_SECTIO_INVALID_SLICE_BOUNDS);
+        }
+        let mut ranges = Vec::with_capacity(rank);
+        for axis in 0..rank {
+            if steps[axis] <= 0 {
+                return Err(ERR_SECTIO_INVALID_SLICE_BOUNDS);
+            }
+            let end = ends[axis]
+                .checked_add(i64::from(inclusives[axis]))
+                .ok_or(ERR_ELEMENT_COUNT_OVERFLOW)?;
+            let start = usize::try_from(starts[axis]).map_err(|_| ERR_INDEX_OUT_OF_BOUNDS)?;
+            let end = usize::try_from(end).map_err(|_| ERR_INDEX_OUT_OF_BOUNDS)?;
+            let step = usize::try_from(steps[axis]).map_err(|_| ERR_ELEMENT_COUNT_OVERFLOW)?;
+            let extent = self.shape[axis] as usize;
+            if end < start || end > extent {
+                return Err(ERR_INDEX_OUT_OF_BOUNDS);
+            }
+            if axis + 1 == rank {
+                if !keeps[axis] || end - start != extent || step != 1 {
+                    return Err(ERR_FORMA_LAYOUT_NOT_VIEWABLE);
+                }
+            } else if keeps[axis] && axis != 0 {
+                return Err(ERR_FORMA_LAYOUT_NOT_VIEWABLE);
+            }
+            if !keeps[axis] && start >= extent {
+                return Err(ERR_INDEX_OUT_OF_BOUNDS);
+            }
+            ranges.push((start, end, step));
+        }
+        let (source_axes, mut constant_rows) = self.composed_axes();
+        let mut axes = Vec::new();
+        let mut shape = Vec::with_capacity(rank);
+        for axis in 0..rank {
+            let (start, end, step) = ranges[axis];
+            if axis + 1 == rank {
+                shape.push(self.shape[axis]);
+                continue;
+            }
+            let (stride, base) = source_axes[axis];
+            let start_rows = base
+                .checked_add(
+                    start
+                        .checked_mul(stride)
+                        .ok_or(ERR_ELEMENT_COUNT_OVERFLOW)?,
+                )
+                .ok_or(ERR_ELEMENT_COUNT_OVERFLOW)?;
+            if !keeps[axis] {
+                constant_rows = constant_rows
+                    .checked_add(start_rows)
+                    .ok_or(ERR_ELEMENT_COUNT_OVERFLOW)?;
+                continue;
+            }
+            let range = end - start;
+            shape.push((range / step + usize::from(range % step != 0)) as i64);
+            axes.push((
+                stride.checked_mul(step).ok_or(ERR_ELEMENT_COUNT_OVERFLOW)?,
+                start_rows,
+            ));
+        }
+        let outer_dims = shape[..shape.len() - 1]
+            .iter()
+            .map(|&d| d as usize)
+            .collect();
+        Ok(self.view_with_shape(
+            alloc,
+            &shape,
+            PackedView {
+                axes,
+                constant_rows,
+                outer_dims,
+            },
+        ))
+    }
+
+    fn logical_words(&self) -> Vec<u32> {
+        let inner = self.storage.layout.inner;
+        let row_words = self.storage.layout.row_words;
+        if row_words == 0 {
+            return Vec::new();
+        }
+        let rows = self.shape[..self.shape.len().saturating_sub(1)]
+            .iter()
+            .map(|&d| d as usize)
+            .product::<usize>();
+        let mut result = Vec::with_capacity(rows.saturating_mul(row_words));
+        let words = self.storage.words.borrow();
+        for row in 0..rows {
+            let base_row = if inner == 0 {
+                row
+            } else {
+                self.view.as_ref().map_or(row, |view| view.source_row(row))
+            };
+            result.extend_from_slice(&words[base_row * row_words..(base_row + 1) * row_words]);
+        }
+        result
+    }
+
     /// A zero-initialized packed tensor under a checked shape, or `None` when
     /// no packed buffer can represent the shape.
     fn new(alloc: RegionAllocator, shape: RegionVec<i64>, width: u8, signed: bool) -> Option<Self> {
         let storage = PackedStorage::new(alloc, &shape, width, signed)?;
-        Some(Self { shape, storage })
+        Some(Self {
+            shape,
+            storage,
+            view: None,
+        })
     }
 }
 
@@ -1594,6 +1862,100 @@ pub unsafe extern "C" fn __faber_clif_v1_packed_tensor_create(
     }
 }
 
+/// Create a shared-backing packed reshape. The inner row extent must stay fixed;
+/// viewed tensors may only retain their current grouping of outer axes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_packed_tensor_reshape(
+    arena: *const Arena,
+    handle: i64,
+    shape: *mut List,
+) -> i64 {
+    let shape = unsafe { index_list(shape, ERR_NEGATIVE_DIM) };
+    let alloc = unsafe { allocator(arena) };
+    let view = match unsafe { host(arena) }
+        .get_packed(handle)
+        .reshape(alloc, &shape)
+    {
+        Ok(view) => view,
+        Err(error) => exit_trap(error, TrapKind::ProgramLogic),
+    };
+    unsafe { register_packed(arena, view, &[handle]) }
+}
+
+/// Create an affine axis-0 packed slice (start, end, positive step).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_packed_tensor_slice(
+    arena: *const Arena,
+    handle: i64,
+    start: i64,
+    end: i64,
+    step: i64,
+) -> i64 {
+    let alloc = unsafe { allocator(arena) };
+    let view = match unsafe { host(arena) }
+        .get_packed(handle)
+        .slice_axis0(alloc, start, end, step)
+    {
+        Ok(view) => view,
+        Err(error) => exit_trap(error, TrapKind::ProgramLogic),
+    };
+    unsafe { register_packed(arena, view, &[handle]) }
+}
+
+/// Create an affine multi-axis row view. The inner axis is kept whole; each
+/// list has one entry per axis and flags cross as TAG_BOOL cells.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_packed_tensor_slice_nd(
+    arena: *const Arena,
+    handle: i64,
+    starts: *mut List,
+    ends: *mut List,
+    steps: *mut List,
+    keeps: *mut List,
+    inclusives: *mut List,
+) -> i64 {
+    let starts = unsafe { index_list(starts, ERR_SECTIO_INVALID_SLICE_BOUNDS) };
+    let ends = unsafe { index_list(ends, ERR_SECTIO_INVALID_SLICE_BOUNDS) };
+    let steps = unsafe { index_list(steps, ERR_SECTIO_INVALID_SLICE_BOUNDS) };
+    let flags = |list: *mut List| -> Vec<bool> {
+        unsafe { cells_of(list) }
+            .into_iter()
+            .map(|(tag, value)| {
+                if tag == crate::TAG_BOOL && matches!(value, 0 | 1) {
+                    value != 0
+                } else {
+                    exit_trap(ERR_SECTIO_INVALID_SLICE_BOUNDS, TrapKind::ProgramLogic)
+                }
+            })
+            .collect()
+    };
+    let keeps = flags(keeps);
+    let inclusives = flags(inclusives);
+    let alloc = unsafe { allocator(arena) };
+    let view = match unsafe { host(arena) }.get_packed(handle).slice_nd(
+        alloc,
+        &starts,
+        &ends,
+        &steps,
+        &keeps,
+        &inclusives,
+    ) {
+        Ok(view) => view,
+        Err(error) => exit_trap(error, TrapKind::ProgramLogic),
+    };
+    unsafe { register_packed(arena, view, &[handle]) }
+}
+
+/// Transposition moves the packed inner row and always requires repacking.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_packed_tensor_transpose(
+    arena: *const Arena,
+    handle: i64,
+) -> i64 {
+    unsafe { host(arena) }.get_packed(handle);
+    exit_trap(ERR_FORMA_LAYOUT_NOT_VIEWABLE, TrapKind::ProgramLogic)
+}
+
 /// Checked packed read by coordinate list: the element's bits in the carrier
 /// form of its width, signed values sign-extended and unsigned values
 /// zero-extended. The failure contract matches the dense coordinate read.
@@ -1611,9 +1973,9 @@ pub unsafe extern "C" fn __faber_clif_v1_packed_tensor_get(
     let index = unsafe { index_list(index, ERR_ACCIPE_INVALID_INDEX) };
     // SAFETY: live arena; the handle names a registry tensor.
     let packed = unsafe { host(arena) }.get_packed(handle);
-    let offset = tensor_flat_offset(&packed.shape, &index)
-        .filter(|&offset| offset < packed.storage.layout.len);
-    match offset.and_then(|offset| packed.storage.get(offset)) {
+    let offset =
+        tensor_flat_offset(&packed.shape, &index).filter(|&offset| offset < packed.logical_len());
+    match offset.and_then(|offset| packed.get(offset)) {
         Some(bits) => bits,
         None => exit_trap(ERR_ACCIPE_INVALID_INDEX, TrapKind::ProgramLogic),
     }
@@ -1636,10 +1998,9 @@ pub unsafe extern "C" fn __faber_clif_v1_packed_tensor_index(
     let packed = unsafe { host(arena) }.get_packed(handle);
     let offset = usize::try_from(index)
         .ok()
-        .filter(|&offset| offset < packed.storage.layout.len)
+        .filter(|&offset| offset < packed.logical_len())
         .unwrap_or_else(|| exit_trap(ERR_INDEX_OUT_OF_BOUNDS, TrapKind::ProgramLogic));
     packed
-        .storage
         .get(offset)
         .unwrap_or_else(|| exit_trap(ERR_INDEX_OUT_OF_BOUNDS, TrapKind::ProgramLogic))
 }
@@ -1666,9 +2027,9 @@ pub unsafe extern "C" fn __faber_clif_v1_packed_tensor_set(
     // SAFETY: live arena; the handle names a registry tensor.
     let packed = unsafe { host(arena) }.get_packed_mut(handle);
     let offset = tensor_flat_offset(&packed.shape, &index)
-        .filter(|&offset| offset < packed.storage.layout.len)
+        .filter(|&offset| offset < packed.logical_len())
         .unwrap_or_else(|| exit_trap(ERR_PONDE_INVALID_INDEX, TrapKind::ProgramLogic));
-    if let Err(message) = packed.storage.set(offset, value_tag, value_bits) {
+    if let Err(message) = packed.set(offset, value_tag, value_bits) {
         exit_trap(message, TrapKind::ProgramLogic);
     }
 }
@@ -1691,9 +2052,9 @@ pub unsafe extern "C" fn __faber_clif_v1_packed_tensor_set_index(
     let packed = unsafe { host(arena) }.get_packed_mut(handle);
     let offset = usize::try_from(index)
         .ok()
-        .filter(|&offset| offset < packed.storage.layout.len)
+        .filter(|&offset| offset < packed.logical_len())
         .unwrap_or_else(|| exit_trap(ERR_INDEX_OUT_OF_BOUNDS, TrapKind::ProgramLogic));
-    if let Err(message) = packed.storage.set(offset, value_tag, value_bits) {
+    if let Err(message) = packed.set(offset, value_tag, value_bits) {
         exit_trap(message, TrapKind::ProgramLogic);
     }
 }
@@ -1736,7 +2097,7 @@ pub unsafe extern "C" fn __faber_clif_v1_packed_tensor_from_flat(
         None => exit_trap(ERR_ELEMENT_COUNT_OVERFLOW, TrapKind::ProgramLogic),
     };
     for (offset, &(tag, bits)) in cells.iter().enumerate() {
-        if let Err(message) = packed.storage.set(offset, tag, bits) {
+        if let Err(message) = packed.set(offset, tag, bits) {
             exit_trap(message, TrapKind::ProgramLogic);
         }
     }
@@ -1758,12 +2119,11 @@ pub unsafe extern "C" fn __faber_clif_v1_packed_tensor_flatten(
 ) -> *mut List {
     // SAFETY: live arena; the handle names a registry tensor.
     let packed = unsafe { host(arena) }.get_packed(handle);
-    let cells: Vec<(i32, i64)> = (0..packed.storage.layout.len)
+    let cells: Vec<(i32, i64)> = (0..packed.logical_len())
         .map(|offset| {
             (
                 tag,
                 packed
-                    .storage
                     .get(offset)
                     .unwrap_or_else(|| exit_trap(ERR_INDEX_OUT_OF_BOUNDS, TrapKind::ProgramLogic)),
             )
@@ -1817,6 +2177,7 @@ pub unsafe extern "C" fn __faber_clif_v1_packed_tensor_from_words(
             signed,
             &image,
         ),
+        view: None,
     };
     // SAFETY: live arena for the call.
     unsafe { register_packed(arena, packed, &[]) }
@@ -1837,10 +2198,9 @@ pub unsafe extern "C" fn __faber_clif_v1_packed_tensor_to_words(
     // SAFETY: live arena; the handle names a registry tensor.
     let packed = unsafe { host(arena) }.get_packed(handle);
     let cells: Vec<(i32, i64)> = packed
-        .storage
-        .words
-        .iter()
-        .map(|&word| (TAG_B32, i64::from(word)))
+        .logical_words()
+        .into_iter()
+        .map(|word| (TAG_B32, i64::from(word)))
         .collect();
     list_new_from(arena, &cells)
 }
@@ -1896,6 +2256,7 @@ pub unsafe extern "C" fn __faber_clif_v1_packed_tensor_from_bytes(
             signed,
             &image,
         ),
+        view: None,
     };
     // SAFETY: live arena for the call.
     unsafe { register_packed(arena, packed, &[]) }
@@ -1916,8 +2277,8 @@ pub unsafe extern "C" fn __faber_clif_v1_packed_tensor_to_bytes(
     // SAFETY: live arena; the handle names a registry tensor.
     let packed = unsafe { host(arena) }.get_packed(handle);
     let big_endian = big_endian != 0;
-    let mut cells = Vec::with_capacity(packed.storage.words.len() * 4);
-    for &word in packed.storage.words.iter() {
+    let mut cells = Vec::new();
+    for word in packed.logical_words() {
         let encoded = if big_endian {
             word.to_be_bytes()
         } else {

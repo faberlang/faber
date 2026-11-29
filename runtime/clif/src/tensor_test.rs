@@ -4,9 +4,11 @@ use super::{
     __faber_clif_v1_packed_tensor_create, __faber_clif_v1_packed_tensor_flatten,
     __faber_clif_v1_packed_tensor_from_bytes, __faber_clif_v1_packed_tensor_from_flat,
     __faber_clif_v1_packed_tensor_from_words, __faber_clif_v1_packed_tensor_get,
-    __faber_clif_v1_packed_tensor_index, __faber_clif_v1_packed_tensor_set,
-    __faber_clif_v1_packed_tensor_set_index, __faber_clif_v1_packed_tensor_to_bytes,
-    __faber_clif_v1_packed_tensor_to_words, __faber_clif_v1_tensor_copy_into,
+    __faber_clif_v1_packed_tensor_index, __faber_clif_v1_packed_tensor_reshape,
+    __faber_clif_v1_packed_tensor_set, __faber_clif_v1_packed_tensor_set_index,
+    __faber_clif_v1_packed_tensor_slice, __faber_clif_v1_packed_tensor_slice_nd,
+    __faber_clif_v1_packed_tensor_to_bytes, __faber_clif_v1_packed_tensor_to_words,
+    __faber_clif_v1_packed_tensor_transpose, __faber_clif_v1_tensor_copy_into,
     __faber_clif_v1_tensor_create, __faber_clif_v1_tensor_duplicate, __faber_clif_v1_tensor_extent,
     __faber_clif_v1_tensor_fill, __faber_clif_v1_tensor_fill_row,
     __faber_clif_v1_tensor_from_bytes, __faber_clif_v1_tensor_get, __faber_clif_v1_tensor_length,
@@ -1181,9 +1183,9 @@ fn packed_storage_crosses_words_and_preserves_row_padding() {
     for i in 0..22 {
         assert_eq!(cells.get(i), Some((i % 8) as i64 - 4));
     }
-    assert_eq!(cells.words[1] & !1, 0);
-    assert_eq!(cells.words[3] & !1, 0);
-    assert_eq!(cells.words[0] & 0x3f, 0b101_100);
+    assert_eq!(cells.words.borrow()[1] & !1, 0);
+    assert_eq!(cells.words.borrow()[3] & !1, 0);
+    assert_eq!(cells.words.borrow()[0] & 0x3f, 0b101_100);
     assert_eq!(cells.set(10, TAG_INT, 4), Err(super::NUMERUS_OVERFLOW));
     assert_eq!(
         cells.set(10, super::TAG_U64, 1),
@@ -1251,8 +1253,11 @@ fn packed_storage_all_widths_round_trip_and_isolate_neighbors() {
             let used = (37 * usize::from(width)) % 32;
             if used != 0 {
                 let mask = u32::MAX << used;
-                assert_eq!(cells.words[cells.layout.row_words - 1] & mask, 0);
-                assert_eq!(cells.words[2 * cells.layout.row_words - 1] & mask, 0);
+                assert_eq!(cells.words.borrow()[cells.layout.row_words - 1] & mask, 0);
+                assert_eq!(
+                    cells.words.borrow()[2 * cells.layout.row_words - 1] & mask,
+                    0
+                );
             }
         }
     }
@@ -2112,6 +2117,189 @@ fn packed_tensor_conversion_failures_end_the_run_by_name() {
     }
 }
 
+#[test]
+fn packed_outer_views_share_storage_and_survive_collection() {
+    const CHILD: &str = "FABER_TEST_PACKED_VIEW_REFUSAL";
+    let arena = arena();
+    if let Ok(case) = std::env::var(CHILD) {
+        let parent = unsafe {
+            __faber_clif_v1_packed_tensor_create(arena, shape_list(arena, &[2, 3]), 3, 0)
+        };
+        match case.as_str() {
+            "write" => {
+                let view = unsafe { __faber_clif_v1_packed_tensor_slice(arena, parent, 0, 2, 1) };
+                unsafe { __faber_clif_v1_packed_tensor_set_index(arena, view, 0, TAG_INT, 1) };
+            }
+            "reshape-inner" => {
+                unsafe {
+                    __faber_clif_v1_packed_tensor_reshape(arena, parent, shape_list(arena, &[3, 2]))
+                };
+            }
+            "reshape-count" => {
+                unsafe {
+                    __faber_clif_v1_packed_tensor_reshape(arena, parent, shape_list(arena, &[4, 2]))
+                };
+            }
+            "slice-inner" => {
+                let keeps = list_new_from(arena, &[(crate::TAG_BOOL, 1), (crate::TAG_BOOL, 1)]);
+                let inclusive = list_new_from(arena, &[(crate::TAG_BOOL, 0), (crate::TAG_BOOL, 0)]);
+                unsafe {
+                    __faber_clif_v1_packed_tensor_slice_nd(
+                        arena,
+                        parent,
+                        shape_list(arena, &[0, 1]),
+                        shape_list(arena, &[2, 3]),
+                        shape_list(arena, &[1, 1]),
+                        keeps,
+                        inclusive,
+                    );
+                }
+            }
+            "slice-nonleading" => {
+                let parent = unsafe {
+                    __faber_clif_v1_packed_tensor_create(arena, shape_list(arena, &[2, 2, 3]), 3, 0)
+                };
+                let keeps = list_new_from(arena, &[(crate::TAG_BOOL, 1); 3]);
+                let inclusive = list_new_from(arena, &[(crate::TAG_BOOL, 0); 3]);
+                unsafe {
+                    __faber_clif_v1_packed_tensor_slice_nd(
+                        arena,
+                        parent,
+                        shape_list(arena, &[0, 0, 0]),
+                        shape_list(arena, &[2, 2, 3]),
+                        shape_list(arena, &[1, 1, 1]),
+                        keeps,
+                        inclusive,
+                    );
+                }
+            }
+            "transpose" => unsafe {
+                __faber_clif_v1_packed_tensor_transpose(arena, parent);
+            },
+            "view-regroup" => {
+                let parent = unsafe {
+                    __faber_clif_v1_packed_tensor_create(arena, shape_list(arena, &[2, 2, 3]), 3, 0)
+                };
+                let view = unsafe { __faber_clif_v1_packed_tensor_slice(arena, parent, 0, 1, 1) };
+                unsafe {
+                    __faber_clif_v1_packed_tensor_reshape(arena, view, shape_list(arena, &[2, 3]));
+                }
+            }
+            _ => panic!("unknown refusal case {case}"),
+        }
+        panic!("packed view refusal {case} returned");
+    }
+
+    let parent =
+        unsafe { __faber_clif_v1_packed_tensor_create(arena, shape_list(arena, &[3, 3]), 3, 0) };
+    let reshaped = unsafe {
+        __faber_clif_v1_packed_tensor_reshape(arena, parent, shape_list(arena, &[1, 3, 3]))
+    };
+    unsafe { __faber_clif_v1_packed_tensor_set_index(arena, parent, 4, TAG_INT, 6) };
+    assert_eq!(
+        unsafe { __faber_clif_v1_packed_tensor_index(arena, reshaped, 4) },
+        6
+    );
+    let slice = unsafe { __faber_clif_v1_packed_tensor_slice(arena, parent, 1, 3, 1) };
+    unsafe { __faber_clif_v1_packed_tensor_set_index(arena, parent, 7, TAG_INT, 5) };
+    assert_eq!(
+        unsafe { __faber_clif_v1_packed_tensor_index(arena, slice, 4) },
+        5
+    );
+    let nd_parent =
+        unsafe { __faber_clif_v1_packed_tensor_create(arena, shape_list(arena, &[2, 3, 2]), 3, 0) };
+    unsafe { __faber_clif_v1_packed_tensor_set_index(arena, nd_parent, 8, TAG_INT, 7) };
+    let nd_keeps = list_new_from(
+        arena,
+        &[
+            (crate::TAG_BOOL, 1),
+            (crate::TAG_BOOL, 0),
+            (crate::TAG_BOOL, 1),
+        ],
+    );
+    let nd_inclusive = list_new_from(
+        arena,
+        &[
+            (crate::TAG_BOOL, 0),
+            (crate::TAG_BOOL, 0),
+            (crate::TAG_BOOL, 0),
+        ],
+    );
+    let nd_view = unsafe {
+        __faber_clif_v1_packed_tensor_slice_nd(
+            arena,
+            nd_parent,
+            shape_list(arena, &[0, 1, 0]),
+            shape_list(arena, &[2, 2, 2]),
+            shape_list(arena, &[1, 1, 1]),
+            nd_keeps,
+            nd_inclusive,
+        )
+    };
+    assert_eq!(
+        unsafe { __faber_clif_v1_packed_tensor_index(arena, nd_view, 2) },
+        7
+    );
+
+    let host = unsafe { host(arena) };
+    force_collection(host);
+    host.collect_if_due(&[slice]);
+    assert!(
+        host.live(parent).is_none(),
+        "collection frees the unrooted parent"
+    );
+    assert!(
+        host.live(slice).is_some(),
+        "the rooted view remains registered"
+    );
+    assert_eq!(
+        unsafe { __faber_clif_v1_packed_tensor_index(arena, slice, 4) },
+        5
+    );
+
+    for (case, expected) in [
+        ("write", "error: tensor edge views do not support writes\n"),
+        (
+            "reshape-inner",
+            "error: tensor forma layout cannot be represented as a view\n",
+        ),
+        (
+            "reshape-count",
+            "error: tensor forma (reshape) element count mismatch\n",
+        ),
+        (
+            "slice-inner",
+            "error: tensor forma layout cannot be represented as a view\n",
+        ),
+        (
+            "slice-nonleading",
+            "error: tensor forma layout cannot be represented as a view\n",
+        ),
+        (
+            "transpose",
+            "error: tensor forma layout cannot be represented as a view\n",
+        ),
+        (
+            "view-regroup",
+            "error: tensor forma layout cannot be represented as a view\n",
+        ),
+    ] {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "tensor::tests::packed_outer_views_share_storage_and_survive_collection",
+            ])
+            .env(CHILD, case)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(70), "packed view {case}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr),
+            expected,
+            "packed view {case}"
+        );
+    }
+}
 /// Dense operations reject a packed handle instead of computing on its words as
 /// cells: data reads, stores, sums, both copy operands and an indirect lift
 /// operand all end the run with the element-kind failure.
