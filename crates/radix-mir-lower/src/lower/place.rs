@@ -458,7 +458,7 @@ impl FunctionBuilder<'_> {
     /// Coordinate expressions may carry `RangedInt` or `WitnessRangedInt` bounds for a single axis,
     /// but `TensorExtent` and the flattened linear offset `i * extent + j` require the underlying
     /// plain integer type rather than one axis's range cell.
-    fn linear_index_arithmetic_ty(&self, ty: Option<TypeId>, fallback: MirType) -> MirType {
+    pub(super) fn linear_index_arithmetic_ty(&self, ty: Option<TypeId>, fallback: MirType) -> MirType {
         match ty {
             Some(ty) => MirType::semantic(self.unwrap_ranged_int_carrier(ty)),
             None => fallback,

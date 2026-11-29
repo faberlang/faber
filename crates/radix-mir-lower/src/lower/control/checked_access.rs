@@ -79,9 +79,9 @@ impl FunctionBuilder<'_> {
 
     /// Lower one kernel call default. Total floating `power` lowers the body once
     /// with its ordinary operand order; only the checked tensor-read form emits a
-    /// bounds branch and evaluates `default` on its alternate arm. The tensor path
-    /// re-lowers coordinates for the device linear projection, so its source
-    /// expressions are not guaranteed single evaluation. Unrecognized shapes yield `None`.
+    /// bounds branch and evaluates `default` on its alternate arm. Device tensor
+    /// coordinates are snapshotted once for both the bounds check and projection.
+    /// Unrecognized shapes yield `None`.
     pub(super) fn lower_kernel_call_default(
         &mut self,
         body: &HirBlock,
@@ -127,7 +127,15 @@ impl FunctionBuilder<'_> {
         let extents = self.tensor_axis_extents(&tensor, literal.as_deref(), rank, span)?;
         let mut values = Vec::with_capacity(rank);
         for coordinate in &index {
-            values.push(self.lower_expr_value(coordinate)?);
+            let value = self.lower_expr_value(coordinate)?;
+            if self.is_device_lowering() {
+                let coordinate_ty = self.expr_ty(coordinate)?;
+                let temp = self.push_temp(coordinate_ty, coordinate.span);
+                self.assign(MirPlace::temp(temp), value, coordinate_ty, coordinate.span);
+                values.push(MirOperand::Temp(temp));
+            } else {
+                values.push(value);
+            }
         }
         let condition = self.tensor_in_range_condition(&values, &extents, span)?;
 
@@ -145,13 +153,15 @@ impl FunctionBuilder<'_> {
         if self.is_device_lowering() {
             // Device reads need linear places; `TensorGet` uses a host index list.
             let linear = if rank == 1 {
-                self.lower_expr_value(index[0])?
+                values[0].clone()
             } else {
                 let extents: Vec<Option<i64>> = match literal.as_deref() {
                     Some(dimensions) => dimensions.iter().copied().map(Some).collect(),
                     None => vec![None; rank],
                 };
-                self.lower_row_major_linear_index(&tensor, &index, &extents, span)?
+                let numerus = MirType::semantic(self.types.primitive(Primitive::Numerus));
+                let index_ty = self.linear_index_arithmetic_ty(index[0].ty, numerus);
+                self.lower_row_major_linear_index_operands(&tensor, &values, index_ty, &extents, span)?
             };
             let mut read = tensor;
             read.projections.push(MirProjection::Index(linear));
