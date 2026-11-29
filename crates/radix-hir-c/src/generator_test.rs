@@ -188,6 +188,44 @@ fn generator_consumed_with_arguments_interleaves() {
 }
 
 #[test]
+fn generator_consuming_a_generator_through_two_levels_stays_lazy() {
+    assert_eq!(
+        run_c(
+            "fn naturals() generator → int {\n    mut int i ← 0\n    while true {\n        yield i\n        i ← i + 1\n    }\n}\nfn evens() generator → int {\n    for from naturals() let n {\n        if n % 2 ≡ 0 { yield n }\n    }\n}\nfn every_fourth() generator → int {\n    for from evens() let n {\n        if n % 4 ≡ 0 { yield n }\n    }\n}\nmain {\n    for from every_fourth() let n {\n        print n\n        if n ≥ 8 { break }\n    }\n}"
+        ),
+        "0\n4\n8\n",
+    );
+}
+
+#[test]
+fn generator_consuming_a_generator_twice_interleaves() {
+    assert_eq!(
+        run_c(
+            "fn pair() generator → int {\n    yield 1\n    yield 2\n}\nfn twice() generator → int {\n    for from pair() let n { yield n }\n    for from pair() let n { yield n + 10 }\n}\nmain { for from twice() let n { print n } }"
+        ),
+        "1\n2\n11\n12\n",
+    );
+}
+
+#[test]
+fn generator_consuming_a_generator_declared_later_orders_frames() {
+    let code = program(
+        "generator-consuming-later.fab",
+        "fn evens() generator → int {\n    for from naturals() let n {\n        if n % 2 ≡ 0 { yield n }\n    }\n}\nfn naturals() generator → int {\n    mut int i ← 0\n    while true {\n        yield i\n        i ← i + 1\n    }\n}\nmain { for from evens() let n { print n } }",
+    );
+    let naturals = code
+        .find("} f_naturals_frame;")
+        .unwrap_or_else(|| panic!("missing inner frame typedef:\n{code}"));
+    let evens = code
+        .find("} f_evens_frame;")
+        .unwrap_or_else(|| panic!("missing outer frame typedef:\n{code}"));
+    assert!(
+        naturals < evens,
+        "inner frame declared later in source does not precede its holder:\n{code}"
+    );
+}
+
+#[test]
 fn generator_consuming_a_generator_embeds_the_inner_frame() {
     let code = program(
         "generator-consuming-generator.fab",
@@ -229,6 +267,11 @@ fn generator_consuming_a_generator_embeds_the_inner_frame() {
         !declares_local(resume, &inner_field),
         "resume declares the embedded frame as a C local:\n{resume}"
     );
+    let resume_body = resume.split_once('{').map_or(resume, |(_, body)| body);
+    assert!(
+        !resume_body.lines().any(|line| line.contains("_frame *")),
+        "resume declares a frame pointer local:\n{resume}"
+    );
 }
 
 #[test]
@@ -236,6 +279,15 @@ fn generator_consuming_itself_has_a_named_refusal() {
     let construct = rejected_construct(
         "recursive-generator.fab",
         "fn values() generator → int {\n    for from values() let n { yield n }\n}\nmain { for from values() let value {} }",
+    );
+    assert_eq!(construct, "recursive generator");
+}
+
+#[test]
+fn generator_cycle_through_three_generators_has_a_named_refusal() {
+    let construct = rejected_construct(
+        "three-generator-cycle.fab",
+        "fn odds() generator → int {\n    for from evens() let n { yield n }\n}\nfn evens() generator → int {\n    for from halves() let n { yield n }\n}\nfn halves() generator → int {\n    for from odds() let n { yield n }\n}\nmain { for from odds() let value {} }",
     );
     assert_eq!(construct, "recursive generator");
 }
@@ -454,4 +506,49 @@ fn generator_parameter_and_yield_nested_in_range_and_while_resume() {
         ),
         "3\n4\n13\n14\n",
     );
+}
+
+#[test]
+fn lazy_cursor_corpus_cases_pass_on_c() {
+    let cases = [
+        (
+            "generator-consuming-an-infinite-generator-stays-lazy",
+            include_str!(
+                "../../../corpus/behavior/lazy-cursor/generator-consuming-an-infinite-generator-stays-lazy/main.fab"
+            ),
+        ),
+        (
+            "infinite-async-cursor-with-early-break-terminates",
+            include_str!(
+                "../../../corpus/behavior/lazy-cursor/infinite-async-cursor-with-early-break-terminates/main.fab"
+            ),
+        ),
+        (
+            "infinite-sync-cursor-with-early-break-terminates",
+            include_str!(
+                "../../../corpus/behavior/lazy-cursor/infinite-sync-cursor-with-early-break-terminates/main.fab"
+            ),
+        ),
+        (
+            "materialized-cursor-still-collects-every-yield",
+            include_str!(
+                "../../../corpus/behavior/lazy-cursor/materialized-cursor-still-collects-every-yield/main.fab"
+            ),
+        ),
+        (
+            "sync-cursor-step-interleaves-producer-and-consumer",
+            include_str!(
+                "../../../corpus/behavior/lazy-cursor/sync-cursor-step-interleaves-producer-and-consumer/main.fab"
+            ),
+        ),
+    ];
+    for (name, corpus) in cases {
+        let (_, source_and_oracle) = corpus
+            .split_once("+++ faber\n")
+            .unwrap_or_else(|| panic!("{name} has no Faber source section"));
+        let (source, expected) = source_and_oracle
+            .split_once("\n+++ text stdout\n")
+            .unwrap_or_else(|| panic!("{name} has no stdout oracle"));
+        assert_eq!(run_c(source), expected, "{name}");
+    }
 }
