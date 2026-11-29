@@ -2,6 +2,60 @@ use crate::shaped_compare::*;
 use std::cell::Cell;
 use std::cmp::Ordering;
 
+#[test]
+fn shaped_compare_carrier_maps_order_and_broadcast_side() {
+    let ty = ShapedCompareType {
+        family: ShapedFamily::Matrix,
+        element: crate::TypeId(7),
+        shape: crate::IndexId(9),
+    };
+    for op in [
+        ShapedCompareOp::Below,
+        ShapedCompareOp::BelowEq,
+        ShapedCompareOp::Above,
+        ShapedCompareOp::AboveEq,
+    ] {
+        for (operands, expected) in [
+            (
+                ShapedCompareOperands::Shapes { left: 1, right: 2 },
+                ShapedCompareOperands::Shapes {
+                    left: "1".to_owned(),
+                    right: "2".to_owned(),
+                },
+            ),
+            (
+                ShapedCompareOperands::ShapeScalar { left: 1, right: 2 },
+                ShapedCompareOperands::ShapeScalar {
+                    left: "1".to_owned(),
+                    right: "2".to_owned(),
+                },
+            ),
+            (
+                ShapedCompareOperands::ScalarShape { left: 1, right: 2 },
+                ShapedCompareOperands::ScalarShape {
+                    left: "1".to_owned(),
+                    right: "2".to_owned(),
+                },
+            ),
+        ] {
+            let mut visited = Vec::new();
+            let mapped = ShapedCompare { op, ty, operands }.map_operands(|n| {
+                visited.push(n);
+                n.to_string()
+            });
+            assert_eq!(visited, [1, 2]);
+            assert_eq!(
+                mapped,
+                ShapedCompare {
+                    op,
+                    ty,
+                    operands: expected
+                }
+            );
+        }
+    }
+}
+
 fn vector<'a, T>(values: &'a [T], shape: &'a [usize]) -> ShapedOperand<'a, T> {
     ShapedOperand::Shaped {
         family: ShapedFamily::Vector,

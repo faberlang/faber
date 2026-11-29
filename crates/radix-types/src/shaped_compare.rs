@@ -3,6 +3,8 @@
 //! This is a building block, not a source-language operation or a lowering.
 //! Operands borrow their storage; evaluation does not construct a boolean mask.
 
+use crate::{IndexId, TypeId};
+
 /// The ordered element predicate used by an all-element comparison.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShapedCompareOp {
@@ -18,6 +20,62 @@ pub enum ShapedFamily {
     Tensor,
     Vector,
     Matrix,
+}
+
+/// Shape and element type in the analysis-local type and index tables.
+/// The producer must establish numeric elements and compatible operand shapes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ShapedCompareType {
+    pub family: ShapedFamily,
+    pub element: TypeId,
+    pub shape: IndexId,
+}
+
+/// Ordered operand handles. A scalar pair cannot represent a shaped comparison.
+/// Both shaped operands in `Shapes` must have the type described by the operation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShapedCompareOperands<T> {
+    Shapes { left: T, right: T },
+    ShapeScalar { left: T, right: T },
+    ScalarShape { left: T, right: T },
+}
+
+/// Phase-independent carrier for a fused comparison, before any IR integration.
+/// Handles belong to the owning phase; the result is a scalar boolean, not a mask.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ShapedCompare<T> {
+    pub op: ShapedCompareOp,
+    pub ty: ShapedCompareType,
+    pub operands: ShapedCompareOperands<T>,
+}
+
+impl<T> ShapedCompare<T> {
+    /// Translate phase-local operand handles without changing their order or broadcast side.
+    pub fn map_operands<U>(self, mut map: impl FnMut(T) -> U) -> ShapedCompare<U> {
+        let operands = match self.operands {
+            ShapedCompareOperands::Shapes { left, right } => ShapedCompareOperands::Shapes {
+                left: map(left),
+                right: map(right),
+            },
+            ShapedCompareOperands::ShapeScalar { left, right } => {
+                ShapedCompareOperands::ShapeScalar {
+                    left: map(left),
+                    right: map(right),
+                }
+            }
+            ShapedCompareOperands::ScalarShape { left, right } => {
+                ShapedCompareOperands::ScalarShape {
+                    left: map(left),
+                    right: map(right),
+                }
+            }
+        };
+        ShapedCompare {
+            op: self.op,
+            ty: self.ty,
+            operands,
+        }
+    }
 }
 
 /// A scalar or contiguous row-major shaped operand.
