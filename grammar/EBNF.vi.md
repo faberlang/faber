@@ -545,7 +545,7 @@ reducta_group ::= 'theo' (group_key | '[' expression (',' expression)* ']')
 # [267] group_key
 group_key ::= unary_expr
 # [268] reducta_body
-reducta_body ::= ('đặt' | 'biến') IDENTIFIER ('và' IDENTIFIER)* ('nếu' expression)* (block_stmt | '∴' expression)
+reducta_body ::= ('đặt' | 'biến') IDENTIFIER conversio_expr? ('và' IDENTIFIER conversio_expr?)* ('nếu' expression)* (block_stmt | '∴' expression)
 # [269] carried_reducta_expr
 carried_reducta_expr ::= 'rút_gọn' (itera_clause (',' itera_clause)* | 'ra' expression) apud_clause? 'mang' expression 'như' IDENTIFIER (('biến' | 'đặt') itera_binding)? ('nếu' expression)* (block_stmt | '∴' expression)
 # [270] scan_expr

@@ -545,7 +545,7 @@ reducta_group ::= 'pro' (group_key | '[' expression (',' expression)* ']')
 # [267] group_key
 group_key ::= unary_expr
 # [268] reducta_body
-reducta_body ::= ('sit' | 'varia') IDENTIFIER ('et' IDENTIFIER)* ('si' expression)* (block_stmt | '∴' expression)
+reducta_body ::= ('sit' | 'varia') IDENTIFIER conversio_expr? ('et' IDENTIFIER conversio_expr?)* ('si' expression)* (block_stmt | '∴' expression)
 # [269] carried_reducta_expr
 carried_reducta_expr ::= 'reducta' (itera_clause (',' itera_clause)* | 'de' expression) apud_clause? 'fer' expression 'ut' IDENTIFIER (('varia' | 'sit') itera_binding)? ('si' expression)* (block_stmt | '∴' expression)
 # [270] scan_expr

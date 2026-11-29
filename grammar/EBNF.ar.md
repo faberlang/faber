@@ -545,7 +545,7 @@ reducta_group ::= 'حسب' (group_key | '[' expression (',' expression)* ']')
 # [267] group_key
 group_key ::= unary_expr
 # [268] reducta_body
-reducta_body ::= ('ليكن' | 'متغير') IDENTIFIER ('و' IDENTIFIER)* ('إذا' expression)* (block_stmt | '∴' expression)
+reducta_body ::= ('ليكن' | 'متغير') IDENTIFIER conversio_expr? ('و' IDENTIFIER conversio_expr?)* ('إذا' expression)* (block_stmt | '∴' expression)
 # [269] carried_reducta_expr
 carried_reducta_expr ::= 'اختزل' (itera_clause (',' itera_clause)* | 'عن' expression) apud_clause? 'احمل' expression 'كـ' IDENTIFIER (('متغير' | 'ليكن') itera_binding)? ('إذا' expression)* (block_stmt | '∴' expression)
 # [270] scan_expr

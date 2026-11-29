@@ -545,7 +545,7 @@ reducta_group ::= 'अनुसार' (group_key | '[' expression (',' expressi
 # [267] group_key
 group_key ::= unary_expr
 # [268] reducta_body
-reducta_body ::= ('बैठा' | 'चर') IDENTIFIER ('और' IDENTIFIER)* ('यदि' expression)* (block_stmt | '∴' expression)
+reducta_body ::= ('बैठा' | 'चर') IDENTIFIER conversio_expr? ('और' IDENTIFIER conversio_expr?)* ('यदि' expression)* (block_stmt | '∴' expression)
 # [269] carried_reducta_expr
 carried_reducta_expr ::= 'समेटो' (itera_clause (',' itera_clause)* | 'से' expression) apud_clause? 'वहन' expression 'रूपमें' IDENTIFIER (('चर' | 'बैठा') itera_binding)? ('यदि' expression)* (block_stmt | '∴' expression)
 # [270] scan_expr

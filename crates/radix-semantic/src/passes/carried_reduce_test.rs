@@ -689,3 +689,15 @@ fn bad_continue(list<int> xs) → int {
         "reducta_carry_continue_refused",
     );
 }
+
+#[test]
+fn reducta_binder_conversio_guard_refused() {
+    for head in [
+        "reducta via summa ante 16 sit j ↦ f32 ∴ j",
+        "reducta via summa ante 16 et ante 16 sit j et k ↦ f32 ∴ k",
+    ] {
+        let source = format!("functio f() → numerus {{ redde {head} }}");
+        assert_code_issue_la(&source, "SEM010", "reducta_binder_conversio_unsupported");
+    }
+    assert_ok_la("functio f() → numerus { redde reducta via summa ante 16 sit j ∴ j }");
+}

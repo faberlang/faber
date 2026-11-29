@@ -1425,6 +1425,10 @@ help = "write the conversion after the name: '{binder} ↦ {type}'"
 message = "expected '{block}' block or '{ergo}' body after the scan binder type"
 help = "write the conversion after the name: '{binder} ↦ {type}'"
 
+[diagnostics.PARSE022.issues.reducta_binder_type_before_name]
+message = "expected '{block}' block or '{ergo}' body after the reduction binder type"
+help = "write the conversion after the name: '{binder} ↦ {type}'"
+
 [diagnostics.PARSE026]
 message = "∴ is only for compact clausurae; use {ergo} for a single-statement body"
 help = "use '{ergo}' for a single-statement body, or wrap the body in braces"
@@ -2962,6 +2966,10 @@ help = "Use a plain named CLI type or a supported `{lista}` type, not a union, a
 [diagnostics.SEM010]
 message = "type mismatch"
 help = "make the expression type match the expected type"
+
+[diagnostics.SEM010.issues.reducta_binder_conversio_unsupported]
+message = "reduction binder conversion is not yet supported"
+help = "convert at the use site instead, for example '(j ↦ f32)'"
 
 [diagnostics.SEM010.issues.sort_ref_requires_map]
 message = "`ref` sorts the keys of a map, so the source must be a map"

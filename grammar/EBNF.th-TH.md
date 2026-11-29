@@ -545,7 +545,7 @@ reducta_group ::= 'ตาม' (group_key | '[' expression (',' expression)* ']')
 # [267] group_key
 group_key ::= unary_expr
 # [268] reducta_body
-reducta_body ::= ('กำหนด' | 'แปร') IDENTIFIER ('และ' IDENTIFIER)* ('ถ้า' expression)* (block_stmt | '∴' expression)
+reducta_body ::= ('กำหนด' | 'แปร') IDENTIFIER conversio_expr? ('และ' IDENTIFIER conversio_expr?)* ('ถ้า' expression)* (block_stmt | '∴' expression)
 # [269] carried_reducta_expr
 carried_reducta_expr ::= 'ลดรูป' (itera_clause (',' itera_clause)* | 'จาก' expression) apud_clause? 'พก' expression 'ในชื่อ' IDENTIFIER (('แปร' | 'กำหนด') itera_binding)? ('ถ้า' expression)* (block_stmt | '∴' expression)
 # [270] scan_expr

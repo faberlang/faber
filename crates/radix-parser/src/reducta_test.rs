@@ -814,3 +814,17 @@ fn parses_glyph_head_without_body_and_with_implied_range() {
     assert!(matches!(reduction.source.kind, ExprKind::Intervallum(_)));
     assert!(reduction.body.is_some());
 }
+
+#[test]
+fn reduction_binder_type_before_name_is_refused() {
+    for body in ["{ redde j }", "∴ j"] {
+        assert_parse_error_matches_la(
+            &format!("reducta via summa ante 16 sit f32 j {body}"),
+            ParseExpectation::Args(&[
+                ("issue", "reducta_binder_type_before_name"),
+                ("type", "f32"),
+                ("binder", "j"),
+            ]),
+        );
+    }
+}

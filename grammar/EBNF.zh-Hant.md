@@ -545,7 +545,7 @@ reducta_group ::= '按' (group_key | '[' expression (',' expression)* ']')
 # [267] group_key
 group_key ::= unary_expr
 # [268] reducta_body
-reducta_body ::= ('設為' | '變值') IDENTIFIER ('且' IDENTIFIER)* ('若' expression)* (block_stmt | '∴' expression)
+reducta_body ::= ('設為' | '變值') IDENTIFIER conversio_expr? ('且' IDENTIFIER conversio_expr?)* ('若' expression)* (block_stmt | '∴' expression)
 # [269] carried_reducta_expr
 carried_reducta_expr ::= '歸約' (itera_clause (',' itera_clause)* | '從' expression) apud_clause? '攜帶' expression '作為' IDENTIFIER (('變值' | '設為') itera_binding)? ('若' expression)* (block_stmt | '∴' expression)
 # [270] scan_expr

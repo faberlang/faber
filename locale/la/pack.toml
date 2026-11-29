@@ -1081,6 +1081,10 @@ help = "conversionem post nomen sit scribe: '{binder} ↦ {type}'"
 message = "post typum ligaminis scan '{block}' aut '{ergo}' corpus exspectatur"
 help = "conversionem post nomen sit scribe: '{binder} ↦ {type}'"
 
+[diagnostics.PARSE022.issues.reducta_binder_type_before_name]
+message = "post typum ligaminis reductae '{block}' aut '{ergo}' corpus exspectatur"
+help = "conversionem post nomen scribe: '{binder} ↦ {type}'"
+
 [diagnostics.PARSE026]
 message = "∴ is only for compact clausurae; use {ergo} for a single-statement body"
 help = "use '{ergo}' for a single-statement body, or wrap the body in braces"
@@ -2501,6 +2505,10 @@ help = "fix the CLI annotation contract before emitting runnable CLI code"
 [diagnostics.SEM010]
 message = "type mismatch"
 help = "make the expression type match the expected type"
+
+[diagnostics.SEM010.issues.reducta_binder_conversio_unsupported]
+message = "conversio ligaminis reductae nondum sustinetur"
+help = "converte ubi nomen adhibetur, exempli gratia '(j ↦ f32)'"
 
 [diagnostics.SEM010.issues.sort_ref_requires_map]
 message = "`de` ordinat claves tabulae, ergo fons tabula esse debet"

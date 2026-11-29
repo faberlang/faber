@@ -1920,6 +1920,17 @@ fn resolve_expr(
             if let Some(group) = &expr.group {
                 resolve_expr(resolver, interner, group, errors);
             }
+            // Until reduction lowering executes conversion preludes, never discard a tail.
+            for tail in expr
+                .binding_conversion
+                .iter()
+                .chain(expr.lockstep_binding_conversions.iter().flatten())
+            {
+                errors.push(
+                    SemanticError::structured(SemanticErrorKind::TypeMismatch, tail.span)
+                        .with_arg("issue", "reducta_binder_conversio_unsupported"),
+                );
+            }
             // The `filum` word is a directive, not a binding: it defines no
             // symbol, so a body reference to it stays an unknown identifier.
             if let Some(binding) = &expr.binding {

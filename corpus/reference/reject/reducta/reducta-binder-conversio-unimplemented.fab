@@ -1,0 +1,19 @@
++++ toml
+term = "reducta"
+kind = "reject"
+grammar = ["reducta_expr", "reducta_body"]
+category = "reduction"
+summary = "Reduction binder conversions are refused until lowering supports them."
+syntax = "reducta via summa ante 16 sit j ↦ f32 ∴ j"
+related = ["reducta", "conversio"]
+locale = "la"
+diagnostics = ["SEM010:reducta_binder_conversio_unsupported"]
+
+[case.expect]
+check_only = true
+
++++ faber
+
+functio total() → numerus {
+    redde reducta via summa ante 16 sit j ↦ f32 ∴ j
+}

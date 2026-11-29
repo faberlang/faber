@@ -2479,6 +2479,25 @@ impl Parser {
             None
         };
         let has_body = !body_barred && self.inline_lockstep_body_head();
+        if !body_barred
+            && !has_body
+            && self.binder_head_word_at(0)
+            && let TokenKind::Ident(ty) = self.peek_at(1).kind
+            && let TokenKind::Ident(binder) = self.peek_at(2).kind
+            && matches!(
+                self.peek_at(3).kind,
+                TokenKind::LBrace | TokenKind::Therefore
+            )
+        {
+            return Err(
+                ParseError::structured(ParseErrorKind::BlockAbsent, self.peek_at(2).span)
+                    .with_arg("block", "{ ... }")
+                    .with_arg("ergo", self.keyword_surface("ergo"))
+                    .with_arg("issue", "reducta_binder_type_before_name")
+                    .with_arg("type", self.interner.resolve(ty).to_owned())
+                    .with_arg("binder", self.interner.resolve(binder).to_owned()),
+            );
+        }
         let (
             mutability,
             binding,
