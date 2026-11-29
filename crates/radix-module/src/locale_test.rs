@@ -17,7 +17,7 @@ use crate::lexer::{LexError, LexErrorKind, LocaleSuggestion, Span, TokenKind, le
 use crate::locale::TypeBindingKind;
 use crate::parser::{ParseError, ParseErrorKind, parse};
 use crate::semantic::{CollectionKind, Primitive, SemanticError, SemanticErrorKind, TensorFamilyKind};
-use crate::syntax::{BindingPattern, ExprKind, FacModifier, StmtKind};
+use crate::syntax::{BinOp, BindingPattern, ExprKind, FacModifier, StmtKind};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
 
@@ -4248,5 +4248,34 @@ fn extrema_glyph_tokens_are_invariant_across_installed_reader_packs() {
             ],
             "{locale}"
         );
+    }
+}
+
+#[test]
+fn extrema_glyph_expressions_parse_in_all_installed_reader_packs() {
+    for locale in ["en", "la", "ar", "hi", "vi", "th-TH", "zh-Hans", "zh-Hant"] {
+        let pack = installed_pack(locale);
+        let sit = pack.keyword_surface(TokenKind::Sit).expect("localized sit");
+        let numerus = pack.type_surface(TypeBindingKind::Primitive(Primitive::Numerus));
+        for (expression, outer_op, inner_op) in [
+            ("1 ⊔ 2 ⊓ 3", BinOp::Minimum, BinOp::Maximum),
+            ("1 ⊓ 2 ⊔ 3", BinOp::Maximum, BinOp::Minimum),
+        ] {
+            let source = format!("{sit} {numerus} value ← {expression}");
+            let parsed = parse(lex_with_locale_pack(&source, &pack));
+            assert!(parsed.success(), "{locale}: {:?}", parsed.errors);
+            let program = parsed.program.as_ref().expect("program");
+            let StmtKind::Var(var) = &program.statements[0].kind else {
+                panic!("{locale}: expected variable declaration");
+            };
+            let ExprKind::Binary(outer) = &var.init.as_deref().expect("initializer").kind else {
+                panic!("{locale}: expected outer binary expression");
+            };
+            assert_eq!(outer.op, outer_op, "{locale}");
+            let ExprKind::Binary(inner) = &outer.lhs.kind else {
+                panic!("{locale}: expected left-associated expression");
+            };
+            assert_eq!(inner.op, inner_op, "{locale}");
+        }
     }
 }
