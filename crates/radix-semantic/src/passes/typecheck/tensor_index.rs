@@ -230,7 +230,11 @@ pub(super) fn apply_tensor_intrinsic_shape_constraints(
     args: &[radix_hir::HirCallArg],
     span: Span,
 ) {
-    let Some(result_shape) = tensor_shape_id(checker, ret_ty) else {
+    let Some(result_shape) = (if is_tensor_matmul(method_name) {
+        tensor_or_matrix_shape_id(checker, ret_ty)
+    } else {
+        tensor_shape_id(checker, ret_ty)
+    }) else {
         return;
     };
 
@@ -447,10 +451,10 @@ fn constrain_matmul_result_shape_with_rank1(
     span: Span,
     allow_rank1_argument: bool,
 ) {
-    let Some(receiver_shape) = tensor_shape_id(checker, receiver_ty) else {
+    let Some(receiver_shape) = tensor_or_matrix_shape_id(checker, receiver_ty) else {
         return;
     };
-    let Some(arg_shape) = tensor_shape_id(checker, arg_ty) else {
+    let Some(arg_shape) = tensor_or_matrix_shape_id(checker, arg_ty) else {
         return;
     };
     let resolved_receiver = checker.resolve_index(receiver_shape);
@@ -675,10 +679,10 @@ pub(super) fn constrain_elementwise_result_shape(
     result_shape: IndexId,
     span: Span,
 ) {
-    let Some(receiver_shape) = tensor_shape_id(checker, receiver_ty) else {
+    let Some(receiver_shape) = tensor_or_matrix_shape_id(checker, receiver_ty) else {
         return;
     };
-    let Some(arg_shape) = tensor_shape_id(checker, arg_ty) else {
+    let Some(arg_shape) = tensor_or_matrix_shape_id(checker, arg_ty) else {
         return;
     };
     if let Some(merged) = checker.constrain_index_broadcast(receiver_shape, arg_shape, span) {
@@ -693,6 +697,16 @@ fn tensor_shape_id(checker: &mut TypeChecker<'_>, ty: TypeId) -> Option<IndexId>
     let resolved = checker.types.peel_access_marker(resolved).1;
     match checker.types.get(resolved) {
         Type::Tensor(_, shape) => Some(*shape),
+        _ => None,
+    }
+}
+
+/// Resolve a type and peel access markers, returning a tensor's or matrix's shape.
+fn tensor_or_matrix_shape_id(checker: &mut TypeChecker<'_>, ty: TypeId) -> Option<IndexId> {
+    let resolved = checker.resolve_inferred_type(ty);
+    let resolved = checker.types.peel_access_marker(resolved).1;
+    match checker.types.get(resolved) {
+        Type::Tensor(_, shape) | Type::Matrix(_, shape) => Some(*shape),
         _ => None,
     }
 }

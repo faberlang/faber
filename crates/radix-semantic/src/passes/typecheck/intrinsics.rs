@@ -801,6 +801,13 @@ pub(super) fn check_intrinsic_method_call(
         return Some(check_matrix_transpone(checker, receiver_ty));
     }
 
+    // Matrix `matmul`: matrix[M, K] × matrix[K, N] → matrix[M, N].
+    if matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Matrix)
+        && entry.faber_name == "matmul"
+    {
+        return Some(check_matrix_matmul(checker, receiver_ty, args, span));
+    }
+
     if matches!(entry.mir_kind, IntrinsicMirKind::HigherOrderSortBy) {
         return Some(check_sort_by_key(checker, entry, ctx.inner, args, span));
     }
@@ -1918,6 +1925,38 @@ fn check_matrix_transpone(checker: &mut TypeChecker<'_>, receiver_ty: TypeId) ->
         .types
         .intern_index(crate::IndexExpr::Tuple(vec![columns, rows]));
     checker.types.matrix_with_shape(element_ty, shape)
+}
+
+/// Check `matrix.matmul(other)` (`[M, K] ⋅ [K, N] → [M, N]`) with an independent
+/// peer shape hole and contraction shape constraints.
+fn check_matrix_matmul(
+    checker: &mut TypeChecker<'_>,
+    receiver_ty: TypeId,
+    args: &mut [HirCallArg],
+    span: radix_lexer::Span,
+) -> TypeId {
+    if args.len() != 1 {
+        checker.wrong_arity("wrong_number_of_arguments", span);
+        return checker.error_type;
+    }
+    let resolved = checker.value_carrier_type(receiver_ty);
+    let Type::Matrix(element_ty, _) = checker.types.get(resolved).clone() else {
+        return checker.error_type;
+    };
+    let peer_shape = checker.fresh_index_hole();
+    let peer_ty = checker.types.matrix_with_shape(element_ty, peer_shape);
+    let arg_ty = checker.check_expr_with_expected(&mut args[0].expr, Some(peer_ty));
+    checker.unify_assign_issue(arg_ty, peer_ty, args[0].span, ISSUE_ARGUMENT_TYPE_MISMATCH);
+    let result_shape = checker.fresh_index_hole();
+    let ret_ty = checker.types.matrix_with_shape(element_ty, result_shape);
+    super::tensor_index::constrain_matmul_result_shape(
+        checker,
+        receiver_ty,
+        arg_ty,
+        result_shape,
+        span,
+    );
+    ret_ty
 }
 
 /// Check the source of an in-place list extension after receiver admission.

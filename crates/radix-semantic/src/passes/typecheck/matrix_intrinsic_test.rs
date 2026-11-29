@@ -38,3 +38,14 @@ functio transpose<magnitudo R, magnitudo C>(matrix<f32, [R, C]> m) → matrix<f3
 ",
     );
 }
+
+#[test]
+fn matrix_matmul_method_returns_contracted_matrix() {
+    accepts(
+        r"
+functio multiply(matrix<f32, [3, 2]> left, matrix<f32, [2, 4]> right) → matrix<f32, [3, 4]> {
+    redde left.matmul(right)
+}
+",
+    );
+}
