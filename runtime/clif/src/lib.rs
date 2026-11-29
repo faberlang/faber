@@ -2240,6 +2240,114 @@ pub unsafe extern "C" fn __faber_clif_v1_char_digit(_arena: *const Arena, text: 
         .map_or(-1, i64::from)
 }
 
+/// Classify a single-scalar char using the Unicode digit predicate.
+///
+/// # Safety
+///
+/// `text` is a live runtime text representing one Unicode scalar.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_char_is_digit(
+    _arena: *const Arena,
+    text: *const u8,
+) -> i8 {
+    i8::from(only_scalar(unsafe { text_bytes(text) }).is_some_and(|ch| {
+        regex_program::char_is_decimal_digit(ch)
+            .unwrap_or_else(|error| exit_trap(error, TrapKind::Conversion))
+    }))
+}
+
+/// Classify a single-scalar char using the Unicode letter predicate.
+///
+/// # Safety
+///
+/// `text` is a live runtime text representing one Unicode scalar.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_char_is_letter(
+    _arena: *const Arena,
+    text: *const u8,
+) -> i8 {
+    i8::from(
+        only_scalar(unsafe { text_bytes(text) })
+            .is_some_and(|ch| regex_program::char_is_letter(ch)),
+    )
+}
+
+/// Classify a single-scalar char using the Unicode space predicate.
+///
+/// # Safety
+///
+/// `text` is a live runtime text representing one Unicode scalar.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_char_is_space(
+    _arena: *const Arena,
+    text: *const u8,
+) -> i8 {
+    i8::from(
+        only_scalar(unsafe { text_bytes(text) }).is_some_and(|ch| regex_program::char_is_space(ch)),
+    )
+}
+
+/// Classify a single-scalar char using the Unicode upper predicate.
+///
+/// # Safety
+///
+/// `text` is a live runtime text representing one Unicode scalar.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_char_is_upper(
+    _arena: *const Arena,
+    text: *const u8,
+) -> i8 {
+    i8::from(
+        only_scalar(unsafe { text_bytes(text) }).is_some_and(|ch| regex_program::char_is_upper(ch)),
+    )
+}
+
+/// Classify a single-scalar char using the Unicode lower predicate.
+///
+/// # Safety
+///
+/// `text` is a live runtime text representing one Unicode scalar.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_char_is_lower(
+    _arena: *const Arena,
+    text: *const u8,
+) -> i8 {
+    i8::from(
+        only_scalar(unsafe { text_bytes(text) }).is_some_and(|ch| regex_program::char_is_lower(ch)),
+    )
+}
+
+/// Classify a single-scalar char using the Unicode control predicate.
+///
+/// # Safety
+///
+/// `text` is a live runtime text representing one Unicode scalar.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_char_is_control(
+    _arena: *const Arena,
+    text: *const u8,
+) -> i8 {
+    i8::from(
+        only_scalar(unsafe { text_bytes(text) })
+            .is_some_and(|ch| regex_program::char_is_control(ch)),
+    )
+}
+
+/// Classify a single-scalar char using the Unicode ascii predicate.
+///
+/// # Safety
+///
+/// `text` is a live runtime text representing one Unicode scalar.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_char_is_ascii(
+    _arena: *const Arena,
+    text: *const u8,
+) -> i8 {
+    i8::from(
+        only_scalar(unsafe { text_bytes(text) }).is_some_and(|ch| regex_program::char_is_ascii(ch)),
+    )
+}
+
 /// The letters of a text: a list of one-letter texts, one per scalar.
 ///
 /// # Safety

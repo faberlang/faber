@@ -2250,3 +2250,41 @@ fn conversion_fault_text_uses_variant_and_site_names() {
         "[ERR017] integer conversion out of range"
     );
 }
+
+#[test]
+fn char_classification_runtime_unicode_and_invalid_text() {
+    let arena = test_arena_ptr();
+    let predicates: [unsafe extern "C" fn(*const Arena, *const u8) -> i8; 7] = [
+        __faber_clif_v1_char_is_digit,
+        __faber_clif_v1_char_is_letter,
+        __faber_clif_v1_char_is_space,
+        __faber_clif_v1_char_is_upper,
+        __faber_clif_v1_char_is_lower,
+        __faber_clif_v1_char_is_control,
+        __faber_clif_v1_char_is_ascii,
+    ];
+    for (text, expected) in [
+        ("3", [1, 0, 0, 0, 0, 0, 1]),
+        ("٣", [1, 0, 0, 0, 0, 0, 0]),
+        ("²", [0, 0, 0, 0, 0, 0, 0]),
+        ("Ⅷ", [0, 1, 0, 1, 0, 0, 0]),
+        ("ª", [0, 1, 0, 0, 1, 0, 0]),
+        ("\u{a0}", [0, 0, 1, 0, 0, 0, 0]),
+        ("\u{7f}", [0, 0, 0, 0, 0, 1, 1]),
+        ("\u{200d}", [0, 0, 0, 0, 0, 0, 0]),
+        ("ab", [0, 0, 0, 0, 0, 0, 0]),
+        ("", [0, 0, 0, 0, 0, 0, 0]),
+    ] {
+        let handle = text_new(arena, text.as_bytes());
+        for (predicate, expected) in predicates.iter().zip(expected) {
+            assert_eq!(unsafe { predicate(arena, handle) }, expected, "{text:?}");
+        }
+    }
+    let ascii_digit = char_text(arena, '3');
+    let unicode_digit = char_text(arena, '٣');
+    assert_eq!(unsafe { __faber_clif_v1_char_digit(arena, ascii_digit) }, 3);
+    assert_eq!(
+        unsafe { __faber_clif_v1_char_digit(arena, unicode_digit) },
+        -1
+    );
+}

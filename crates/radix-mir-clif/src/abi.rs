@@ -841,6 +841,56 @@ pub const CHAR_DIGIT: RuntimeSymbol = RuntimeSymbol {
     params: &[Ptr],
     ret: Some(I64),
 };
+/// Test Unicode general category Decimal_Number (Nd) on a one-scalar char handle.
+/// Other numeric characters do not match. Returns an I8 boolean; a live text
+/// that is not exactly one scalar returns false.
+pub const CHAR_IS_DIGIT: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_char_is_digit",
+    params: &[Ptr],
+    ret: Some(I8),
+};
+/// Test Unicode derived property Alphabetic on a one-scalar char handle. Returns an I8 boolean;
+/// a live text that is not exactly one scalar returns false.
+pub const CHAR_IS_LETTER: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_char_is_letter",
+    params: &[Ptr],
+    ret: Some(I8),
+};
+/// Test Unicode White_Space property on a one-scalar char handle. Returns an I8 boolean;
+/// a live text that is not exactly one scalar returns false.
+pub const CHAR_IS_SPACE: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_char_is_space",
+    params: &[Ptr],
+    ret: Some(I8),
+};
+/// Test Unicode derived property Uppercase on a one-scalar char handle. Returns an I8 boolean;
+/// a live text that is not exactly one scalar returns false.
+pub const CHAR_IS_UPPER: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_char_is_upper",
+    params: &[Ptr],
+    ret: Some(I8),
+};
+/// Test Unicode derived property Lowercase on a one-scalar char handle. Returns an I8 boolean;
+/// a live text that is not exactly one scalar returns false.
+pub const CHAR_IS_LOWER: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_char_is_lower",
+    params: &[Ptr],
+    ret: Some(I8),
+};
+/// Test Unicode general category Control (Cc) on a one-scalar char handle. Returns an I8 boolean;
+/// a live text that is not exactly one scalar returns false.
+pub const CHAR_IS_CONTROL: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_char_is_control",
+    params: &[Ptr],
+    ret: Some(I8),
+};
+/// Test ASCII range U+0000 through U+007F on a one-scalar char handle. Returns an I8 boolean;
+/// a live text that is not exactly one scalar returns false.
+pub const CHAR_IS_ASCII: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_char_is_ascii",
+    params: &[Ptr],
+    ret: Some(I8),
+};
 /// The letters of a text as a list: text -> list of one-letter texts, one
 /// per Unicode scalar.
 pub const TEXT_CHARS: RuntimeSymbol = RuntimeSymbol {
@@ -3308,6 +3358,13 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     CHAR_FROM_DIGIT,
     CHAR_CODE,
     CHAR_DIGIT,
+    CHAR_IS_DIGIT,
+    CHAR_IS_LETTER,
+    CHAR_IS_SPACE,
+    CHAR_IS_UPPER,
+    CHAR_IS_LOWER,
+    CHAR_IS_CONTROL,
+    CHAR_IS_ASCII,
     TEXT_FROM_WIDE,
     TRAP_STORE_WIDE,
     WIDE_MUL,

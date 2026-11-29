@@ -365,3 +365,72 @@ impl Visitor for DialectVisitor {
         Err(Reject::syntax("character class set operation"))
     }
 }
+
+/// Whether a Unicode scalar has the Unicode Alphabetic derived property.
+pub fn char_is_letter(c: char) -> bool {
+    c.is_alphabetic()
+}
+
+/// Whether a Unicode scalar has the Unicode White_Space property.
+pub fn char_is_space(c: char) -> bool {
+    c.is_whitespace()
+}
+
+/// Whether a Unicode scalar has the Unicode Uppercase derived property.
+pub fn char_is_upper(c: char) -> bool {
+    c.is_uppercase()
+}
+
+/// Whether a Unicode scalar has the Unicode Lowercase derived property.
+pub fn char_is_lower(c: char) -> bool {
+    c.is_lowercase()
+}
+
+/// Whether a Unicode scalar is in the ASCII range U+0000 through U+007F.
+pub fn char_is_ascii(c: char) -> bool {
+    c.is_ascii()
+}
+
+/// Whether a Unicode scalar has general category Control (Cc).
+pub fn char_is_control(c: char) -> bool {
+    c.is_control()
+}
+
+/// Whether a Unicode scalar has general category Decimal_Number (Nd).
+///
+/// The Unicode data is supplied by the same `regex-syntax` version used by the
+/// runtime's regex implementation. This does not include other numeric characters.
+///
+/// # Errors
+/// Returns an error if the built-in Unicode category cannot be loaded.
+pub fn char_is_decimal_digit(c: char) -> Result<bool, &'static str> {
+    use regex_syntax::hir::{Class, HirKind};
+    use std::sync::OnceLock;
+
+    static DIGITS: OnceLock<Result<regex_syntax::hir::ClassUnicode, &'static str>> =
+        OnceLock::new();
+    let digits = DIGITS
+        .get_or_init(|| {
+            let hir = regex_syntax::Parser::new()
+                .parse(r"\p{Nd}")
+                .map_err(|_| "Unicode decimal category unavailable")?;
+            match hir.kind() {
+                HirKind::Class(Class::Unicode(class)) => Ok(class.clone()),
+                _ => Err("Unicode decimal category is not a Unicode class"),
+            }
+        })
+        .as_ref()
+        .map_err(|error| *error)?;
+    Ok(digits
+        .ranges()
+        .binary_search_by(|range| {
+            if range.end() < c {
+                std::cmp::Ordering::Less
+            } else if range.start() > c {
+                std::cmp::Ordering::Greater
+            } else {
+                std::cmp::Ordering::Equal
+            }
+        })
+        .is_ok())
+}
