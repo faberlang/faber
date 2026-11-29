@@ -914,11 +914,12 @@ functio k(f32 x) → f32 {
                     .is_some_and(|n| lowered.interner.resolve(n) == "helper")
         })
         .expect("host helper");
-    let (fragment, _) = lowered
+    let (fragment, metadata) = lowered
         .device_function_metadata
         .iter()
         .find(|(_, m)| m.identity.parent == helper.id && m.origin == MirFunctionOrigin::InferredKernelHelper)
         .expect("inferred helper");
+    assert_eq!(metadata.role, MirDeviceRole::Fragment);
     let entry = functions
         .iter()
         .find(|f| f.name.is_some_and(|n| lowered.interner.resolve(n) == "k") && f.shader_stage.is_some())
