@@ -20,6 +20,7 @@ impl KeywordSurface for EnglishSurface {
             TokenKind::Apud => "at",
             TokenKind::Sit => "let",
             TokenKind::Varia => "mut",
+            TokenKind::Vel => "coalesce",
             _ => "keyword",
         }
     }
@@ -634,5 +635,93 @@ fn same_lane_range_coord_comma_head_emits_combined_at_and_omits_locals() {
     assert!(
         !emitted.contains("←"),
         "synthesized coordinate locals must not be emitted: {emitted:?}"
+    );
+}
+
+#[test]
+fn implied_range_groups_bounds_for_the_head_grammar() {
+    use radix_hir::HirBinOp;
+    let types = TypeTable::new();
+    let mut interner = Interner::new();
+    let n = interner.intern("n");
+    let i = interner.intern("i");
+    let names = FxHashMap::from_iter([(DefId(1), n)]);
+    let binary = |op| HirExpression {
+        id: HirId(60),
+        kind: HirExpressionKind::Binary(
+            op,
+            Box::new(HirExpression {
+                id: HirId(61),
+                kind: HirExpressionKind::Path(DefId(1)),
+                ty: None,
+                span: Span::default(),
+            }),
+            Box::new(HirExpression {
+                id: HirId(62),
+                kind: HirExpressionKind::Literal(HirLiteral::Int(1)),
+                ty: None,
+                span: Span::default(),
+            }),
+        ),
+        ty: None,
+        span: Span::default(),
+    };
+    let with_bounds = |op| {
+        let mut source = range(10, false, DefId(1), true);
+        if let HirExpressionKind::Intervallum { end, step, .. } = &mut source.kind {
+            *end = Box::new(binary(op));
+            *step = Some(Box::new(binary(op)));
+        }
+        source
+    };
+    let codegen = FaberCodegen::new(&types, &interner);
+    let render = |expr: &HirExpression| {
+        let mut writer = CodeWriter::new();
+        codegen.write_expr(expr, &names, &EnglishSurface, &mut writer);
+        writer.finish()
+    };
+    let loop_code = render(&loop_expr(20, with_bounds(HirBinOp::Shl), i));
+    assert!(
+        loop_code.contains("exclusive (n ⇐ 1) step (n ⇐ 1)"),
+        "{loop_code}"
+    );
+    let source = with_bounds(HirBinOp::Add);
+    let reduction = HirExpression {
+        id: HirId(30),
+        kind: HirExpressionKind::Reduction {
+            op: HirReductionOp::Sum,
+            source: Box::new(source),
+            lockstep: Vec::new(),
+            coordinates: Vec::new(),
+            walk_coordinates: Vec::new(),
+            group: None,
+            filum: false,
+            binding: None,
+            filter: None,
+            body: None,
+            identity: None,
+            mutable: false,
+        },
+        ty: None,
+        span: Span::default(),
+    };
+    let reduction_code = render(&reduction);
+    assert!(
+        reduction_code.contains("exclusive (n + 1) step (n + 1)"),
+        "{reduction_code}"
+    );
+    let mut coalescing_reduction = reduction.clone();
+    if let HirExpressionKind::Reduction { source, .. } = &mut coalescing_reduction.kind {
+        *source = Box::new(with_bounds(HirBinOp::Coalesce));
+    }
+    let coalescing_code = render(&coalescing_reduction);
+    assert!(
+        coalescing_code.contains("exclusive (n coalesce 1) step (n coalesce 1)"),
+        "{coalescing_code}"
+    );
+    let additive_loop = render(&loop_expr(21, with_bounds(HirBinOp::Add), i));
+    assert!(
+        additive_loop.contains("exclusive n + 1 step n + 1"),
+        "{additive_loop}"
     );
 }

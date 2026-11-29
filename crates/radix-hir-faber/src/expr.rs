@@ -1643,12 +1643,13 @@ impl super::FaberCodegen<'_> {
                         radix_hir::HirRangeKind::Inclusive => "usque",
                     }));
                     writer.write(" ");
-                    self.write_expr(end, names, surface, writer);
+                    // Reduction heads admit unary expressions, not bare binary bounds.
+                    self.write_expr_prec(end, 12, names, surface, writer);
                     if let Some(step) = step {
                         writer.write(" ");
                         writer.write(surface.contextual_keyword("per"));
                         writer.write(" ");
-                        self.write_expr(step, names, surface, writer);
+                        self.write_expr_prec(step, 12, names, surface, writer);
                     }
                 } else {
                     writer.write(surface.keyword(TokenKind::Ex));
@@ -2013,12 +2014,13 @@ impl super::FaberCodegen<'_> {
                 radix_hir::HirRangeKind::Inclusive => "usque",
             }));
             writer.write(" ");
-            self.write_expr(end, names, surface, writer);
+            // Loop heads admit additive expressions; weaker operators need grouping.
+            self.write_expr_prec(end, 9, names, surface, writer);
             if let Some(step) = step {
                 writer.write(" ");
                 writer.write(surface.contextual_keyword("per"));
                 writer.write(" ");
-                self.write_expr(step, names, surface, writer);
+                self.write_expr_prec(step, 9, names, surface, writer);
             }
         } else {
             writer.write(match mode {
