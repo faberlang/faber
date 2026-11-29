@@ -1,0 +1,27 @@
++++ toml
+term = "bounded-value-from-field"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "genus_decl", "genus_member", "field_decl", "type_annotation", "owned_type", "base_type", "type_arguments", "type_argument", "typed_constructor", "field_list", "field_init", "field_key", "expression", "array_literal", "nota_stmt"]
+category = "binding"
+canonical = false
+summary = "A named bounded buffer cannot be stored in an update construction without an explicit acquisition."
+syntax = "Capsa { valores = fons } ex basis"
+related = ["copy", "own", "ref", "genus"]
+locale = "la"
+diagnostic = "SEM067:bounded_buffer_named_place"
+diagnostics = ["SEM067:bounded_buffer_named_place"]
+
+[case.expect]
+check_only = true
+
++++ faber
+genus Capsa {
+    varia lista<numerus, magnitudo 4> valores
+}
+
+incipit {
+    sit lista<numerus, magnitudo 4> fons ← [1]
+    sit Capsa basis ← Capsa { valores = [2] }
+    sit Capsa nova ← Capsa { valores = fons } ex basis
+    nota nova.valores[0]
+}

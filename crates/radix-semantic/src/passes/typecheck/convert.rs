@@ -2834,6 +2834,12 @@ impl TypeChecker<'_> {
                     };
                     let site = StoreSite::new(HirStoreKind::Field).named(*name);
                     let value_ty = self.check_store_expr(value, field_ty, site);
+                    self.reject_explicit_named_construction_field(
+                        value,
+                        value_ty,
+                        Some(field_ty),
+                        "bounded_buffer_named_place",
+                    );
                     self.unify_carrier_assign(
                         value_ty,
                         field_ty,

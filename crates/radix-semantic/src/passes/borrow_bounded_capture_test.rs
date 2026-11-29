@@ -1196,3 +1196,143 @@ fn bounded_field_construction_behavior_cases_have_expected_semantics() {
         }
     }
 }
+
+#[test]
+fn bounded_construction_fields_checked_after_typing_in_both_modes() {
+    let source = "class Holder { mut list<int, size 4> values }\nmain {\n    let list<int, size 4> a ← [1]\n    let Holder h ← Holder { values = a }\n    let Holder fresh ← Holder { values = [2] }\n    print h.values[0] + fresh.values[0]\n}\n";
+    for borrow_analysis in [false, true] {
+        let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+        config.borrow_analysis = borrow_analysis;
+        config.locale_pack = Some(
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
+                "en",
+            ))
+            .unwrap(),
+        );
+        let result = analyze_source_with_config(source, config);
+        let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(issue(errors[0]), Some("bounded_buffer_named_place"));
+        assert!(
+            errors[0]
+                .args
+                .iter()
+                .any(|arg| arg.name == "site" && arg.value == "field")
+        );
+        assert_eq!(crate::semantic_spec(errors[0].kind).code, "SEM067");
+    }
+}
+
+#[test]
+fn bounded_owned_parameter_return_and_projection_in_both_modes() {
+    let source = "class Holder { mut list<int, size 4> values }\nfn moved(own list<int, size 4> a) → list<int, size 4> { return a }\nfn copied(copy list<int, size 4> a) → list<int, size 4> { return a }\nfn field(own Holder h) → list<int, size 4> { return h.values }\nmain {}\n";
+    for borrow_analysis in [false, true] {
+        let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+        config.borrow_analysis = borrow_analysis;
+        config.locale_pack = Some(
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
+                "en",
+            ))
+            .unwrap(),
+        );
+        let result = analyze_source_with_config(source, config);
+        let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(issue(errors[0]), Some("bounded_buffer_named_place"));
+        assert_eq!(
+            errors[0].span.start as usize,
+            source.find("h.values").unwrap()
+        );
+        assert_eq!(crate::semantic_spec(errors[0].kind).code, "SEM067");
+    }
+}
+
+#[test]
+fn bounded_latin_record_from_fields_require_explicit_values() {
+    let source = "incipit {\n    sit lista<numerus, magnitudo 4> a ← [1]\n    sit ratio<valores: lista<numerus, magnitudo 4>> r ← ratio<valores: lista<numerus, magnitudo 4>> { valores = [2] }\n    sit ratio<valores: lista<numerus, magnitudo 4>> q ← { valores = a } ex r\n    nota q.valores[0]\n}\n";
+    let result = crate::test_support::analyze_source_la(source);
+    let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(issue(errors[0]), Some("bounded_buffer_named_place"));
+    assert_eq!(crate::semantic_spec(errors[0].kind).code, "SEM067");
+}
+
+#[test]
+fn bounded_variant_field_is_checked_in_both_modes() {
+    let source = "union Box { Full { list<int, size 4> values } }\nmain {\n    let list<int, size 4> a ← [1]\n    let Box rejected ← variant Full { values = a } ∷ Box\n    let Box fresh ← variant Full { values = [2] } ∷ Box\n}\n";
+    for borrow_analysis in [false, true] {
+        let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+        config.borrow_analysis = borrow_analysis;
+        config.locale_pack = Some(
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
+                "en",
+            ))
+            .unwrap(),
+        );
+        let result = analyze_source_with_config(source, config);
+        let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(issue(errors[0]), Some("bounded_buffer_named_place"));
+        assert!(
+            errors[0]
+                .args
+                .iter()
+                .any(|arg| arg.name == "site" && arg.value == "field")
+        );
+        assert_eq!(crate::semantic_spec(errors[0].kind).code, "SEM067");
+    }
+}
+
+#[test]
+fn bounded_from_field_reference_cases_reject() {
+    for (case, latin) in [
+        (
+            include_str!(
+                "../../../../corpus/reference/reject/bounded-value-from-field/from-field-en.fab"
+            ),
+            false,
+        ),
+        (
+            include_str!(
+                "../../../../corpus/reference/reject/bounded-value-from-field/from-field-la.fab"
+            ),
+            true,
+        ),
+    ] {
+        let source = case.split_once("+++ faber\n").unwrap().1;
+        let result = if latin {
+            crate::test_support::analyze_source_la(source)
+        } else {
+            analyze(source)
+        };
+        let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(issue(errors[0]), Some("bounded_buffer_named_place"));
+        assert!(
+            errors[0]
+                .args
+                .iter()
+                .any(|arg| arg.name == "site" && arg.value == "field")
+        );
+        assert_eq!(crate::semantic_spec(errors[0].kind).code, "SEM067");
+    }
+}
+
+#[test]
+fn bounded_owned_closure_returns_are_allowed_in_both_modes() {
+    let source =
+        "main {\n    let _ f ← (own list<int, size 4> a) ∴ a\n    print f(own [1])[0]\n}\n";
+    for borrow_analysis in [false, true] {
+        let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+        config.borrow_analysis = borrow_analysis;
+        config.locale_pack = Some(
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
+                "en",
+            ))
+            .unwrap(),
+        );
+        let result = analyze_source_with_config(source, config);
+        let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
+        assert!(errors.is_empty(), "{errors:?}");
+    }
+}

@@ -59,7 +59,7 @@ use handroll::{FxHashMap, FxHashSet};
 use radix_hir::visit::{HirVisitor, walk_expr};
 use radix_hir::{
     DefId, HirBlock, HirCallArg, HirExpression, HirExpressionKind, HirFunction, HirItem,
-    HirItemKind, HirIteraMode, HirModule, HirParamMode, HirStatement, HirStatementKind,
+    HirItemKind, HirIteraMode, HirModule, HirParam, HirParamMode, HirStatement, HirStatementKind,
 };
 use radix_intrinsics::{is_mutating_receiver, lookup_method_for_type_id};
 use radix_lexer::Interner;
@@ -959,7 +959,9 @@ impl<'a> BorrowChecker<'a> {
         for param in &func.params {
             self.names.insert(param.def_id, param.name);
             self.named_roots.insert(param.def_id);
-            self.bounded_return_params.insert(param.def_id);
+            if self.param_return_is_borrowed(param) {
+                self.bounded_return_params.insert(param.def_id);
+            }
             if self.types.is_explicit_value(param.ty) {
                 self.bounded_buffer_roots.insert(param.def_id);
             }
@@ -1205,6 +1207,15 @@ impl<'a> BorrowChecker<'a> {
         }
     }
 
+    /// Whether returning such a parameter itself stays a read-only-root refusal.
+    /// Own, copy, and `ex` parameters transfer the value to the callee, so the
+    /// callee returns a value it already owns. Unmarked, `ref`/`de`, and `mut`
+    /// parameters remain views of the caller's storage, so a bare return of an
+    /// explicit-value parameter of these kinds hands out that view.
+    fn param_return_is_borrowed(&self, param: &HirParam) -> bool {
+        !matches!(param.mode, HirParamMode::Ex) && !self.types.is_exclusive_value(param.ty)
+    }
+
     /// Returned places stop at calls, whose results are fresh values.
     fn bounded_return_root(expr: &HirExpression) -> Option<DefId> {
         match &expr.kind {
@@ -1219,15 +1230,6 @@ impl<'a> BorrowChecker<'a> {
                 | radix_hir::HirNonNullKind::Index(_),
             ) => Self::bounded_return_root(inner),
             _ => None,
-        }
-    }
-
-    /// Refuse implicit acquisition of an inline bounded value from a place.
-    fn check_bounded_named_place(&mut self, value: &HirExpression) {
-        if let Some(source) = Self::root_def_id(value)
-            && self.named_roots.contains(&source)
-        {
-            self.report_bounded_named_place(value, source);
         }
     }
 
@@ -4713,23 +4715,6 @@ impl HirVisitor for BorrowChecker<'_> {
                 }
                 self.flow_depth -= 1;
             }
-            HirExpressionKind::Struct(_, fields) => {
-                for (_, value) in fields {
-                    self.check_bounded_named_place(value);
-                    self.visit_expr(value);
-                }
-            }
-            HirExpressionKind::Verte {
-                entries: Some(entries),
-                ..
-            } => {
-                for field in entries {
-                    if let Some(value) = &field.value {
-                        self.check_bounded_named_place(value);
-                    }
-                }
-                walk_expr(self, expr);
-            }
             HirExpressionKind::CopyInto { target, value } => {
                 self.check_copy_into(target, value);
             }
@@ -4792,7 +4777,9 @@ impl HirVisitor for BorrowChecker<'_> {
                 for param in params {
                     self.names.insert(param.def_id, param.name);
                     self.named_roots.insert(param.def_id);
-                    self.bounded_return_params.insert(param.def_id);
+                    if self.param_return_is_borrowed(param) {
+                        self.bounded_return_params.insert(param.def_id);
+                    }
                     if self.types.is_explicit_value(param.ty) {
                         self.bounded_buffer_roots.insert(param.def_id);
                     }

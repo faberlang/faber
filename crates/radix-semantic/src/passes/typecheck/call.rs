@@ -2148,6 +2148,12 @@ impl TypeChecker<'_> {
                     field_ty,
                     StoreSite::new(HirStoreKind::Field).named(name),
                 );
+                self.reject_explicit_named_construction_field(
+                    &arg.expr,
+                    arg_ty,
+                    Some(field_ty),
+                    "bounded_buffer_named_place",
+                );
                 self.unify_assign_issue(arg_ty, field_ty, arg.span, ISSUE_ARGUMENT_TYPE_MISMATCH);
             }
         }
@@ -2160,6 +2166,12 @@ impl TypeChecker<'_> {
                 &mut arg.expr,
                 *field_ty,
                 StoreSite::new(HirStoreKind::Field),
+            );
+            self.reject_explicit_named_construction_field(
+                &arg.expr,
+                arg_ty,
+                Some(*field_ty),
+                "bounded_buffer_named_place",
             );
             self.unify_assign_issue(arg_ty, *field_ty, arg.span, ISSUE_ARGUMENT_TYPE_MISMATCH);
         }

@@ -159,6 +159,12 @@ impl TypeChecker<'_> {
                         .named(*name)
                         .optional_slot(field_info.optional);
                     let value_ty = self.check_store_expr(value, field_info.ty, site);
+                    self.reject_explicit_named_construction_field(
+                        value,
+                        value_ty,
+                        Some(field_info.ty),
+                        "bounded_buffer_named_place",
+                    );
                     self.unify_carrier_assign(
                         value_ty,
                         field_info.ty,
@@ -559,6 +565,12 @@ impl TypeChecker<'_> {
                 .named(*name)
                 .optional_slot(field_info.optional);
             let value_ty = self.check_store_expr(value, field_info.ty, site);
+            self.reject_explicit_named_construction_field(
+                value,
+                value_ty,
+                Some(field_info.ty),
+                "bounded_buffer_named_place",
+            );
             self.unify_assign_issue(
                 value_ty,
                 field_info.ty,

@@ -183,6 +183,26 @@ impl TypeChecker<'_> {
         value_ty: TypeId,
         slot_ty: Option<TypeId>,
     ) {
+        self.reject_explicit_named_construction_field(
+            expr,
+            value_ty,
+            slot_ty,
+            "explicit_value_needs_marker",
+        );
+    }
+
+    /// Refuse an unmarked explicit value taken from a named place at a
+    /// construction field. This is the same shared acquisition policy as the
+    /// bind and assignment refusals, named with the construction-field issue
+    /// the borrow pass uses for aggregate and ascribed constructions. The
+    /// source has already been checked; do not visit it again.
+    pub(super) fn reject_explicit_named_construction_field(
+        &mut self,
+        expr: &HirExpression,
+        value_ty: TypeId,
+        slot_ty: Option<TypeId>,
+        issue: &'static str,
+    ) {
         let value_ty = self.resolve_inferred_type(value_ty);
         let marked = slot_ty
             .map(|ty| self.resolve_inferred_type(ty))
@@ -246,11 +266,15 @@ impl TypeChecker<'_> {
         let name = name
             .and_then(|name| self.interner.map(|i| i.resolve(name).to_owned()))
             .unwrap_or_else(|| "<value>".to_owned());
+        let mut args = vec![("name", name)];
+        if issue == "bounded_buffer_named_place" {
+            args.push(("site", "field".to_owned()));
+        }
         self.error_issue_with_args(
             SemanticErrorKind::BoundedBufferCapture,
-            "explicit_value_needs_marker",
+            issue,
             expr.span,
-            &[("name", name)],
+            &args,
         );
     }
 
