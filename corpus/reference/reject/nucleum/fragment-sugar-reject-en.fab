@@ -1,0 +1,18 @@
++++ toml
+term = "nucleum"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "annotation", "nucleum_annotation", "nucleum_sugar", "functio_decl"]
+category = "kernel"
+summary = "The retired @ kernel fragment annotation sugar names the kernel and fn alternatives."
+syntax = "@ kernel fragment"
+related = ["nucleum"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "PARSE018:nucleum_fragment_mode_retired"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ kernel fragment
+fn helper() { }

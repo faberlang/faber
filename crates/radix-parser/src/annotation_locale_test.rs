@@ -112,6 +112,42 @@ fn en_annotation_spelling_is_sealed_in_both_kernel_forms() {
     assert_wrong_locale_annotation("@ nucleum { fragment = verum }\nfn probe() { }\n", "kernel");
 }
 
+#[test]
+fn en_retired_fragment_forms_have_structured_identity_and_span() {
+    for source in [
+        "kernel probe() fragment { }\n",
+        "@ kernel fragment\nfn probe() { }\n",
+        "@ kernel { fragment = true }\nfn probe() { }\n",
+        "@ kernel { fragment = false }\nfn probe() { }\n",
+    ] {
+        let result = parse_en(source);
+        let error = result
+            .errors
+            .iter()
+            .find(|error| {
+                error.kind == crate::ParseErrorKind::AnnotationInvalid
+                    && error.args.iter().any(|arg| {
+                        arg.name == "issue" && arg.value == "nucleum_fragment_mode_retired"
+                    })
+            })
+            .unwrap_or_else(|| {
+                panic!(
+                    "expected PARSE018 retirement identity for {source:?}: {:?}",
+                    result.errors
+                )
+            });
+        let start = source.find("fragment").unwrap();
+        assert_eq!(error.span.start as usize, start);
+        assert_eq!(error.span.end as usize, start + "fragment".len());
+        assert!(
+            error
+                .args
+                .iter()
+                .any(|arg| arg.name == "keyword" && arg.value == "fragment")
+        );
+    }
+}
+
 struct LocalizedKernelPack;
 
 impl KeywordPack for LocalizedKernelPack {

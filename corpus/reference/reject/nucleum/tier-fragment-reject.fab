@@ -15,11 +15,11 @@ check_only = true
 
 +++ faber
 # =============================================================================
-# nucleum — A kernel fragment takes no tier: it uses the tier of the entry that composes it.
+# nucleum — The kernel fragment annotation is retired, including when followed by a tier.
 # =============================================================================
 #
 # What this teaches:
-#   • A kernel fragment takes no tier: it uses the tier of the entry that composes it.
+#   • The kernel fragment annotation is retired, including when followed by a tier.
 #
 # See also: nucleum
 # =============================================================================
