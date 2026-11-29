@@ -183,20 +183,7 @@ functio k(f32 x) → f32 {
 
 #[test]
 fn one_ordinary_helper_remains_host_callable_and_composes_for_a_kernel() {
-    let source = r"
-functio helper(f32 x) → f32 {
-    redde x + 1.0
-}
-
-functio host(f32 x) → f32 {
-    redde helper(x)
-}
-
-@ nucleum
-functio k(f32 x) → f32 {
-    redde helper(x)
-}
-";
+    let source = include_str!("../../../../corpus/eligible-helpers/shared-ordinary-helper.fab");
     let (analysis, lowered) = lower(source).unwrap_or_else(|errors| panic!("shared helper must compose: {errors:?}"));
     let helper = source_id(&analysis, "helper");
     let host = named_function(&lowered.functions, &analysis, "host");
