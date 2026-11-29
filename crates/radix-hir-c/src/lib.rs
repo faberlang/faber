@@ -1044,7 +1044,7 @@ pub(crate) struct Emitter<'a> {
     cli_entry_var: Option<String>,
     /// Definition allowed while an await-binding emits its direct local finite-async call.
     awaiting_async_function: Option<DefId>,
-    /// Active sync-generator frame while a definition is lowered.
+    /// Active generator frame while a definition is lowered.
     frame: Option<generator::GeneratorFrame>,
     /// Completed frame typedefs, emitted before callable prototypes in embedding order.
     generator_frames: Vec<generator::FrameTypedef>,

@@ -1,4 +1,4 @@
-//! Sync-generator frame storage and yield suspension emission.
+//! Generator frame storage and yield suspension emission.
 //!
 //! A frame is scoped to one generator definition. Locals and resumable range temporaries use the
 //! same field path whether they are source bindings or emitter-owned values, so re-entering a
@@ -16,7 +16,7 @@ use handroll::FxHashMap;
 use radix_codegen_shared::CodegenError;
 use radix_hir::HirExpression;
 
-/// Collected C frame members and resume labels for one sync generator.
+/// Collected C frame members and resume labels for one generator.
 pub(crate) struct GeneratorFrame {
     /// C typedef name, derived from the function symbol.
     pub(crate) struct_name: String,
@@ -127,7 +127,7 @@ fn visit_frame(
 }
 
 impl Emitter<'_> {
-    /// Drain a direct local sync-generator call into a fresh list of its element class.
+    /// Drain a direct local generator call into a fresh list of its element class.
     ///
     /// Returns `None` for any other expression, so the caller keeps its ordinary
     /// cursor refusal. The frame, output cell, and list are scoped to one GNU
@@ -141,7 +141,7 @@ impl Emitter<'_> {
         &mut self,
         expr: &HirExpression,
     ) -> Result<Option<Operand>, CodegenError> {
-        let Some((def_id, args)) = self.local_sync_generator_call(expr) else {
+        let Some((def_id, args)) = self.local_generator_call(expr) else {
             return Ok(None);
         };
         self.called.insert(def_id);

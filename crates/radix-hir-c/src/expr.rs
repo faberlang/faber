@@ -2155,7 +2155,7 @@ impl Emitter<'_> {
         )
     }
 
-    /// Emit the initializer call for a direct local sync-generator invocation.
+    /// Emit the initializer call for a direct local generator invocation.
     pub(crate) fn generator_init_call(
         &mut self,
         def_id: DefId,

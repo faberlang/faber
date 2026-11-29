@@ -206,8 +206,8 @@ impl Emitter<'_> {
     /// Whether `expr` is a direct call to a collected finite async function.
     ///
     /// C's run-to-completion route represents that future by its resolved payload, but only
-    /// at an explicit await-binding. Imported calls, function values and async generators need
-    /// a deferred carrier and therefore do not satisfy this predicate.
+    /// at an explicit await-binding. Imported calls, function values and async generators are
+    /// not finite async calls and therefore do not satisfy this predicate.
     fn local_finite_async_call(&self, expr: &HirExpression) -> Option<radix_hir::DefId> {
         let HirExpressionKind::Call(callee, ..) = &expr.kind else {
             return None;
@@ -1424,8 +1424,8 @@ impl Emitter<'_> {
         )
     }
 
-    /// Return a direct call to a local sync-generator function, if this is that call shape.
-    pub(crate) fn local_sync_generator_call(
+    /// Return a direct call to a local generator function, sync or async, if this is that call shape.
+    pub(crate) fn local_generator_call(
         &self,
         expr: &HirExpression,
     ) -> Option<(radix_hir::DefId, Vec<radix_hir::HirCallArg>)> {
@@ -1441,7 +1441,7 @@ impl Emitter<'_> {
             .then_some((*def_id, args.clone()))
     }
 
-    /// Emit a stack-owned sync-generator frame and advance it once per iteration.
+    /// Emit a stack-owned generator frame and advance it once per iteration.
     #[allow(clippy::too_many_arguments)]
     fn itera_generator(
         &mut self,
@@ -1571,7 +1571,7 @@ impl Emitter<'_> {
         body: &HirBlock,
         mutable: bool,
     ) -> Result<(), CodegenError> {
-        if let Some((def_id, args)) = self.local_sync_generator_call(iter) {
+        if let Some((def_id, args)) = self.local_generator_call(iter) {
             return self.itera_generator(
                 out,
                 (binding, binding_name),

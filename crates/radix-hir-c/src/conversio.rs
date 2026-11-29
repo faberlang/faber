@@ -380,7 +380,7 @@ impl Emitter<'_> {
         params: &[Symbol],
         recovery: Option<&HirExpression>,
     ) -> Result<Operand, CodegenError> {
-        // A direct sync-generator call materializes before the ordinary list
+        // A direct generator call materializes before the ordinary list
         // conversion path: drain its frame into a list of the yielded element
         // class, then reuse that path. Every other cursor-valued expression keeps
         // its cursor-type refusal.

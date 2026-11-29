@@ -69,12 +69,21 @@ fn declares_local(body: &str, name: &str) -> bool {
 }
 
 #[test]
-fn async_generator_has_a_named_refusal() {
+fn async_generator_method_has_a_named_refusal() {
     let construct = rejected_construct(
-        "async-generator.fab",
-        "fn values() async generator → int { yield 1 }\nmain { values() }",
+        "async-generator-method.fab",
+        "class Source { fn values() async generator → int { yield 1 } }\nmain async {}",
     );
-    assert_eq!(construct, "async generator function");
+    assert_eq!(construct, "generator method");
+}
+
+#[test]
+fn failable_async_generator_has_a_named_refusal() {
+    let construct = rejected_construct(
+        "failable-async-generator.fab",
+        "fn values() async generator → int ⇥ string { yield 1 }\nmain async { for from values() let value {} }",
+    );
+    assert_eq!(construct, "failable generator");
 }
 
 #[test]
@@ -394,6 +403,26 @@ fn generator_prototypes_carry_one_semicolon_each() {
         doubled.is_empty(),
         "doubled semicolons outside the resume loop:\n{}",
         doubled.join("\n")
+    );
+}
+
+#[test]
+fn infinite_async_generator_terminates_after_consumer_break() {
+    assert_eq!(
+        run_c(
+            "fn naturals() async generator → int {\n    mut int i ← 0\n    while true {\n        print \"produce §\"(i)\n        yield i\n        i ← i + 1\n    }\n}\nmain async {\n    for from naturals() let n {\n        print \"consume §\"(n)\n        if n ≥ 1 { break }\n    }\n    print \"done\"\n}"
+        ),
+        "produce 0\nconsume 0\nproduce 1\nconsume 1\ndone\n",
+    );
+}
+
+#[test]
+fn async_generator_awaits_a_local_finite_async_call_between_yields() {
+    assert_eq!(
+        run_c(
+            "fn value() async → int {\n    return 7\n}\nfn values() async generator → int {\n    yield 1\n    let int awaited ↢ value()\n    yield awaited\n}\nmain async {\n    for from values() let n { print n }\n}"
+        ),
+        "1\n7\n",
     );
 }
 

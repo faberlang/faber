@@ -77,7 +77,7 @@ pub(crate) struct Function {
     pub(crate) is_async: bool,
     /// Whether the source declaration is a device kernel and must keep its kernel lane route.
     pub(crate) is_kernel: bool,
-    /// Sync generators expose separate init/resume entry points rather than a C return value.
+    /// Generators, sync or async, expose separate init/resume entry points rather than a C return value.
     pub(crate) generator: bool,
 }
 
@@ -202,7 +202,7 @@ impl HirVisitor for FunctionReferences {
     }
 }
 
-/// Whether this expression is a direct call to one of the module's sync generators.
+/// Whether this expression is a direct call to one of the module's generators.
 fn calls_local_generator(expr: &HirExpression, generators: &FxHashSet<DefId>) -> bool {
     let HirExpressionKind::Call(callee, ..) = &expr.kind else {
         return false;
@@ -1113,7 +1113,7 @@ impl Emitter<'_> {
     /// arguments replace.
     ///
     /// # Errors
-    /// Rejects generic generators and unsupported generator constructs, async methods and failable async functions,
+    /// Rejects generic generators, async generator methods, failable async generators and unsupported generator constructs, async methods and failable async functions,
     /// graphics-stage functions, command/test functions, missing bodies or return types,
     /// unsupported parameter classes/modes, error-payload representations, and export collisions.
     ///
@@ -1133,9 +1133,6 @@ impl Emitter<'_> {
         // instance's substitution; every other signature clears it.
         self.enter_instance(instance);
         if function.is_generator {
-            if function.is_async {
-                return Err(not_yet("async generator function"));
-            }
             if receiver.is_some() {
                 return Err(not_yet("generator method"));
             }
