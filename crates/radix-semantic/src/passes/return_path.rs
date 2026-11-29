@@ -399,7 +399,7 @@ fn is_catchall_pattern(pattern: &radix_hir::HirPattern) -> bool {
 /// This is not a jump-target or reachability analysis: a break found in a nested
 /// loop, closure, or unreachable branch also prevents proving outer divergence.
 /// Expression coverage is limited to the forms in `contains_rumpe_expr`.
-fn contains_rumpe_block(block: &HirBlock) -> bool {
+pub(super) fn contains_rumpe_block(block: &HirBlock) -> bool {
     block.statements.iter().any(contains_rumpe_stmt)
         || block.expr.as_ref().is_some_and(|e| contains_rumpe_expr(e))
 }
@@ -407,7 +407,7 @@ fn contains_rumpe_block(block: &HirBlock) -> bool {
 /// Inspect statement forms that carry evaluated expressions or nested blocks.
 /// Return operands are not traversed by this search. `Perge` is not a loop exit
 /// and `ReddeFilum` does not supply a normal function result or a loop break.
-fn contains_rumpe_stmt(stmt: &HirStatement) -> bool {
+pub(super) fn contains_rumpe_stmt(stmt: &HirStatement) -> bool {
     match &stmt.kind {
         HirStatementKind::Rumpe => true,
         HirStatementKind::Perge
@@ -428,7 +428,7 @@ fn contains_rumpe_stmt(stmt: &HirStatement) -> bool {
 }
 
 /// Search selected block-bearing expression forms, not all expression children.
-fn contains_rumpe_expr(expr: &HirExpression) -> bool {
+pub(super) fn contains_rumpe_expr(expr: &HirExpression) -> bool {
     use radix_hir::HirExpressionKind;
     // Follow the structural bodies used by lowered control flow. Conditions,
     // scrutinees, call arguments, and other unlisted children are not searched.
@@ -474,7 +474,7 @@ fn is_unit_return(ty: crate::TypeId, types: &TypeTable) -> bool {
 
 /// Whether an expression is the literal boolean `verum` (true), used to prove
 /// that a `dum verum { … }` loop never exits through its condition.
-fn is_literal_true(expr: &HirExpression) -> bool {
+pub(super) fn is_literal_true(expr: &HirExpression) -> bool {
     matches!(
         &expr.kind,
         HirExpressionKind::Literal(radix_hir::HirLiteral::Bool(true))

@@ -1,0 +1,29 @@
++++ toml
+term = "varia"
+kind = "reject"
+grammar = ["fab_file", "program", "fac_stmt", "cape_clause"]
+category = "binding"
+canonical = false
+summary = "A falling-through handler cannot guarantee a protected assignment."
+syntax = "do { x ← 1 } catch err { } / print x — rejected"
+related = ["fac", "cape", "varia"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "SEM058:possibly_uninitialized"
+
+[case.expect]
+check_only = true
+
++++ faber
+main {
+    mut int x
+
+    do {
+        x ← 1
+    }
+    catch err {
+        print err
+    }
+
+    print x
+}

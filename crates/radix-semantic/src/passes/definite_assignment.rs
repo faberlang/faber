@@ -15,8 +15,8 @@
 //! neighboring passes.
 //!
 //! This is statement-order analysis, not a full control-flow proof. Loops are walked once without a
-//! zero-iteration join or fixed point, exits do not stop traversal, and handler bodies are visited
-//! in sequence. Match joins include the listed arms only, without an implicit unmatched path;
+//! zero-iteration join or fixed point, and exits do not stop traversal. Handler joins exclude
+//! catches proven to exit. Match joins include the listed arms only, without an implicit unmatched path;
 //! exhaustiveness is checked separately. Default expression traversal also visits both operands of
 //! short-circuit forms. Closure analysis replaces initialization state rather than importing
 //! capture states, but keeps the enclosing write-policy sets. Reads of untracked definitions are
@@ -28,7 +28,11 @@
 //! files, execute code, or invoke tools, and it does not invalidate initialized state after moves
 //! already checked by borrow analysis.
 
+use super::exhaustive::{collect_all_enum_variants, discerne_definitely_covered};
 use super::method_receiver_mutation::{self, MutatingMethods};
+use super::return_path::{
+    contains_rumpe_block, contains_rumpe_expr, contains_rumpe_stmt, is_literal_true,
+};
 use crate::init_state::InitState;
 use crate::{Resolver, SemanticError, SemanticErrorKind, TypeTable};
 use handroll::{FxHashMap, FxHashSet};
@@ -82,6 +86,7 @@ pub fn analyze(
 ) -> Result<(), Vec<SemanticError>> {
     let mutating = method_receiver_mutation::collect(hir, types, interner);
     let mut checker = DefiniteAssignmentChecker::new(types, resolver, interner, mutating);
+    checker.enum_variants = collect_all_enum_variants(hir, resolver);
     checker.check_program(hir);
 
     if !checker.errors.is_empty() {
@@ -104,6 +109,8 @@ struct DefiniteAssignmentChecker<'a> {
     repointable: FxHashSet<DefId>,
     /// Retained when callable-local facts are reset, so all visited bodies contribute findings.
     errors: Vec<SemanticError>,
+    /// Complete known variant lists for handler exit coverage.
+    enum_variants: FxHashMap<DefId, Vec<DefId>>,
     /// Type table for tensor/matrix coordinate-bracket mutation classification.
     types: &'a TypeTable,
     /// Definition metadata used to name an immutable receiver in a method-call diagnostic.
@@ -126,6 +133,7 @@ impl<'a> DefiniteAssignmentChecker<'a> {
             resolver,
             interner,
             mutating_methods,
+            enum_variants: FxHashMap::default(),
             states: FxHashMap::default(),
             sponte_slots: FxHashSet::default(),
             write_once: FxHashSet::default(),
@@ -472,6 +480,21 @@ impl<'a> DefiniteAssignmentChecker<'a> {
         self.check_block(&cape.body);
     }
 
+    /// A throw may enter the handler before or after any protected assignment.
+    fn check_handled(&mut self, body: &HirBlock, catch: &HirCape) {
+        let incoming = self.states.clone();
+        self.visit_block(body);
+        let normal = std::mem::take(&mut self.states);
+        self.states = join_states(incoming, normal.clone());
+        self.check_cape(catch);
+        let caught = std::mem::take(&mut self.states);
+        self.states = if block_exits(&catch.body, self.types, &self.enum_variants) {
+            normal
+        } else {
+            join_states(normal, caught)
+        };
+    }
+
     /// Analyze one branch after making its pattern-bound inputs available.
     fn check_casu_arm(&mut self, arm: &HirCasuArm) {
         self.assign_pattern_bindings(&arm.patterns);
@@ -563,6 +586,71 @@ fn join_states(
         }
     }
     a
+}
+
+// Conservative structural proof that control cannot reach the end of a handler.
+fn block_exits(
+    block: &HirBlock,
+    types: &TypeTable,
+    variants: &FxHashMap<DefId, Vec<DefId>>,
+) -> bool {
+    block.statements.iter().any(|stmt| match &stmt.kind {
+        HirStatementKind::Redde(_) | HirStatementKind::Rumpe | HirStatementKind::Perge => true,
+        HirStatementKind::Expr(expr) => expr_exits(expr, types, variants),
+        _ => false,
+    }) || block
+        .expr
+        .as_ref()
+        .is_some_and(|expr| expr_exits(expr, types, variants))
+}
+
+fn expr_exits(
+    expr: &HirExpression,
+    types: &TypeTable,
+    variants: &FxHashMap<DefId, Vec<DefId>>,
+) -> bool {
+    match &expr.kind {
+        HirExpressionKind::Throw(_) | HirExpressionKind::Panic(_) => true,
+        HirExpressionKind::Block(block) => block_exits(block, types, variants),
+        HirExpressionKind::Handled { body, catch } => {
+            block_exits(body, types, variants) && block_exits(&catch.body, types, variants)
+        }
+        HirExpressionKind::Si {
+            then_block,
+            then_catch,
+            else_block,
+            ..
+        } => {
+            block_exits(then_block, types, variants)
+                && then_catch
+                    .as_ref()
+                    .is_none_or(|catch| block_exits(&catch.body, types, variants))
+                && else_block
+                    .as_ref()
+                    .is_some_and(|block| block_exits(block, types, variants))
+        }
+        HirExpressionKind::Loop(body) => match body.fac_dum_parts() {
+            Some((stmts, _test, cond)) => {
+                is_literal_true(cond)
+                    && stmts.iter().all(|stmt| !contains_rumpe_stmt(stmt))
+                    && body
+                        .expr
+                        .as_ref()
+                        .is_none_or(|expr| !contains_rumpe_expr(expr))
+            }
+            None => !contains_rumpe_block(body),
+        },
+        HirExpressionKind::Dum(cond, body) => is_literal_true(cond) && !contains_rumpe_block(body),
+        HirExpressionKind::Discerne {
+            scrutinees, arms, ..
+        } => {
+            discerne_definitely_covered(scrutinees, arms, types, variants)
+                && arms
+                    .iter()
+                    .all(|arm| expr_exits(&arm.body, types, variants))
+        }
+        _ => false,
+    }
 }
 
 impl HirVisitor for DefiniteAssignmentChecker<'_> {
@@ -800,11 +888,7 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
                 self.states = saved_states;
                 self.sponte_slots = saved_sponte;
             }
-            // Handler and protected body are visited sequentially, not as independent CFG exits.
-            HirExpressionKind::Handled { body, catch } => {
-                self.visit_block(body);
-                self.check_cape(catch);
-            }
+            HirExpressionKind::Handled { body, catch } => self.check_handled(body, catch),
             HirExpressionKind::Si {
                 cond,
                 then_block,
@@ -817,9 +901,10 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
                 let incoming = std::mem::take(&mut self.states);
                 self.states = self.run_branches(2, incoming, |checker, index| {
                     if index == 0 {
-                        checker.visit_block(then_block);
                         if let Some(catch) = then_catch {
-                            checker.check_cape(catch);
+                            checker.check_handled(then_block, catch);
+                        } else {
+                            checker.visit_block(then_block);
                         }
                     } else if let Some(else_block) = else_block {
                         checker.visit_block(else_block);

@@ -1,0 +1,54 @@
++++ toml
+term = "cape"
+kind = "concept"
+grammar = ["fab_file", "program", "fac_stmt", "cape_clause"]
+category = "binding"
+canonical = false
+summary = "An exiting handler leaves protected assignments definite."
+syntax = "do { x ← 1 } catch err { return 0 }"
+related = ["fac", "cape", "varia"]
+locale = "en"
+
++++ faber
+fn parse(bool fail) → int ⇥ string {
+    if fail {
+        throw "bad"
+    }
+
+    return 5
+}
+
+fn choose(bool fail) → int {
+    let int x
+    mut int y
+
+    do {
+        x ← parse(fail)
+        y ← 2
+    }
+    catch err {
+        return 0
+    }
+
+    return x + y
+}
+
+fn exit_paths() → int ⇥ string {
+    do {
+        return 7
+    }
+    catch err {
+        throw "failed"
+    }
+}
+
+main {
+    print choose(false)
+    print choose(true)
+    print exit_paths() ⊥ 0
+}
+
++++ text stdout
+7
+0
+7

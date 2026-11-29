@@ -871,3 +871,256 @@ functio f(lista<numerus> xs, lista<numerus> ys) {
         "immutable_second_assignment",
     );
 }
+
+#[test]
+fn handled_assignment_exit_and_fallthrough() {
+    let accepted = crate::test_support::analyze_source_la(
+        r#"
+functio pick() → numerus ⇥ textus {
+    sit numerus value
+    fac {
+        value ← 1
+    } cape err {
+        iace "bad"
+    }
+    redde value
+}
+"#,
+    );
+    assert!(accepted.is_ok(), "{:?}", accepted.diagnostics);
+    let rejected = crate::test_support::analyze_source_la(
+        r#"
+functio pick() → numerus {
+    varia numerus value
+    fac {
+        value ← 1
+    } cape err {
+        nota err
+    }
+    redde value
+}
+"#,
+    );
+    expect_structured_error(
+        &rejected.diagnostics,
+        SemanticErrorKind::UseBeforeInit,
+        "possibly_uninitialized",
+    );
+}
+
+#[test]
+fn handled_assignment_catch_reads_incoming_state() {
+    let result = crate::test_support::analyze_source_la(
+        r#"
+functio pick() → numerus {
+    varia numerus value
+    fac {
+        value ← 1
+    } cape err {
+        nota value
+        redde 0
+    }
+    redde value
+}
+"#,
+    );
+    expect_structured_error(
+        &result.diagnostics,
+        SemanticErrorKind::UseBeforeInit,
+        "possibly_uninitialized",
+    );
+}
+
+#[test]
+fn handled_assignment_conditional_catch_and_then_catch() {
+    let rejected = crate::test_support::analyze_source_la(
+        r#"
+functio pick(bivalens cond) → numerus {
+    varia numerus value
+    si cond {
+        value ← 1
+    } cape err {
+        nota err
+    } secus {
+        value ← 2
+    }
+    redde value
+}
+"#,
+    );
+    expect_structured_error(
+        &rejected.diagnostics,
+        SemanticErrorKind::UseBeforeInit,
+        "possibly_uninitialized",
+    );
+    let accepted = crate::test_support::analyze_source_la(
+        r#"
+functio pick(bivalens cond) → numerus {
+    varia numerus value
+    si cond {
+        value ← 1
+    } cape err {
+        redde 0
+    } secus {
+        value ← 2
+    }
+    redde value
+}
+"#,
+    );
+    assert!(accepted.is_ok(), "{:?}", accepted.diagnostics);
+}
+
+#[test]
+fn handled_assignment_loop_jumps_and_partial_exit() {
+    let accepted = crate::test_support::analyze_source_la(
+        r#"
+functio pick() → numerus {
+    dum verum {
+        varia numerus x
+        fac { x ← 1 } cape err { perge }
+        nota x
+        varia numerus y
+        fac { y ← 2 } cape err { rumpe }
+        redde y
+    }
+    redde 0
+}
+"#,
+    );
+    assert!(accepted.is_ok(), "{:?}", accepted.diagnostics);
+    let rejected = crate::test_support::analyze_source_la(
+        r#"
+functio pick(bivalens cond) → numerus {
+    varia numerus value
+    fac { value ← 1 } cape err {
+        si cond { redde 0 }
+    }
+    redde value
+}
+"#,
+    );
+    expect_structured_error(
+        &rejected.diagnostics,
+        SemanticErrorKind::UseBeforeInit,
+        "possibly_uninitialized",
+    );
+}
+
+#[test]
+fn handled_assignment_both_fallthrough_paths_assign_mutable() {
+    let result = crate::test_support::analyze_source_la(
+        r#"
+functio pick() → numerus {
+    varia numerus value
+    fac { value ← 1 } cape err { value ← 2 }
+    redde value
+}
+"#,
+    );
+    assert!(result.is_ok(), "{:?}", result.diagnostics);
+}
+
+#[test]
+fn handled_assignment_exhaustive_handler_exits() {
+    let accepted = crate::test_support::analyze_source_la(
+        r#"
+functio pick(bivalens cond) → numerus {
+    sit numerus value
+    fac { value ← 1 } cape err {
+        discerne cond {
+            casu verum { redde 0 }
+            casu falsum { redde 2 }
+        }
+    }
+    redde value
+}
+"#,
+    );
+    assert!(accepted.is_ok(), "{:?}", accepted.diagnostics);
+    let rejected = crate::test_support::analyze_source_la(
+        r#"
+functio pick(bivalens cond) → numerus {
+    varia numerus value
+    fac { value ← 1 } cape err {
+        discerne cond {
+            casu verum { redde 0 }
+            casu falsum { tacet }
+        }
+    }
+    redde value
+}
+"#,
+    );
+    expect_structured_error(
+        &rejected.diagnostics,
+        SemanticErrorKind::UseBeforeInit,
+        "possibly_uninitialized",
+    );
+}
+
+#[test]
+fn handled_assignment_panic_and_diverging_loop() {
+    let result = crate::test_support::analyze_source_la(
+        r#"
+functio pick() → numerus {
+    sit numerus x
+    fac { x ← 1 } cape err { mori "bad" }
+    sit numerus y
+    fac { y ← 2 } cape err { dum verum { tacet } }
+    redde x + y
+}
+"#,
+    );
+    assert!(result.is_ok(), "{:?}", result.diagnostics);
+}
+
+#[test]
+fn handled_assignment_return_paths() {
+    let result = crate::test_support::analyze_source_la(
+        r#"
+functio pick() → numerus ⇥ textus {
+    fac { redde 1 } cape err { iace "bad" }
+}
+"#,
+    );
+    assert!(result.is_ok(), "{:?}", result.diagnostics);
+}
+
+#[test]
+fn handled_assignment_rejects_possible_immutable_second_write() {
+    let result = crate::test_support::analyze_source_la(
+        r#"
+functio pick() → numerus {
+    sit numerus value
+    fac { value ← 1 } cape err { value ← 2 }
+    redde value
+}
+"#,
+    );
+    expect_structured_error(
+        &result.diagnostics,
+        SemanticErrorKind::ImmutableAssignment,
+        "immutable_second_assignment",
+    );
+}
+
+#[test]
+fn handled_assignment_loop_with_break_falls_through() {
+    let result = crate::test_support::analyze_source_la(
+        r#"
+functio pick(bivalens cond) → numerus {
+    varia numerus value
+    fac { value ← 1 } cape err {
+        dum verum { si cond { rumpe } }
+    }
+    redde value
+}
+"#,
+    );
+    expect_structured_error(
+        &result.diagnostics,
+        SemanticErrorKind::UseBeforeInit,
+        "possibly_uninitialized",
+    );
+}
