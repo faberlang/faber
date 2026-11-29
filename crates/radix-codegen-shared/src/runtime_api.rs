@@ -836,6 +836,43 @@ pub const TENSOR_ELEMENT_COUNT: RuntimeItem =
 /// `tensor.to_sparsa`: Go dense-to-sparse tensor conversion entry.
 pub const TENSOR_TO_SPARSA: RuntimeItem =
     shaped_row(Namespace::Tensor, "to_sparsa", RuntimeKind::Fn);
+/// `tensor.EdgeClamp`: Go built-in clamp tensor edge-policy marker type.
+pub const TENSOR_EDGE_CLAMP: RuntimeItem =
+    shaped_row(Namespace::Tensor, "EdgeClamp", RuntimeKind::Type);
+/// `tensor.EdgeReflect`: Go built-in reflect tensor edge-policy marker type.
+pub const TENSOR_EDGE_REFLECT: RuntimeItem =
+    shaped_row(Namespace::Tensor, "EdgeReflect", RuntimeKind::Type);
+/// `tensor.EdgeWrap`: Go built-in wrap tensor edge-policy marker type.
+pub const TENSOR_EDGE_WRAP: RuntimeItem =
+    shaped_row(Namespace::Tensor, "EdgeWrap", RuntimeKind::Type);
+/// `tensor.disloco`: Go tensor shift helper returning `TensorTensor[*T]`.
+pub const TENSOR_DISLOCO: RuntimeItem = shaped_row(Namespace::Tensor, "disloco", RuntimeKind::Fn);
+/// `tensor.disloco_ptr`: Go tensor shift helper for pointer-carried genus elements.
+pub const TENSOR_DISLOCO_PTR: RuntimeItem =
+    shaped_row(Namespace::Tensor, "disloco_ptr", RuntimeKind::Fn);
+/// `tensor.limes`: Go tensor edge-policy resolution helper for `TensorTensor[*T]`.
+pub const TENSOR_LIMES: RuntimeItem = shaped_row(Namespace::Tensor, "limes", RuntimeKind::Fn);
+/// `tensor.limes_ptr`: Go tensor edge-policy resolution helper for pointer-carried genus elements.
+pub const TENSOR_LIMES_PTR: RuntimeItem =
+    shaped_row(Namespace::Tensor, "limes_ptr", RuntimeKind::Fn);
+/// `tensor.coalesce_optional`: Go elementwise coalesce for `Tensor<Option<T>>` with scalar fallback.
+pub const TENSOR_COALESCE_OPTIONAL: RuntimeItem =
+    shaped_row(Namespace::Tensor, "coalesce_optional", RuntimeKind::Fn);
+/// `tensor.coalesce_optional_tensor`: Go elementwise coalesce for `Tensor<Option<T>>` with tensor fallback.
+pub const TENSOR_COALESCE_OPTIONAL_TENSOR: RuntimeItem = shaped_row(
+    Namespace::Tensor,
+    "coalesce_optional_tensor",
+    RuntimeKind::Fn,
+);
+/// `tensor.coalesce_optional_ptr`: Go elementwise coalesce for `Tensor<Option<*Genus>>` with scalar fallback.
+pub const TENSOR_COALESCE_OPTIONAL_PTR: RuntimeItem =
+    shaped_row(Namespace::Tensor, "coalesce_optional_ptr", RuntimeKind::Fn);
+/// `tensor.coalesce_optional_ptr_tensor`: Go elementwise coalesce for `Tensor<Option<*Genus>>` with tensor fallback.
+pub const TENSOR_COALESCE_OPTIONAL_PTR_TENSOR: RuntimeItem = shaped_row(
+    Namespace::Tensor,
+    "coalesce_optional_ptr_tensor",
+    RuntimeKind::Fn,
+);
 /// `vector.Vector`: Go vector carrier type.
 pub const VECTOR_VECTOR: RuntimeItem = shaped_row(Namespace::Vector, "Vector", RuntimeKind::Type);
 /// `vector.from_list`: Go vector construction entry from a list.
@@ -1645,6 +1682,17 @@ pub const TABLE: &[RuntimeItem] = &[
     VECTOR_NORM,
     TENSOR_ELEMENT_COUNT,
     TENSOR_TO_SPARSA,
+    TENSOR_EDGE_CLAMP,
+    TENSOR_EDGE_REFLECT,
+    TENSOR_EDGE_WRAP,
+    TENSOR_DISLOCO,
+    TENSOR_DISLOCO_PTR,
+    TENSOR_LIMES,
+    TENSOR_LIMES_PTR,
+    TENSOR_COALESCE_OPTIONAL,
+    TENSOR_COALESCE_OPTIONAL_TENSOR,
+    TENSOR_COALESCE_OPTIONAL_PTR,
+    TENSOR_COALESCE_OPTIONAL_PTR_TENSOR,
     VECTOR_VECTOR,
     VECTOR_FROM_LIST,
     SPARSA_SPARSA,

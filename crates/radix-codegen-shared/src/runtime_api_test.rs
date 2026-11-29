@@ -649,19 +649,23 @@ fn the_go_tensor_vector_and_sparsa_rows_spell_as_the_flat_rt_names() {
             .iter()
             .filter(|row| row.ns == ns && row.targets.contains(&Target::HirGo))
             .collect();
-        // Every shaped carrier has its type row; none is a store row.
+        // Every shaped carrier has its type row(s); none is a store row.
+        let expected_type_rows = if ns == Namespace::Tensor { 4 } else { 1 };
         assert_eq!(
             go_rows
                 .iter()
                 .filter(|row| row.kind == RuntimeKind::Type)
                 .count(),
-            1,
+            expected_type_rows,
             "{ns:?}"
         );
         assert!(go_rows.iter().all(|row| row.kind != RuntimeKind::StoreFn));
     }
     for (row, spelled) in [
         (&TENSOR_TENSOR, "rt.TensorTensor"),
+        (&TENSOR_EDGE_CLAMP, "rt.TensorEdgeClamp"),
+        (&TENSOR_EDGE_REFLECT, "rt.TensorEdgeReflect"),
+        (&TENSOR_EDGE_WRAP, "rt.TensorEdgeWrap"),
         (&TENSOR_ELEMENT_COUNT, "rt.TensorElementCount"),
         (&TENSOR_TO_SPARSA, "rt.TensorToSparsa"),
         (&VECTOR_VECTOR, "rt.VectorVector"),
