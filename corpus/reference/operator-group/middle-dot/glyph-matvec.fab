@@ -1,0 +1,54 @@
++++ toml
+term = "⋅"
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "shape_suffix", "figura", "figura_list", "array_literal", "conversio_expr", "multiplicative_expr", "expression", "literal", "nota_stmt"]
+category = "vector"
+summary = "Glyph matvec: rank-2 ⋅ rank-1 contracts the inner dimension to a vector."
+syntax = "<matrix> ⋅ <vector>"
+related = ["vector", "matrix", "tensor"]
+locale = "en"
+
++++ faber
+# =============================================================================
+# ⋅ — glyph matvec (matrix ⋅ vector rank dispatch).
+# =============================================================================
+#
+# What this teaches:
+#   • Matvec — `m ⋅ v` contracts the matrix columns against the vector width
+#   • Method twin — `m.apply(v)` is the same product
+#
+# Common mistakes:
+#   • inner dimension mismatch — matrix columns must equal the vector width
+#   • element type drift — both operands keep the same numeric width (no silent widening)
+#
+# See also: vector, matrix, tensor
+# =============================================================================
+
+# matrix ⋅ vector → vector (inner dim contract)
+#
+# WHY: `⋅` dispatches by rank — rank-2 ⋅ rank-1 is matrix-vector product. The
+# matrix comes from an `⊗` outer product of a 2-vector and a 3-vector, so it is
+# 2x3 and contracts against a 3-vector to a 2-vector.
+#
+# m = a ⊗ p = [[1,1,1],[2,2,2]]   (2x3)   a = [1.0, 2.0]  p = [1.0, 1.0, 1.0]
+# v = [1, 2, 3]                   (3)
+# m ⋅ v = [1+2+3, 2+4+6] = [6.0, 12.0]  (2)
+#
+# EXPECTED stdout:
+#   [6.0, 12.0]
+#   [6.0, 12.0]
+
+main {
+    let vf32[2] a ← [1.0, 2.0] ↦ vector<f32, size 2>
+    let vf32[3] p ← [1.0, 1.0, 1.0] ↦ vector<f32, size 3>
+    let matrix<f32, [2, 3]> m ← a ⊗ p
+    let vf32[3] v ← [1.0, 2.0, 3.0] ↦ vector<f32, size 3>
+    let vf32[2] product ← m ⋅ v
+    let vf32[2] method_product ← m.apply(v)
+    print product
+    print method_product
+}
+
++++ text stdout
+[6.0, 12.0]
+[6.0, 12.0]
