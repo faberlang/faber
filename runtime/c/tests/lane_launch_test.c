@@ -27,6 +27,7 @@ static void *lane_test_calloc(size_t count, size_t size) {
 
 #define calloc lane_test_calloc
 #define faber_trap lane_test_trap
+#define FABER_LANE_TEST_EXACT_CHUNKS 8
 #include "faber_lane_launch.h"
 #undef faber_trap
 #undef calloc
@@ -559,7 +560,163 @@ static void cross_chunk_overlap_traps_under_two_workers(void) {
     assert(memcmp(data, "xxxx", 4) == 0);
 }
 
+static void host_chunks_write_disjoint_ranges(void *opaque, faber_arena *arena,
+                                               size_t lo, size_t hi) {
+    size_t *seen = opaque;
+    size_t lane;
+    (void)arena;
+    for (lane = lo; lane < hi; lane++) {
+        faber_trap_lane(lane);
+        seen[lane]++;
+    }
+}
+
+static void host_launch_partitions_in_place(void) {
+    size_t seen[64] = {0};
+    faber_host_lane_launch(64, 4, 1, seen, NULL, host_chunks_write_disjoint_ranges);
+    for (size_t lane = 0; lane < 64; lane++) assert(seen[lane] == 1);
+}
+
+static void host_fault_at(size_t lane, const char *text, int exit_class) {
+    faber_trap_lane(lane);
+    faber_trap_class(text, exit_class);
+}
+
+static void host_chunks_fault_on_two_lanes(void *opaque, faber_arena *arena,
+                                            size_t lo, size_t hi) {
+    (void)opaque;
+    (void)arena;
+    for (size_t lane = lo; lane < hi; lane++) {
+        faber_trap_lane(lane);
+        if (lane == 3) host_fault_at(lane, "lowest host lane", EX_DATAERR);
+        if (lane == 19) host_fault_at(lane, "higher host lane", EX_SOFTWARE);
+    }
+}
+
+static void host_launch_reports_lowest_lane_after_join(void) {
+    faber_trap_frame frame;
+    faber_trap_frame_push(&frame, 0);
+    if (setjmp(frame.jump) == 0) {
+        faber_host_lane_launch(64, 4, 1, NULL, NULL, host_chunks_fault_on_two_lanes);
+        assert(false);
+    }
+    faber_trap_frame_pop(&frame);
+    assert(frame.trapped);
+    assert(frame.lane == 0); /* reporting is a normal outer trap, after joining */
+    assert(frame.exit_class == EX_DATAERR);
+    assert(strcmp((const char *)frame.message, "lowest host lane") == 0);
+    free(frame.message);
+}
+
+static void host_nested_callback(void *opaque, faber_arena *arena,
+                                 size_t lo, size_t hi);
+
+static void host_nested_child(void *opaque, faber_arena *arena,
+                              size_t lo, size_t hi) {
+    (void)opaque;
+    (void)arena;
+    for (size_t lane = lo; lane < hi; lane++) {
+        faber_trap_lane(lane);
+        if (lane == 7) faber_trap_class("nested host frame", EX_DATAERR);
+    }
+}
+
+static void host_nested_callback(void *opaque, faber_arena *arena,
+                                 size_t lo, size_t hi) {
+    (void)opaque;
+    (void)arena;
+    for (size_t lane = lo; lane < hi; lane++) {
+        faber_trap_lane(lane);
+        if (lane == 5) faber_host_lane_launch(32, 2, 1, NULL, NULL, host_nested_child);
+    }
+}
+
+static void nested_host_trap_frames_restore_the_outer_lane(void) {
+    faber_host_lane_fault fault = {0};
+    faber_host_lane_work work = {
+        NULL, host_nested_callback, 0, &fault
+    };
+    faber_host_lane_invoke(&work, NULL, 0, 0, 8);
+    assert(fault.trapped);
+    assert(fault.lane == 5);
+    assert(fault.exit_class == EX_DATAERR);
+    assert(strcmp(fault.message, "nested host frame") == 0);
+    free(fault.message);
+}
+
+static void host_long_fault(void *opaque, faber_arena *arena, size_t lo, size_t hi) {
+    (void)arena; (void)hi;
+    if (lo == 0) faber_trap_class(opaque, EX_DATAERR);
+}
+
+static void host_launch_preserves_long_messages(void) {
+    char text[1024];
+    faber_trap_frame frame;
+    memset(text, 'x', sizeof text - 1);
+    text[sizeof text - 1] = '\0';
+    faber_trap_frame_push(&frame, 0);
+    if (setjmp(frame.jump) == 0) {
+        faber_host_lane_launch(64, 4, 1, text, NULL, host_long_fault);
+        assert(false);
+    }
+    faber_trap_frame_pop(&frame);
+    assert(frame.exit_class == EX_DATAERR);
+    assert(strcmp(frame.message, text) == 0);
+    free(frame.message);
+}
+
+typedef struct host_overlap_case {
+    const char *message;
+    int exit_class;
+} host_overlap_case;
+
+static pthread_mutex_t host_overlap_mutex = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t host_overlap_cond = PTHREAD_COND_INITIALIZER;
+static int host_overlap_arrived;
+
+static void host_overlap_fault(void *opaque, faber_arena *arena, size_t lo, size_t hi) {
+    host_overlap_case *test = opaque;
+    (void)arena; (void)hi;
+    if (lo != 0) return;
+    assert(pthread_mutex_lock(&host_overlap_mutex) == 0);
+    host_overlap_arrived++;
+    assert(pthread_cond_broadcast(&host_overlap_cond) == 0);
+    while (host_overlap_arrived < 2)
+        assert(pthread_cond_wait(&host_overlap_cond, &host_overlap_mutex) == 0);
+    assert(pthread_mutex_unlock(&host_overlap_mutex) == 0);
+    faber_trap_class(test->message, test->exit_class);
+}
+
+static void *host_overlap_thread(void *opaque) {
+    host_overlap_case *test = opaque;
+    faber_trap_frame frame;
+    faber_trap_frame_push(&frame, 0);
+    if (setjmp(frame.jump) == 0) {
+        faber_host_lane_launch(16, 1, 1, test, NULL, host_overlap_fault);
+        assert(false);
+    }
+    faber_trap_frame_pop(&frame);
+    assert(frame.exit_class == test->exit_class);
+    assert(strcmp(frame.message, test->message) == 0);
+    free(frame.message);
+    return NULL;
+}
+
+static void overlapping_host_launch_traps_are_isolated(void) {
+    host_overlap_case tests[2] = {{"first launch", EX_DATAERR},
+                                  {"second launch", EX_SOFTWARE}};
+    pthread_t threads[2];
+    for (size_t i = 0; i < 2; i++)
+        assert(pthread_create(&threads[i], NULL, host_overlap_thread, &tests[i]) == 0);
+    for (size_t i = 0; i < 2; i++) assert(pthread_join(threads[i], NULL) == 0);
+}
+
 int main(void) {
+    overlapping_host_launch_traps_are_isolated();
+    host_launch_preserves_long_messages();
+    host_launch_partitions_in_place();
+    host_launch_reports_lowest_lane_after_join();
+    nested_host_trap_frames_restore_the_outer_lane();
     allocation_failures_trap();
     chunk_ranges_match_the_rust_table();
     same_chunk_overlap_publishes_the_last_write();

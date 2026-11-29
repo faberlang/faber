@@ -25,6 +25,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 /* Bytes carried by one logged element write; every element family fits. */
 #define FABER_LANE_WRITE_BYTES 16
@@ -154,8 +155,9 @@ faber_lane_pool_worker(void *opaque) {
  * Traps when a worker cannot be joined or a worker allocated without a root
  * arena. */
 static inline __attribute__((unused)) int
-faber_lane_pool_run(size_t lanes, unsigned int workers, void *context,
-                    faber_arena *root_arena, faber_lane_pool_body body) {
+faber_lane_pool_run_chunks(size_t lanes, size_t chunks, unsigned int workers,
+                           void *context, faber_arena *root_arena,
+                           faber_lane_pool_body body) {
     faber_lane_pool_work work;
     faber_lane_pool_runner *runners;
     pthread_t *threads = NULL;
@@ -165,7 +167,7 @@ faber_lane_pool_run(size_t lanes, unsigned int workers, void *context,
     if (body == NULL) faber_trap("lane launch without a chunk callback");
     work.context = context;
     work.body = body;
-    work.count = faber_lane_chunk_count(lanes, workers == 0 ? 1 : (size_t)workers);
+    work.count = chunks < lanes ? chunks : lanes;
     if (work.count == 0) return 0;
     work.base = lanes / work.count;
     work.extra = lanes % work.count;
@@ -227,6 +229,185 @@ faber_lane_pool_run(size_t lanes, unsigned int workers, void *context,
     }
     free(runners);
     return 0;
+}
+
+/* Existing kernel entry point: use the standard saturating 4x-worker chunk
+ * policy while host callbacks may choose a smaller adaptive count. */
+static inline __attribute__((unused)) int
+faber_lane_pool_run(size_t lanes, unsigned int workers, void *context,
+                    faber_arena *root_arena, faber_lane_pool_body body) {
+    size_t chunks = faber_lane_chunk_count(lanes, workers == 0 ? 1 : (size_t)workers);
+    return faber_lane_pool_run_chunks(lanes, chunks, workers, context, root_arena,
+                                      body);
+}
+
+typedef void (*faber_host_lane_chunk)(void *context, faber_arena *arena,
+                                      size_t lo, size_t hi);
+
+typedef struct faber_host_lane_fault {
+    size_t lane;
+    int exit_class;
+    int trapped;
+    char *message;
+} faber_host_lane_fault;
+
+typedef struct faber_host_lane_work {
+    void *context;
+    faber_host_lane_chunk chunk;
+    size_t offset;
+    faber_host_lane_fault *faults;
+} faber_host_lane_work;
+
+static inline __attribute__((unused)) void
+faber_host_lane_invoke(faber_host_lane_work *work, faber_arena *arena,
+                       size_t chunk, size_t lo, size_t hi) {
+    faber_trap_frame frame;
+    faber_trap_frame_push(&frame, work->offset + lo);
+    if (setjmp(frame.jump) == 0) {
+        work->chunk(work->context, arena, work->offset + lo, work->offset + hi);
+    }
+    faber_trap_frame_pop(&frame);
+    if (frame.trapped) {
+        faber_host_lane_fault *fault = &work->faults[chunk];
+        fault->trapped = 1;
+        fault->lane = frame.lane;
+        fault->exit_class = frame.exit_class;
+        fault->message = frame.message;
+    }
+}
+
+static inline __attribute__((unused)) void
+faber_host_lane_pool_body(void *opaque, faber_arena *arena, size_t chunk,
+                          size_t lo, size_t hi) {
+    faber_host_lane_work *work = opaque;
+    faber_host_lane_invoke(work, arena, chunk, lo, hi);
+}
+
+static inline __attribute__((unused)) uint64_t
+faber_host_lane_now_ns(void) {
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) return 0;
+    if ((uint64_t)now.tv_sec > UINT64_MAX / UINT64_C(1000000000)) return UINT64_MAX;
+    return (uint64_t)now.tv_sec * UINT64_C(1000000000) + (uint64_t)now.tv_nsec;
+}
+
+static inline __attribute__((unused)) uint64_t
+faber_host_lane_remaining_estimate(uint64_t elapsed, size_t remaining,
+                                   size_t completed) {
+    uint64_t rem = remaining > UINT64_MAX ? UINT64_MAX : (uint64_t)remaining;
+    uint64_t done = completed > UINT64_MAX ? UINT64_MAX : (uint64_t)completed;
+    uint64_t estimate;
+    if (done == 0) return UINT64_MAX;
+    estimate = elapsed != 0 && rem > UINT64_MAX / elapsed
+                   ? UINT64_MAX
+                   : elapsed * rem;
+    return estimate / done;
+}
+
+static inline __attribute__((unused)) void
+faber_host_lane_report_fault(const faber_host_lane_fault *fault) {
+    faber_trap_owned(fault->message, fault->exit_class);
+}
+
+/* Execute an admitted host loop in-place. The checkpoint, saturating estimate,
+ * grain and max-4x-worker decision mirror radix-runtime-contract/host_chunks.rs.
+ * Sequential prefix chunks run on the caller; any dispatched chunks use the
+ * shared pool executor. No write log or publication phase is involved. */
+static inline __attribute__((unused)) void
+faber_host_lane_launch(size_t lanes, unsigned int workers,
+                       size_t min_parallel_lanes, void *context,
+                       faber_arena *root_arena, faber_host_lane_chunk chunk) {
+    const uint64_t grain = UINT64_C(20000);
+    size_t completed = 0;
+    size_t checkpoint;
+    size_t worker_limit = workers == 0 ? 1 : (size_t)workers;
+    uint64_t started;
+    faber_host_lane_work work;
+    if (chunk == NULL) faber_trap("host lane launch without a chunk callback");
+    if (lanes == 0) return;
+    work.context = context;
+    work.chunk = chunk;
+    work.offset = 0;
+#ifdef FABER_LANE_TEST_EXACT_CHUNKS
+    {
+        size_t forced = (size_t)FABER_LANE_TEST_EXACT_CHUNKS;
+        faber_host_lane_fault *faults = calloc(forced, sizeof *faults);
+        if (faults == NULL) faber_trap("out of memory");
+        work.faults = faults;
+        if (faber_lane_pool_run_chunks(lanes, forced, workers, &work, root_arena,
+                                       faber_host_lane_pool_body) != 0) {
+            for (size_t i = 0; i < forced && i < lanes; i++) free(faults[i].message);
+            free(faults);
+            faber_trap("lane launch worker creation failed");
+        }
+        for (size_t i = 0; i < forced && i < lanes; i++) {
+            if (faults[i].trapped) {
+                faber_host_lane_fault saved = faults[i];
+                for (size_t j = 0; j < forced && j < lanes; j++)
+                    if (j != i) free(faults[j].message);
+                free(faults);
+                faber_host_lane_report_fault(&saved);
+            }
+        }
+        free(faults);
+        return;
+    }
+#endif
+    checkpoint = min_parallel_lanes > 64 ? min_parallel_lanes : 64;
+    if (checkpoint > lanes) checkpoint = lanes;
+    started = faber_host_lane_now_ns();
+    for (;;) {
+        size_t next = checkpoint > completed ? checkpoint : completed + 1;
+        faber_host_lane_fault fault = {0};
+        work.offset = 0;
+        work.faults = &fault;
+        faber_host_lane_invoke(&work, NULL, 0, completed, next);
+        if (fault.trapped) faber_host_lane_report_fault(&fault);
+        completed = next;
+        if (completed == lanes) return;
+        if (worker_limit > 1) {
+            size_t remaining = lanes - completed;
+            uint64_t now = faber_host_lane_now_ns();
+            uint64_t elapsed = now >= started ? now - started : 0;
+            uint64_t estimated = faber_host_lane_remaining_estimate(elapsed, remaining, completed);
+            uint64_t cap = worker_limit > UINT64_MAX / 4 ? UINT64_MAX : (uint64_t)worker_limit * 4;
+            uint64_t chunks = cap;
+            uint64_t remaining64 = remaining > UINT64_MAX ? UINT64_MAX : (uint64_t)remaining;
+            uint64_t worthwhile = estimated / grain;
+            if (chunks > remaining64) chunks = remaining64;
+            if (chunks > worthwhile) chunks = worthwhile;
+            if (chunks >= 2) {
+#ifdef FABER_LANE_TEST_EXACT_CHUNKS
+                chunks = (uint64_t)FABER_LANE_TEST_EXACT_CHUNKS;
+#endif
+                work.offset = completed;
+                work.faults = calloc((size_t)chunks, sizeof *work.faults);
+                if (work.faults == NULL) faber_trap("out of memory");
+                if (faber_lane_pool_run_chunks(remaining, (size_t)chunks, workers,
+                                               &work, root_arena,
+                                               faber_host_lane_pool_body) != 0) {
+                    for (size_t i = 0; i < (size_t)chunks; i++) free(work.faults[i].message);
+                    free(work.faults);
+                    faber_trap("lane launch worker creation failed");
+                }
+                faber_host_lane_fault first = {0};
+                for (size_t i = 0; i < (size_t)chunks; i++) {
+                    faber_host_lane_fault *candidate = &work.faults[i];
+                    if (candidate->trapped &&
+                        (!first.trapped || candidate->lane < first.lane)) first = *candidate;
+                }
+                for (size_t i = 0; i < (size_t)chunks; i++)
+                    if (work.faults[i].message != first.message) free(work.faults[i].message);
+                free(work.faults);
+                if (first.trapped) faber_host_lane_report_fault(&first);
+                return;
+            }
+        }
+        if (checkpoint > SIZE_MAX / 2) checkpoint = lanes;
+        else checkpoint *= 2;
+        if (checkpoint <= completed) checkpoint = completed + 1;
+        if (checkpoint > lanes) checkpoint = lanes;
+    }
 }
 
 /* Byte interval of one element write, used only by the overlap check. */

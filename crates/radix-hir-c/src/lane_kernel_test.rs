@@ -8,7 +8,9 @@ use crate::lane_kernel::{
     LANE_BODY_REFUSAL, LANE_NESTED_LOOP_REFUSAL, LANE_STATEMENTS_REFUSAL, LANE_STORE_REFUSAL,
     LANE_WINDOW_REFUSAL,
 };
-use crate::test_support::{emitted, inline, program, rejected, run_c_with_worker_count};
+use crate::test_support::{
+    emitted, inline, program, rejected, run_c_with_exact_host_chunks, run_c_with_worker_count,
+};
 use radix_codegen_shared::HostWorkerCount;
 use std::num::NonZeroU32;
 use std::path::PathBuf;
@@ -196,6 +198,131 @@ fn two_mut_outputs_are_written_independently_at_fixed_1_2_and_7() {
             "independent outputs with {count} workers"
         );
     }
+}
+
+#[test]
+fn admitted_host_lane_loop_runs_through_exact_shared_chunks() {
+    let body = r#"
+main {
+    mut list<int> src ← []
+    for exclusive 128 let i {
+        src.append(i + 1)
+    }
+    let int multiplier ← 7
+    for from src at [i] thread lane let value {
+        src[i] ← value * multiplier
+    }
+    mut int total ← 0
+    for from src let value { total ← total + value }
+    print total
+}
+"#;
+    let code = program("host-lane.fab", &inline(body));
+    assert!(code.contains("faber_host_lane_launch("), "{code}");
+    assert!(code.contains("faber_host_lane_chunk_"), "{code}");
+    for chunks in [1, 2, 16] {
+        assert_eq!(
+            run_c_with_exact_host_chunks(body, workers(chunks as u32), chunks),
+            "57792\n",
+            "exact host chunk count {chunks}"
+        );
+    }
+}
+
+#[test]
+fn host_lane_distinct_collection_roots_fall_back() {
+    for read in ["value", "src[0]"] {
+        let body = format!(
+            r#"
+main {{
+    mut list<int> src ← [1, 2, 3, 4]
+    mut list<int> dst ← [0, 0, 0, 0]
+    for from src at [i] thread lane let value {{
+        dst[i] ← {read}
+    }}
+    print dst
+}}
+"#
+        );
+        let code = program("host-lane-alias.fab", &inline(&body));
+        assert!(!code.contains("faber_host_lane_launch("), "{code}");
+        let expected = if read == "value" {
+            "[1, 2, 3, 4]\n"
+        } else {
+            "[1, 1, 1, 1]\n"
+        };
+        assert_eq!(run_c_with_exact_host_chunks(&body, workers(2), 2), expected);
+    }
+}
+
+#[test]
+fn host_lane_alias_read_is_refused_by_semantics() {
+    let body = r#"
+main {
+    mut list<int> src ← [1, 2, 3, 4]
+    let list<int> alias ← src
+    for from src at [i] thread lane let value {
+        src[i] ← value + alias[0]
+    }
+    print src
+}
+"#;
+    let result = crate::test_support::compile_c("host-lane-shared-storage.fab", &inline(body));
+    assert!(result.output.is_none());
+    assert!(result.diagnostics.iter().any(|diagnostic| {
+        diagnostic.code == Some("SEM010")
+            && diagnostic
+                .args
+                .iter()
+                .any(|arg| arg.name == "issue" && arg.value == "filum_independence_unproven")
+    }));
+}
+
+#[test]
+fn host_lane_helper_keeps_module_constants() {
+    let body = r#"
+const int FACTOR = 7
+main {
+    mut list<int> src ← [1, 2, 3, 4]
+    for from src at [i] thread lane let value {
+        src[i] ← value * FACTOR
+    }
+    print src
+}
+"#;
+    let code = program("host-lane-constant.fab", &inline(body));
+    assert!(code.contains("faber_host_lane_launch("), "{code}");
+    assert_eq!(
+        run_c_with_exact_host_chunks(body, workers(2), 2),
+        "[7, 14, 21, 28]\n"
+    );
+}
+
+#[test]
+fn effectful_host_lane_body_keeps_the_sequential_fallback() {
+    let body = r#"
+main {
+    mut list<int> src ← []
+    mut list<int> dst ← []
+    for exclusive 4 let i {
+        src.append(i + 1)
+        dst.append(0)
+    }
+    for from src at [i] thread lane let value {
+        if value ≻ 0 {
+            dst[i] ← value
+        } else {
+            dst[i] ← 0
+        }
+    }
+}
+"#;
+    let code = program("host-lane-fallback.fab", &inline(body));
+    assert!(!code.contains("faber_host_lane_launch("), "{code}");
+    assert!(
+        code.contains("for ("),
+        "sequential fallback missing:\n{code}"
+    );
 }
 
 #[test]

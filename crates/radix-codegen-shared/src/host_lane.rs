@@ -343,6 +343,20 @@ impl ScanState<'_> {
                 }
                 self.expression(operand)
             }
+            HirExpressionKind::Conversio {
+                source,
+                params,
+                recovery,
+                implicit,
+                ..
+            } if implicit.is_some()
+                && recovery.is_none()
+                && params.is_empty()
+                && is_scalar(expr.ty, self.types)
+                && is_scalar(source.ty, self.types) =>
+            {
+                self.expression(source)
+            }
             HirExpressionKind::Index(object, index) => {
                 if let HirExpressionKind::Path(root) = object.kind {
                     let lane_linear = matches!(index.kind, HirExpressionKind::Path(id) if id == self.lane_coordinate);

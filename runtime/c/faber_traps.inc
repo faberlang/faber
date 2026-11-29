@@ -2,7 +2,66 @@
 /* Traps                                                                    */
 /* ------------------------------------------------------------------------ */
 
+#include <setjmp.h>
+#include <stdio.h>
+#include <string.h>
+
+/* Chunk traps are deferred until the launch joins. Frames are thread-local and
+ * linked, so nested host launches catch their own traps without disturbing an
+ * outer launch on the same worker. */
+typedef struct faber_trap_frame {
+    jmp_buf jump;
+    struct faber_trap_frame *previous;
+    volatile int trapped;
+    volatile int exit_class;
+    volatile size_t lane;
+    char *volatile message;
+} faber_trap_frame;
+
+static _Thread_local faber_trap_frame *faber_current_trap_frame;
+
+static inline void faber_trap_frame_push(faber_trap_frame *frame, size_t lane) {
+    frame->previous = faber_current_trap_frame;
+    frame->trapped = 0;
+    frame->exit_class = EX_SOFTWARE;
+    frame->lane = lane;
+    frame->message = NULL;
+    faber_current_trap_frame = frame;
+}
+
+static inline void faber_trap_frame_pop(faber_trap_frame *frame) {
+    faber_current_trap_frame = frame->previous;
+}
+
+static inline void faber_trap_lane(size_t lane) {
+    if (faber_current_trap_frame != NULL) faber_current_trap_frame->lane = lane;
+}
+
+/* Takes ownership of the message, including when propagating to an outer frame. */
+static inline _Noreturn void faber_trap_owned(char *reason, int exit_class) {
+    faber_trap_frame *frame = faber_current_trap_frame;
+    if (frame != NULL) {
+        frame->exit_class = exit_class;
+        frame->message = reason;
+        frame->trapped = 1;
+        longjmp(frame->jump, 1);
+    }
+    fprintf(stderr, "error: %s\n", reason);
+    free(reason);
+    exit(exit_class);
+}
+
 static inline _Noreturn void faber_trap_class(const char *reason, int exit_class) {
+    if (faber_current_trap_frame != NULL) {
+        size_t length = strlen(reason) + 1;
+        char *copy = malloc(length);
+        if (copy == NULL) {
+            fprintf(stderr, "error: out of memory\n");
+            exit(EX_SOFTWARE);
+        }
+        memcpy(copy, reason, length);
+        faber_trap_owned(copy, exit_class);
+    }
     fprintf(stderr, "error: %s\n", reason);
     exit(exit_class);
 }

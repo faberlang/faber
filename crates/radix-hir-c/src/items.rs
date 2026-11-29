@@ -75,6 +75,8 @@ pub(crate) struct Function {
     /// Finite async functions use this same result ABI when an await-binding runs them to
     /// completion. The flag prevents an un-awaited call from being mistaken for its payload.
     pub(crate) is_async: bool,
+    /// Whether the source declaration is a device kernel and must keep its kernel lane route.
+    pub(crate) is_kernel: bool,
     /// Sync generators expose separate init/resume entry points rather than a C return value.
     pub(crate) generator: bool,
 }
@@ -1270,6 +1272,7 @@ impl Emitter<'_> {
                 receiver,
                 instance,
                 is_async: function.is_async,
+                is_kernel: function.is_kernel,
                 generator: function.is_generator,
                 cli_param,
             },

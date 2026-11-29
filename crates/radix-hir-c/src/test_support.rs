@@ -163,6 +163,19 @@ pub(crate) fn run_c_with_worker_count(
     run_c_code(&code)
 }
 
+/// Compile and run a host lane loop with the runtime's test-only exact chunk override.
+pub(crate) fn run_c_with_exact_host_chunks(
+    body: &str,
+    workers: radix_codegen_shared::HostWorkerCount,
+    chunks: usize,
+) -> String {
+    let code =
+        crate::with_host_worker_count(program("run-c-host-lane.fab", &inline(body)), workers);
+    run_c_code(&format!(
+        "#define FABER_LANE_TEST_EXACT_CHUNKS {chunks}\n{code}"
+    ))
+}
+
 /// Compile and execute an already emitted C program (also used for runtime-only regression tests).
 pub(crate) fn run_c_code(code: &str) -> String {
     let run = run_c_output(code);

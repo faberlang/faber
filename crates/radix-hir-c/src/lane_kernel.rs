@@ -20,6 +20,7 @@ use crate::ty::{IntWidth, TensorElem, Ty, TypeView, classify, classify_ref};
 use crate::{Emitter, Local};
 use handroll::{FxHashMap, FxHashSet};
 use radix_codegen_shared::CodegenError;
+use radix_codegen_shared::host_lane::{HostLanePlan, host_lane_plan};
 use radix_codegen_shared::names::prefixed_binding_name;
 use radix_hir::visit::{HirVisitor, walk_expr, walk_local, walk_stmt};
 use radix_hir::{
@@ -69,6 +70,24 @@ pub(crate) const LANE_LOCAL_REFUSAL: &str =
 pub(crate) const LANE_SOURCE_ELEMENT_REFUSAL: &str = "lane kernel source outside a numeric tensor";
 /// Named refusal: any other construct outside scalar operations and the vector-local subset.
 pub(crate) const LANE_BODY_REFUSAL: &str = "lane kernel body outside the scalar subset";
+
+#[derive(Default)]
+struct HostLaneCaptures {
+    ids: FxHashSet<DefId>,
+}
+
+impl HirVisitor for HostLaneCaptures {
+    fn visit_expr(&mut self, expression: &HirExpression) {
+        if let HirExpressionKind::Path(id) = &expression.kind {
+            self.ids.insert(*id);
+        }
+        walk_expr(self, expression);
+    }
+}
+
+fn host_lane_capture(class: Ty) -> bool {
+    scalar_carrier(class) || matches!(class, Ty::Text | Ty::Char | Ty::List(_) | Ty::Tensor(_))
+}
 
 /// One axis of an admitted lane-body range bracket.
 #[derive(Clone)]
@@ -849,6 +868,249 @@ pub(crate) fn lane_launch_plan(
 }
 
 impl Emitter<'_> {
+    /// Lower one admitted stand-alone `thread lane` loop to a captured in-place host callback.
+    /// Unsupported sources or captures retain the ordinary sequential emitter.
+    pub(crate) fn try_host_lane_loop(
+        &mut self,
+        out: &mut String,
+        expression: &HirExpression,
+    ) -> Result<bool, CodegenError> {
+        if self
+            .current
+            .is_some_and(|id| self.functions.get(&id).is_some_and(|f| f.is_kernel))
+        {
+            return Ok(false);
+        }
+        let HostLanePlan::Parallel {
+            written_root,
+            min_parallel_lanes,
+        } = host_lane_plan(expression, self.types, self.names.interner())
+        else {
+            return Ok(false);
+        };
+        let HirExpressionKind::Itera {
+            mode: HirIteraMode::Ex,
+            filum: Some(_),
+            coordinates,
+            binding,
+            binding_name,
+            binding_ty,
+            iter,
+            body,
+            mutable,
+        } = &expression.kind
+        else {
+            return Ok(false);
+        };
+        let [(coordinate, coordinate_name)] = coordinates.as_slice() else {
+            return Ok(false);
+        };
+        let HirExpressionKind::Path(source_id) = iter.kind else {
+            return Ok(false);
+        };
+        let Some(source_local) = self.locals.get(&source_id) else {
+            return Ok(false);
+        };
+        let source_class = source_local.ty;
+        let (source_list_elem, source_tensor_elem) = match source_class {
+            Ty::List(elem) => (Some(elem), None),
+            Ty::Tensor(elem)
+                if iter
+                    .ty
+                    .and_then(|ty| crate::tensor::tensor_shape_rank(self.types, ty))
+                    == Some(1) =>
+            {
+                (None, Some(elem))
+            }
+            _ => return Ok(false),
+        };
+        let Some(output_local) = self.locals.get(&written_root) else {
+            return Ok(false);
+        };
+        if !matches!(output_local.ty, Ty::List(_) | Ty::Tensor(_)) {
+            return Ok(false);
+        }
+        let element_class = match (source_tensor_elem, source_list_elem) {
+            (Some(tensor_elem), _) => tensor_elem.ty(),
+            (_, Some(list_elem)) => self.list_element_class(iter.ty, list_elem)?,
+            _ => return Ok(false),
+        };
+        let mut captures = HostLaneCaptures::default();
+        captures.visit_expr(iter);
+        captures.visit_block(body);
+        captures
+            .ids
+            .retain(|id| *id != *binding && *id != *coordinate && self.locals.contains_key(id));
+        // Distinct collection variables can share storage; without an alias proof,
+        // only the written root may be captured by a parallel helper.
+        if captures.ids.iter().any(|id| {
+            *id != written_root
+                && self
+                    .locals
+                    .get(id)
+                    .is_some_and(|local| matches!(local.ty, Ty::List(_) | Ty::Tensor(_)))
+        }) {
+            return Ok(false);
+        }
+        // File-scope constants remain directly visible to the synthesized function.
+        let mut constants = Vec::new();
+        let mut lifted = Vec::new();
+        for id in captures.ids {
+            let local = self
+                .locals
+                .get(&id)
+                .ok_or_else(|| unsupported("host lane capture disappeared"))?;
+            if local.name.starts_with("k_") {
+                if id == source_id {
+                    return Ok(false);
+                }
+                constants.push((id, local.ty, local.name.clone(), local.constant));
+                continue;
+            }
+            if !host_lane_capture(local.ty) {
+                return Ok(false);
+            }
+            lifted.push((id, local.ty, local.name.clone(), local.constant));
+        }
+        lifted.sort_by_key(|(id, _, _, _)| id.0);
+        let Some(_) = *binding_ty else {
+            return Ok(false);
+        };
+        let id = self.lane_kernel_seq;
+        self.lane_kernel_seq += 1;
+        let context_type = format!("faber_host_lane_context_{id}");
+        let helper_name = format!("faber_host_lane_chunk_{id}");
+        let context_name = format!("faber_host_lane_ctx_{id}");
+        let mut context = format!("typedef struct {context_type} {{\n");
+        let mut initializers = Vec::new();
+        for (def_id, class, name, _) in &lifted {
+            let field = format!("capture_{}", def_id.0);
+            writeln!(context, "    {};", self.declare(*class, &field, false)?).ok();
+            initializers.push(if self.ref_params.contains(def_id) {
+                format!("(*{name})")
+            } else {
+                name.clone()
+            });
+            self.need_class(*class);
+        }
+        context.push_str(&format!("}} {context_type};\n"));
+        let source_field = format!("capture_{}", source_id.0);
+        let source_expr = if let Some(tensor_elem) = source_tensor_elem {
+            format!(
+                "faber_tensor_{}_flat_at(ctx->{source_field}, (int64_t)linear)",
+                tensor_elem.marker()
+            )
+        } else {
+            format!("ctx->{source_field}->items[linear]")
+        };
+        let binder = self.scope.claim(&prefixed_binding_name(
+            self.names
+                .binding_kind(*binding)
+                .ok_or_else(|| unsupported("unclassified host lane element"))?,
+            self.names.resolve_symbol(*binding_name),
+        ));
+        let coord = self.scope.claim(&prefixed_binding_name(
+            self.names
+                .binding_kind(*coordinate)
+                .ok_or_else(|| unsupported("unclassified host lane coordinate"))?,
+            self.names.resolve_symbol(*coordinate_name),
+        ));
+        let outer_locals = std::mem::take(&mut self.locals);
+        let outer_scope = std::mem::replace(&mut self.scope, Namer::program_scope());
+        let outer_returns = std::mem::replace(&mut self.returns, Returns::Void);
+        let outer_current = self.current.take();
+        let outer_loops = std::mem::replace(&mut self.loops, 1);
+        let outer_depth = std::mem::replace(&mut self.depth, 2);
+        let outer_exits = std::mem::take(&mut self.fac_exits);
+        let outer_refs = std::mem::take(&mut self.ref_params);
+        for (def_id, class, name, constant) in &constants {
+            self.locals.insert(
+                *def_id,
+                Local {
+                    name: name.clone(),
+                    ty: *class,
+                    constant: *constant,
+                },
+            );
+        }
+        for (def_id, class, _, constant) in &lifted {
+            self.locals.insert(
+                *def_id,
+                Local {
+                    name: format!("ctx->capture_{}", def_id.0),
+                    ty: *class,
+                    constant: *constant,
+                },
+            );
+        }
+        let mut helper = format!(
+            "static void {helper_name}(void *opaque, faber_arena *arena, size_t lo, size_t hi) {{\n    const {context_type} *ctx = opaque;\n    faber_arena *faber_a = arena;\n    (void)faber_a;\n    for (size_t linear = lo; linear < hi; linear++) {{\n"
+        );
+        self.depth = 2;
+        self.line(&mut helper, "faber_trap_lane(linear);");
+        self.line(&mut helper, &format!("int64_t {coord} = (int64_t)linear;"));
+        self.line(
+            &mut helper,
+            &format!(
+                "{} = {source_expr};",
+                self.declare(element_class, &binder, *mutable)?
+            ),
+        );
+        self.locals.insert(
+            *coordinate,
+            Local {
+                name: coord,
+                ty: Ty::Int,
+                constant: None,
+            },
+        );
+        self.locals.insert(
+            *binding,
+            Local {
+                name: binder,
+                ty: element_class,
+                constant: None,
+            },
+        );
+        if *mutable {
+            self.mutable_defs.insert(*binding);
+        }
+        let result = self.block(&mut helper, body);
+        self.locals = outer_locals;
+        self.scope = outer_scope;
+        self.returns = outer_returns;
+        self.current = outer_current;
+        self.loops = outer_loops;
+        self.depth = outer_depth;
+        self.fac_exits = outer_exits;
+        self.ref_params = outer_refs;
+        result?;
+        helper.push_str("    }\n}\n");
+        self.lane_kernel_helpers.push(context + &helper);
+        self.support.need(Helper::LaneLaunch);
+        self.line(
+            out,
+            &format!(
+                "{context_type} {context_name} = {{ {} }};",
+                initializers.join(", ")
+            ),
+        );
+        let lanes = if let Some(tensor_elem) = source_tensor_elem {
+            format!(
+                "faber_tensor_{}_length({context_name}.{source_field})",
+                tensor_elem.marker()
+            )
+        } else {
+            format!("{context_name}.{source_field}->len")
+        };
+        let root_arena = if self.arena { "faber_a" } else { "NULL" };
+        self.line(out, &format!(
+            "faber_host_lane_launch({lanes}, faber_generated_worker_count(), {}, &{context_name}, {root_arena}, {helper_name});",
+            usize::try_from(min_parallel_lanes).unwrap_or(usize::MAX)
+        ));
+        Ok(true)
+    }
+
     /// Return the named refusal for a lane kernel body, or `None` when the body stays inside
     /// the verified subset: scalar/text/vector locals, `if`/`while`, tensor-parameter stores and reads.
     pub(crate) fn lane_body_refusal(

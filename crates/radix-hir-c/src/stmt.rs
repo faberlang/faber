@@ -580,24 +580,28 @@ impl Emitter<'_> {
             HirExpressionKind::Itera {
                 mode: HirIteraMode::Ex,
                 coordinates,
-                // A lane directive (`thread lane` / `filum lane`) is declared metadata,
-                // not a runtime binding: MIR lowering ignores it, so the C
-                // loop is the plain single-source loop.
-                filum: _,
+                // Kernel launch lowering is handled by the kernel/grid route; a stand-alone
+                // host lane loop first gets the shared conservative admission query.
+                filum,
                 binding,
                 binding_name,
                 iter,
                 body,
                 mutable,
                 ..
-            } => self.itera(
-                out,
-                coordinates,
-                (*binding, *binding_name),
-                iter,
-                body,
-                *mutable,
-            ),
+            } => {
+                if filum.is_some() && self.try_host_lane_loop(out, expr)? {
+                    return Ok(());
+                }
+                self.itera(
+                    out,
+                    coordinates,
+                    (*binding, *binding_name),
+                    iter,
+                    body,
+                    *mutable,
+                )
+            }
             HirExpressionKind::Itera {
                 mode: HirIteraMode::Ab,
                 coordinates,
@@ -1369,7 +1373,7 @@ impl Emitter<'_> {
 
     /// Recover an optional list cell's semantic class from its source type when the
     /// C list family erases a pointer optional to the same genus pointer cell.
-    fn list_element_class(
+    pub(crate) fn list_element_class(
         &self,
         collection_ty: Option<radix_types::TypeId>,
         fallback: Elem,
