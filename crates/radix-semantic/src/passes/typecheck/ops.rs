@@ -397,7 +397,7 @@ impl TypeChecker<'_> {
         {
             return result;
         }
-        if let Some(result) = self.check_text_concat_add(lhs_ty, rhs_ty, lhs.span, rhs.span) {
+        if let Some(result) = self.check_text_concat_add(lhs_ty, rhs_ty, lhs.span) {
             return result;
         }
         self.check_queue_stack_arithmetic_bin(HirBinOp::Add, lhs_ty, rhs_ty, lhs.span)
@@ -416,7 +416,6 @@ impl TypeChecker<'_> {
         lhs_ty: TypeId,
         rhs_ty: TypeId,
         lhs_span: Span,
-        _rhs_span: Span,
     ) -> Option<TypeId> {
         let lhs_text = self.is_cord_text(lhs_ty);
         let rhs_text = self.is_cord_text(rhs_ty);
