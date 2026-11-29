@@ -303,17 +303,17 @@ or a norm to get speed. In a loop that runs a row operation every token,
 copy it into a buffer allocated once (`out ⇇ x.softmax()` in the kernel, a
 `mut` output at the call): a fresh result costs a fixed ~0.5 us per call.
 
-### GEMV and GEMM are the `⇇ ·` glyph
+### GEMV and GEMM are the `⇇ ⋅` glyph
 
-A matrix × vector product is `y ⇇ w · x` (a kernel `mut` tensor parameter is
+A matrix × vector product is `y ⇇ w ⋅ x` (a kernel `mut` tensor parameter is
 device storage, so the write is the copy-into `⇇`; a whole-tensor `←` there is
-`SEM057 mut_tensor_param_rebind`), and a matrix product is `y ⇇ x · w`. The
+`SEM057 mut_tensor_param_rebind`), and a matrix product is `y ⇇ x ⋅ w`. The
 compiler owns the parallel form — row tiles shared across a workgroup,
 four-wide loads, a `simd_sum` reduction — and each body beats the hand-written
 splits in the receipts (decode GEMVs 2.75 ms per token against 4.3 ms
 hand-split; the output head at 527 GB/s). Several independent projections of
-one input are plain glyph statements in one kernel (`q ⇇ wq · x`, `k ⇇ wk ·
-x`, `v ⇇ wv · x`): on Metal, direct statically shaped f32 products into
+one input are plain glyph statements in one kernel (`q ⇇ wq ⋅ x`, `k ⇇ wk ⋅
+x`, `v ⇇ wv ⋅ x`): on Metal, direct statically shaped f32 products into
 distinct `mut` outputs share one launch — the plain form is 2.9x faster than
 its old three-launch form with no weight-layout change, and within 4.5% of
 hand-stacked weights. Do not stack weight buffers or hand-fuse split-K

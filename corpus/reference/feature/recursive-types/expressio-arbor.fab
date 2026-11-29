@@ -5,7 +5,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "type"
 canonical = true
 summary = "A discretio or genus may name itself in its own fields; every backend gives it a finite carrier."
-syntax = "discretio <name> { <Variant> { <name> <field> } } · genus <name> { <name> ∪ nihil <field> }"
+syntax = "discretio <name> { <Variant> { <name> <field> } } ⋅ genus <name> { <name> ∪ nihil <field> }"
 related = ["discretio", "genus", "discerne", "finge", "nihil"]
 locale = "en"
 

@@ -413,7 +413,8 @@ impl<'a> Lexer<'a> {
             '∷' => TokenKind::Verte,
 
             // Glyph products (tensor-glyphs family); single-codepoint scans.
-            '·' => TokenKind::MiddleDot,
+            '·' => TokenKind::MiddleDotRetired,
+            '⋅' => TokenKind::MiddleDot,
             '×' => TokenKind::Cross,
             '⊗' => TokenKind::CircledTimes,
             '⊙' => TokenKind::CircledDot,
@@ -1345,6 +1346,7 @@ fn mixed_script_names(text: &str) -> Option<Vec<String>> {
 /// `None` selects the generic unexpected-character diagnostic, not acceptance.
 fn homoglyph_suggestion(c: char) -> Option<&'static str> {
     match c {
+        '•' | '∙' => Some("⋅"),
         // `∘` is not an admitted product operator; suggest the exact Hadamard
         // glyph instead of treating visual similarity as equivalence.
         '∘' => Some("⊙"),
@@ -1396,7 +1398,7 @@ fn is_ident_start(c: char) -> bool {
 
 /// Return whether a character can continue a Faber identifier.
 fn is_ident_continue(c: char) -> bool {
-    unicode_ident::is_xid_continue(c) || c == '_'
+    (unicode_ident::is_xid_continue(c) && c != '·') || c == '_'
 }
 
 #[cfg(test)]

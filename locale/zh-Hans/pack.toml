@@ -2499,16 +2499,16 @@ message = "列表上的逐元素 `÷` 暂不支持十进制元素"
 help = "请先用转换把元素转为浮点或整数类型"
 
 [diagnostics.SEM011.issues.tensor_multiply_requires_glyph]
-message = "不支持 tensor `*` tensor；逐元素乘法请用 ⊙，缩并请用 ·"
-help = "逐元素乘法请用 ⊙，缩并请用 ·"
+message = "不支持 tensor `*` tensor；逐元素乘法请用 ⊙，缩并请用 ⋅"
+help = "逐元素乘法请用 ⊙，缩并请用 ⋅"
 
 [diagnostics.SEM011.issues.vector_multiply_requires_glyph]
-message = "不支持 vector `*` vector；逐元素乘法请用 ⊙，点积请用 ·"
-help = "逐元素乘法请用 ⊙，点积请用 ·"
+message = "不支持 vector `*` vector；逐元素乘法请用 ⊙，点积请用 ⋅"
+help = "逐元素乘法请用 ⊙，点积请用 ⋅"
 
 [diagnostics.SEM011.issues.matrix_multiply_requires_glyph]
-message = "不支持 matrix `*` matrix；逐元素乘法请用 ⊙，矩阵乘积请用 ·"
-help = "逐元素乘法请用 ⊙，矩阵乘积请用 ·"
+message = "不支持 matrix `*` matrix；逐元素乘法请用 ⊙，矩阵乘积请用 ⋅"
+help = "逐元素乘法请用 ⊙，矩阵乘积请用 ⋅"
 
 [diagnostics.SEM011.issues.elementwise_division_requires_glyph]
 message = "不支持 {kind} `/` {kind}；逐元素除法（整数向下取整）请用 ⊘，逐元素真除法请用 ÷"

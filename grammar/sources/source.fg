@@ -158,9 +158,9 @@ role = "unary"
 claiming_slots = ["unary_expr"]
 
 [[glyphs]]
-glyph = "·"
-codepoint = "U+00B7"
-unicode_name = "MIDDLE DOT"
+glyph = "⋅"
+codepoint = "U+22C5"
+unicode_name = "DOT OPERATOR"
 role = "tensor_product"
 claiming_slots = ["multiplicative_expr"]
 
@@ -1647,8 +1647,8 @@ range_tail  := ('‥' | '…' | 'ante' | 'usque') additive_expr ('per' additive_
 # `⊔` (maximum) and `⊓` (minimum) are arithmetic extrema at the additive tier,
 # left-associative: `a ⊔ b ⊓ c` is `(a ⊔ b) ⊓ c`.
 additive_expr   := multiplicative_expr (('+' | '-' | '⊔' | '⊓') multiplicative_expr)*
-# Glyph products (`·` `×` `⊗` `⊙`) and Hadamard divide `⊘` bind at the
-# multiplicative level with `*`, left-associative. `·` inner product
+# Glyph products (`⋅` `×` `⊗` `⊙`) and Hadamard divide `⊘` bind at the
+# multiplicative level with `*`, left-associative. `⋅` inner product
 # dispatches dot/matvec/matmul by rank.
 # `/` and `÷` are two divisions (D11.6). On integers `/` is floor division
 # (`-7 / 2` is -4) and `%` is the matching remainder, which takes the divisor's
@@ -1658,7 +1658,7 @@ additive_expr   := multiplicative_expr (('+' | '-' | '⊔' | '⊓') multiplicati
 # (an untyped constant joins by value: `u8 ÷ 2` is `f32`, `7 ÷ 2` is `f64`);
 # on floats and `d64` it equals `/`. `÷` has `/`'s precedence and
 # associativity and the same glyph in every locale.
-multiplicative_expr := vel_expr (('*' | '/' | '÷' | '%' | '·' | '×' | '⊗' | '⊙' | '⊘') vel_expr)*
+multiplicative_expr := vel_expr (('*' | '/' | '÷' | '%' | '⋅' | '×' | '⊗' | '⊙' | '⊘') vel_expr)*
 # `vel` is local nullable elimination (`T ∪ nihil vel T → T`), not logical `aut`.
 # It binds tighter than arithmetic so `prefix + item vel ""` is `prefix + (item vel "")`.
 # `velRhs` greedily consumes a following range tail, so `a vel b ‥ c` is `a vel (b ‥ c)`.

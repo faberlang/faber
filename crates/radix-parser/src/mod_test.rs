@@ -5358,14 +5358,14 @@ fn eot_transfer_groups_around_calls_conversions_and_templates() {
 fn eot_transfer_binary_operators_group_into_the_value() {
     // ⇇ is locked at low precedence: every binary operator binds into the
     // value, never around the statement.
-    let result = parse_ok_la(r"output ⇇ (q · kt) ⊙ s");
+    let result = parse_ok_la(r"output ⇇ (q ⋅ kt) ⊙ s");
     let expr = eot_transfer_expr(&result);
     let ExprKind::CopyInto(copy) = &expr.kind else {
         panic!("expected copy-into expression, got {:?}", expr.kind);
     };
     assert!(
         matches!(copy.value.kind, ExprKind::Binary(_)),
-        "value keeps `(q · kt) ⊙ s`, got {:?}",
+        "value keeps `(q ⋅ kt) ⊙ s`, got {:?}",
         copy.value.kind
     );
 }

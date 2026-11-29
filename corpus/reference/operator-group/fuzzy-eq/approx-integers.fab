@@ -4,7 +4,7 @@ kind = "operator-group"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "redde_stmt", "type_annotation", "owned_type", "base_type", "qualified_type", "comparison", "equality", "equality_tail", "et_expr", "call_expr", "call_suffix", "argument_list", "argument", "unary_expr", "expression", "literal", "nota_stmt"]
 category = "comparison"
 canonical = false
-summary = "`≈` between integers is exact tolerance equality: `10^9 · |a − b| ≤ max(|a|, |b|)` at every width, with no overflow in the difference, the magnitude or the scaled product."
+summary = "`≈` between integers is exact tolerance equality: `10^9 ⋅ |a − b| ≤ max(|a|, |b|)` at every width, with no overflow in the difference, the magnitude or the scaled product."
 syntax = "<integer> ≈ <integer> | <integer> ≉ <integer>"
 related = ["≡", "≅", "inf"]
 locale = "en"
@@ -15,7 +15,7 @@ locale = "en"
 # =============================================================================
 #
 # What this teaches:
-#   • `a ≈ b` between integers holds when `10^9 · |a − b| ≤ max(|a|, |b|)`,
+#   • `a ≈ b` between integers holds when `10^9 ⋅ |a − b| ≤ max(|a|, |b|)`,
 #     decided exactly: the difference, the larger magnitude and the scaled
 #     product are never truncated, so no pair near a width limit changes
 #     its answer.

@@ -2466,16 +2466,16 @@ message = "सूचियों पर तत्ववार ÷ अभी द�
 help = "पहले तत्वों को रूपांतरण से float या integer प्रकार में बदलें"
 
 [diagnostics.SEM011.issues.tensor_multiply_requires_glyph]
-message = "tensor `*` tensor समर्थित नहीं है; तत्ववार गुणन के लिए ⊙ या contraction के लिए · का उपयोग करें"
-help = "तत्ववार गुणन के लिए ⊙ या contraction के लिए · का उपयोग करें"
+message = "tensor `*` tensor समर्थित नहीं है; तत्ववार गुणन के लिए ⊙ या contraction के लिए ⋅ का उपयोग करें"
+help = "तत्ववार गुणन के लिए ⊙ या contraction के लिए ⋅ का उपयोग करें"
 
 [diagnostics.SEM011.issues.vector_multiply_requires_glyph]
-message = "vector `*` vector समर्थित नहीं है; तत्ववार गुणन के लिए ⊙ या डॉट गुणनफल के लिए · का उपयोग करें"
-help = "तत्ववार गुणन के लिए ⊙ या डॉट गुणनफल के लिए · का उपयोग करें"
+message = "vector `*` vector समर्थित नहीं है; तत्ववार गुणन के लिए ⊙ या डॉट गुणनफल के लिए ⋅ का उपयोग करें"
+help = "तत्ववार गुणन के लिए ⊙ या डॉट गुणनफल के लिए ⋅ का उपयोग करें"
 
 [diagnostics.SEM011.issues.matrix_multiply_requires_glyph]
-message = "matrix `*` matrix समर्थित नहीं है; तत्ववार गुणन के लिए ⊙ या मैट्रिक्स गुणनफल के लिए · का उपयोग करें"
-help = "तत्ववार गुणन के लिए ⊙ या मैट्रिक्स गुणनफल के लिए · का उपयोग करें"
+message = "matrix `*` matrix समर्थित नहीं है; तत्ववार गुणन के लिए ⊙ या मैट्रिक्स गुणनफल के लिए ⋅ का उपयोग करें"
+help = "तत्ववार गुणन के लिए ⊙ या मैट्रिक्स गुणनफल के लिए ⋅ का उपयोग करें"
 
 [diagnostics.SEM011.issues.elementwise_division_requires_glyph]
 message = "{kind} `/` {kind} समर्थित नहीं है; तत्ववार विभाजन (पूर्णांकों पर नीचे की ओर) के लिए ⊘ या तत्ववार सच्चे विभाजन के लिए ÷ का उपयोग करें"

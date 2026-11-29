@@ -49,7 +49,7 @@ fn non_glyph_ops_do_not_classify_as_glyph_products() {
 
 #[test]
 fn glyph_spellings_match_the_pinned_codepoints() {
-    assert_eq!(HirBinOp::Dot.glyph_spelling(), Some("·"));
+    assert_eq!(HirBinOp::Dot.glyph_spelling(), Some("⋅"));
     assert_eq!(HirBinOp::Cross.glyph_spelling(), Some("×"));
     assert_eq!(HirBinOp::TensorProduct.glyph_spelling(), Some("⊗"));
     assert_eq!(HirBinOp::Hadamard.glyph_spelling(), Some("⊙"));

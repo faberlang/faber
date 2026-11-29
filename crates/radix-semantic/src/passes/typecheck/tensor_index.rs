@@ -398,7 +398,7 @@ pub(super) fn constrain_matmul_result_shape(
     );
 }
 
-/// Constrain the glyph `·` result shape, admitting a rank-1 RHS `[K]` as the
+/// Constrain the glyph `⋅` result shape, admitting a rank-1 RHS `[K]` as the
 /// GEMV promotion of `[K, 1]` and demoting the observable result to `[M]`.
 ///
 /// Only rank-two receivers get this promotion. Other admitted shapes, diagnostic

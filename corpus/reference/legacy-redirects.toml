@@ -96,3 +96,8 @@ message = "Retired maximum glyph; write ⊔."
 term = "⤓"
 canonical = "⊓"
 message = "Retired minimum glyph; write ⊓."
+
+[[redirects]]
+term = "·"
+canonical = "⋅"
+message = "Retired inner-product glyph U+00B7 MIDDLE DOT; use ⋅ (U+22C5 DOT OPERATOR) in Faber source."

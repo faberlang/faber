@@ -2401,7 +2401,7 @@ impl TypeChecker<'_> {
         Some(self.bool_type())
     }
 
-    /// Check `·` for vector inner products, matrix products, and tensor matmul.
+    /// Check `⋅` for vector inner products, matrix products, and tensor matmul.
     ///
     /// Equal-width vectors return their shared numeric element. Literal matrix
     /// products return `[lhs_rows, rhs_columns]`; matrix/vector and vector/matrix

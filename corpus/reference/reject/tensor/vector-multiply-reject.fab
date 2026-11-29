@@ -6,7 +6,7 @@ category = "tensor"
 canonical = false
 summary = "`*` between two vectors is not elementwise; the glyphs say which product."
 syntax = "<vector expression> * <vector expression>"
-related = ["tensor", "vector", "⊙", "·"]
+related = ["tensor", "vector", "⊙", "⋅"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM011:vector_multiply_requires_glyph"
@@ -22,15 +22,15 @@ check_only = true
 #
 # What this teaches:
 #   • A rank-1 aggregate has two products with different answers: the
-#     elementwise `⊙` and the dot `·`.
+#     elementwise `⊙` and the dot `⋅`.
 #   • `*` names neither, so it is refused by name instead of defaulting to
 #     one of them.
 #   • `*` and `/` stay scalar: scaling a vector by a number.
 #
-# See also: tensor, vector, ⊙, ·
+# See also: tensor, vector, ⊙, ⋅
 # =============================================================================
 
-# `*` over two [2] vectors: the product glyph is ⊙ or `·`.
+# `*` over two [2] vectors: the product glyph is ⊙ or `⋅`.
 main {
     let vf32[2] v ← [1.0, 2.0] ↦ vf32[2]
     let vf32[2] w ← v * v

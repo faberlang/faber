@@ -3201,7 +3201,7 @@ impl HirBinOp {
     #[must_use]
     pub fn glyph_spelling(&self) -> Option<&'static str> {
         match self {
-            Self::Dot => Some("·"),
+            Self::Dot => Some("⋅"),
             Self::Cross => Some("×"),
             Self::TensorProduct => Some("⊗"),
             Self::Hadamard => Some("⊙"),

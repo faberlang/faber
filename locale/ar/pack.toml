@@ -2451,16 +2451,16 @@ message = "لا يدعم ÷ عنصرًا بعنصر على القوائم الع
 help = "حوّل العناصر أولًا إلى نوع عائم أو صحيح بتحويل صريح"
 
 [diagnostics.SEM011.issues.tensor_multiply_requires_glyph]
-message = "tensor `*` tensor غير مدعوم؛ استخدم ⊙ (ضرب عنصرًا بعنصر) أو · (الانكماش)"
-help = "استخدم ⊙ للضرب عنصرًا بعنصر أو · للانكماش"
+message = "tensor `*` tensor غير مدعوم؛ استخدم ⊙ (ضرب عنصرًا بعنصر) أو ⋅ (الانكماش)"
+help = "استخدم ⊙ للضرب عنصرًا بعنصر أو ⋅ للانكماش"
 
 [diagnostics.SEM011.issues.vector_multiply_requires_glyph]
-message = "vector `*` vector غير مدعوم؛ استخدم ⊙ (ضرب عنصرًا بعنصر) أو · (الضرب النقطي)"
-help = "استخدم ⊙ للضرب عنصرًا بعنصر أو · للضرب النقطي"
+message = "vector `*` vector غير مدعوم؛ استخدم ⊙ (ضرب عنصرًا بعنصر) أو ⋅ (الضرب النقطي)"
+help = "استخدم ⊙ للضرب عنصرًا بعنصر أو ⋅ للضرب النقطي"
 
 [diagnostics.SEM011.issues.matrix_multiply_requires_glyph]
-message = "matrix `*` matrix غير مدعوم؛ استخدم ⊙ (ضرب عنصرًا بعنصر) أو · (ضرب المصفوفات)"
-help = "استخدم ⊙ للضرب عنصرًا بعنصر أو · لضرب المصفوفات"
+message = "matrix `*` matrix غير مدعوم؛ استخدم ⊙ (ضرب عنصرًا بعنصر) أو ⋅ (ضرب المصفوفات)"
+help = "استخدم ⊙ للضرب عنصرًا بعنصر أو ⋅ لضرب المصفوفات"
 
 [diagnostics.SEM011.issues.elementwise_division_requires_glyph]
 message = "{kind} `/` {kind} غير مدعوم؛ استخدم ⊘ (قسمة عنصرًا بعنصر، تقريب للأسفل للأعداد الصحيحة) أو ÷ (قسمة حقيقية عنصرًا بعنصر)"

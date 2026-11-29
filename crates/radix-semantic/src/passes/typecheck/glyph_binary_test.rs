@@ -1,5 +1,5 @@
 //! TENSOR-GLYPHS-1B rank-rule coverage for the glyph product operators
-//! (`·` `×` `⊗` `⊙`). The glyphs typecheck on the built-in static-shape
+//! (`⋅` `×` `⊗` `⊙`). The glyphs typecheck on the built-in static-shape
 //! families (vector / matrix / tensor); every mismatch fails closed with a
 //! structured `issue` + `op` pair and never silently passes as scalar
 //! arithmetic.
@@ -32,7 +32,7 @@ fn rejects_with_issue(source: &str, issue: &str, op: &str) {
     );
 }
 
-// --- `·` inner product (dot / matvec / matmul by rank) ---
+// --- `⋅` inner product (dot / matvec / matmul by rank) ---
 
 // --- S0-G7: size-parametric glyph matmul (symbolic shape contract) ---
 
@@ -40,7 +40,7 @@ fn rejects_with_issue(source: &str, issue: &str, op: &str) {
 fn glyph_dot_generic_matrix_matmul_returns_parametric_matrix() {
     accepts(
         r"functio multiply<magnitudo R, magnitudo K, magnitudo C>(matrix<f32, [R, K]> a, matrix<f32, [K, C]> b) → matrix<f32, [R, C]> {
-    redde a · b
+    redde a ⋅ b
 }",
     );
 }
@@ -49,10 +49,10 @@ fn glyph_dot_generic_matrix_matmul_returns_parametric_matrix() {
 fn glyph_dot_generic_matrix_matmul_inner_dim_mismatch_rejects() {
     rejects_with_issue(
         r"functio multiply<magnitudo R, magnitudo K, magnitudo C>(matrix<f32, [R, K]> a, matrix<f32, [C, C]> b) → matrix<f32, [R, C]> {
-    redde a · b
+    redde a ⋅ b
 }",
         "glyph_inner_dim_mismatch",
-        "·",
+        "⋅",
     );
 }
 
@@ -60,10 +60,10 @@ fn glyph_dot_generic_matrix_matmul_inner_dim_mismatch_rejects() {
 fn glyph_dot_generic_vs_concrete_matrix_matmul_rejects() {
     rejects_with_issue(
         r"functio multiply<magnitudo R, magnitudo C>(matrix<f32, [R, 3]> a, matrix<f32, [4, C]> b) → matrix<f32, [R, C]> {
-    redde a · b
+    redde a ⋅ b
 }",
         "glyph_inner_dim_mismatch",
-        "·",
+        "⋅",
     );
 }
 
@@ -71,10 +71,10 @@ fn glyph_dot_generic_vs_concrete_matrix_matmul_rejects() {
 fn glyph_dot_vector_width_mismatch_rejects() {
     rejects_with_issue(
         r"functio dot(vector<f32, magnitudo 3> a, vector<f32, magnitudo 4> b) → f32 {
-    redde a · b
+    redde a ⋅ b
 }",
         "glyph_inner_dim_mismatch",
-        "·",
+        "⋅",
     );
 }
 
@@ -82,10 +82,10 @@ fn glyph_dot_vector_width_mismatch_rejects() {
 fn glyph_dot_matmul_inner_dim_mismatch_rejects() {
     rejects_with_issue(
         r"functio product(matrix<f32, [2, 3]> a, matrix<f32, [4, 2]> b) → matrix<f32, [2, 2]> {
-    redde a · b
+    redde a ⋅ b
 }",
         "glyph_inner_dim_mismatch",
-        "·",
+        "⋅",
     );
 }
 
@@ -93,10 +93,10 @@ fn glyph_dot_matmul_inner_dim_mismatch_rejects() {
 fn glyph_dot_matvec_width_mismatch_rejects() {
     rejects_with_issue(
         r"functio apply(matrix<f32, [2, 3]> m, vector<f32, magnitudo 4> v) → vector<f32, magnitudo 2> {
-    redde m · v
+    redde m ⋅ v
 }",
         "glyph_inner_dim_mismatch",
-        "·",
+        "⋅",
     );
 }
 
@@ -106,10 +106,10 @@ fn glyph_dot_scalar_operands_do_not_silently_pass() {
         r"incipit {
   sit numerus a ← 1
   sit numerus b ← 2
-  sit _ c ← a · b
+  sit _ c ← a ⋅ b
 }",
         "glyph_operands_unsupported",
-        "·",
+        "⋅",
     );
 }
 
@@ -117,10 +117,10 @@ fn glyph_dot_scalar_operands_do_not_silently_pass() {
 fn glyph_dot_non_numeric_element_rejects() {
     rejects_with_issue(
         r"functio dot(vector<textus, magnitudo 3> a, vector<textus, magnitudo 3> b) → textus {
-    redde a · b
+    redde a ⋅ b
 }",
         "glyph_op_numeric_element_required",
-        "·",
+        "⋅",
     );
 }
 
@@ -128,10 +128,10 @@ fn glyph_dot_non_numeric_element_rejects() {
 fn glyph_dot_element_type_mismatch_rejects() {
     rejects_with_issue(
         r"functio dot(vector<f32, magnitudo 3> a, vector<f64, magnitudo 3> b) → f64 {
-    redde a · b
+    redde a ⋅ b
 }",
         "glyph_element_type_mismatch",
-        "·",
+        "⋅",
     );
 }
 
@@ -220,7 +220,7 @@ fn glyph_hadamard_divide_vector_shape_mismatch_rejects() {
     );
 }
 
-// --- `·` / `⊙` tensor arms over the symbolic contracts (shape-generics Phase 2) ---
+// --- `⋅` / `⊙` tensor arms over the symbolic contracts (shape-generics Phase 2) ---
 
 // --- `⊺` postfix transpose (rank-2 v1 law) ---
 
@@ -264,10 +264,10 @@ functio flip(matrix<f32, [2, 3]> grid) → matrix<f32, [3, 2]> {
 fn glyph_dot_tensor_f32_bf16_stays_fail_closed() {
     rejects_with_issue(
         r"functio apply(tensor<f32, [2, 3]> weights, tensor<bf16, [3]> input) → tensor<f32, [2]> {
-    redde weights · input
+    redde weights ⋅ input
 }",
         "glyph_element_type_mismatch",
-        "·",
+        "⋅",
     );
 }
 

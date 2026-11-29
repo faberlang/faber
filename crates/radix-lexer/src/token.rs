@@ -590,8 +590,10 @@ pub enum TokenKind {
     Question, // ?
 
     // === Glyph products (tensor-glyphs family) ===
-    /// Inner-product glyph `·`; later types distinguish dot, matrix, and vector products.
-    MiddleDot, // · U+00B7 inner product (dot / matvec / matmul)
+    /// Canonical inner-product glyph `⋅`; later types distinguish dot, matrix, and vector products.
+    MiddleDot, // ⋅ U+22C5 DOT OPERATOR inner product
+    /// Retired inner-product glyph `·`, retained for parser recovery.
+    MiddleDotRetired, // · U+00B7 MIDDLE DOT
     /// Cross-product glyph `×`.
     Cross, // × U+00D7 cross product (3-vectors)
     /// Outer/Kronecker-product glyph `⊗`.

@@ -403,13 +403,13 @@ fn minmax_glyphs_chain_beside_additive_operators() {
 }
 
 // ---------------------------------------------------------------------------
-// Glyph products (`·` `×` `⊗` `⊙` `⊘`) at multiplicative precedence
+// Glyph products (`⋅` `×` `⊗` `⊙` `⊘`) at multiplicative precedence
 // ---------------------------------------------------------------------------
 
-/// `a + b · c` parses as `a + (b · c)` — glyphs bind tighter than additive.
+/// `a + b ⋅ c` parses as `a + (b ⋅ c)` — glyphs bind tighter than additive.
 #[test]
 fn glyph_products_bind_tighter_than_additive() {
-    let result = parse_ok_la("sit _ value ← a + b · c");
+    let result = parse_ok_la("sit _ value ← a + b ⋅ c");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Var(var) = &program.statements[0].kind else {
         panic!("expected variable declaration");
@@ -526,7 +526,7 @@ fn equality_ladder_glyphs_pin_semantic_split() {
 #[test]
 fn glyph_products_map_to_pinned_binops() {
     for (spelling, expected) in [
-        ("·", BinOp::Dot),
+        ("⋅", BinOp::Dot),
         ("×", BinOp::Cross),
         ("⊗", BinOp::TensorProduct),
         ("⊙", BinOp::Hadamard),
@@ -549,7 +549,7 @@ fn glyph_products_map_to_pinned_binops() {
 /// Glyph chains are left-associative at the multiplicative level.
 #[test]
 fn glyph_products_chain_left_associatively() {
-    let result = parse_ok_la("sit _ value ← a · b × c");
+    let result = parse_ok_la("sit _ value ← a ⋅ b × c");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Var(var) = &program.statements[0].kind else {
         panic!("expected variable declaration");
@@ -1868,7 +1868,7 @@ fn retired_transpose_glyph_recovers_when_spaced_from_its_receiver() {
 
 #[test]
 fn transpose_accepts_adjacent_glyph_and_binds_on_either_side_of_dot() {
-    let right = parse_ok_la("sit _ g ← a⊺ · b");
+    let right = parse_ok_la("sit _ g ← a⊺ ⋅ b");
     let p = right.program.as_ref().expect("program");
     let StmtKind::Var(v) = &p.statements[0].kind else {
         panic!("variable")
@@ -1878,7 +1878,7 @@ fn transpose_accepts_adjacent_glyph_and_binds_on_either_side_of_dot() {
     };
     assert!(matches!(dot.lhs.kind, ExprKind::Call(_)));
 
-    let left = parse_ok_la("sit _ g ← a · b⊺");
+    let left = parse_ok_la("sit _ g ← a ⋅ b⊺");
     let p = left.program.as_ref().expect("program");
     let StmtKind::Var(v) = &p.statements[0].kind else {
         panic!("variable")
@@ -1891,7 +1891,7 @@ fn transpose_accepts_adjacent_glyph_and_binds_on_either_side_of_dot() {
 
 #[test]
 fn transpose_binds_before_gradient_selection_after_multiplication() {
-    let result = parse_ok_la("sit _ g ← a · b ⊺ ∇ [x]");
+    let result = parse_ok_la("sit _ g ← a ⋅ b ⊺ ∇ [x]");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Var(var) = &program.statements[0].kind else {
         panic!("expected variable declaration");

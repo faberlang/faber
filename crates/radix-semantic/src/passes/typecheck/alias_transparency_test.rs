@@ -44,8 +44,8 @@ fn glyph_operators_check_on_applied_alias_operands() {
 functio probe(Vector<3> a, Vector<2> b) → f32 {{
     sit Matrix<3, 2> outer ← a ⊗ b
     sit Matrix<2, 3> inner ← b ⊗ a
-    sit Matrix<3, 3> product ← outer · inner
-    redde (product · a).dot(a)
+    sit Matrix<3, 3> product ← outer ⋅ inner
+    redde (product ⋅ a).dot(a)
 }}"
     ));
 }
@@ -73,7 +73,7 @@ functio probe() → f32 {{
     sit vector<f32, magnitudo 4> s ← [1.0, 2.0, 3.0, 4.0] ↦ vector<f32, magnitudo 4>
     sit vector<f32, magnitudo 3> t ← [1.0, 2.0, 3.0] ↦ vector<f32, magnitudo 3>
     sit Matrix<4, 3> outer ← s ⊗ t
-    redde (outer · t).dot(s)
+    redde (outer ⋅ t).dot(s)
 }}"
     ));
 }
@@ -240,7 +240,7 @@ functio probe() → f32 {
     sit vector<f32, magnitudo 4> s ← [1.0, 2.0, 3.0, 4.0] ↦ vector<f32, magnitudo 4>
     sit vector<f32, magnitudo 3> t ← [1.0, 2.0, 3.0] ↦ vector<f32, magnitudo 3>
     sit gmt.Matrix<4, 3> outer ← s ⊗ t
-    redde (outer · t).dot(s)
+    redde (outer ⋅ t).dot(s)
 }"#,
     );
     assert!(
@@ -259,7 +259,7 @@ functio probe() → f32 {
     sit vector<f32, magnitudo 3> s ← [1.0, 2.0, 3.0] ↦ vector<f32, magnitudo 3>
     sit vector<f32, magnitudo 4> t ← [1.0, 2.0, 3.0, 4.0] ↦ vector<f32, magnitudo 4>
     sit gmt.Matrix<4, 3> bad ← s ⊗ t
-    redde (bad · t).dot(t)
+    redde (bad ⋅ t).dot(t)
 }"#,
     );
     assert!(

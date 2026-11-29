@@ -27,7 +27,7 @@ locale = "en"
 #
 # Common mistakes:
 #   • swapping the argument order — `y.atan2(x)` is the angle of the point
-#     `(x, y)`, so `1.0.atan2(1.0)` is π/4, not π·3/4
+#     `(x, y)`, so `1.0.atan2(1.0)` is π/4, not π⋅3/4
 #   • expecting an integer tensor to lift — both functions are float-only
 #
 # See also: tensor, fractus, lista, elementary-elementwise

@@ -3694,16 +3694,16 @@ message = "elementwise `÷` on lists does not support decimal elements yet"
 help = "convert the elements to a float or integer type with a conversion first"
 
 [diagnostics.SEM011.issues.tensor_multiply_requires_glyph]
-message = "tensor `*` tensor is unsupported; use ⊙ (elementwise) or · (contraction)"
-help = "use ⊙ for elementwise multiplication or · for contraction"
+message = "tensor `*` tensor is unsupported; use ⊙ (elementwise) or ⋅ (contraction)"
+help = "use ⊙ for elementwise multiplication or ⋅ for contraction"
 
 [diagnostics.SEM011.issues.vector_multiply_requires_glyph]
-message = "vector `*` vector is unsupported; use ⊙ (elementwise) or · (dot product)"
-help = "use ⊙ for elementwise multiplication or · for the dot product"
+message = "vector `*` vector is unsupported; use ⊙ (elementwise) or ⋅ (dot product)"
+help = "use ⊙ for elementwise multiplication or ⋅ for the dot product"
 
 [diagnostics.SEM011.issues.matrix_multiply_requires_glyph]
-message = "matrix `*` matrix is unsupported; use ⊙ (elementwise) or · (matrix product)"
-help = "use ⊙ for elementwise multiplication or · for the matrix product"
+message = "matrix `*` matrix is unsupported; use ⊙ (elementwise) or ⋅ (matrix product)"
+help = "use ⊙ for elementwise multiplication or ⋅ for the matrix product"
 
 [diagnostics.SEM011.issues.elementwise_division_requires_glyph]
 message = "{kind} `/` {kind} is unsupported; use ⊘ (elementwise division, floor on integers) or ÷ (elementwise true division)"
@@ -3843,7 +3843,7 @@ help = "increase the {textus}<{magnitudo} N> capacity or shorten the literal; us
 
 [diagnostics.SEM011.issues.glyph_operands_unsupported]
 message = "operator {op} does not apply to these operand types"
-help = "use · for compatible vector, matrix, or tensor contractions; × for 3-vectors; ⊗ for two vectors; or ⊙ for equal-shaped aggregates"
+help = "use ⋅ for compatible vector, matrix, or tensor contractions; × for 3-vectors; ⊗ for two vectors; or ⊙ for equal-shaped aggregates"
 
 [diagnostics.SEM011.issues.glyph_scalar_operand]
 message = "a {kind} {op} takes two aggregates"

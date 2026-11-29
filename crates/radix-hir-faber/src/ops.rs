@@ -191,7 +191,7 @@ impl super::FaberCodegen<'_> {
             HirBinOp::Div => "/".to_owned(),
             HirBinOp::TrueDiv => "÷".to_owned(),
             HirBinOp::Mod => "%".to_owned(),
-            HirBinOp::Dot => "·".to_owned(),
+            HirBinOp::Dot => "⋅".to_owned(),
             HirBinOp::Cross => "×".to_owned(),
             HirBinOp::TensorProduct => "⊗".to_owned(),
             HirBinOp::Hadamard => "⊙".to_owned(),

@@ -38,6 +38,17 @@ fn literal_int(id: u32, value: u64, span: Span) -> HirExpression {
 }
 
 #[test]
+fn dot_glyph_emits_canonical_dot_operator() {
+    let types = TypeTable::new();
+    let interner = Interner::new();
+    let codegen = FaberCodegen::new(&types, &interner);
+    assert_eq!(
+        codegen.binop_to_faber(radix_hir::HirBinOp::Dot, &TestSurface),
+        "⋅"
+    );
+}
+
+#[test]
 fn emit_rejects_legacy_context_dependent_cede_hir() {
     let cede_span = Span { start: 10, end: 20 };
     let hir = HirModule {

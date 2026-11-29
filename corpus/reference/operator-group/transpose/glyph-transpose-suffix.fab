@@ -3,7 +3,7 @@ term = "⊺"
 kind = "operator-group"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "sit_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "shape_suffix", "figura", "figura_list", "array_literal", "conversio_expr", "multiplicative_expr", "transpose_suffix", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
 category = "tensor"
-summary = "⊺ composes as postfix sugar: a ⊺ materializes, a · a ⊺ contracts, and a ⊺ ⊺ returns the original."
+summary = "⊺ composes as postfix sugar: a ⊺ materializes, a ⋅ a ⊺ contracts, and a ⊺ ⊺ returns the original."
 syntax = "<rank-2 tensor expression> ⊺"
 related = ["tensor", "matmul"]
 locale = "en"
@@ -16,7 +16,7 @@ locale = "en"
 # What this teaches:
 #   • `a ⊺` is a value: it materializes to the transposed rank-2 tensor, so the
 #     suffix can feed a product or another suffix, not only a function body.
-#   • `a · a ⊺` contracts the inner dimension of the original with its
+#   • `a ⋅ a ⊺` contracts the inner dimension of the original with its
 #     transpose, giving the rank-2 Gram matrix [M,M].
 #   • `a ⊺⊺` stacks the suffix and returns the original shape and values.
 #
@@ -33,7 +33,7 @@ main {
     let tf32[2, 3] a ← fa ↦ tensor<f32, [2, 3]>
     let tf32[3, 2] t ← a ⊺.materialize()
     print t.flatten()
-    let tf32[2, 2] g ← a · a ⊺
+    let tf32[2, 2] g ← a ⋅ a ⊺
     print g.flatten()
     let tf32[2, 3] back ← a ⊺⊺.materialize()
     print back.flatten()

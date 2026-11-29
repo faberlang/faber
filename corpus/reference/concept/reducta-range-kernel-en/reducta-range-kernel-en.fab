@@ -15,7 +15,7 @@ related = ["reduce", "range", "kernel", "thread"]
 # =============================================================================
 #
 # What this teaches:
-#   • y[t, c] = Σ_k x[t, k] · w[k, c] is written as that sum: each lane owns
+#   • y[t, c] = Σ_k x[t, k] ⋅ w[k, c] is written as that sum: each lane owns
 #     its output [t, c] and folds the term over k in 0 ‥ K
 #   • the term body may read other tensors at the binder (`x[[t, k]]`,
 #     `w[[k, c]]`): a tensor read is a pure read, and the range binder's
@@ -29,7 +29,7 @@ related = ["reduce", "range", "kernel", "thread"]
 #   w[r, c] = ((3r + 5c + 2) % 7) / 2 − 1 over [3, 2]:  [[ 0.0, -1.0],
 #                                                        [ 1.5,  0.5],
 #                                                        [-0.5,  2.0]]
-#   y = x · w = [[2.5, 3.5], [0.5, -3.0]]
+#   y = x ⋅ w = [[2.5, 3.5], [0.5, -3.0]]
 #
 # See also: reducta-range-en, kernel, thread
 # =============================================================================

@@ -2288,6 +2288,9 @@ mod implied_range_test;
 mod comparison_ascii_retired_test;
 
 #[cfg(test)]
+#[path = "dot_glyph_retired_test.rs"]
+mod dot_glyph_retired_test;
+#[cfg(test)]
 #[path = "neq_glyph_retired_test.rs"]
 mod neq_glyph_retired_test;
 

@@ -239,7 +239,7 @@ fn vector_with_vector_plus_minus_and_the_glyph_products_are_unchanged() {
     accepts(&function(
         "vector<f32, magnitudo 3> a, vector<f32, magnitudo 3> b",
         "f32",
-        "a · b",
+        "a ⋅ b",
     ));
 }
 

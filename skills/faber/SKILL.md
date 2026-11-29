@@ -454,7 +454,7 @@ The public website https://faberlang.dev holds the language guide, reference, ch
 
 - `references/grammar.md` — compact construct map
 - `references/idioms.md` — writing natural Faber: style, naming, semantic tone, and the selective beyond-core construct highlights (including library/device seams)
-- `references/operators.md` — operator table, precedence, tensor glyphs, the error-conversion seam law
+- `references/operators.md` — operator table, precedence, tensor glyphs, the error-conversion seam law. The rank-dispatched vector/matrix/tensor inner product is `a ⋅ b` (U+22C5); `a · b` (U+00B7) is retired.
 - `references/locales.md` — locale packs, precedence, pack schema, diagnosis
 - `references/examples.md` — corpus navigation and high-value exempla
 - `canonical-faber/SKILL.md` — style audit of existing `.fab` source

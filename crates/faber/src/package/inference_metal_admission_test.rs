@@ -44,9 +44,9 @@ locale = "en"
 @ kernel
 @ public
 fn qkv(tensor<f32, [64, 64]> wq, tensor<f32, [32, 64]> wk, tensor<f32, [32, 64]> wv, tensor<f32, [64]> x, mut tensor<f32, [64]> q, mut tensor<f32, [32]> k, mut tensor<f32, [32]> v) → void {
-    q ⇇ wq · x
-    k ⇇ wk · x
-    v ⇇ wv · x
+    q ⇇ wq ⋅ x
+    k ⇇ wk ⋅ x
+    v ⇇ wv ⋅ x
 }
 
 main {
@@ -76,7 +76,7 @@ fn norm_rows<size T, size D>(tensor<f32, [T, D]> nrx, tensor<f32, [D]> nrw, mut 
 @ public
 fn product_t<size T, size K, size N>(tensor<f32, [T, K]> ptx, tensor<f32, [N, K]> ptw, mut tensor<f32, [T, N]> pty) → void {
     let _ wt ← ptw.transpose()
-    pty ⇇ ptx · wt
+    pty ⇇ ptx ⋅ wt
 }
 
 main {

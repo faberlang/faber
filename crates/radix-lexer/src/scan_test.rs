@@ -640,8 +640,8 @@ fn lexes_arithmetic_operators() {
 }
 
 #[test]
-fn lexes_glyph_product_operators() {
-    let result = lex("· × ⊗ ⊙ ⊘");
+fn lexes_dot_glyph_operator() {
+    let result = lex("⋅ × ⊗ ⊙ ⊘");
     assert!(
         result.errors.is_empty(),
         "glyph products must lex cleanly, errors: {:?}",
@@ -662,6 +662,27 @@ fn lexes_glyph_product_operators() {
 }
 
 #[test]
+fn retired_dot_glyph_is_a_separate_token_and_identifier_boundary() {
+    for (source, span) in [
+        ("a · b", crate::Span::new(2, 4)),
+        ("a·b", crate::Span::new(1, 3)),
+    ] {
+        let result = lex(source);
+        assert!(result.errors.is_empty(), "errors: {:?}", result.errors);
+        assert!(matches!(result.tokens[0].kind, TokenKind::Ident(_)));
+        assert_eq!(result.tokens[1].kind, TokenKind::MiddleDotRetired);
+        assert!(matches!(result.tokens[2].kind, TokenKind::Ident(_)));
+        assert_eq!(result.tokens[1].span, span);
+    }
+}
+
+#[test]
+fn bullet_dot_glyph_lookalikes_suggest_dot_operator() {
+    assert_homoglyph_did_you_mean("•", "•", "⋅");
+    assert_homoglyph_did_you_mean("∙", "∙", "⋅");
+}
+
+#[test]
 fn lexes_obelus_true_division() {
     let result = lex("a ÷ b");
     assert!(result.errors.is_empty(), "errors: {:?}", result.errors);
@@ -671,7 +692,7 @@ fn lexes_obelus_true_division() {
 
 #[test]
 fn lexes_glyph_products_mixed_with_arithmetic_chain() {
-    let result = lex("a · b × c");
+    let result = lex("a ⋅ b × c");
     assert!(result.errors.is_empty());
     let kinds: Vec<TokenKind> = result.tokens.iter().map(|t| t.kind.clone()).collect();
     assert!(matches!(kinds[0], TokenKind::Ident(_)));

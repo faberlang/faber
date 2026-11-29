@@ -1239,7 +1239,7 @@ fn semantic_invalid_operand_types_help(args: &[DiagnosticArg]) -> Option<String>
             Some("include both element type and shape in the tensor type argument".to_owned())
         }
         "glyph_operands_unsupported" => {
-            Some("use the pinned built-in families: · on vectors/matrices, × on 3-vectors, ⊗ on vectors, ⊙ on identical vector/matrix/tensor shapes".to_owned())
+            Some("use the pinned built-in families: ⋅ on vectors/matrices, × on 3-vectors, ⊗ on vectors, ⊙ on identical vector/matrix/tensor shapes".to_owned())
         }
         "glyph_static_shape_required" => {
             Some("use literal vector widths or matrix/tensor shapes; shape-generic overload is deferred to Phase 2".to_owned())

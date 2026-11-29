@@ -8,7 +8,7 @@
 #
 # Construction: [x, y, z] ↦ vector<f32, size 3>. Matrix builders are
 # matrix_identity / matrix_translation / matrix_scale / matrix_compose /
-# matrix_perspective / matrix_look_at. Multiply matrices with ·.
+# matrix_perspective / matrix_look_at. Multiply matrices with ⋅.
 #
 # See docs/module-map.md and docs/factory/faber-native-surface/GOAL.md.
 

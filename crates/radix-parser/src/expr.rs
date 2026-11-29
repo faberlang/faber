@@ -573,6 +573,28 @@ impl Parser {
         );
     }
 
+    /// Record the migration diagnostic for retired `·` (U+00B7), whose
+    /// canonical replacement is `⋅` (U+22C5): `PARSE030 dot_glyph_retired`.
+    /// The caller still builds the ordinary `Dot` expression for recovery.
+    fn record_retired_dot_glyph(&mut self) {
+        let span = self.current_span();
+        if self.errors.iter().any(|err| {
+            err.span == span
+                && err
+                    .args
+                    .iter()
+                    .any(|arg| arg.name == "issue" && arg.value == "dot_glyph_retired")
+        }) {
+            return;
+        }
+        self.errors.push(
+            ParseError::structured(ParseErrorKind::ExpressionInvalid, span)
+                .with_arg("issue", "dot_glyph_retired")
+                .with_arg("glyph", "·")
+                .with_arg("replacement", "⋅"),
+        );
+    }
+
     /// Record the migration diagnostic for the retired inequality glyph `≠`
     /// (U+2260) in equality position: `PARSE030 neq_glyph_retired`, args
     /// `glyph` (as written) and `replacement` (`≢`, the one negation of `≡`).
@@ -949,6 +971,7 @@ impl Parser {
             | TokenKind::Obelus
             | TokenKind::Percent
             | TokenKind::MiddleDot
+            | TokenKind::MiddleDotRetired
             | TokenKind::Cross
             | TokenKind::CircledTimes
             | TokenKind::CircledDot
@@ -1032,7 +1055,7 @@ impl Parser {
     ///
     /// ```text
     ///   multiplicative := coalesce (product-op coalesce)*
-    ///   product-op := '*' | '/' | '%' | '÷' | '·' | '×' | '⊗' | '⊙' | '⊘'
+    ///   product-op := '*' | '/' | '%' | '÷' | '⋅' | retired '·' | '×' | '⊗' | '⊙' | '⊘'
     ///   coalesce       := unary (`vel` `vel_rhs`)*
     ///   `vel_rhs`        := unary (`range_op` unary (`per` unary)?)?
     /// ```
@@ -1051,7 +1074,12 @@ impl Parser {
                 TokenKind::Slash => BinOp::Div,
                 TokenKind::Obelus => BinOp::TrueDiv,
                 TokenKind::Percent => BinOp::Mod,
-                TokenKind::MiddleDot => BinOp::Dot,
+                TokenKind::MiddleDot | TokenKind::MiddleDotRetired => {
+                    if self.peek().kind == TokenKind::MiddleDotRetired {
+                        self.record_retired_dot_glyph();
+                    }
+                    BinOp::Dot
+                }
                 TokenKind::Cross => BinOp::Cross,
                 TokenKind::CircledTimes => BinOp::TensorProduct,
                 TokenKind::CircledDot => BinOp::Hadamard,
@@ -1069,7 +1097,7 @@ impl Parser {
 
     /// Move a gradient on a multiplicative right operand outside the binary node.
     ///
-    /// This makes `a · b ⊺ ∇ [x]` select `(a · b ⊺)`, not only `b ⊺`. The check
+    /// This makes `a ⋅ b ⊺ ∇ [x]` select `(a ⋅ b ⊺)`, not only `b ⊺`. The check
     /// applies to every operator in the multiplicative loop, without inspecting
     /// types or requiring a transpose. Other right-operand shapes are unchanged.
     /// The binary keeps its ID; the replacement gradient receives a fresh ID

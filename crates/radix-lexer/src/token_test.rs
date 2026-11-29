@@ -105,6 +105,7 @@ fn glyph_product_tokens_are_operators_not_registered_keywords() {
 
     for kind in [
         TokenKind::MiddleDot,
+        TokenKind::MiddleDotRetired,
         TokenKind::Cross,
         TokenKind::CircledTimes,
         TokenKind::CircledDot,

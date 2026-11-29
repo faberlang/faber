@@ -4,7 +4,7 @@ locale = "en"
 +++ faber
 # Route smoke for the structural fixture's solver workload, at the scale a
 # route fixture carries: the cantilever reduced to its axial bar chain, four
-# elements of stiffness E·A/h, applied element-wise without a global matrix
+# elements of stiffness E⋅A/h, applied element-wise without a global matrix
 # and solved by Jacobi-preconditioned conjugate gradients for a few steps,
 # exactly as the package solver does. The printed tip displacement and
 # residual are the same on the reference and CPU device routes.

@@ -52,7 +52,7 @@ force a conversion merely to remove a loop.
 
 The mechanism is compiler lowering, not aesthetic compression. Language-level
 constructs carry their shape into MIR (the compiler's mid-level intermediate representation) and per-target kernel plans; for
-example, tensor `·` is a `CollectionKernelPlan::TiledMatMul` in `radix-mir`
+example, tensor `⋅` is a `CollectionKernelPlan::TiledMatMul` in `radix-mir`
 (`crates/radix-mir/src/kernel_plan/`). A hand-rolled loop freezes one
 imperative shape and cannot reach those recipes, so the compiler can optimize
 the language construct for the target better than the hand can. A library may
@@ -653,7 +653,7 @@ universe is data, never control flow inside the predicate.
     let _ ln1 ← x.layer_norm(axis 1, 0.00001, ln1_s, ln1_o)
 
     # Q/K/V projections (per-channel [8] biases)
-    let _ q ← ln1 · wq
+    let _ q ← ln1 ⋅ wq
 ```
 
 **Good — the banner form, validation stages marked fail-closed:**
@@ -663,7 +663,7 @@ universe is data, never control flow inside the predicate.
     let _ ln1 ← x.layer_norm(axis 1, 0.00001, ln1_s, ln1_o)
 
     # --- Q/K/V projections (per-channel [8] biases) -----------------------
-    let _ q ← ln1 · wq
+    let _ q ← ln1 ⋅ wq
 ```
 
 The rule has been applied across a library's model pipelines. Conventions: the banner
@@ -686,7 +686,7 @@ normalization rewrites it, and combining both heads is a named error.
 ```fab
 @ public
 fn linear<size M, size K, size N>(tensor<f32, [M, K]> x, tensor<f32, [K, N]> w, tensor<f32, [M, N]> b) → tensor<f32, [M, N]> {
-    return (x · w) + b
+    return (x ⋅ w) + b
 }
 ```
 
@@ -695,7 +695,7 @@ fn linear<size M, size K, size N>(tensor<f32, [M, K]> x, tensor<f32, [K, N]> w, 
 ```fab
 @ public
 kernel linear<size M, size K, size N>(tensor<f32, [M, K]> x, tensor<f32, [K, N]> w, tensor<f32, [M, N]> b) → tensor<f32, [M, N]> {
-    return (x · w) + b
+    return (x ⋅ w) + b
 }
 ```
 
@@ -703,7 +703,7 @@ Other functions whose bodies are already pure glyphs use the same head with
 no body change, and newly written typed leaf functions use `kernel` from the
 start. Ordering: `@ public` before the `kernel` head. A staged-carrier body that
 walks flat lists is *not* a kernel — only glyph bodies qualify
-(`let _ kt ← kb ⊺; let _ scores ← qb · kt`), and `gather_carrier` /
+(`let _ kt ← kb ⊺; let _ scores ← qb ⋅ kt`), and `gather_carrier` /
 `transpose_carrier` deliberately remain ordinary functions
 (commented "Not @ kernel: no gather glyph or method twin yet").
 

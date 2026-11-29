@@ -5,7 +5,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "tensor"
 canonical = false
 summary = "The matrix glyph surface: matmul, transpose, matvec, elementwise product, inverse and whole-value equality."
-syntax = "o · right | o.transpose() | o.apply(v) | o ⊙ o | m.invert() | m ≡ m"
+syntax = "o ⋅ right | o.transpose() | o.apply(v) | o ⊙ o | m.invert() | m ≡ m"
 related = ["matrix", "vector", "tensor"]
 locale = "en"
 
@@ -15,7 +15,7 @@ locale = "en"
 # =============================================================================
 #
 # What this teaches:
-#   • Matmul — `o · right` contracts the inner dimension of two rank-2 matrices
+#   • Matmul — `o ⋅ right` contracts the inner dimension of two rank-2 matrices
 #   • Transpose — `o.transpose()` swaps rows and columns
 #   • Matvec — `o.apply(v)` multiplies a matrix by a vector
 #   • Elementwise — `o ⊙ o` multiplies cell by cell, never contracting
@@ -24,7 +24,7 @@ locale = "en"
 #
 # Common mistakes:
 #   • writing `o * right` for the elementwise product — use `⊙`
-#   • writing `o * right` for matmul — use `·`
+#   • writing `o * right` for matmul — use `⋅`
 #   • forgetting that the inverse is optional — a singular matrix gives none
 #
 # See also: matrix, vector, tensor
@@ -39,7 +39,7 @@ locale = "en"
 #
 # o      = a ⊗ p = [[1,1],[2,2],[3,3]]           (3x2)
 # right  = q ⊗ s = [[1,2,3,4],[1,2,3,4]]         (2x4)
-# o · right = [[2,4,6,8],[4,8,12,16],[6,12,18,24]]  (3x4)
+# o ⋅ right = [[2,4,6,8],[4,8,12,16],[6,12,18,24]]  (3x4)
 # o.transpose() = [[1,2,3],[1,2,3]]              (2x3)
 # o.apply([2, 3]) = [5, 10, 15]                  (3)
 # o ⊙ o = [[1,1],[4,4],[9,9]]                    (3x2)
@@ -54,7 +54,7 @@ main {
     let vf32[2] q ← [1.0, 1.0] ↦ vector<f32, size 2>
     let vf32[4] s ← [1.0, 2.0, 3.0, 4.0] ↦ vector<f32, size 4>
     let matrix<f32, [2, 4]> right ← q ⊗ s
-    print o · right
+    print o ⋅ right
     print o.transpose()
     print o.apply([2.0, 3.0] ↦ vector<f32, size 2>)
     print o ⊙ o

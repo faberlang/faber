@@ -22,7 +22,7 @@ locale = "en"
 #   • Same rule as a tensor — an untyped literal adopts the vector's element type
 #
 # Common mistakes:
-#   • writing `a * b` for two vectors — it is not elementwise; use `⊙` or the dot `·`
+#   • writing `a * b` for two vectors — it is not elementwise; use `⊙` or the dot `⋅`
 #   • writing `a / b` for two vectors — use `⊘` (floor) or `÷` (true division)
 #   • mixing an integer scalar with a float vector — convert one operand with `↦`
 #

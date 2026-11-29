@@ -364,11 +364,11 @@ If your draft could plausibly be “Latin-flavored pseudo-code” rather than re
 
 Canonical tensor/vector arithmetic goes through glyph operators, **not**
 method-call spellings (`a.matmul(b)` is the non-preferred spelling; prefer
-`a · b`):
+`a ⋅ b`):
 
 | Glyph | Operation | Notes |
 | --- | --- | --- |
-| `·` | dot / matmul | **dispatches by rank**: rank-2 `·` rank-2 is matrix multiplication (inner-dim contract); vector `·` vector is the dot product |
+| `⋅` | dot / matmul | **dispatches by rank**: rank-2 `⋅` rank-2 is matrix multiplication (inner-dim contract); vector `⋅` vector is the dot product |
 | `⊗` | outer product | builds a matrix from two vectors (register matrices have no literal construction surface — this is it) |
 | `⊙` | elementwise | Hadamard product; operands unify shapes at typecheck |
 | `⊘` | elementwise divide | Hadamard divide; operands require identical shapes at typecheck |
@@ -381,12 +381,12 @@ The glyphs act on `tensor` / `vector` / `matrix` values (`vf32[3]`, `tf32[4]`, `
 main {
     let vf32[3] a ↤ [1.0, 2.0, 3.0]
     let vf32[3] b ↤ [4.0, 5.0, 6.0]
-    let _ dot ← a · b
+    let _ dot ← a ⋅ b
     let _ outer ← a ⊗ b
     let _ had ← a ⊙ b
     let _ quot ← a ⊘ b
     let _ cross ← a × b
-    let _ gram ← outer · outer ⊺
+    let _ gram ← outer ⋅ outer ⊺
     print dot, had, quot, cross, gram
 }
 ```
@@ -394,7 +394,7 @@ main {
 Scalar operators also lift elementwise over a `tensor` (`+ -` against a scalar or equal shape, `*`, `/`,
 `%`, `÷` by a scalar, `⊔ ⊓`, the comparisons, `✓ ✗` selects), so `a + b` and `a / 2.0` on `tf32[3]` need
 no loop. `tensor * tensor` is rejected (`SEM011 tensor_multiply_requires_glyph`): write `⊙` for the elementwise
-product or `·` for contraction. `length()` is the element count, `rank()` the number of axes and `norm()` the Euclidean norm (`rank` and `norm` are spelled so in every locale); English edge policy is `.edge<clamp>()` (e.g. `base.shift([-1]).edge<clamp>()`), and Latin keeps `.limes< … >()`, so do not copy `limes` into an English file. See "Tensor lifting" in `grammar/EBNF.md`.
+product or `⋅` for contraction. `length()` is the element count, `rank()` the number of axes and `norm()` the Euclidean norm (`rank` and `norm` are spelled so in every locale); English edge policy is `.edge<clamp>()` (e.g. `base.shift([-1]).edge<clamp>()`), and Latin keeps `.limes< … >()`, so do not copy `limes` into an English file. See "Tensor lifting" in `grammar/EBNF.md`.
 
 ## Iteration and reduction — pick the construct, not the loop
 
@@ -520,7 +520,7 @@ Before writing any loop, check whether a dedicated construct states the intent:
   fallback is used only for an empty source either way. For finite/NaN detection,
   read the bit fields through `x ↦ b32 ↦ u32`
   (`corpus/reference/conversio/finite/finite-nan.fab`), not `x ≢ x`.
-- Dot/matmul/outer/elementwise → the tensor glyphs (`·` `⊗` `⊙` `⊘` `×`, see the
+- Dot/matmul/outer/elementwise → the tensor glyphs (`⋅` `⊗` `⊙` `⊘` `×`, see the
   table above). Never hand-compose nested loops for these — including in
   device bodies, where the glyphs lower through plan recipes.
 
@@ -681,7 +681,7 @@ place of one of these is non-idiomatic.
   `glyph-elementwise.fab`, `glyph-hadamard-divide.fab`, `glyph-transpose.fab`
   (rank-dispatch WHY notes and expected outputs).
 - **Device form**: glyph operators are legal in `kernel` (la `nucleum`) bodies
-  and lower through the plan recipes — `out ⇇ a · b` (a kernel `mut` tensor param is a device buffer, so `←` there is `SEM057`) is the glyph spelling of
+  and lower through the plan recipes — `out ⇇ a ⋅ b` (a kernel `mut` tensor param is a device buffer, so `←` there is `SEM057`) is the glyph spelling of
   the tiled matmul recipe
   (likewise `⊗` `⊙` `×` and `⊺`). Kernel bodies are checked at
   `faber check` time for the host-free subset with named `nucleum_*`
@@ -700,8 +700,8 @@ place of one of these is non-idiomatic.
   block exit; move the read after the block or pass the tensor on to the next kernel. Device execution is a
   product surface with target-specific admission: `faber run --device cpu --threads N <package>` runs kernels on CPU workers (`[device] threads` is the default; `--device interpreter` is sequential); Metal and CUDA are explicit device choices, not a promise that every operation is supported. `--partitions N` selects logical partitions on CPU or Metal and can span healthy CUDA GPUs (CUDA memory is still replicated). `faber check --device cpu|metal|cuda <package>` builds the device image without running it and reports informational `INFO001` advice. Parallelism and performance guidance (including host `for … thread`, lane kernels, and current index-check behavior) is collected in [`performance.md`](performance.md). Prefer a corpus exemplar over a claim about execution.
   Kernel values may use `i64`, `u64`, `wrapping<u64>`, `saturating<u64>` and `d64` (support is per target, Metal carries them; decimal stores round half-even to eight fractional digits). `f64` is legal too, including inferred 32- and 64-bit integer `÷` results. The CPU device and CUDA carry native binary64; Metal and WGSL refuse it, and AMD refuses it pending a verified native path. There is no silent narrowing or float-format emulation, and explicit `f32` destinations keep their rounding rules. Run `corpus/reference/kernel/f64-cpu/f64-cpu.fab` with `--device cpu` (optionally `--threads N --partitions P`) and compare with `--device interpreter`. Without a compatible GPU, select CPU explicitly or in the manifest: `auto` remains GPU-only. `return thread` ends the current lane (no value; also from a nested loop), plain `return` cannot leave a lane, and a correctly placed lane return is refused as `SEM010:return_thread_lowering_pending` until lowering supports it. `do batch { … } catch err { … }` (la `fac gregatim`; legacy `do all` stays accepted in the same modifier slot) defers kernel fault delivery to the block exit; `do device { … } catch err { … }` also checks the block as a device-resident region (host effects, allocations and control flow reading device values are refused by name) and runs as `do batch` in 1.17.
-- GEMV is the rank-1 case: `(N,K) · (K,) → (N,)` reads naturally as
-  `output ← weights · input`.
+- GEMV is the rank-1 case: `(N,K) ⋅ (K,) → (N,)` reads naturally as
+  `output ← weights ⋅ input`.
 
 ## Highlight layer: constructs beyond the core scan
 

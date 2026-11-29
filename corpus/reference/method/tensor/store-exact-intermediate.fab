@@ -5,7 +5,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "tensor"
 canonical = false
 summary = "Exact integer tensor reductions and matmul: math is unbounded in the ether, i8 boundary conditions apply only at the store."
-syntax = "reduce via sum from <ti8[n]> | t.sum() | reduce via product from <ti8[n]> | a · b"
+syntax = "reduce via sum from <ti8[n]> | t.sum() | reduce via product from <ti8[n]> | a ⋅ b"
 related = ["tensor", "summa", "numerus"]
 locale = "en"
 
@@ -54,7 +54,7 @@ main {
     let ti8[1, 4] a ← flat_a ↦ tensor<i8, [1, 4]>
     let list<i8> flat_b ← [1, 1, 1, 1]
     let ti8[4, 1] b ← flat_b ↦ tensor<i8, [4, 1]>
-    let ti8[1, 1] c ← a · b
+    let ti8[1, 1] c ← a ⋅ b
     print c.flatten()
 }
 

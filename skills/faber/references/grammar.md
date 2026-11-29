@@ -312,7 +312,7 @@ the sink and is the operator form of `target.sink(item)`; the item must be
 exactly the sink's `T`, with no implicit conversion. A pair that is neither is
 `into_pair_undefined`. It is a statement (result `void`), single only
 (`transfer ::= ternary ('⇇' ternary)?`), and binds above assignment and below
-ternary, so `output ⇇ (q · kt) ⊙ s` copies the whole product.
+ternary, so `output ⇇ (q ⋅ kt) ⊙ s` copies the whole product.
 
 ```fab
 fn fill(mut tf32[2, 2] target, tf32[2, 2] source) → void {
@@ -663,7 +663,7 @@ Grounded in `EBNF.md` and probes against the built binary.
 - `x ∷ T` — static ascription (compile-time fact; a numeric narrowing through `∷` is `SEM016
   numeric_ascription_requires_conversion`); `x ↦ T` is the checked runtime conversion to a target type.
 - `?.` `?[` `?(` — optional chaining; `!.` `![` `!(` — non-null assertion (`p?.n`, `p!.n` on `P ∪ none`). An optional call on an absent receiver skips its argument evaluation; the receiver is captured before the arguments, `mut` arguments work, and an optional result is flattened.
-- Tensor glyph products `· × ⊗ ⊙ ⊘`, postfix `⊺` and `∇` are covered in `references/idioms.md`.
+- Tensor glyph products `⋅ × ⊗ ⊙ ⊘`, postfix `⊺` and `∇` are covered in `references/idioms.md`.
 - `trap { … }` (la `capta`) — expression block that reifies the error channel: the trailing expression is the
   success value and the result type is the success type united with every escaping error type
   (`let r ← trap { f() }`); success and error types that coincide are rejected.
@@ -797,7 +797,7 @@ corresponding idiom entry for:
 Tensor glyph operators and `sum` thread reductions are already covered
 in `references/idioms.md`; do not restate their grammar here. The admitted
 transpose suffix is `⊺` (U+22BA) on a matrix or a tensor of known rank 3 or more (batched: leading axes kept, last two swapped), and the settled precedence
-form is `a · b ⊺ ∇ [x]` → `(a · b ⊺) ∇ [x]`. Rank-1 has no row/column distinction
+form is `a ⋅ b ⊺ ∇ [x]` → `(a ⋅ b ⊺) ∇ [x]`. Rank-1 has no row/column distinction
 and is refused (`glyph_transpose_rank1_no_row_column_distinction`).
 
 

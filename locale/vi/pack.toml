@@ -2487,16 +2487,16 @@ message = "÷ theo phần tử trên danh sách chưa hỗ trợ phần tử th�
 help = "hãy chuyển các phần tử sang kiểu float hoặc integer bằng phép chuyển đổi trước"
 
 [diagnostics.SEM011.issues.tensor_multiply_requires_glyph]
-message = "không hỗ trợ tensor `*` tensor; dùng ⊙ (nhân theo phần tử) hoặc · (tích co)"
-help = "dùng ⊙ để nhân theo phần tử hoặc · để lấy tích co"
+message = "không hỗ trợ tensor `*` tensor; dùng ⊙ (nhân theo phần tử) hoặc ⋅ (tích co)"
+help = "dùng ⊙ để nhân theo phần tử hoặc ⋅ để lấy tích co"
 
 [diagnostics.SEM011.issues.vector_multiply_requires_glyph]
-message = "không hỗ trợ vector `*` vector; dùng ⊙ (nhân theo phần tử) hoặc · (tích vô hướng)"
-help = "dùng ⊙ để nhân theo phần tử hoặc · để lấy tích vô hướng"
+message = "không hỗ trợ vector `*` vector; dùng ⊙ (nhân theo phần tử) hoặc ⋅ (tích vô hướng)"
+help = "dùng ⊙ để nhân theo phần tử hoặc ⋅ để lấy tích vô hướng"
 
 [diagnostics.SEM011.issues.matrix_multiply_requires_glyph]
-message = "không hỗ trợ matrix `*` matrix; dùng ⊙ (nhân theo phần tử) hoặc · (tích ma trận)"
-help = "dùng ⊙ để nhân theo phần tử hoặc · để lấy tích ma trận"
+message = "không hỗ trợ matrix `*` matrix; dùng ⊙ (nhân theo phần tử) hoặc ⋅ (tích ma trận)"
+help = "dùng ⊙ để nhân theo phần tử hoặc ⋅ để lấy tích ma trận"
 
 [diagnostics.SEM011.issues.elementwise_division_requires_glyph]
 message = "không hỗ trợ {kind} `/` {kind}; dùng ⊘ (chia theo phần tử, làm tròn xuống với số nguyên) hoặc ÷ (chia thật theo phần tử)"

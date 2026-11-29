@@ -22,7 +22,7 @@ locale = "en"
 #   • Same rule as a vector and a tensor — an untyped literal adopts the element type
 #
 # Common mistakes:
-#   • writing `a * b` for two matrices — it is not elementwise; use `⊙` or the product `·`
+#   • writing `a * b` for two matrices — it is not elementwise; use `⊙` or the product `⋅`
 #   • writing `a / b` for two matrices — use `⊘` (floor) or `÷` (true division)
 #   • mixing an integer scalar with a float matrix — convert one operand with `↦`
 #

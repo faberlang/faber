@@ -23,7 +23,7 @@ check_only = true
 # What this teaches:
 #   • `*` between two tensors is a named decline, not a silent elementwise
 #     multiply: the shape-pairing rule belongs to an explicit glyph.
-#   • `⊙` is that glyph (elementwise), and `·` is the matrix product.
+#   • `⊙` is that glyph (elementwise), and `⋅` is the matrix product.
 #   • `*` and `/` stay in their scalar role: scaling a tensor by a scalar.
 #
 # See also: tensor, ⊙, glyph-elementwise

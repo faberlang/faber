@@ -3251,16 +3251,16 @@ message = "÷ per elementa in listis elementa decimalia nondum accipit"
 help = "elementa prius in typum fractus aut numerus converte"
 
 [diagnostics.SEM011.issues.tensor_multiply_requires_glyph]
-message = "tensor `*` tensor non licet; utere ⊙ (elementwise) aut · (contractio)"
-help = "utere ⊙ ad multiplicationem elementwise aut · ad contractionem"
+message = "tensor `*` tensor non licet; utere ⊙ (elementwise) aut ⋅ (contractio)"
+help = "utere ⊙ ad multiplicationem elementwise aut ⋅ ad contractionem"
 
 [diagnostics.SEM011.issues.vector_multiply_requires_glyph]
-message = "vector `*` vector non licet; utere ⊙ (elementwise) aut · (productum)"
-help = "utere ⊙ ad multiplicationem elementwise aut · ad productum"
+message = "vector `*` vector non licet; utere ⊙ (elementwise) aut ⋅ (productum)"
+help = "utere ⊙ ad multiplicationem elementwise aut ⋅ ad productum"
 
 [diagnostics.SEM011.issues.matrix_multiply_requires_glyph]
-message = "matrix `*` matrix non licet; utere ⊙ (elementwise) aut · (productum matricum)"
-help = "utere ⊙ ad multiplicationem elementwise aut · ad productum matricum"
+message = "matrix `*` matrix non licet; utere ⊙ (elementwise) aut ⋅ (productum matricum)"
+help = "utere ⊙ ad multiplicationem elementwise aut ⋅ ad productum matricum"
 
 [diagnostics.SEM011.issues.elementwise_division_requires_glyph]
 message = "{kind} `/` {kind} non licet; utere ⊘ (divisio elementwise, pavimentum in integris) aut ÷ (divisio vera elementwise)"
@@ -3400,7 +3400,7 @@ help = "shorten the {textus}<{magnitudo} N> literal to fit its declared capacity
 
 [diagnostics.SEM011.issues.glyph_operands_unsupported]
 message = "operator {op} does not apply to these operand types"
-help = "use the pinned built-in families: · on vectors/matrices, × on 3-vectors, ⊗ on vectors, ⊙ on identical vector/matrix/tensor shapes"
+help = "use the pinned built-in families: ⋅ on vectors/matrices, × on 3-vectors, ⊗ on vectors, ⊙ on identical vector/matrix/tensor shapes"
 
 [diagnostics.SEM011.issues.glyph_scalar_operand]
 message = "a {kind} {op} takes two aggregates"

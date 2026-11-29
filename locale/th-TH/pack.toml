@@ -2466,16 +2466,16 @@ message = "÷ รายองค์ประกอบบนลิสต์ยั
 help = "แปลงองค์ประกอบเป็นชนิด float หรือ integer ด้วยการแปลงก่อน"
 
 [diagnostics.SEM011.issues.tensor_multiply_requires_glyph]
-message = "ไม่รองรับ tensor `*` tensor; ใช้ ⊙ สำหรับการคูณรายองค์ประกอบ หรือ · สำหรับ contraction"
-help = "ใช้ ⊙ สำหรับการคูณรายองค์ประกอบ หรือ · สำหรับ contraction"
+message = "ไม่รองรับ tensor `*` tensor; ใช้ ⊙ สำหรับการคูณรายองค์ประกอบ หรือ ⋅ สำหรับ contraction"
+help = "ใช้ ⊙ สำหรับการคูณรายองค์ประกอบ หรือ ⋅ สำหรับ contraction"
 
 [diagnostics.SEM011.issues.vector_multiply_requires_glyph]
-message = "ไม่รองรับ vector `*` vector; ใช้ ⊙ สำหรับการคูณรายองค์ประกอบ หรือ · สำหรับผลคูณจุด"
-help = "ใช้ ⊙ สำหรับการคูณรายองค์ประกอบ หรือ · สำหรับผลคูณจุด"
+message = "ไม่รองรับ vector `*` vector; ใช้ ⊙ สำหรับการคูณรายองค์ประกอบ หรือ ⋅ สำหรับผลคูณจุด"
+help = "ใช้ ⊙ สำหรับการคูณรายองค์ประกอบ หรือ ⋅ สำหรับผลคูณจุด"
 
 [diagnostics.SEM011.issues.matrix_multiply_requires_glyph]
-message = "ไม่รองรับ matrix `*` matrix; ใช้ ⊙ สำหรับการคูณรายองค์ประกอบ หรือ · สำหรับผลคูณเมทริกซ์"
-help = "ใช้ ⊙ สำหรับการคูณรายองค์ประกอบ หรือ · สำหรับผลคูณเมทริกซ์"
+message = "ไม่รองรับ matrix `*` matrix; ใช้ ⊙ สำหรับการคูณรายองค์ประกอบ หรือ ⋅ สำหรับผลคูณเมทริกซ์"
+help = "ใช้ ⊙ สำหรับการคูณรายองค์ประกอบ หรือ ⋅ สำหรับผลคูณเมทริกซ์"
 
 [diagnostics.SEM011.issues.elementwise_division_requires_glyph]
 message = "ไม่รองรับ {kind} `/` {kind}; ใช้ ⊘ (หารรายองค์ประกอบ ปัดลงสำหรับจำนวนเต็ม) หรือ ÷ (หารจริงรายองค์ประกอบ)"

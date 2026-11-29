@@ -16,7 +16,7 @@ locale = "en"
 #
 # What this teaches:
 #   • Lifting — a scalar operator applied per element: `a + 1.0`, `10.0 - a`, `a * 0.5`
-#   • `* / %` lift only against a scalar; a tensor times a tensor is `⊙` (elementwise) or `·` (contraction)
+#   • `* / %` lift only against a scalar; a tensor times a tensor is `⊙` (elementwise) or `⋅` (contraction)
 #   • Division has two kinds — `/` floors on integers, `÷` is true division (16-bit and narrower integers give f32)
 #   • Integer results follow the scalar range rule and width applies at the store: `/` on `i16` is typed `i32` (the bound is [-M, M]), so storing it back into an `i16` tensor narrows at the store like a scalar, checked implicitly; the explicit `↦` stays optional; `%` by a positive constant is non-negative and fits a wider tensor directly
 #   • Extrema — `a ⊔ b` and `a ⊓ b` pick the larger or smaller element of two same-shape tensors

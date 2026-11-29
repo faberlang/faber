@@ -1385,7 +1385,7 @@ fn format_control_file_unchanged() {
 #[test]
 #[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn format_cli_keeps_the_transpose_glyph() {
-    let source = "+++ toml\nlocale = \"en\"\n\n+++ faber\nfn product_transposed(tensor<f32, [2, 2]> a, tensor<f32, [2, 2]> b) → tensor<f32, [2, 2]> {\n    return (a · b) ⊺.materialize()\n}\n\nfn flipped(tensor<f32, [2, 2]> a) → tensor<f32, [2, 2]> {\n    return a ⊺.materialize()\n}\n\nfn adjacent(tensor<f32, [2, 2]> b) → tensor<f32, [2, 2]> {\n    return b⊺.materialize()\n}\n";
+    let source = "+++ toml\nlocale = \"en\"\n\n+++ faber\nfn product_transposed(tensor<f32, [2, 2]> a, tensor<f32, [2, 2]> b) → tensor<f32, [2, 2]> {\n    return (a ⋅ b) ⊺.materialize()\n}\n\nfn flipped(tensor<f32, [2, 2]> a) → tensor<f32, [2, 2]> {\n    return a ⊺.materialize()\n}\n\nfn adjacent(tensor<f32, [2, 2]> b) → tensor<f32, [2, 2]> {\n    return b⊺.materialize()\n}\n";
     let fixture = std::env::temp_dir().join("faber-format-glyph-transpose-cli.fab");
     fs::write(&fixture, source).expect("write glyph transpose fixture");
 
@@ -1396,7 +1396,7 @@ fn format_cli_keeps_the_transpose_glyph() {
         .body;
     assert!(
         body.lines()
-            .any(|line| line.trim() == "return (a · b) ⊺.materialize()"),
+            .any(|line| line.trim() == "return (a ⋅ b) ⊺.materialize()"),
         "format must keep the complete compound-receiver glyph expression:\n{formatted}"
     );
     assert!(

@@ -58,9 +58,9 @@ fn analyze_en_for_target(
 
 const DEVICE_RANGE_ACCEPTANCE_SOURCE: &str = r#"@ public
 kernel advance(tensor<f32, [2, 2]> x, tensor<f32, [2, 2]> w) → tensor<f32, [2, 2]> {
-    mut tensor<f32, [2, 2]> acc ← x · w
+    mut tensor<f32, [2, 2]> acc ← x ⋅ w
     for range 0 ‥ 3 let k {
-        acc ← acc · w
+        acc ← acc ⋅ w
     }
     return acc.transpose()
 }

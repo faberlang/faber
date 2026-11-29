@@ -5,7 +5,7 @@ grammar = ["fab_file", "program", "statement", "functio_decl", "generic_params",
 category = "generic"
 canonical = true
 summary = "An at [j] coordinate and a size N read are widthless dimensions: beside a typed integer they adopt its type, and the store applies the width."
-syntax = "let I jj ← j % (2 * h) · let U p ← j - 1 · let I k ← N + h"
+syntax = "let I jj ← j % (2 * h) ⋅ let U p ← j - 1 ⋅ let I k ← N + h"
 related = ["signed-param", "unsigned-param", "integer-param-body"]
 locale = "en"
 

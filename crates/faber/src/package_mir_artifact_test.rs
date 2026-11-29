@@ -3505,7 +3505,7 @@ main {
 
 @ radix { lane = "air" }
 fn project_layer(tensor<f32, [2, 2]> x, tensor<f32, [2, 3]> w, tensor<f32, [3]> b) → tensor<f32, [2, 3]> {
-    return (x · w).added_bias(b)
+    return (x ⋅ w).added_bias(b)
 }
 "#,
     )
@@ -3642,7 +3642,7 @@ locale = "en"
 @ public
 @ radix { lane = "air" }
 fn linear(tensor<f32, [2, 2]> x, tensor<f32, [2, 3]> w, tensor<f32, [3]> b) → tensor<f32, [2, 3]> {
-    return (x · w).added_bias(b)
+    return (x ⋅ w).added_bias(b)
 }
 
 @ public
@@ -3702,7 +3702,7 @@ fn nil() → void { pass }
 @ radix { lane = "air" }
 @ radix backward "user_mlp_backward"
 fn user_mlp(tensor<f32, [2, 2]> x, tensor<f32, [2, 3]> w, tensor<f32, [3]> b, tensor<f32, [2, 3]> target) → f32 {
-    let _ h ← (x · w).added_bias(b)
+    let _ h ← (x ⋅ w).added_bias(b)
     let _ act ← h.gelu()
     let _ diff ← act - target
     return (diff ⊙ diff).mean()
@@ -3774,7 +3774,7 @@ locale = "en"
 @ public
 @ radix { lane = "air" }
 fn linear<size M, size K, size N>(tensor<f32, [M, K]> x, tensor<f32, [K, N]> w, tensor<f32, [N]> b) → tensor<f32, [M, N]> {
-    return (x · w).added_bias(b)
+    return (x ⋅ w).added_bias(b)
 }
 "#,
     );
@@ -3797,7 +3797,7 @@ fn generic_loss<size M, size K, size N>(tensor<f32, [M, K]> x, tensor<f32, [K, N
 }
 
 main {
-    # Case A: [2, 2] · [2, 3] + [3]
+    # Case A: [2, 2] ⋅ [2, 3] + [3]
     let list<f32> x1d ← [1.0, 2.0, 3.0, 4.0]
     let list<f32> w1d ← [0.1, 0.2, 0.3, 0.4, 0.5, 0.6]
     let list<f32> b1d ← [0.1, -0.2, 0.3]
@@ -3811,7 +3811,7 @@ main {
     print g1[1] ↦ list<f32>
     print g1[2] ↦ list<f32>
 
-    # Case B: [3, 2] · [2, 4] + [4]
+    # Case B: [3, 2] ⋅ [2, 4] + [4]
     let list<f32> x2d ← [1.0, 0.0, 0.0, 1.0, 1.0, 1.0]
     let list<f32> w2d ← [1.0, 2.0, 0.0, -1.0, 0.5, 1.0, 1.5, 2.0]
     let list<f32> b2d ← [0.5, 0.0, -0.5, 1.0]
@@ -3839,7 +3839,7 @@ fn nil() → void { pass }
 @ radix { lane = "air" }
 @ radix backward "generic_loss_backward"
 fn generic_loss<size M, size K, size N>(tensor<f32, [M, K]> x, tensor<f32, [K, N]> w, tensor<f32, [N]> b, tensor<f32, [M, N]> target) → f32 {
-    let _ diff ← (x · w).added_bias(b) - target
+    let _ diff ← (x ⋅ w).added_bias(b) - target
     return (diff ⊙ diff).mean()
 }
 
@@ -3935,7 +3935,7 @@ fn add_bias_priv(tensor<f32, [2, 3]> h, tensor<f32, [3]> b) → tensor<f32, [2, 
 @ public
 @ radix { lane = "air" }
 fn block(tensor<f32, [2, 2]> x, tensor<f32, [2, 3]> w, tensor<f32, [3]> b) → tensor<f32, [2, 3]> {
-    let _ h ← add_bias_priv(x · w, b)
+    let _ h ← add_bias_priv(x ⋅ w, b)
     return ops.gelu_op(h)
 }
 
@@ -3999,7 +3999,7 @@ fn nil() → void { pass }
 @ radix { lane = "air" }
 @ radix backward "step_backward"
 fn app_loss(tensor<f32, [2, 2]> x, tensor<f32, [2, 3]> w, tensor<f32, [3]> b, tensor<f32, [2, 3]> target) → f32 {
-    let _ y ← (x · w).added_bias(b).gelu()
+    let _ y ← (x ⋅ w).added_bias(b).gelu()
     let _ diff ← y - target
     return (diff ⊙ diff).mean()
 }
@@ -4047,7 +4047,7 @@ locale = "en"
 @ radix backward "loss_backward"
 @ public
 kernel loss<size M, size K, size N>(tensor<f32, [M, K]> x, tensor<f32, [K, N]> w, tensor<f32, [M, N]> b) → f32 {
-    let _ h ← x · w
+    let _ h ← x ⋅ w
     let _ hb ← h + b
     return hb.mean()
 }
@@ -4066,7 +4066,7 @@ main {
     print gw4[[1, 2]] coalesce 0.0
     print gb4[[3, 3]] coalesce 0.0
 
-    # Instance 2: 2x8 · 8x4 (8 output elements, exact 1/8 = 0.125)
+    # Instance 2: 2x8 ⋅ 8x4 (8 output elements, exact 1/8 = 0.125)
     let list<f32> x28d ← [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0]
     let list<f32> w84d ← [1.0, 0.0, 2.0, 0.0, 1.0, 0.0, 2.0, 0.0, 1.0, 0.0, 2.0, 0.0, 1.0, 0.0, 2.0, 0.0, 1.0, 0.0, 2.0, 0.0, 1.0, 0.0, 2.0, 0.0, 1.0, 0.0, 2.0, 0.0, 1.0, 0.0, 2.0, 0.0]
     let list<f32> b24d ← [0.0, 1.0, 2.0, 3.0, 0.0, 1.0, 2.0, 3.0]
@@ -4104,7 +4104,7 @@ main {
     .expect("two-instance generic kernel backward should execute on CPU device");
     let _ = run;
     let lines = host.stdout_lines;
-    // For [2, 8]·[8, 4] + [2, 4]:
+    // For [2, 8]⋅[8, 4] + [2, 4]:
     // row 0 of x*w = [8, 0, 16, 0], + b = [8, 1, 18, 3] -> sum 30
     // row 1 of x*w = [16, 0, 32, 0], + b = [16, 1, 34, 3] -> sum 54
     // total sum = 84, mean = 84 / 8 = 10.5
@@ -4204,7 +4204,7 @@ locale = "en"
 @ radix backward "loss_backward"
 @ public
 kernel loss<size M, size K, size N>(tensor<f32, [M, K]> x, tensor<f32, [K, N]> w, tensor<f32, [M, N]> b) → f32 {
-    let _ h ← x · w
+    let _ h ← x ⋅ w
     let _ hb ← h + b
     return hb.mean()
 }

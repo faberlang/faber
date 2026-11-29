@@ -48,9 +48,9 @@ Entry shape: `id` heading, bold one-line claim, one metadata line
 | typed-error-union | non-preferred | failable operations return `T ⇥ XError` over a `union` with `string message` variants |
 | null-guard-narrowed-use | non-preferred | after an `is none` early-return guard on an immutable binding, plain use — the guard narrows the continuation |
 | structure-over-scalar-fanout | non-preferred | pass the structured value, not a positional scalar fan-out |
-| tensor-glyph-operators | non-preferred | tensor/vector ops through glyph operators (`⊗` `⊙` `⊘` `·`), not method-call spellings |
+| tensor-glyph-operators | non-preferred | tensor/vector ops through glyph operators (`⊗` `⊙` `⊘` `⋅`), not method-call spellings |
 | tensor-glyph-transpose | preferred | matrix transpose uses postfix `⊺` (a tensor of rank 3 or more swaps its last two axes); rank-1 is refused |
-| tensor-glyph-device-form | preferred | device (`kernel`, la `nucleum`) bodies spell tensor ops with the same glyphs — `out ⇇ a · b` lowers through the tiled matmul recipe; method-call spellings in device bodies are non-preferred |
+| tensor-glyph-device-form | preferred | device (`kernel`, la `nucleum`) bodies spell tensor ops with the same glyphs — `out ⇇ a ⋅ b` lowers through the tiled matmul recipe; method-call spellings in device bodies are non-preferred |
 | range-reduction-over-accumulator | non-preferred | a sum, product, count or extremum over `k` in `a ‥ b` is `reduce via <op> from a ‥ b let k { return … }`, not a `mut` accumulator and a `for range` loop |
 | tensor-extremum-over-hand-loop | non-preferred | shaped tensor extrema use `reduce via max from` / `reduce via min from` with caller-stated `coalesce`, not a hand-rolled counter loop and sentinel |
 | infix-extrema-over-hand-rolled-max | non-preferred | pairwise or elementwise extrema use `⊔` / `⊓`, not a hand-rolled max/min branch; reductions remain `reduce via max from` / `reduce via min from` |
@@ -458,7 +458,7 @@ Rule of thumb: once a call's positional arguments exceed roughly five, prefer a 
 
 ## tensor-glyph-operators
 
-**Tensor and vector arithmetic uses canonical operators (`+` `-` `⊗` `⊙` `⊘` `·`) where an operator form is legal, not intrinsic method-call twins.**
+**Tensor and vector arithmetic uses canonical operators (`+` `-` `⊗` `⊙` `⊘` `⋅`) where an operator form is legal, not intrinsic method-call twins.**
 
 non-preferred · Evidence: `corpus/reference/method/tensor/arithmetic-elementwise.fab`, `glyph-matmul.fab`, `glyph-elementwise.fab`, `glyph-outer.fab`, `glyph-hadamard-divide.fab` (operator surfaces; `⊘` is element-wise divide at the multiplicative tier). The method twins still compile, so this is style, not a gate.
 
@@ -507,13 +507,13 @@ main {
 ```
 
 The rank rule is deliberate: rank-1 is refused (`SEM011 glyph_transpose_rank1_no_row_column_distinction`) because there is
-no row/column distinction; matrices and tensors of known rank 3 or more transpose (batched tensors keep their leading axes and swap the last two). Execution stays subject to target limits. The precedence form is `a · b ⊺ ∇ [x]` →
-`(a · b ⊺) ∇ [x]`; `∇` remains parse-only (a gradient expression is
+no row/column distinction; matrices and tensors of known rank 3 or more transpose (batched tensors keep their leading axes and swap the last two). Execution stays subject to target limits. The precedence form is `a ⋅ b ⊺ ∇ [x]` →
+`(a ⋅ b ⊺) ∇ [x]`; `∇` remains parse-only (a gradient expression is
 `SEM010 gradient_expression_unsupported`).
 
 ## tensor-glyph-device-form
 
-**Device (`kernel`) bodies spell tensor operations with the same glyphs as host code — `out ⇇ a · b` lowers through the tiled matmul recipe (a kernel `mut` tensor parameter is a device buffer, so the write is the copy-into `⇇`; a whole-tensor `←` there is `SEM057 mut_tensor_param_rebind`); method-call spellings in device bodies are non-preferred.**
+**Device (`kernel`) bodies spell tensor operations with the same glyphs as host code — `out ⇇ a ⋅ b` lowers through the tiled matmul recipe (a kernel `mut` tensor parameter is a device buffer, so the write is the copy-into `⇇`; a whole-tensor `←` there is `SEM057 mut_tensor_param_rebind`); method-call spellings in device bodies are non-preferred.**
 
 preferred · Evidence: the kernel kind dirs under `corpus/reference/kernel/` and the `corpus/reference/operator-group/*/glyph-*.fab` exemplars. Scope: device-library code; device execution is target-specific (see `../../references/idioms.md`), so cite exemplars for what a kernel may contain.
 
@@ -522,7 +522,7 @@ preferred · Evidence: the kernel kind dirs under `corpus/reference/kernel/` and
 @ kernel
 @ public
 fn multiply(tf32[16, 8] a, tf32[8, 16] b, mut tf32[16, 16] out) → void {
-    out ⇇ a · b
+    out ⇇ a ⋅ b
 }
 ```
 
@@ -530,14 +530,14 @@ fn multiply(tf32[16, 8] a, tf32[8, 16] b, mut tf32[16, 16] out) → void {
 # ✓ the same body under the canonical head
 @ public
 kernel multiply(tf32[16, 8] a, tf32[8, 16] b, mut tf32[16, 16] out) → void {
-    out ⇇ a · b
+    out ⇇ a ⋅ b
 }
 ```
 
 ```fab reject=SEM057
 @ public
 kernel multiply(tf32[16, 8] a, tf32[8, 16] b, mut tf32[16, 16] out) → void {
-    out ← a · b
+    out ← a ⋅ b
 }
 ```
 
@@ -1287,7 +1287,7 @@ scope: device-library conversion of mixed host/math functions. Not session drive
 # ✗ one function is both host policy and math, so the math never reaches a kernel
 fn dense_block_static<size T, size D, size F>(tensor<f32, [T, D]> x, TypedDenseLayer<D, F> layer, f32 ε) → tensor<f32, [T, D]> ⇥ TransformerError {
     require ε > 0.0 throw variant ShapeMismatch {message = "epsilon"}
-    let tensor<f32, [T, F]> gate ← x · layer.wg
+    let tensor<f32, [T, F]> gate ← x ⋅ layer.wg
     …
 }
 
@@ -1308,8 +1308,8 @@ kernel dense_mlp<size T, size D, size F>(
     tensor<f32, [D, F]> wu,
     tensor<f32, [F, D]> wd
 ) → tensor<f32, [T, D]> {
-    let tensor<f32, [T, F]> hidden_act ← nn.swiglu_hidden(ln2 · wg, ln2 · wu)
-    return math.add(residual, hidden_act · wd)
+    let tensor<f32, [T, F]> hidden_act ← nn.swiglu_hidden(ln2 ⋅ wg, ln2 ⋅ wu)
+    return math.add(residual, hidden_act ⋅ wd)
 }
 ```
 

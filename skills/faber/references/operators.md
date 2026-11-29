@@ -24,7 +24,7 @@ postfix `↑` / `↓` as statements (not expressions).
 | --- | --- |
 | `+` `-` `*` `/` `%` | add, subtract, multiply, floor-divide, floor-remainder; unary `-` negates. Integer arithmetic is exact; a value is checked only at a store into a typed slot (or traps when an intermediate leaves [−2⁶³, 2⁶⁴ − 1]). `/` floors (`-7 / 2` is `-4`); `%` takes the divisor's sign (`-7 % 2` is `1`). `+` concatenates strings only (`"x" + 1` is `SEM011`). |
 | `÷` | true division on every numeric family: `7 ÷ 2` is `3.5`; on integers the result is `f32` when the widest operand is 8/16-bit, else `f64`; never an integer. Same precedence as `/`. |
-| `·` `⊗` `⊙` `⊘` `×` | tensor dot/matvec/matmul (rank dispatch), outer/Kronecker, Hadamard product, Hadamard divide, cross product. Shapes must match exactly, with no broadcasting (`glyph_hadamard_shapes_mismatch`, `glyph_inner_dim_mismatch`, `glyph_cross_width_three_required`). `tensor * tensor` is rejected (`numeric_operands_required`); use `⊙`. Glyphs are canonical; method twins (`.dot`, `.matmul`) also exist. A scalar operator lifts elementwise over a tensor. |
+| `⋅` `⊗` `⊙` `⊘` `×` | tensor dot/matvec/matmul (rank dispatch), outer/Kronecker, Hadamard product, Hadamard divide, cross product. Shapes must match exactly, with no broadcasting (`glyph_hadamard_shapes_mismatch`, `glyph_inner_dim_mismatch`, `glyph_cross_width_three_required`). `tensor * tensor` is rejected (`numeric_operands_required`); use `⊙`. Glyphs are canonical; method twins (`.dot`, `.matmul`) also exist. A scalar operator lifts elementwise over a tensor. |
 | `⊺` | postfix rank-2 transpose; `ᵗ` and `⊤` are rejected lookalikes, while retired `ᵀ` reports a migration diagnostic. |
 | `⊔` / `⊓` | infix maximum/minimum, additive tier, left-associative; chains on tensors express elementwise clamp. Whole-tensor reductions are `reduce via max from` / `reduce via min from` (`reducta via maxima` / `reducta via minima`), which take a shaped tensor or matrix, or a written range with a term body (`reduce via max from 0 ‥ n let k { return f(k) }`); a `list` operand is `reducta_requires_shaped_iterable`, and an empty-possible result needs a `coalesce` (la `vel`) identity or nullable handling. |
 | `⌊x⌋` / `⌈x⌉` / `⌊x⌉` | rounding glyphs: floor, ceiling, nearest; each reads as a method twin (`floor`, `ceiling`, `round`, untranslated across locale packs alongside `truncate`, `sign`, `power` and `clamp`) and the result is an integer. Nearest sends ties to the even neighbour: `⌊2.5⌉` is 2, `⌊3.5⌉` is 4, `⌊-2.5⌉` is -2, on every target. `⌈x⌋` is the named `PARSE030 ceiling_floor_delimiters` error pointing at `⌊x⌉`; a tensor operand is `SEM011 glyph_rounding_tensor_unsupported` until the elementwise lift is built. |
@@ -62,7 +62,7 @@ postfix `↑` / `↓` as statements (not expressions).
 
 Precedence, loosest to tightest: `⇇`; `✓ ✗`; `or`; `and`; equality (`≡ ≅ ≈ is`);
 comparison (`≺ ≻ ≤ ≥ ∈ ∉`); `¶`; `∨`; `⊻`; `∧`; `⇐ ⇒`; ranges; `+ - ⊔ ⊓`;
-`* / ÷ % · ⊙ ⊗ ⊘ ×`; `coalesce`; unary (`- ¬ not √ ∛ ∜` and math prefix words). In la, `or`, `and`, `is`, `coalesce` and `not` are `aut`, `et`,
+`* / ÷ % ⋅ ⊙ ⊗ ⊘ ×`; `coalesce`; unary (`- ¬ not √ ∛ ∜` and math prefix words). In la, `or`, `and`, `is`, `coalesce` and `not` are `aut`, `et`,
 `est`, `vel` and `non`. So `1 ∨ 2 ≡ 3` is true, `1 ⇐ 2 + 1`
 is 8, and `10 - 3 ⊔ 5` is 7. Confirm against the `EBNF.md` expression productions
 before relying on a corner.
