@@ -1123,6 +1123,10 @@ help = "scribe genus tensoris, vectoris vel matricis cum uncis vacuis, vel colle
 message = "fines tecti `⌈` et `⌉` tectum claudunt; `⌈x⌋` forma rotundandi non est"
 help = "scribe `⌊x⌉` ad proximum integrum rotundandum, paria ad vicinum parem; scribe `⌈x⌉` pro tecto vel `⌊x⌋` pro pavimento"
 
+[diagnostics.PARSE030.issues.dot_glyph_retired]
+message = "`{glyph}` signum producti interioris retractum est; utere `{replacement}`"
+help = "scribe `{replacement}` (U+22C5 DOT OPERATOR) pro `{glyph}` (U+00B7 MIDDLE DOT)"
+
 [diagnostics.PARSE030.issues.neq_glyph_retired]
 message = "`{glyph}` signum retractum est; negatio `≡` scribitur `{replacement}`"
 help = "scribe `{replacement}` pro `{glyph}`; omne signum negationis easdem lineas habet quas signum negatum (`≡`/`≢`, `≅`/`≇`, `≈`/`≉`)"

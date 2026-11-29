@@ -453,3 +453,18 @@ fn sem011_rope_issue_rows_exist_and_render_in_every_installed_pack() {
         }
     }
 }
+
+#[test]
+fn locale_pack_completeness_dot_glyph_retired() {
+    for &locale in INSTALLED_LOCALES {
+        let message = installed_cell(locale, "PARSE030", "dot_glyph_retired", "message");
+        let help = installed_cell(locale, "PARSE030", "dot_glyph_retired", "help");
+        for arg in ["{glyph}", "{replacement}"] {
+            assert!(message.contains(arg), "{locale}: message lacks {arg}");
+            assert!(help.contains(arg), "{locale}: help lacks {arg}");
+        }
+        for point in ["U+00B7", "U+22C5"] {
+            assert!(help.contains(point), "{locale}: help lacks {point}");
+        }
+    }
+}
