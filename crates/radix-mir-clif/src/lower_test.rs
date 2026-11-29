@@ -5712,6 +5712,45 @@ fn tensor_unary_activations_lower_through_tensor_map_and_refuse_mismatched_math(
     }
 }
 
+/// Reverse-AD VJPs bind their scalar float constants at the tensor element type, so
+/// clif-jit lowers the binding; a constant bound at the tensor type itself still
+/// declines, keeping the host-half refusal that caught tensor-typed VJP literals.
+#[test]
+fn scalar_float_constants_lower_to_element_slots_and_refuse_tensor_places() {
+    let mut types = TypeTable::new();
+    let element = types.primitive(Primitive::Fractus);
+    let float = MirType::semantic(element);
+    let extent = types.intern_index(IndexExpr::Literal(2));
+    let tensor = MirType::semantic(types.intern(Type::Tensor(element, extent)));
+    let assign = |ty| MirStatement {
+        kind: MirStatementKind::Assign {
+            place: MirPlace::local(MirLocalId(1)),
+            value: MirValue {
+                id: MirValueId(0),
+                kind: MirValueKind::Operand(MirOperand::Constant(MirConstant::Float(7.5))),
+                ty,
+                span: sample_span(),
+            },
+        },
+        span: sample_span(),
+    };
+
+    lower_device_statement(
+        &types,
+        vec![local(0, tensor), local(1, float)],
+        assign(float),
+    );
+
+    let error = try_lower_device_statement(
+        &types,
+        vec![local(0, tensor), local(1, tensor)],
+        assign(tensor),
+    )
+    .expect_err("a float constant bound at the tensor type must decline");
+    assert_eq!(error.slug, None);
+    assert!(error.shape.contains("Float to Tensor"));
+}
+
 #[test]
 fn a_witness_ended_range_uses_its_integer_carrier() {
     let mut types = TypeTable::new();
