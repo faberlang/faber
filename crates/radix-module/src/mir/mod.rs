@@ -154,7 +154,7 @@ pub use radix_kir_lower::{artifact_completeness, boundary_abi, device_semantics,
 pub use radix_mir::{
     DisplayTokensId, KernelModule, MirAtomicOp, MirCollectionOp, MirColorTargetFormat, MirDepthCompareFunction,
     MirDepthStencilState, MirDisplayTokens, MirGraphicsPipelineReflection, MirInputStepMode, MirPrimitiveTopology,
-    MirStencilFaceState, MirStencilOp, abi, ai_workbench_stage5, capability, control, device, dump, generic,
+    MirStencilFaceState, MirStencilOp, abi, ai_workbench_stage5, capability, device, dump, generic,
     inference_blocker_matrix, layout, names, nodes, rank2_reduction_readiness, tensor_operation_floor,
     tensor_operation_parity, tensor_placement, tensor_runtime_abi, tensor_systems_target, ty, validate, visit,
 };

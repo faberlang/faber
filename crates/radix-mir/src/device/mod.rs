@@ -11,7 +11,7 @@
 //! `crate::device_semantics` re-exports those types for its sidecar. `fragments` reports calls or
 //! symbols left after composition for role-aware validation and emission guards. Missing roles
 //! cannot be reconstructed by those guards; callers must carry them across lowering and linking.
-//! CFG pattern matching lives in `crate::control`, composition in `radix-mir-lower`, and
+//! Structured CFG admission lives in `crate::structurize`, composition in `radix-mir-lower`, and
 //! launch/resource construction in `crate::device_program`, not in this facade.
 //!
 //! These APIs inspect or construct in-memory facts; they do not launch kernels, invoke toolchains,

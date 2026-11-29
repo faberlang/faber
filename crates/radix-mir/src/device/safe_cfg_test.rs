@@ -301,7 +301,7 @@ fn assert_admitted(result: &Lowerability, message: &str) {
     assert!(result.is_capable(), "{message}: got {result:?}");
 }
 
-/// The former `is_structured_return_branch` shape: an entry branch whose arms each return.
+/// The former return-branch shape: an entry branch whose arms each return.
 #[test]
 fn return_branch_shape_is_admitted() {
     let mut types = TypeTable::new();
@@ -364,7 +364,7 @@ fn goto_chain_with_intermediate_statement_is_admitted() {
     );
 }
 
-/// The former `is_structured_scalar_loop` shape: header branch, body back edge, exit return.
+/// The former scalar-loop shape: header branch, body back edge, exit return.
 #[test]
 fn scalar_loop_shape_is_admitted() {
     let mut types = TypeTable::new();
@@ -405,7 +405,7 @@ fn scalar_loop_shape_is_admitted() {
     );
 }
 
-/// The former `is_structured_scalar_loop_break` shape: a nested body branch with a break edge
+/// The former scalar-loop-break shape: a nested body branch with a break edge
 /// to the loop continuation.
 #[test]
 fn scalar_loop_with_break_shape_is_admitted() {
@@ -449,7 +449,7 @@ fn scalar_loop_with_break_shape_is_admitted() {
     );
 }
 
-/// The former `is_structured_scalar_switch` shape now records `device switch terminator`: the
+/// The former scalar-switch shape now records `device switch terminator`: the
 /// structurizer refuses Switch, so the multi-block gate also fires.
 #[test]
 fn scalar_switch_shape_records_switch_terminator() {
@@ -481,7 +481,7 @@ fn scalar_switch_shape_records_switch_terminator() {
     );
 }
 
-/// The former `is_structured_indexed_write_switch` shape (switch arms threading a goto) records
+/// The former indexed-write-switch shape (switch arms threading a goto) records
 /// the same switch terminator gap; its goto arms gain no separate admission either.
 #[test]
 fn indexed_switch_shape_records_switch_terminator() {
@@ -549,7 +549,7 @@ fn irreducible_cfg_records_multi_block_gap() {
     );
 }
 
-/// The former `is_structured_scalar_loop_continue` shape: the control block returns to the loop
+/// The former scalar-loop-continue shape: the control block returns to the loop
 /// condition instead of the exit, and structurize gives that CFG a region tree.
 #[test]
 fn scalar_loop_continue_shape_is_admitted() {
@@ -593,7 +593,7 @@ fn scalar_loop_continue_shape_is_admitted() {
     );
 }
 
-/// The former `is_structured_nested_scalar_loop_branch` shape: an inner branch whose both arms
+/// The former nested-scalar-loop-branch shape: an inner branch whose both arms
 /// update the loop local before reaching the condition again.
 #[test]
 fn nested_scalar_loop_branch_shape_is_admitted() {
@@ -646,7 +646,7 @@ fn nested_scalar_loop_branch_shape_is_admitted() {
     );
 }
 
-/// The former `is_structured_value_join_branch` shape: both arms assign the local the join
+/// The former value-join-branch shape: both arms assign the local the join
 /// block returns.
 #[test]
 fn value_join_branch_shape_is_admitted() {
@@ -689,7 +689,7 @@ fn value_join_branch_shape_is_admitted() {
     );
 }
 
-/// The former `is_structured_indexed_write_loop` shape: a loop whose body writes one indexed
+/// The former indexed-write-loop shape: a loop whose body writes one indexed
 /// output element and updates the loop local.
 #[test]
 fn indexed_write_loop_shape_is_admitted() {
@@ -740,7 +740,7 @@ fn indexed_write_loop_shape_is_admitted() {
     );
 }
 
-/// The former `is_structured_indexed_write_loop_break` shape: a nested body branch whose
+/// The former indexed-write-loop-break shape: a nested body branch whose
 /// control block targets the loop exit.
 #[test]
 fn indexed_write_loop_break_shape_is_admitted() {
@@ -793,7 +793,7 @@ fn indexed_write_loop_break_shape_is_admitted() {
     );
 }
 
-/// The former `is_structured_indexed_write_loop_continue` shape: the same nested branch with
+/// The former indexed-write-loop-continue shape: the same nested branch with
 /// the control block returning to the condition.
 #[test]
 fn indexed_write_loop_continue_shape_is_admitted() {
@@ -846,7 +846,7 @@ fn indexed_write_loop_continue_shape_is_admitted() {
     );
 }
 
-/// The former `is_structured_nested_indexed_write_loop_branch` shape: an inner branch whose
+/// The former nested-indexed-write-loop-branch shape: an inner branch whose
 /// continuation writes one indexed element and updates the loop local.
 #[test]
 fn nested_indexed_write_loop_branch_shape_is_admitted() {
@@ -908,7 +908,7 @@ fn nested_indexed_write_loop_branch_shape_is_admitted() {
     );
 }
 
-/// The former `is_structured_nested_indexed_write_loop_break` shape: a nested branch whose
+/// The former nested-indexed-write-loop-break shape: a nested branch whose
 /// control block targets the outer loop exit.
 #[test]
 fn nested_indexed_write_loop_break_shape_is_admitted() {
@@ -972,7 +972,7 @@ fn nested_indexed_write_loop_break_shape_is_admitted() {
     );
 }
 
-/// The former `is_structured_nested_indexed_write_loop_continue` shape: the same nested branch
+/// The former nested-indexed-write-loop-continue shape: the same nested branch
 /// with the control block returning to the condition.
 #[test]
 fn nested_indexed_write_loop_continue_shape_is_admitted() {
@@ -1036,7 +1036,7 @@ fn nested_indexed_write_loop_continue_shape_is_admitted() {
     );
 }
 
-/// The former `is_structured_indexed_write_goto` shape: entry threads a goto straight to a
+/// The former indexed-write-goto shape: entry threads a goto straight to a
 /// block whose only work is one indexed output write.
 #[test]
 fn indexed_write_goto_shape_is_admitted() {
@@ -1068,7 +1068,7 @@ fn indexed_write_goto_shape_is_admitted() {
     );
 }
 
-/// The former `is_structured_indexed_write_branch` shape: two arms that each write one indexed
+/// The former indexed-write-branch shape: two arms that each write one indexed
 /// element before joining in one return block.
 #[test]
 fn indexed_write_branch_shape_is_admitted() {
@@ -1114,7 +1114,7 @@ fn indexed_write_branch_shape_is_admitted() {
     );
 }
 
-/// The former `is_structured_indexed_value_join_branch` shape: both arms assign the join local,
+/// The former indexed-value-join-branch shape: both arms assign the join local,
 /// and the join block writes it to one indexed output element.
 #[test]
 fn indexed_value_join_branch_shape_is_admitted() {
