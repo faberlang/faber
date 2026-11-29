@@ -4093,6 +4093,25 @@ impl GenericPolicyArg {
     }
 }
 
+/// Resolved members of a scoped policy parameter's domain.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct PolicyDomain {
+    /// Bare policy member symbols in declaration order.
+    pub members: Vec<LexSymbol>,
+}
+
+impl PolicyDomain {
+    /// Whether a concrete policy belongs to this domain.
+    pub fn contains(&self, member: LexSymbol) -> bool {
+        self.members.contains(&member)
+    }
+
+    /// Whether every policy in this domain is admitted by `other`.
+    pub fn is_subset_of(&self, other: &Self) -> bool {
+        self.members.iter().all(|member| other.contains(*member))
+    }
+}
+
 /// Declared sort of one generic parameter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum GenericParamSort {

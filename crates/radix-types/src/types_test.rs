@@ -90,6 +90,30 @@ fn type_param(symbol: radix_lexer::Symbol) -> GenericParamDescriptor {
 }
 
 #[test]
+fn policy_domain_membership_and_subset_are_order_independent() {
+    use crate::PolicyDomain;
+    use radix_lexer::Symbol;
+
+    let narrow = PolicyDomain {
+        members: vec![Symbol(1)],
+    };
+    let wide = PolicyDomain {
+        members: vec![Symbol(2), Symbol(1)],
+    };
+    let disjoint = PolicyDomain {
+        members: vec![Symbol(3)],
+    };
+    let empty = PolicyDomain { members: vec![] };
+    assert!(wide.contains(Symbol(1)));
+    assert!(!wide.contains(Symbol(3)));
+    assert!(narrow.is_subset_of(&wide));
+    assert!(!wide.is_subset_of(&narrow));
+    assert!(!disjoint.is_subset_of(&wide));
+    assert!(empty.is_subset_of(&wide));
+    assert!(!wide.is_subset_of(&empty));
+}
+
+#[test]
 fn generic_policy_forwarding_substitutes_only_matching_parameters() {
     use crate::GenericPolicyArg::{Param, Policy};
     use radix_lexer::Symbol;
