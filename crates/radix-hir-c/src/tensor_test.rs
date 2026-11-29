@@ -355,6 +355,37 @@ fn tensor_fill_bound_form_is_fresh_and_statement_form_mutates_in_place() {
     assert_eq!(run_c_code(&code), "[1.0, 2.0]\n[9.0, 9.0]\n[7.0, 7.0]\n");
 }
 
+/// The same fill postures with the receiver behind a function boundary: a `mut`
+/// tensor parameter is a pointer to the caller's handle, so the dropped
+/// statement form writes storage the caller and its aliases still name, and the
+/// bound form returns fresh storage while the caller's tensor keeps its values.
+#[test]
+fn tensor_fill_through_a_mut_parameter_writes_the_caller_and_bound_form_is_fresh() {
+    let code = crate::test_support::program(
+        "tensor_fill_mut_parameter.fab",
+        &crate::test_support::inline(
+            "fn clear(mut tf32[2] dst) → void {\n    dst.fill(7.0)\n}\nfn cleared(tf32[2] src) → tf32[2] {\n    return src.fill(9.0)\n}\nmain {\n    let list<f32> flat ← [1.0, 2.0]\n    mut tf32[2] value ← flat ↦ tensor<f32, [2]>\n    mut tf32[2] alias ← value\n    clear(mut value)\n    print value.flatten()\n    print alias.flatten()\n    let tf32[2] fresh ← cleared(value)\n    print value.flatten()\n    print fresh.flatten()\n}",
+        ),
+    );
+    assert!(
+        code.contains("faber_tensor_f32 *p_dst)"),
+        "the mut tensor parameter must be a pointer to the caller's handle:\n{code}"
+    );
+    assert!(
+        code.contains("faber_tensor_f32_fill("),
+        "a dropped fill result must mutate the receiver in place:\n{code}"
+    );
+    assert!(
+        code.contains("faber_tensor_f32_filled_shape"),
+        "a bound fill must allocate fresh storage from the receiver's shape:\n{code}"
+    );
+    assert_eq!(
+        run_c_code(&code),
+        "[7.0, 7.0]\n[7.0, 7.0]\n[7.0, 7.0]\n[9.0, 9.0]\n",
+        "the caller and its alias see the statement fill; the bound fill is fresh:\n{code}"
+    );
+}
+
 #[test]
 fn tensor_fill_uses_the_matching_integer_carrier() {
     let code = crate::test_support::program(

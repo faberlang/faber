@@ -82,7 +82,11 @@ mod annotation_test;
 #[cfg(test)]
 mod await_refusal_test;
 #[cfg(test)]
+mod behavior_rows_test;
+#[cfg(test)]
 mod bits_test;
+#[cfg(test)]
+mod borrow_alias_call_test;
 #[cfg(test)]
 mod bytes_test;
 #[cfg(test)]
