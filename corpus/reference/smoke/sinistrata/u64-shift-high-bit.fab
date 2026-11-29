@@ -1,0 +1,29 @@
++++ toml
+term = "sinistrata"
+kind = "smoke"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
+category = "arithmetic"
+canonical = false
+summary = "Unsigned shifts reach the high bit and reject overflow."
+syntax = "x.sinistrata(count) | x.sinistra(count)"
+related = ["sinistrata", "sinistra"]
+locale = "la"
+
++++ faber
+incipit {
+    sit u64 x ← 1
+    nota x.sinistrata(63) ⊥ 0
+    varia u64 v ← 1
+    v.sinistra(63)
+    nota v
+    nota x ⇐ 63
+    sit u64 two ← 2
+    nota two.sinistrata(63) ⊥ 77
+}
+
++++ text stdout
+
+9223372036854775808
+9223372036854775808
+9223372036854775808
+77

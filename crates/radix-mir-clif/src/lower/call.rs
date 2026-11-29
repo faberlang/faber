@@ -315,6 +315,12 @@ impl FunctionLower<'_, '_> {
                 "direct call of a generator"
             ));
         }
+        if let Some(destination) = destination
+            && self.state.patterns.returns(id)
+            && !self.pattern_slots.contains(&Self::base_slot(destination))
+        {
+            return Err(Decline::new("u64 call result without exact flow"));
+        }
         let mut values = Vec::with_capacity(args.len() + 2);
         values.push(self.arena.expect("arena entry parameter"));
         values.extend(environment);
@@ -1173,6 +1179,13 @@ impl FunctionLower<'_, '_> {
                 MirCallee::Value(operand) => self.try_indirect_target(operand)?,
                 _ => self.try_direct_target(callee)?,
             };
+        if let TryTarget::Direct(id, _) = &target
+            && self.state.patterns.returns(*id)
+            && let Some(destination) = destination
+            && !self.pattern_slots.contains(&Self::base_slot(destination))
+        {
+            return Err(Decline::new("u64 call result without exact flow"));
+        }
         // A dispatch target has no host body: the failable call crosses the device
         // bridge and takes its recoverable fault at the call (the plain handled-block
         // contract), never as a local host call.

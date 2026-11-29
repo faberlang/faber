@@ -74,3 +74,76 @@ fn shift_left_with_literal_argument_and_literal_receiver_validates_all_widths() 
         assert!(!dump.is_empty(), "width {width}");
     }
 }
+
+#[test]
+fn u64_shift_high_bit_helpers_validate() {
+    let dump = dump_source(
+        "incipit {\n sit u64 x ← 1\n nota x.sinistrata(63) ⊥ 0\n varia u64 v ← 1\n v.sinistra(63)\n nota v\n}\n",
+    );
+    assert!(dump.contains("const uint 18446744073709551615"));
+    assert!(dump.contains("<<"));
+    assert!(dump.contains("return_error"));
+}
+
+#[cfg(feature = "mir-clif")]
+#[test]
+fn u64_shift_high_bit_methods_execute_clif_jit() {
+    use std::ffi::c_void;
+    extern "C" fn unexpected() {
+        std::process::abort()
+    }
+    extern "C" fn boundary(_: *const c_void) {}
+    extern "C" fn tokens(
+        _: *const c_void,
+        _: *const u8,
+        _: i64,
+        _: *const u8,
+        _: i64,
+        _: *const u8,
+        _: i64,
+        _: *const u8,
+        _: i64,
+    ) {
+    }
+    unsafe extern "C" fn print_wide(arena: *mut Vec<i128>, _: i32, low: i64, high: i64) {
+        // SAFETY: the test passes a live output vector as the arena for this invocation.
+        unsafe { &mut *arena }.push((i128::from(high) << 64) | i128::from(low as u64));
+    }
+    unsafe extern "C" fn print_int(arena: *mut Vec<i128>, _: i32, value: i64) {
+        // SAFETY: the test passes a live output vector as the arena for this invocation.
+        unsafe { &mut *arena }.push(i128::from(value));
+    }
+    let symbols = radix_mir_clif::abi::RUNTIME_SYMBOLS
+        .iter()
+        .map(|symbol| {
+            (
+                symbol.name,
+                match symbol.name {
+                    "__faber_clif_v1_call_enter" | "__faber_clif_v1_call_leave" => boundary as *const u8,
+                    "__faber_clif_v1_set_display_tokens" => tokens as *const u8,
+                    "__faber_clif_v1_print_wide" => print_wide as *const u8,
+                    "__faber_clif_v1_print_i64" => print_int as *const u8,
+                    _ => unexpected as *const u8,
+                },
+            )
+        })
+        .collect();
+    let session = Session::new(
+        Config::default()
+            .with_target(Target::MirClif)
+            .with_latin_locale()
+            .with_dev_locale_root()
+            .with_clif_engine(crate::ClifEngine::Jit(crate::ClifRuntimeTable::new(symbols))),
+    );
+    let source = "incipit {\n sit u64 x ← 1\n nota x.sinistrata(63) ⊥ 0\n varia u64 v ← 1\n v.sinistra(63)\n nota v\n nota x ⇐ 63\n sit u64 two ← 2\n nota two.sinistrata(63) ⊥ 77\n}\n";
+    let result = crate::driver::compile(&session, "shift.fab", source, crate::driver::ModuleCompileRequest::default());
+    assert!(result.success(), "clif-jit emission failed: {:?}", result.diagnostics);
+    let Some(crate::Output::ClifJit(output)) = result.output else {
+        panic!("expected a JIT image")
+    };
+    let mut printed = Vec::<i128>::new();
+    // SAFETY: the image stays alive, and its invoked runtime callbacks use this live vector.
+    let status = unsafe { (output.program.incipit())((&raw mut printed).cast()) };
+    assert_eq!(status, 0);
+    assert_eq!(printed, [1_i128 << 63, 1_i128 << 63, 1_i128 << 63, 77]);
+}

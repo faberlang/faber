@@ -619,6 +619,16 @@ unsafe extern "C" fn trap_store_value(
     _unsigned: i8,
 ) {
 }
+unsafe extern "C" fn trap_store_wide_value(
+    _arena: *mut std::ffi::c_void,
+    _low: i64,
+    _high: i64,
+    _suffix: *const u8,
+    _length: i64,
+    _unsigned: i8,
+) {
+    panic!("unexpected wide store trap")
+}
 unsafe extern "C" fn list_new_value(_arena: *mut std::ffi::c_void) -> *mut std::ffi::c_void {
     Box::into_raw(Box::new(Vec::<i64>::new())).cast()
 }
@@ -712,6 +722,11 @@ fn run_unit_parameter_image(
         (crate::abi::CALL_ENTER.name, boundary as *const u8),
         (crate::abi::CALL_LEAVE.name, boundary as *const u8),
         (crate::abi::TRAP.name, trap_value as *const u8),
+        (crate::abi::TRAP_STORE.name, trap_store_value as *const u8),
+        (
+            crate::abi::TRAP_STORE_WIDE.name,
+            trap_store_wide_value as *const u8,
+        ),
         (crate::abi::LIST_NEW.name, list_new_value as *const u8),
         (crate::abi::LIST_PUSH.name, list_push_value as *const u8),
         (crate::abi::LIST_GET.name, list_get_value as *const u8),
@@ -2882,4 +2897,254 @@ fn non_native_out_of_range_stores_reach_the_store_trap() {
             "case {index} recorded {stdout:?}"
         );
     }
+}
+
+#[test]
+fn returned_u64_shift_crosses_failable_call_as_exact_value() {
+    let mut types = TypeTable::new();
+    let u64_ty = MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::U64));
+    let number = MirType::semantic(types.primitive(Primitive::Numerus));
+    let boolean = MirType::semantic(types.primitive(Primitive::Bivalens));
+    let text = MirType::semantic(types.primitive(Primitive::Textus));
+    let span = Span::default();
+    let temp = |id, ty| MirTemp {
+        id: MirTempId(id),
+        ty,
+        span,
+    };
+    let block = |id, statements, kind| MirBlock {
+        id: MirBlockId(id),
+        statements,
+        terminator: MirTerminator { kind, span },
+        span,
+    };
+    let assign = |id, ty, kind| MirStatement {
+        kind: MirStatementKind::Assign {
+            place: MirPlace::temp(MirTempId(id)),
+            value: MirValue {
+                id: MirValueId(id),
+                ty,
+                kind,
+                span,
+            },
+        },
+        span,
+    };
+    let function = |id, temps, blocks, return_ty, error_ty| MirFunction {
+        id: MirFunctionId(id),
+        source: None,
+        name: None,
+        params: vec![],
+        locals: vec![],
+        temps,
+        blocks,
+        return_ty,
+        error_ty,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span,
+    };
+    let mut helper = function(
+        1,
+        vec![temp(0, u64_ty)],
+        vec![block(
+            0,
+            vec![assign(
+                0,
+                u64_ty,
+                MirValueKind::Binary {
+                    op: MirBinOp::Shl,
+                    lhs: MirOperand::Constant(MirConstant::Int(1)),
+                    rhs: MirOperand::Constant(MirConstant::Int(63)),
+                },
+            )],
+            MirTerminatorKind::Return(Some(MirOperand::Temp(MirTempId(0)))),
+        )],
+        u64_ty,
+        Some(text),
+    );
+    helper.params.push(MirParam {
+        local: MirLocalId(0),
+        name: None,
+        ty: u64_ty,
+        mode: MirParamMode::Owned,
+        span,
+    });
+    helper.locals.push(integer_local(0, u64_ty));
+    if let MirStatementKind::Assign {
+        value:
+            MirValue {
+                kind: MirValueKind::Binary { lhs, .. },
+                ..
+            },
+        ..
+    } = &mut helper.blocks[0].statements[0].kind
+    {
+        *lhs = MirOperand::Place(MirPlace::local(MirLocalId(0)));
+    }
+    let store = MirStatement {
+        kind: MirStatementKind::RuntimeCall {
+            destination: Some(MirPlace::temp(MirTempId(3))),
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::Convert(MirConversion {
+                    store: Some(radix_hir::HirStoreSite {
+                        kind: radix_hir::HirStoreKind::Assignment,
+                        slot: None,
+                        inferred_from: None,
+                        inferred_text: None,
+                    }),
+                    flavor: MirConversionFlavor::Runtime,
+                    source_ty: u64_ty,
+                    target_ty: u64_ty,
+                    params: vec![],
+                    recovery: None,
+                    recovery_block: None,
+                    struct_defaults: vec![],
+                }),
+                args: vec![MirOperand::Temp(MirTempId(0))],
+                return_ty: u64_ty,
+            },
+        },
+        span,
+    };
+    let save = MirStatement {
+        kind: MirStatementKind::Assign {
+            place: MirPlace::local(MirLocalId(0)),
+            value: MirValue {
+                id: MirValueId(4),
+                ty: u64_ty,
+                kind: MirValueKind::Operand(MirOperand::Temp(MirTempId(3))),
+                span,
+            },
+        },
+        span,
+    };
+    let initial = MirStatement {
+        kind: MirStatementKind::Assign {
+            place: MirPlace::local(MirLocalId(0)),
+            value: MirValue {
+                id: MirValueId(5),
+                ty: u64_ty,
+                kind: MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(1))),
+                span,
+            },
+        },
+        span,
+    };
+    let mut entry = function(
+        0,
+        vec![
+            temp(0, u64_ty),
+            temp(1, text),
+            temp(2, boolean),
+            temp(3, u64_ty),
+        ],
+        vec![
+            block(
+                0,
+                vec![initial],
+                MirTerminatorKind::TryCall {
+                    destination: Some(MirPlace::temp(MirTempId(0))),
+                    callee: MirCallee::Function(MirFunctionId(1)),
+                    args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                    ok_block: MirBlockId(1),
+                    error_place: MirPlace::temp(MirTempId(1)),
+                    error_block: MirBlockId(3),
+                },
+            ),
+            block(
+                1,
+                vec![
+                    store,
+                    save,
+                    assign(
+                        2,
+                        boolean,
+                        MirValueKind::Binary {
+                            op: MirBinOp::Eq,
+                            lhs: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                            rhs: MirOperand::Constant(MirConstant::UInt(1_u64 << 63)),
+                        },
+                    ),
+                ],
+                MirTerminatorKind::Branch {
+                    condition: MirOperand::Temp(MirTempId(2)),
+                    then_block: MirBlockId(2),
+                    else_block: MirBlockId(3),
+                },
+            ),
+            block(
+                2,
+                vec![],
+                MirTerminatorKind::Return(Some(MirOperand::Constant(MirConstant::Int(1)))),
+            ),
+            block(
+                3,
+                vec![],
+                MirTerminatorKind::Return(Some(MirOperand::Constant(MirConstant::Int(0)))),
+            ),
+        ],
+        number,
+        None,
+    );
+    entry.locals.push(integer_local(0, u64_ty));
+    let program = MirProgram {
+        functions: vec![entry.clone(), helper.clone()],
+    };
+    let cell = run_unit_parameter_image(
+        &types,
+        &Interner::new(),
+        &crate::StructMeta::default(),
+        &program,
+    );
+    assert_eq!(cell, [crate::abi::TAG_INT, 1]);
+
+    // A wrapper must forward the high bit through its own failable return.
+    let wrapper = function(
+        2,
+        vec![temp(0, u64_ty), temp(1, text)],
+        vec![
+            block(
+                0,
+                vec![],
+                MirTerminatorKind::TryCall {
+                    destination: Some(MirPlace::temp(MirTempId(0))),
+                    callee: MirCallee::Function(MirFunctionId(1)),
+                    args: vec![MirOperand::Constant(MirConstant::Int(1))],
+                    ok_block: MirBlockId(1),
+                    error_place: MirPlace::temp(MirTempId(1)),
+                    error_block: MirBlockId(2),
+                },
+            ),
+            block(
+                1,
+                vec![],
+                MirTerminatorKind::Return(Some(MirOperand::Temp(MirTempId(0)))),
+            ),
+            block(
+                2,
+                vec![],
+                MirTerminatorKind::Return(Some(MirOperand::Constant(MirConstant::Int(0)))),
+            ),
+        ],
+        u64_ty,
+        Some(text),
+    );
+    if let MirTerminatorKind::TryCall { callee, args, .. } = &mut entry.blocks[0].terminator.kind {
+        *callee = MirCallee::Function(MirFunctionId(2));
+        args.clear();
+    } else {
+        panic!("expected entry call");
+    }
+    let program = MirProgram {
+        functions: vec![entry, wrapper, helper],
+    };
+    let cell = run_unit_parameter_image(
+        &types,
+        &Interner::new(),
+        &crate::StructMeta::default(),
+        &program,
+    );
+    assert_eq!(cell, [crate::abi::TAG_INT, 1]);
 }
