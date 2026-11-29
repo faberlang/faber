@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 fn pack_words(pack: &str) -> HashSet<String> {
     let mut words = HashSet::from(["itera".to_owned()]);
@@ -18,6 +18,86 @@ fn pack_words(pack: &str) -> HashSet<String> {
         }
     }
     words
+}
+
+// Collect only source files; failing roots must never silently become empty scans.
+fn production_sources(root: &Path, extensions: &[&str]) -> std::io::Result<Vec<PathBuf>> {
+    fn visit(dir: &Path, extensions: &[&str], files: &mut Vec<PathBuf>) -> std::io::Result<()> {
+        for entry in fs::read_dir(dir)? {
+            let entry = entry?;
+            let file_type = entry.file_type()?;
+            let path = entry.path();
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if file_type.is_dir() {
+                if name != "tests" && name != "test" && name != "target" {
+                    visit(&path, extensions, files)?;
+                }
+            } else if file_type.is_file()
+                && !name.ends_with("_test.rs")
+                && !name.ends_with("_test.go")
+                && !name.ends_with(".test.ts")
+                && !name.ends_with(".spec.ts")
+                && path
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .is_some_and(|ext| extensions.contains(&ext))
+            {
+                files.push(path);
+            }
+        }
+        Ok(())
+    }
+    let mut files = Vec::new();
+    visit(root, extensions, &mut files)?;
+    if files.is_empty() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            format!("no source files in {}", root.display()),
+        ));
+    }
+    files.sort();
+    Ok(files)
+}
+
+#[test]
+fn production_source_collection_excludes_tests_and_rejects_missing_roots() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let go = production_sources(&root.join("runtime/go"), &["go"]).unwrap();
+    assert!(go.iter().any(|path| path.ends_with("trap.go")));
+    assert!(
+        go.iter()
+            .all(|path| !path.to_string_lossy().ends_with("_test.go"))
+    );
+    let ts = production_sources(&root.join("runtime/typescript"), &["ts"]).unwrap();
+    assert!(ts.iter().any(|path| path.ends_with("sermo.ts")));
+    assert!(
+        ts.iter()
+            .all(|path| !path.to_string_lossy().ends_with(".test.ts"))
+    );
+    let c = production_sources(&root.join("runtime/c"), &["c", "h", "inc"]).unwrap();
+    assert!(c.iter().any(|path| path.ends_with("faber_traps.inc")));
+    assert!(
+        c.iter()
+            .all(|path| !path.components().any(|part| part.as_os_str() == "tests"))
+    );
+    for dir in [
+        "runtime/rust/src",
+        "crates/radix-hir-go/src",
+        "crates/radix-mir-sexp/src",
+    ] {
+        let rust = production_sources(&root.join(dir), &["rs"]).unwrap();
+        assert!(
+            rust.iter()
+                .all(|path| !path.to_string_lossy().ends_with("_test.rs"))
+        );
+        assert!(
+            rust.iter()
+                .all(|path| !path.components().any(|part| part.as_os_str() == "tests"))
+        );
+    }
+    assert!(production_sources(&root.join("runtime/no-such-root"), &["rs"]).is_err());
+    assert!(production_sources(&root.join("runtime/c"), &["no-such-extension"]).is_err());
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
