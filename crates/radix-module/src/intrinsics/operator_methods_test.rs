@@ -84,7 +84,11 @@ fn modular_word_receiver_resolves_only_explicitly_lowered_numeric_rows() {
     assert!(lookup_method_for_type(receiver, "addita", 1).is_some());
     assert!(lookup_method_for_type(receiver, "sinistrata", 1).is_some());
     assert!(lookup_method_for_type(receiver, "dextra", 1).is_some());
-    assert!(lookup_method_for_type(receiver, "power", 1).is_none());
+    // `potentia` (row `power`) is allowlisted on purpose: modular potentia
+    // wraps at every word width
+    // (corpus/behavior/modular-word/potentia-wraps-at-every-word-width).
+    assert!(lookup_method_for_type(receiver, "power", 1).is_some());
+    assert!(lookup_method_for_type(receiver, "abs", 0).is_none());
 }
 
 #[cfg(feature = "hir-rust")]
