@@ -17,15 +17,18 @@
 //! These checks are not a full HIR/presentation validator. Effects are confined to generator
 //! state and an in-memory writer: file writing, reparsing, and external tools belong to callers.
 
+use crate::state::{
+    ImportedSpellings, KernelHeadPolicy, ModuleDefFlags, ModuleDefIndex, PresentationIndex,
+    RenderState,
+};
 use crate::surface::KeywordSurface;
-use crate::trivia::{TriviaIndex, write_leading_trivia};
-use handroll::{FxHashMap, FxHashSet};
+use crate::trivia::write_leading_trivia;
+use handroll::FxHashMap;
 use radix_codegen_shared::{CodeWriter, CodegenError};
 use radix_diagnostics::DiagnosticArg;
 use radix_hir::{DefId, HirExpressionKind};
 use radix_hir::{
-    HirItem, HirItemKind, HirModule, HirModuleEnd, HirPresentation, HirSourceAnchorId, HirTypeForm,
-    HirTypeSite,
+    HirItem, HirItemKind, HirModule, HirModuleEnd, HirPresentation, HirSourceAnchorId, HirTypeSite,
 };
 use radix_lexer::{Interner, Span, Symbol, TokenKind};
 use radix_types::{TypeId, TypeTable};
@@ -59,122 +62,21 @@ pub struct FaberCodegen<'a> {
     pub(crate) types: &'a TypeTable,
     /// Matching symbol arena for HIR and presentation; numeric symbol IDs are not portable.
     pub(crate) interner: &'a Interner,
-    /// Current unit bindings used to recover source names for runtime Figura
-    /// leaves that retain a semantic `DefId` rather than a Symbol.
-    pub(crate) runtime_value_names: RefCell<FxHashMap<DefId, Symbol>>,
-    /// Enclosing function's formal names, keyed by declaration-order ordinal.
-    pub(crate) runtime_parameter_names: RefCell<FxHashMap<u32, Symbol>>,
-    /// Flattened trivia attachments for the presentation being generated.
-    pub(crate) trivia: TriviaIndex,
-    /// `TypeId` → qualified source spelling (`base.Vector3`) for imported
-    /// nominal types, so re-emitted types keep their namespace even though
-    /// the local name table has no entry for them.
-    pub(crate) imported_type_spellings: FxHashMap<TypeId, String>,
-    /// `DefId` → qualified source spelling for imported nominals in
-    /// struct-literal construction expressions.
-    pub(crate) imported_def_spellings: FxHashMap<DefId, String>,
-    /// `DefId` → union-qualified spelling (`base.Kind.VARIANT`) for imported
-    /// union variants in `casu` pattern arms.
-    pub(crate) imported_pattern_spellings: FxHashMap<DefId, String>,
-    /// Authored qualified variant spellings captured before lowering erased
-    /// their path segments. These facts preserve whether a source reference
-    /// used the two-part or three-part form.
-    pub(crate) authored_variant_spellings: FxHashMap<DefId, String>,
-    /// Def ids of this unit's struct/enum items: a `Path` to one of these in
-    /// value position is a `ego` (self) reference and must re-emit as the
-    /// self keyword, not the type name.
-    pub(crate) self_def_ids: FxHashSet<DefId>,
-    /// `(struct def, field name)` of this unit's const-member (`fixum`) fields: a
-    /// `Field(Path(struct), name)` read of one of these is the authored
-    /// type-qualified read `Tab.Z`, not an `ego` member read.
-    pub(crate) static_fields: FxHashSet<(DefId, Symbol)>,
-    /// Def ids of this unit's union variants: a `Call(Path(…), …)` whose
-    /// callee is one of these is a `finge` variant construction lowered to a
-    /// call shape, and must re-emit with the `finge` keyword (a bare
-    /// `<variant>()` call is not re-parseable source).
-    pub(crate) variant_def_ids: FxHashSet<DefId>,
-    /// Local variant def ids whose bare name is ambiguous (the same variant
-    /// name in two local unions), mapped to the union-qualified
-    /// `Union.VARIANT` spelling. Bare re-emit of these fails re-check with
-    /// SEM001/SEM008; the two-part local form re-parses.
-    pub(crate) qualified_local_variants: FxHashMap<DefId, String>,
-    /// Imported variant def ids that need the three-part `ns.Union.VARIANT`
-    /// pattern spelling; all other imported variants keep the authored
-    /// two-part `ns.VARIANT` form.
-    pub(crate) imported_variant_union_path_ids: FxHashSet<DefId>,
-    /// Ids of `Si` expressions lowered from `requirit`/`reice` guards; only
-    /// these re-sugar to the guard statement form on emission.
-    pub(crate) guard_si_ids: FxHashSet<radix_hir::HirId>,
-    /// Ids of `Discerne` expressions lowered from `elige` statements; only
-    /// these re-emit with the `elige` vocabulary and a `ceterum` default arm.
-    pub(crate) elige_expr_ids: FxHashSet<radix_hir::HirId>,
-    /// Ids of transpose `MethodCall`s authored with the `⊺` glyph; only these
-    /// re-emit as `receiver ⊺` rather than `.transpose()`.
-    pub(crate) glyph_ids: FxHashSet<radix_hir::HirId>,
-    /// Ids of `Coalesce` nodes authored as `coalesce each`; only these re-emit the modifier.
-    pub(crate) coalesce_each_ids: FxHashSet<radix_hir::HirId>,
-    /// Ids of the outer `MethodCall` expressions lowered from an authored ∜
-    /// glyph; only these re-emit as "∜ operand" rather than nested `.sqrt()`
-    /// calls.
-    pub(crate) radical_quarta_ids: FxHashSet<radix_hir::HirId>,
-    /// Ids of expressions desugared from numeric twin method calls (operator,
-    /// assignment, or effect-hoisted block); only these re-emit as
-    /// `place.method(arg)`.
-    pub(crate) numeric_twin_ids: FxHashSet<radix_hir::HirId>,
-    /// Ids of empty literals rewritten to typed zero; only these recover the localized
-    /// empty-literal keyword rather than printing the synthesized `Type {}` form.
-    pub(crate) empty_dense_ids: FxHashSet<radix_hir::HirId>,
-    /// Expression IDs authored with an inferred constructor head; these recover `_`
-    /// rather than exposing a typed constructor or bare literal produced by analysis.
-    pub(crate) inferred_constructor_ids: FxHashSet<radix_hir::HirId>,
-    /// `HirId` → authored axis-reduction call facts for the expression
-    /// typecheck expanded from axis sum, mean, max/min, or arg-extremum calls: those
-    /// nodes re-emit as the authored call, never the grouped reduction.
-    pub(crate) axis_sugar: FxHashMap<radix_hir::HirId, radix_hir::HirAxisSugar>,
-    /// Initializer-expression ids of authored discard bindings (`sit T ? ← e`)
-    /// with their declaration facts, for re-emitting the binding.
-    pub(crate) discard_bindings: FxHashMap<radix_hir::HirId, radix_hir::HirDiscardBinding>,
-    /// Authored destructuring declarations keyed by the first statement id
-    /// of their lowered run; emission re-sugars the run to the pattern.
-    pub(crate) destructure_bindings: FxHashMap<radix_hir::HirId, radix_hir::HirDestructureBinding>,
-    /// Scan expression ids mapped to the exact body local carrying a head conversion.
-    pub(crate) scan_binder_conversions: FxHashMap<radix_hir::HirId, DefId>,
-    /// Range `Itera` expression ids mapped to their synthesized leading `apud` coordinate local.
-    pub(crate) range_coordinates: FxHashMap<radix_hir::HirId, radix_hir::HirRangeCoordinate>,
-    /// Definitions whose awaited initializer used the `↢` spelling.
-    pub(crate) await_assignment_bindings: FxHashSet<DefId>,
-    /// Locals authored as compile-time bindings (`fixum T x = e`), printed with `=`.
-    pub(crate) compile_time_locals: FxHashSet<DefId>,
-    /// Authored `ordo` enumerations by enum def id: emission re-sugars these
-    /// with the `ordo` vocabulary and member discriminants.
-    pub(crate) ordo_enums: FxHashMap<DefId, Vec<radix_hir::HirOrdoMember>>,
-    /// Authored type forms by occurrence site: type emission re-renders
-    /// exactly these authored long/short/named shapes; sites absent from the
-    /// map keep the canonical fallback spelling.
-    pub(crate) authored_type_forms: FxHashMap<HirTypeSite, HirTypeForm>,
-    /// Authored labels of by-label `iuncta` reads, keyed by the rewritten
-    /// index node's `HirId`: those nodes re-emit as `.label`, every other
-    /// index read keeps `[i]`.
-    pub(crate) tuple_label_accesses: FxHashMap<radix_hir::HirId, Symbol>,
-    /// Authored build-time embed paths (`insere "path"`), keyed by the
-    /// folded literal's `HirId`: those literals re-emit as the embed.
-    pub(crate) insere_exprs: FxHashMap<radix_hir::HirId, Symbol>,
-    /// Authored template text and actual labels, keyed by application id.
-    pub(crate) template_holes: FxHashMap<radix_hir::HirId, radix_hir::HirTemplateHoles>,
-    /// Function modifier bindings (`errors e`, `options o`, `exit code`) by the
-    /// runtime-provided local each introduced: those locals re-emit as the
-    /// signature modifier, not as body statements.
-    pub(crate) function_modifier_bindings: FxHashMap<DefId, radix_hir::HirFunctionModifierKind>,
-    /// Definitions authored with the keyword kernel declaration head; these functions retain
-    /// that head. With normalization enabled, annotation-form kernels use the keyword head too.
-    pub(crate) kernel_head_defs: FxHashSet<DefId>,
-    /// Explicit normalization opt-in: every function carrying the kernel
-    /// marker re-emits the keyword head, whatever the authored form was.
-    /// Ordinary re-emission keeps both authored spellings and leaves this off.
-    pub(crate) kernel_head_normalization: bool,
-    /// First type-rendering or slot-ordinal error; `None` means none recorded this call.
-    /// Reset on presentation installation and taken before returning from generation.
-    type_emission_error: RefCell<Option<CodegenError>>,
+    /// Caller-installed qualified spellings for imported types, values, and union patterns.
+    /// Retained across [`Self::generate`] calls.
+    pub(crate) imported: ImportedSpellings,
+    /// Caller-installed policy for normalizing annotation-form kernels to the keyword head.
+    /// Retained across [`Self::generate`] calls.
+    pub(crate) kernel_head_policy: KernelHeadPolicy,
+    /// Per-call presentation witnesses and trivia; replaced wholesale on installation.
+    pub(crate) presentation: PresentationIndex,
+    /// Per-call module definition roles (self, static fields, local/imported variants).
+    pub(crate) module_defs: ModuleDefIndex,
+    /// Current unit bindings used to recover source names for runtime Figura leaves.
+    /// Populated once per [`Self::generate`] call and read-only during rendering.
+    pub(crate) runtime_value_names: FxHashMap<DefId, Symbol>,
+    /// Render-time interior-mutable state: active function parameter names and first-error latch.
+    pub(crate) render_state: RefCell<RenderState>,
 }
 
 impl std::fmt::Debug for FaberCodegen<'_> {
@@ -182,13 +84,9 @@ impl std::fmt::Debug for FaberCodegen<'_> {
         // The borrowed fact pair (`types`, `interner`) is arena-large and not
         // `Debug`; the emission state below it is what a debug dump needs.
         f.debug_struct("FaberCodegen")
-            .field("imported_type_spellings", &self.imported_type_spellings)
-            .field("imported_def_spellings", &self.imported_def_spellings)
-            .field(
-                "imported_pattern_spellings",
-                &self.imported_pattern_spellings,
-            )
-            .field("type_emission_error", &self.type_emission_error)
+            .field("imported", &self.imported)
+            .field("kernel_head_policy", &self.kernel_head_policy)
+            .field("render_state", &self.render_state)
             .finish_non_exhaustive()
     }
 }
@@ -204,42 +102,12 @@ impl<'a> FaberCodegen<'a> {
         Self {
             types,
             interner,
-            runtime_value_names: RefCell::new(FxHashMap::default()),
-            runtime_parameter_names: RefCell::new(FxHashMap::default()),
-            trivia: TriviaIndex::default(),
-            imported_type_spellings: FxHashMap::default(),
-            imported_def_spellings: FxHashMap::default(),
-            imported_pattern_spellings: FxHashMap::default(),
-            authored_variant_spellings: FxHashMap::default(),
-            self_def_ids: FxHashSet::default(),
-            static_fields: FxHashSet::default(),
-            variant_def_ids: FxHashSet::default(),
-            qualified_local_variants: FxHashMap::default(),
-            imported_variant_union_path_ids: FxHashSet::default(),
-            guard_si_ids: FxHashSet::default(),
-            elige_expr_ids: FxHashSet::default(),
-            glyph_ids: FxHashSet::default(),
-            coalesce_each_ids: FxHashSet::default(),
-            radical_quarta_ids: FxHashSet::default(),
-            numeric_twin_ids: FxHashSet::default(),
-            empty_dense_ids: FxHashSet::default(),
-            inferred_constructor_ids: FxHashSet::default(),
-            axis_sugar: FxHashMap::default(),
-            discard_bindings: FxHashMap::default(),
-            destructure_bindings: FxHashMap::default(),
-            scan_binder_conversions: FxHashMap::default(),
-            range_coordinates: FxHashMap::default(),
-            await_assignment_bindings: FxHashSet::default(),
-            compile_time_locals: FxHashSet::default(),
-            ordo_enums: FxHashMap::default(),
-            authored_type_forms: FxHashMap::default(),
-            tuple_label_accesses: FxHashMap::default(),
-            insere_exprs: FxHashMap::default(),
-            template_holes: FxHashMap::default(),
-            function_modifier_bindings: FxHashMap::default(),
-            kernel_head_defs: FxHashSet::default(),
-            kernel_head_normalization: false,
-            type_emission_error: RefCell::new(None),
+            imported: ImportedSpellings::default(),
+            kernel_head_policy: KernelHeadPolicy::PreserveAuthored,
+            presentation: PresentationIndex::default(),
+            module_defs: ModuleDefIndex::default(),
+            runtime_value_names: FxHashMap::default(),
+            render_state: RefCell::new(RenderState::default()),
         }
     }
 
@@ -261,11 +129,10 @@ impl<'a> FaberCodegen<'a> {
         imported_def_spellings: &FxHashMap<DefId, String>,
         imported_pattern_spellings: &FxHashMap<DefId, String>,
     ) -> Self {
-        self.imported_type_spellings
-            .clone_from(imported_type_spellings);
-        self.imported_def_spellings
-            .clone_from(imported_def_spellings);
-        self.imported_pattern_spellings
+        self.imported.types.clone_from(imported_type_spellings);
+        self.imported.defs.clone_from(imported_def_spellings);
+        self.imported
+            .patterns
             .clone_from(imported_pattern_spellings);
         self
     }
@@ -278,7 +145,7 @@ impl<'a> FaberCodegen<'a> {
     /// flag only; no HIR, annotations, or presentation are modified.
     #[must_use]
     pub fn with_kernel_head_normalization(mut self, normalize: bool) -> Self {
-        self.kernel_head_normalization = normalize;
+        self.kernel_head_policy = KernelHeadPolicy::from_normalize(normalize);
         self
     }
 }
@@ -374,49 +241,9 @@ impl FaberCodegen<'_> {
 
         let mut writer = CodeWriter::new();
         let names = self.collect_names(hir, presentation);
-        (*self.runtime_value_names.borrow_mut()).clone_from(&names);
-        self.runtime_parameter_names.borrow_mut().clear();
-        self.self_def_ids = hir
-            .items
-            .iter()
-            .filter_map(|item| match &item.kind {
-                HirItemKind::Struct(_) | HirItemKind::Enum(_) => Some(item.def_id),
-                _ => None,
-            })
-            .collect();
-        self.static_fields = hir
-            .items
-            .iter()
-            .filter_map(|item| match &item.kind {
-                HirItemKind::Struct(strukt) => Some((item.def_id, strukt)),
-                _ => None,
-            })
-            .flat_map(|(def_id, strukt)| {
-                strukt
-                    .fields
-                    .iter()
-                    .filter(|field| field.is_static())
-                    .map(move |field| (def_id, field.name))
-            })
-            .collect();
-        self.variant_def_ids = hir
-            .items
-            .iter()
-            .filter_map(|item| match &item.kind {
-                HirItemKind::Enum(enm) => Some(&enm.variants),
-                _ => None,
-            })
-            .flatten()
-            .map(|variant| variant.def_id)
-            .collect();
-        // Imported union variants ride the pattern-spelling contract (its keys
-        // are exactly the imported variant def ids). Without them a guard
-        // `iace` payload targeting an imported variant re-emits as a bare
-        // positional call — not re-parseable, not check-green source.
-        self.variant_def_ids
-            .extend(self.imported_pattern_spellings.keys().copied());
-        self.qualified_local_variants = self.ambiguous_local_variant_spellings(hir);
-        self.imported_variant_union_path_ids = self.imported_variants_needing_union_path(hir);
+        self.runtime_value_names.clone_from(&names);
+        self.render_state.borrow_mut().clear_parameter_names();
+        self.module_defs = self.build_module_def_index(hir);
 
         let rendered_any_item =
             self.write_module_items(presentation, hir, &names, surface, &mut writer);
@@ -432,12 +259,46 @@ impl FaberCodegen<'_> {
 
         self.write_program_end_trivia(!rendered_any_item && hir.entry.is_none(), &mut writer);
 
-        if let Some(error) = self.type_emission_error.borrow_mut().take() {
+        if let Some(error) = self.render_state.borrow_mut().take_error() {
             return Err(error);
         }
         Ok(FaberOutput {
             code: writer.finish(),
         })
+    }
+
+    /// Build the per-call module definition index from `hir` and installed import spellings.
+    fn build_module_def_index(&self, hir: &HirModule) -> ModuleDefIndex {
+        let mut index = ModuleDefIndex::default();
+        for item in &hir.items {
+            match &item.kind {
+                HirItemKind::Struct(strukt) => {
+                    index.mark(item.def_id, ModuleDefFlags::SELF_DEF);
+                    for field in strukt.fields.iter().filter(|field| field.is_static()) {
+                        index.static_fields.insert((item.def_id, field.name));
+                    }
+                }
+                HirItemKind::Enum(enm) => {
+                    index.mark(item.def_id, ModuleDefFlags::SELF_DEF);
+                    for variant in &enm.variants {
+                        index.mark(variant.def_id, ModuleDefFlags::VARIANT_DEF);
+                    }
+                }
+                _ => {}
+            }
+        }
+        // Imported union variants ride the pattern-spelling contract (its keys
+        // are exactly the imported variant def ids). Without them a guard
+        // `iace` payload targeting an imported variant re-emits as a bare
+        // positional call — not re-parseable, not check-green source.
+        for &def_id in self.imported.patterns.keys() {
+            index.mark(def_id, ModuleDefFlags::VARIANT_DEF);
+        }
+        index.qualified_local_variants = self.ambiguous_local_variant_spellings(hir);
+        for def_id in self.imported_variants_needing_union_path(hir) {
+            index.mark(def_id, ModuleDefFlags::IMPORTED_VARIANT_UNION_PATH);
+        }
+        index
     }
 
     /// Replace per-call presentation indexes and clear the deferred error before rendering.
@@ -447,95 +308,8 @@ impl FaberCodegen<'_> {
     /// name a first statement. Coherence and uniqueness belong to the presentation producer.
     /// The region and entry layout facts remain on the sidecar passed to assembly helpers.
     fn install_presentation(&mut self, presentation: &HirPresentation) {
-        *self.type_emission_error.borrow_mut() = None;
-        self.trivia = TriviaIndex::from_presentation(presentation);
-        self.guard_si_ids = presentation.guard_si_ids.iter().copied().collect();
-        self.elige_expr_ids = presentation.elige_expr_ids.iter().copied().collect();
-        self.glyph_ids = presentation.glyph_ids.iter().copied().collect();
-        self.coalesce_each_ids = presentation.coalesce_each_ids.iter().copied().collect();
-        self.radical_quarta_ids = presentation.radical_quarta_ids.iter().copied().collect();
-        self.numeric_twin_ids = presentation.numeric_twin_ids.iter().copied().collect();
-        self.empty_dense_ids = presentation.empty_dense_ids.iter().copied().collect();
-        self.inferred_constructor_ids = presentation
-            .inferred_constructor_ids
-            .iter()
-            .copied()
-            .collect();
-        self.axis_sugar = presentation
-            .axis_sugar
-            .iter()
-            .map(|sugar| (sugar.id, sugar.clone()))
-            .collect();
-        self.discard_bindings = presentation
-            .discard_binding_stmts
-            .iter()
-            .map(|binding| (binding.expr_id, binding.clone()))
-            .collect();
-        self.destructure_bindings = presentation
-            .destructure_bindings
-            .iter()
-            .filter_map(|binding| Some((*binding.stmt_ids.first()?, binding.clone())))
-            .collect();
-        self.scan_binder_conversions = presentation
-            .scan_binder_conversions
-            .iter()
-            .map(|binding| (binding.expr, binding.local))
-            .collect();
-        self.range_coordinates = presentation
-            .range_coordinates
-            .iter()
-            .map(|witness| (witness.expr, *witness))
-            .collect();
-        self.await_assignment_bindings = presentation
-            .await_assignment_bindings
-            .iter()
-            .copied()
-            .collect();
-        self.compile_time_locals = presentation.compile_time_locals.iter().copied().collect();
-        self.ordo_enums = presentation
-            .ordo_enums
-            .iter()
-            .map(|ordo| (ordo.def_id, ordo.members.clone()))
-            .collect();
-        self.authored_variant_spellings = presentation
-            .variant_paths
-            .iter()
-            .map(|path| {
-                let spelling = path
-                    .path
-                    .iter()
-                    .map(|segment| self.interner.resolve(*segment))
-                    .collect::<Vec<_>>()
-                    .join(".");
-                (path.def_id, spelling)
-            })
-            .collect();
-        self.authored_type_forms = presentation
-            .authored_types
-            .iter()
-            .map(|authored| (authored.site.clone(), authored.form.clone()))
-            .collect();
-        self.tuple_label_accesses = presentation
-            .tuple_label_accesses
-            .iter()
-            .map(|access| (access.expr_id, access.label))
-            .collect();
-        self.insere_exprs = presentation
-            .insere_exprs
-            .iter()
-            .map(|insere| (insere.expr, insere.path))
-            .collect();
-        self.template_holes = presentation
-            .template_holes
-            .iter()
-            .map(|holes| (holes.expr, holes.clone()))
-            .collect();
-        self.function_modifier_bindings = presentation
-            .function_modifier_bindings
-            .iter()
-            .map(|binding| (binding.local, binding.kind))
-            .collect();
-        self.kernel_head_defs = presentation.kernel_head_defs.iter().copied().collect();
+        self.render_state.borrow_mut().clear_error();
+        self.presentation = PresentationIndex::from_presentation(presentation, self.interner);
     }
 
     /// Emit the `regio` header, then the top-level items — re-opening the
@@ -676,10 +450,7 @@ impl FaberCodegen<'_> {
     /// Later errors do not replace the first. The placeholder keeps infallible text helpers
     /// composable, but `generate` discards their entire buffer when the error slot is occupied.
     pub(super) fn record_type_emission_error(&self, error: CodegenError) -> String {
-        let mut recorded = self.type_emission_error.borrow_mut();
-        if recorded.is_none() {
-            *recorded = Some(error);
-        }
+        self.render_state.borrow_mut().record_error(error);
         "<error>".to_owned()
     }
 
@@ -728,7 +499,7 @@ impl FaberCodegen<'_> {
         if let Some(trivia) = region
             .anchor
             .as_ref()
-            .and_then(|anchor| self.trivia.for_anchor(anchor))
+            .and_then(|anchor| self.presentation.trivia.for_anchor(anchor))
         {
             write_leading_trivia(crate::trivia::at_file_start(trivia), self.interner, writer);
         }
@@ -743,7 +514,7 @@ impl FaberCodegen<'_> {
 
     /// Emit item leading trivia before the item (and before its annotations).
     fn write_item_trivia(&self, item: &HirItem, file_start: bool, writer: &mut CodeWriter) {
-        let Some(trivia) = self.trivia.for_hir(item.id) else {
+        let Some(trivia) = self.presentation.trivia.for_hir(item.id) else {
             return;
         };
         self.write_slot_trivia(
@@ -793,9 +564,10 @@ impl FaberCodegen<'_> {
             .iter()
             .find(|item| !is_compiler_injected_item(item))
         {
-            return self.trivia.for_hir(next.id).is_some();
+            return self.presentation.trivia.for_hir(next.id).is_some();
         }
-        self.trivia.entry_trivia().is_some() || self.trivia.program_end_trivia().is_some()
+        self.presentation.trivia.entry_trivia().is_some()
+            || self.presentation.trivia.program_end_trivia().is_some()
     }
 
     /// Emit hooks belonging to a suite immediately after its opening brace.
@@ -854,7 +626,7 @@ impl FaberCodegen<'_> {
 
     /// Emit entry (`incipit`) leading trivia before the entry keyword.
     fn write_entry_trivia(&self, file_start: bool, has_annotations: bool, writer: &mut CodeWriter) {
-        let Some(trivia) = self.trivia.entry_trivia() else {
+        let Some(trivia) = self.presentation.trivia.entry_trivia() else {
             return;
         };
         self.write_slot_trivia(trivia, file_start, has_annotations, writer);
@@ -862,7 +634,7 @@ impl FaberCodegen<'_> {
 
     /// Emit program-end trivia before EOF.
     fn write_program_end_trivia(&self, file_start: bool, writer: &mut CodeWriter) {
-        if let Some(trivia) = self.trivia.program_end_trivia() {
+        if let Some(trivia) = self.presentation.trivia.program_end_trivia() {
             self.write_slot_trivia(trivia, file_start, false, writer);
         }
     }
@@ -959,3 +731,7 @@ impl radix_hir::visit::HirVisitor for UnsupportedLegacyExprFinder {
 #[cfg(test)]
 #[path = "module_test.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "module_proof_test.rs"]
+mod proof_tests;

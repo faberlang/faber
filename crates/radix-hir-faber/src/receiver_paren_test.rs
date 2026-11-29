@@ -96,7 +96,10 @@ impl Ctx {
         let types = TypeTable::new();
         let mut codegen = crate::FaberCodegen::new(&types, &self.interner);
         for id in glyph_ids {
-            codegen.glyph_ids.insert(*id);
+            codegen
+                .presentation
+                .expr_surface
+                .insert_flag(*id, crate::state::ExprWitnessFlags::GLYPH);
         }
         let mut writer = CodeWriter::new();
         codegen.write_expr(expr, &self.names, &TestSurface, &mut writer);

@@ -1,0 +1,751 @@
+//! Loop, iteration, range, and field-walk projection emission.
+//!
+//! Covers `Loop`, `Dum`, `Itera`, `IteraLockstep`, `IteraCampi`, `IteraRange`,
+//! `Intervallum`, implied-range head clauses, `apud` coordinates, `filum` chains,
+//! and span-keyed projection of checked field-walk facts onto authored bodies.
+
+use super::EmitEnv;
+use crate::surface::KeywordSurface;
+use handroll::FxHashMap;
+use radix_codegen_shared::CodeWriter;
+use radix_hir::visit::{
+    HirVisitor, HirVisitorMut, walk_expr, walk_expr_mut, walk_stmt, walk_stmt_mut,
+};
+use radix_hir::{
+    DefId, HirBlock, HirExpression, HirExpressionKind, HirFieldStep, HirIteraMode, HirRangeKind,
+    HirStatement, HirStatementKind,
+};
+use radix_lexer::{Span, Symbol, TokenKind};
+use radix_types::TypeId;
+
+/// Localized loop-binder keyword (`sit` / `varia`) for single-word binder slots.
+pub(super) fn loop_binder_keyword(mutable: bool, surface: &impl KeywordSurface) -> &str {
+    surface.contextual_keyword(if mutable { "varia" } else { "sit" })
+}
+
+/// Emit immutable or mutable loop-binder markers in the selected reader surface.
+///
+/// English composes mutability as `let mut`; Latin has the single `sit` / `varia`
+/// marker pair. Other localized surfaces follow their `sit` and `varia` rows.
+pub(super) fn write_loop_binder_marker(
+    writer: &mut CodeWriter,
+    mutable: bool,
+    surface: &impl KeywordSurface,
+) {
+    if mutable {
+        let immutable = surface.contextual_keyword("sit");
+        if immutable != "sit" {
+            writer.write(immutable);
+            writer.write(" ");
+        }
+        writer.write(surface.contextual_keyword("varia"));
+    } else {
+        writer.write(surface.contextual_keyword("sit"));
+    }
+}
+
+/// Match an implied-start `Intervallum` node and borrow its `(kind, end, step)`.
+pub(super) fn implied_range_parts(
+    expr: &HirExpression,
+) -> Option<(HirRangeKind, &HirExpression, Option<&HirExpression>)> {
+    match &expr.kind {
+        HirExpressionKind::Intervallum {
+            implied_start: true,
+            kind,
+            end,
+            step,
+            ..
+        } => Some((*kind, end.as_ref(), step.as_deref())),
+        _ => None,
+    }
+}
+
+impl crate::FaberCodegen<'_> {
+    /// Emit `fac [modifier] { ... } dum cond` or `dum verum { ... }`.
+    pub(super) fn write_loop_expr<S: KeywordSurface>(
+        &self,
+        block: &HirBlock,
+        env: &EmitEnv<'_, S>,
+        writer: &mut CodeWriter,
+    ) {
+        if let Some((body_stmts, cond)) = self.as_fac_loop(block) {
+            writer.write(env.surface.contextual_keyword("fac"));
+            self.write_fac_omnia_marker(block, env.surface, writer);
+            writer.writeln(" {");
+            writer.indented(|writer| {
+                self.write_stmts(body_stmts, env.names, env.surface, writer);
+                self.write_block_end_trivia(block, writer);
+            });
+            writer.write("}");
+            if self.presentation.trivia.for_continuation(cond.id).is_some() {
+                writer.newline();
+                writer.newline();
+                self.write_hir_continuation_trivia(cond.id, writer);
+            } else {
+                writer.write(" ");
+            }
+            writer.write(env.surface.contextual_keyword("dum"));
+            writer.write(" ");
+            self.write_expr_env(cond, env, writer);
+            return;
+        }
+        writer.write(env.surface.contextual_keyword("dum"));
+        writer.write(" ");
+        writer.write(env.surface.contextual_keyword("verum"));
+        writer.writeln(" {");
+        writer.indented(|writer| {
+            self.write_block(block, env.names, env.surface, writer);
+            self.write_block_end_trivia(block, writer);
+        });
+        writer.write("}");
+    }
+
+    /// Emit `dum cond { ... }`.
+    pub(super) fn write_dum_expr<S: KeywordSurface>(
+        &self,
+        cond: &HirExpression,
+        block: &HirBlock,
+        env: &EmitEnv<'_, S>,
+        writer: &mut CodeWriter,
+    ) {
+        writer.write(env.surface.contextual_keyword("dum"));
+        writer.write(" ");
+        self.write_expr_env(cond, env, writer);
+        writer.writeln(" {");
+        writer.indented(|writer| {
+            self.write_block(block, env.names, env.surface, writer);
+            self.write_block_end_trivia(block, writer);
+        });
+        writer.write("}");
+    }
+
+    /// Emit an `Itera` expression, collapsing eligible `filum` chains into a comma head.
+    pub(super) fn write_itera_expr<S: KeywordSurface>(
+        &self,
+        expr: &HirExpression,
+        env: &EmitEnv<'_, S>,
+        writer: &mut CodeWriter,
+    ) {
+        if let Some((chain, final_body)) = self.filum_comma_chain(expr) {
+            self.write_filum_comma_chain_expr(&chain, final_body, env, writer);
+            return;
+        }
+        self.write_single_itera_expr(expr, env, writer);
+    }
+
+    /// Emit a collapsed comma-head `itera ... filum lane let b0, b1 { ... }` loop.
+    fn write_filum_comma_chain_expr<S: KeywordSurface>(
+        &self,
+        chain: &[&HirExpression],
+        final_body: &HirBlock,
+        env: &EmitEnv<'_, S>,
+        writer: &mut CodeWriter,
+    ) {
+        let Some(first) = chain.first() else {
+            return;
+        };
+        let HirExpressionKind::Itera {
+            filum: thread_clause,
+            mutable,
+            ..
+        } = &first.kind
+        else {
+            return;
+        };
+        writer.write(env.surface.keyword(TokenKind::Itera));
+        writer.write(" ");
+        for (index, nested) in chain.iter().enumerate() {
+            if index > 0 {
+                writer.write(", ");
+            }
+            if let HirExpressionKind::Itera { mode, iter, .. } = &nested.kind {
+                self.write_itera_clause_source(*mode, iter, env, writer);
+            }
+        }
+        let mut chain_coords = Vec::new();
+        for nested in chain {
+            if let HirExpressionKind::Itera { coordinates, .. } = &nested.kind {
+                chain_coords.extend(coordinates.iter().copied());
+            }
+            if let Some(witness) = self.range_coord_for(nested) {
+                chain_coords.push((witness.local, witness.name));
+            }
+        }
+        self.write_apud_coordinates(&chain_coords, env.surface, writer);
+        self.write_thread_clause(thread_clause.is_some(), env.surface, writer);
+        writer.write(" ");
+        write_loop_binder_marker(writer, *mutable, env.surface);
+        writer.write(" ");
+        for (index, nested) in chain.iter().enumerate() {
+            if index > 0 {
+                writer.write(", ");
+            }
+            if let HirExpressionKind::Itera { binding_name, .. } = &nested.kind {
+                writer.write(&self.symbol_to_string(*binding_name));
+            }
+        }
+        writer.writeln(" {");
+        let range_skip = usize::from(
+            chain
+                .last()
+                .is_some_and(|last| self.range_coord_for(last).is_some()),
+        );
+        let pattern = self.destructure_run(&final_body.statements[range_skip..]);
+        let start = range_skip + pattern.map_or(0, |(binding, _)| binding.stmt_ids.len());
+        writer.indented(|writer| {
+            self.write_block_from(final_body, start, env.names, env.surface, writer);
+            self.write_block_end_trivia(final_body, writer);
+        });
+        writer.write("}");
+    }
+
+    /// Emit a single-level `itera` expression with optional coordinates, thread clause, and binder.
+    fn write_single_itera_expr<S: KeywordSurface>(
+        &self,
+        expr: &HirExpression,
+        env: &EmitEnv<'_, S>,
+        writer: &mut CodeWriter,
+    ) {
+        let HirExpressionKind::Itera {
+            mode,
+            coordinates,
+            filum: thread_clause,
+            binding_name,
+            iter,
+            body: block,
+            mutable,
+            ..
+        } = &expr.kind
+        else {
+            return;
+        };
+        writer.write(env.surface.keyword(TokenKind::Itera));
+        writer.write(" ");
+        self.write_itera_clause_source(*mode, iter, env, writer);
+        let range_witness = self.range_coord_for(expr);
+        let range_skip = usize::from(range_witness.is_some());
+        if let Some(witness) = range_witness {
+            let mut combined = coordinates.clone();
+            combined.push((witness.local, witness.name));
+            self.write_apud_coordinates(&combined, env.surface, writer);
+        } else {
+            self.write_apud_coordinates(coordinates, env.surface, writer);
+        }
+        self.write_thread_clause(thread_clause.is_some(), env.surface, writer);
+        // A destructuring binder lowers to a synthetic element local
+        // plus a leading run of pattern locals; re-sugar that run.
+        let pattern = self.destructure_run(&block.statements[range_skip..]);
+        let start = range_skip + pattern.map_or(0, |(binding, _)| binding.stmt_ids.len());
+        if let Some((binding, _)) = pattern {
+            writer.write(" ");
+            write_loop_binder_marker(writer, *mutable, env.surface);
+            writer.write(" ");
+            self.write_destructure_pattern(&binding.pattern, env.surface, writer);
+        } else if !self.is_synthetic_itera_binder(*binding_name) {
+            writer.write(" ");
+            write_loop_binder_marker(writer, *mutable, env.surface);
+            writer.write(" ");
+            writer.write(&self.symbol_to_string(*binding_name));
+        }
+        writer.writeln(" {");
+        writer.indented(|writer| {
+            self.write_block_from(block, start, env.names, env.surface, writer);
+            self.write_block_end_trivia(block, writer);
+        });
+        writer.write("}");
+    }
+
+    /// Emit a lockstep `itera ex s0 cum s1 [apud [c]] [let b0 cum b1] { ... }` loop.
+    pub(super) fn write_itera_lockstep_expr<S: KeywordSurface>(
+        &self,
+        expr: &HirExpression,
+        env: &EmitEnv<'_, S>,
+        writer: &mut CodeWriter,
+    ) {
+        let HirExpressionKind::IteraLockstep {
+            sources,
+            coordinates,
+            bindings,
+            body,
+            mutable,
+            ..
+        } = &expr.kind
+        else {
+            return;
+        };
+        writer.write(env.surface.keyword(TokenKind::Itera));
+        writer.write(" ");
+        writer.write(env.surface.keyword(TokenKind::Ex));
+        writer.write(" ");
+        for (index, source) in sources.iter().enumerate() {
+            if index > 0 {
+                writer.write(" ");
+                writer.write(env.surface.contextual_keyword("cum"));
+                writer.write(" ");
+            }
+            self.write_expr_env(source, env, writer);
+        }
+        if let Some((_, coordinate_name)) = coordinates.first() {
+            writer.write(" ");
+            writer.write(env.surface.keyword(TokenKind::Apud));
+            writer.write(" [");
+            writer.write(&self.symbol_to_string(*coordinate_name));
+            writer.write("]");
+        }
+        if bindings
+            .iter()
+            .any(|(_, name)| !self.is_synthetic_itera_binder(*name))
+        {
+            writer.write(" ");
+            write_loop_binder_marker(writer, *mutable, env.surface);
+            writer.write(" ");
+            let sep = format!(" {} ", env.surface.contextual_keyword("cum"));
+            self.write_separated_binders(bindings, &sep, writer);
+        }
+        writer.writeln(" {");
+        writer.indented(|writer| {
+            self.write_block(body, env.names, env.surface, writer);
+            self.write_block_end_trivia(body, writer);
+        });
+        writer.write("}");
+    }
+
+    /// Emit a field-walk `itera ex source apud [field_name] sit field_val { ... }` loop.
+    pub(super) fn write_itera_campi_expr<S: KeywordSurface>(
+        &self,
+        expr: &HirExpression,
+        env: &EmitEnv<'_, S>,
+        writer: &mut CodeWriter,
+    ) {
+        let HirExpressionKind::IteraCampi {
+            source,
+            name_binding_name,
+            value_binding_name,
+            authored_body,
+            steps,
+            ..
+        } = &expr.kind
+        else {
+            return;
+        };
+        // Emit the full authored body with resolved types and canonical intrinsic
+        // method names projected from the checked steps by span.
+        let projected_body;
+        let body = if steps.is_empty() {
+            &**authored_body
+        } else {
+            projected_body = project_step_facts_onto_authored_body(authored_body, steps);
+            &projected_body
+        };
+        writer.write(env.surface.keyword(TokenKind::Itera));
+        writer.write(" ");
+        writer.write(env.surface.keyword(TokenKind::Ex));
+        writer.write(" ");
+        self.write_expr_env(source, env, writer);
+        writer.write(" ");
+        writer.write(env.surface.keyword(TokenKind::Apud));
+        writer.write(" [");
+        writer.write(&self.symbol_to_string(*name_binding_name));
+        writer.write("] ");
+        write_loop_binder_marker(writer, false, env.surface);
+        writer.write(" ");
+        writer.write(&self.symbol_to_string(*value_binding_name));
+        writer.writeln(" {");
+        writer.indented(|writer| {
+            self.write_block(body, env.names, env.surface, writer);
+            self.write_block_end_trivia(body, writer);
+        });
+        writer.write("}");
+    }
+
+    /// Emit a legacy range-product `IteraRange` loop.
+    pub(super) fn write_itera_range_expr<S: KeywordSurface>(
+        &self,
+        expr: &HirExpression,
+        env: &EmitEnv<'_, S>,
+        writer: &mut CodeWriter,
+    ) {
+        let HirExpressionKind::IteraRange {
+            ranges,
+            bindings,
+            body,
+            mutable,
+            ..
+        } = &expr.kind
+        else {
+            return;
+        };
+        writer.write(env.surface.keyword(TokenKind::Itera));
+        writer.write(" ");
+        for (index, range) in ranges.iter().enumerate() {
+            if index > 0 {
+                writer.write(", ");
+            }
+            writer.write(env.surface.contextual_keyword("ab"));
+            writer.write(" ");
+            self.write_expr_env(range, env, writer);
+        }
+        if bindings
+            .iter()
+            .any(|(_, name)| !self.is_synthetic_itera_binder(*name))
+        {
+            writer.write(" ");
+            write_loop_binder_marker(writer, *mutable, env.surface);
+            writer.write(" ");
+            self.write_separated_binders(bindings, ", ", writer);
+        }
+        writer.writeln(" {");
+        writer.indented(|writer| {
+            self.write_block(body, env.names, env.surface, writer);
+            self.write_block_end_trivia(body, writer);
+        });
+        writer.write("}");
+    }
+
+    /// Emit an explicit range `start ‥/… end [per step]`.
+    pub(super) fn write_intervallum_expr<S: KeywordSurface>(
+        &self,
+        expr: &HirExpression,
+        env: &EmitEnv<'_, S>,
+        writer: &mut CodeWriter,
+    ) {
+        let HirExpressionKind::Intervallum {
+            start,
+            end,
+            step,
+            kind,
+            ..
+        } = &expr.kind
+        else {
+            return;
+        };
+        self.write_expr_env(start, env, writer);
+        let glyph = match kind {
+            HirRangeKind::Exclusive => "‥",
+            HirRangeKind::Inclusive => "…",
+        };
+        writer.write(" ");
+        writer.write(glyph);
+        writer.write(" ");
+        self.write_expr_env(end, env, writer);
+        if let Some(step) = step {
+            writer.write(" ");
+            writer.write(env.surface.contextual_keyword("per"));
+            writer.write(" ");
+            self.write_expr_env(step, env, writer);
+        }
+    }
+
+    /// Emit an implied-start range clause (`ante`/`usque end [per step]`) at `bound_prec`.
+    pub(super) fn write_implied_range_clause<S: KeywordSurface>(
+        &self,
+        kind: HirRangeKind,
+        end: &HirExpression,
+        step: Option<&HirExpression>,
+        bound_prec: u8,
+        env: &EmitEnv<'_, S>,
+        writer: &mut CodeWriter,
+    ) {
+        writer.write(env.surface.contextual_keyword(match kind {
+            HirRangeKind::Exclusive => "ante",
+            HirRangeKind::Inclusive => "usque",
+        }));
+        writer.write(" ");
+        self.write_expr_prec_env(end, bound_prec, env, writer);
+        if let Some(step) = step {
+            writer.write(" ");
+            writer.write(env.surface.contextual_keyword("per"));
+            writer.write(" ");
+            self.write_expr_prec_env(step, bound_prec, env, writer);
+        }
+    }
+
+    /// Emit a single binder symbol, printing `?` for a synthesized placeholder binder.
+    pub(super) fn write_binder_symbol(&self, name: Symbol, writer: &mut CodeWriter) {
+        if self.is_synthetic_itera_binder(name) {
+            writer.write("?");
+        } else {
+            writer.write(&self.symbol_to_string(name));
+        }
+    }
+
+    /// Emit a list of `(DefId, Symbol)` binders separated by `separator`.
+    pub(super) fn write_separated_binders(
+        &self,
+        bindings: &[(DefId, Symbol)],
+        separator: &str,
+        writer: &mut CodeWriter,
+    ) {
+        for (index, (_, binding_name)) in bindings.iter().enumerate() {
+            if index > 0 {
+                writer.write(separator);
+            }
+            self.write_binder_symbol(*binding_name, writer);
+        }
+    }
+
+    /// Emit a coordinate-binding clause in declaration order, or nothing if empty.
+    pub(super) fn write_apud_coordinates(
+        &self,
+        coordinates: &[(DefId, Symbol)],
+        surface: &impl KeywordSurface,
+        writer: &mut CodeWriter,
+    ) {
+        if coordinates.is_empty() {
+            return;
+        }
+        writer.write(" ");
+        writer.write(surface.keyword(TokenKind::Apud));
+        writer.write(" [");
+        for (index, (_, name)) in coordinates.iter().enumerate() {
+            if index > 0 {
+                writer.write(", ");
+            }
+            writer.write(&self.symbol_to_string(*name));
+        }
+        writer.write("]");
+    }
+
+    /// Recognize the private element binding synthesized for a loop with no authored binder.
+    pub(super) fn is_synthetic_itera_binder(&self, symbol: Symbol) -> bool {
+        let name = self.interner.resolve(symbol);
+        name.strip_prefix("__itera_element_").is_some_and(|suffix| {
+            !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_digit())
+        })
+    }
+
+    /// Return the materialized range `apud` witness for `expr` when its leading
+    /// body statement still matches the recorded statement id.
+    pub(super) fn range_coord_for(
+        &self,
+        expr: &HirExpression,
+    ) -> Option<radix_hir::HirRangeCoordinate> {
+        let witness = *self.presentation.loops.range_coordinates.get(&expr.id)?;
+        let HirExpressionKind::Itera { body, .. } = &expr.kind else {
+            return None;
+        };
+        let first = body.statements.first()?;
+        (first.id == witness.stmt_id).then_some(witness)
+    }
+
+    /// Collect a comma-head chain only when every nested node represents the
+    /// same lane domain and its containing block consists solely of that next loop
+    /// (after any synthesized range `apud` coordinate local).
+    fn filum_comma_chain<'a>(
+        &self,
+        expression: &'a HirExpression,
+    ) -> Option<(Vec<&'a HirExpression>, &'a HirBlock)> {
+        let HirExpressionKind::Itera {
+            filum: Some(lane),
+            mutable,
+            binding_name,
+            ..
+        } = &expression.kind
+        else {
+            return None;
+        };
+        if self.is_synthetic_itera_binder(*binding_name) {
+            return None;
+        }
+        let lane = *lane;
+        let mutable = *mutable;
+        let mut current = expression;
+        let mut chain = Vec::new();
+        let mut final_body = None;
+        while let HirExpressionKind::Itera {
+            filum: Some(current_lane),
+            mutable: current_mutable,
+            binding_name,
+            body,
+            ..
+        } = &current.kind
+        {
+            if *current_lane != lane
+                || *current_mutable != mutable
+                || self.is_synthetic_itera_binder(*binding_name)
+            {
+                break;
+            }
+            chain.push(current);
+            final_body = Some(body);
+            let Some(nested) = self.next_matching_filum_itera(current, body, lane, mutable) else {
+                break;
+            };
+            current = nested;
+        }
+        (chain.len() > 1)
+            .then_some(final_body)
+            .flatten()
+            .map(|body| (chain, body))
+    }
+
+    /// Return the sole nested `Itera` matching `(lane, mutable)` inside `body`, if any.
+    fn next_matching_filum_itera<'a>(
+        &self,
+        current: &HirExpression,
+        body: &'a HirBlock,
+        lane: u32,
+        mutable: bool,
+    ) -> Option<&'a HirExpression> {
+        if body.expr.is_some() || body.breakable.is_some() {
+            return None;
+        }
+        let skip = usize::from(self.range_coord_for(current).is_some());
+        let [statement] = body.statements.get(skip..)? else {
+            return None;
+        };
+        let HirStatementKind::Expr(nested) = &statement.kind else {
+            return None;
+        };
+        let HirExpressionKind::Itera {
+            filum: Some(nested_lane),
+            mutable: nested_mutable,
+            binding_name: nested_binding,
+            ..
+        } = &nested.kind
+        else {
+            return None;
+        };
+        if *nested_lane != lane
+            || *nested_mutable != mutable
+            || self.is_synthetic_itera_binder(*nested_binding)
+        {
+            return None;
+        }
+        Some(nested)
+    }
+
+    /// Emit one source clause of an `itera` head, preserving authored implied ranges.
+    pub(super) fn write_itera_clause_source<S: KeywordSurface>(
+        &self,
+        mode: HirIteraMode,
+        iter: &HirExpression,
+        env: &EmitEnv<'_, S>,
+        writer: &mut CodeWriter,
+    ) {
+        if mode == HirIteraMode::Ab
+            && let Some((kind, end, step)) = implied_range_parts(iter)
+        {
+            // Loop heads admit additive expressions; weaker operators need grouping.
+            self.write_implied_range_clause(kind, end, step, 9, env, writer);
+            return;
+        }
+        writer.write(match mode {
+            HirIteraMode::Ex => env.surface.keyword(TokenKind::Ex),
+            HirIteraMode::De => env.surface.keyword(TokenKind::De),
+            HirIteraMode::Ab => env.surface.contextual_keyword("ab"),
+        });
+        writer.write(" ");
+        if let HirExpressionKind::Path(def_id) = &iter.kind
+            && self.presentation.decls.ordo_enums.contains_key(def_id)
+        {
+            writer.write(&self.name_for_def_imported(*def_id, env.names));
+        } else {
+            self.write_expr_env(iter, env, writer);
+        }
+    }
+
+    /// Emit the required `thread lane` directive clause; `false` omits it.
+    pub(super) fn write_thread_clause(
+        &self,
+        authored: bool,
+        surface: &impl KeywordSurface,
+        writer: &mut CodeWriter,
+    ) {
+        if authored {
+            writer.write(" ");
+            writer.write(surface.contextual_keyword("filum"));
+            writer.write(" lane");
+        }
+    }
+}
+
+/// Project resolved expression/local types and canonical `MethodCall` names from
+/// checked field-walk `steps` onto a clone of `authored_body` keyed by span.
+pub(super) fn project_step_facts_onto_authored_body(
+    authored_body: &HirBlock,
+    steps: &[HirFieldStep],
+) -> HirBlock {
+    let mut collector = StepFactCollector::default();
+    for step in steps {
+        collector.visit_block(&step.body);
+    }
+    let mut body = authored_body.clone();
+    let mut projector = AuthoredBodyFactProjector { facts: &collector };
+    projector.visit_block_mut(&mut body);
+    body
+}
+
+#[inline]
+fn span_key(span: Span) -> (u32, u32) {
+    (span.start, span.end)
+}
+
+#[derive(Default)]
+struct StepFactCollector {
+    expr_types: FxHashMap<(u32, u32), TypeId>,
+    local_types: FxHashMap<(u32, u32), TypeId>,
+    method_names: FxHashMap<(u32, u32), Symbol>,
+}
+
+impl HirVisitor for StepFactCollector {
+    fn visit_expr(&mut self, expr: &HirExpression) {
+        let key = span_key(expr.span);
+        if let Some(ty) = expr.ty {
+            self.expr_types.entry(key).or_insert(ty);
+        }
+        if let HirExpressionKind::MethodCall(_, name, ..) = &expr.kind {
+            self.method_names.entry(key).or_insert(*name);
+        }
+        if let HirExpressionKind::IteraCampi { source, steps, .. } = &expr.kind {
+            // Skip `authored_body` (which is untyped and retains authored
+            // spellings) so checked `steps` win for nested field walks.
+            self.visit_expr(source);
+            for step in steps {
+                self.visit_block(&step.body);
+            }
+        } else {
+            walk_expr(self, expr);
+        }
+    }
+
+    fn visit_stmt(&mut self, stmt: &HirStatement) {
+        if let HirStatementKind::Local(local) = &stmt.kind
+            && let Some(ty) = local.ty
+        {
+            self.local_types.entry(span_key(stmt.span)).or_insert(ty);
+        }
+        walk_stmt(self, stmt);
+    }
+}
+
+struct AuthoredBodyFactProjector<'a> {
+    facts: &'a StepFactCollector,
+}
+
+impl HirVisitorMut for AuthoredBodyFactProjector<'_> {
+    fn visit_expr_mut(&mut self, expr: &mut HirExpression) {
+        walk_expr_mut(self, expr);
+        let key = span_key(expr.span);
+        if expr.ty.is_none()
+            && let Some(&ty) = self.facts.expr_types.get(&key)
+        {
+            expr.ty = Some(ty);
+        }
+        if let HirExpressionKind::MethodCall(_, name, ..) = &mut expr.kind
+            && let Some(&resolved) = self.facts.method_names.get(&key)
+        {
+            *name = resolved;
+        }
+    }
+
+    fn visit_stmt_mut(&mut self, stmt: &mut HirStatement) {
+        walk_stmt_mut(self, stmt);
+        if let HirStatementKind::Local(local) = &mut stmt.kind
+            && local.ty.is_none()
+            && let Some(&ty) = self.facts.local_types.get(&span_key(stmt.span))
+        {
+            local.ty = Some(ty);
+        }
+    }
+}

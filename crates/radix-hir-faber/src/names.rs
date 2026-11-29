@@ -117,7 +117,8 @@ impl super::FaberCodegen<'_> {
         def_id: DefId,
         names: &FxHashMap<DefId, Symbol>,
     ) -> String {
-        self.imported_def_spellings
+        self.imported
+            .defs
             .get(&def_id)
             .cloned()
             .unwrap_or_else(|| self.name_for_def(def_id, names))
@@ -221,7 +222,7 @@ impl super::FaberCodegen<'_> {
         let mut namespaces_by_variant: handroll::FxHashMap<&str, handroll::FxHashSet<&str>> =
             handroll::FxHashMap::default();
         let mut defs_by_spelling: Vec<(DefId, &str)> = Vec::new();
-        for (def_id, spelling) in &self.imported_pattern_spellings {
+        for (def_id, spelling) in &self.imported.patterns {
             let parts: Vec<&str> = spelling.split('.').collect();
             if parts.len() < 3 {
                 continue;

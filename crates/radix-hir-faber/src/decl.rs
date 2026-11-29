@@ -25,6 +25,7 @@
 //! Annotation, type, expression, and block rendering live in `crate::annotation`, `crate::types`,
 //! `crate::expr`, and `crate::stmt`, respectively; `crate::module` owns the final output boundary.
 
+use crate::state::DefWitnessFlags;
 use crate::surface::{KeywordSurface, TypeBindingKind};
 use handroll::FxHashMap;
 use radix_codegen_shared::CodeWriter;
@@ -174,7 +175,10 @@ impl super::FaberCodegen<'_> {
         surface: &impl KeywordSurface,
         writer: &mut CodeWriter,
     ) {
-        let await_assignment = self.await_assignment_bindings.contains(&def_id);
+        let await_assignment = self
+            .presentation
+            .decls
+            .has_flag(def_id, DefWitnessFlags::AWAIT_ASSIGNMENT);
         let size_decl = constant
             .statica
             .as_ref()
@@ -385,15 +389,18 @@ impl super::FaberCodegen<'_> {
     ) {
         // Runtime extent identities carry ordinals rather than spellings. Install the whole
         // formal list before any signature type can ask for a parameter's source name.
-        *self.runtime_parameter_names.borrow_mut() = func
+        let param_names = func
             .params
             .iter()
             .enumerate()
             .filter_map(|(ordinal, param)| Some((u32::try_from(ordinal).ok()?, param.name)))
             .collect();
+        self.render_state
+            .borrow_mut()
+            .set_parameter_names(param_names);
         if func.test.is_some() {
             self.generate_proba_function(func, names, surface, writer);
-            self.runtime_parameter_names.borrow_mut().clear();
+            self.render_state.borrow_mut().clear_parameter_names();
             return;
         }
 
@@ -434,7 +441,7 @@ impl super::FaberCodegen<'_> {
         }
         self.write_function_result_types(func.ret_ty, func.err_ty, owner, names, surface, writer);
         self.write_optional_block_body(func.body.as_ref(), names, surface, writer);
-        self.runtime_parameter_names.borrow_mut().clear();
+        self.render_state.borrow_mut().clear_parameter_names();
     }
 
     /// Append localized `liber` and `purus` qualifiers in grammar order.
@@ -466,8 +473,12 @@ impl super::FaberCodegen<'_> {
         if !annotations.iter().any(|a| self.is_nucleum_annotation(a)) {
             return false;
         }
-        self.kernel_head_normalization
-            || owner.is_some_and(|def_id| self.kernel_head_defs.contains(&def_id))
+        self.kernel_head_policy.normalizes_all()
+            || owner.is_some_and(|def_id| {
+                self.presentation
+                    .decls
+                    .has_flag(def_id, DefWitnessFlags::KERNEL_HEAD)
+            })
     }
 
     /// Append a localized mode word from the first kernel marker, with a preceding space.
@@ -505,7 +516,7 @@ impl super::FaberCodegen<'_> {
         surface: &impl KeywordSurface,
         writer: &mut CodeWriter,
     ) {
-        if self.function_modifier_bindings.is_empty() {
+        if self.presentation.bindings.function_modifiers.is_empty() {
             return;
         }
         let Some(body) = &func.body else {
@@ -518,7 +529,12 @@ impl super::FaberCodegen<'_> {
             if !local.runtime_provided {
                 continue;
             }
-            let Some(kind) = self.function_modifier_bindings.get(&local.def_id) else {
+            let Some(kind) = self
+                .presentation
+                .bindings
+                .function_modifiers
+                .get(&local.def_id)
+            else {
                 continue;
             };
             writer.write(" ");
@@ -602,7 +618,7 @@ impl super::FaberCodegen<'_> {
         trim_trailing: bool,
         writer: &mut CodeWriter,
     ) {
-        let Some(trivia) = self.trivia.for_def(def_id) else {
+        let Some(trivia) = self.presentation.trivia.for_def(def_id) else {
             return;
         };
         let trivia = if annotation_follows {
@@ -646,8 +662,8 @@ impl super::FaberCodegen<'_> {
         writer: &mut CodeWriter,
     ) {
         if follows_member
-            && self.trivia.for_def(def_id).is_none()
-            && self.trivia.has_blank_line_before_def(def_id)
+            && self.presentation.trivia.for_def(def_id).is_none()
+            && self.presentation.trivia.has_blank_line_before_def(def_id)
         {
             writer.newline();
         }
@@ -669,7 +685,11 @@ impl super::FaberCodegen<'_> {
         ordinal: u32,
         writer: &mut CodeWriter,
     ) {
-        if let Some(trivia) = self.trivia.for_union_shared_field(def_id, ordinal) {
+        if let Some(trivia) = self
+            .presentation
+            .trivia
+            .for_union_shared_field(def_id, ordinal)
+        {
             crate::trivia::write_leading_trivia(trivia, self.interner, writer);
         }
     }
@@ -873,7 +893,7 @@ impl super::FaberCodegen<'_> {
         // Authored `ordo` enumerations lower into the union-shaped HIR; the
         // presentation facts mark which items re-sugar with the `ordo`
         // vocabulary and their member discriminants.
-        let ordo_members = self.ordo_enums.get(&def_id);
+        let ordo_members = self.presentation.decls.ordo_enums.get(&def_id);
         // Enum variants are normalized to the block form that remains valid
         // for both plain variants and variants carrying named fields.
         writer.write(if ordo_members.is_some() {
@@ -914,10 +934,9 @@ impl super::FaberCodegen<'_> {
                     writer.write(&self.symbol_to_string(field.name));
                     writer.newline();
                 }
-                if e.variants
-                    .first()
-                    .is_none_or(|variant| self.trivia.for_def(variant.def_id).is_none())
-                {
+                if e.variants.first().is_none_or(|variant| {
+                    self.presentation.trivia.for_def(variant.def_id).is_none()
+                }) {
                     writer.newline();
                 }
             }

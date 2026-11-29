@@ -177,7 +177,10 @@ fn authored_exclusive_and_named_bounds_print_space_padded() {
         vec![literal_range("-2", "3", false)],
     );
     let mut codegen = fx.codegen();
-    codegen.authored_type_forms.insert(declared_site(1), form);
+    codegen
+        .presentation
+        .authored_type_forms
+        .insert(declared_site(1), form);
     assert_eq!(
         codegen
             .type_to_faber_at(
@@ -204,7 +207,10 @@ fn authored_exclusive_and_named_bounds_print_space_padded() {
         })],
     );
     let mut codegen = fx.codegen();
-    codegen.authored_type_forms.insert(declared_site(1), form);
+    codegen
+        .presentation
+        .authored_type_forms
+        .insert(declared_site(1), form);
     assert_eq!(
         codegen
             .type_to_faber_at(
@@ -231,7 +237,10 @@ fn authored_exclusive_and_named_bounds_print_space_padded() {
         })],
     );
     let mut codegen = fx.codegen();
-    codegen.authored_type_forms.insert(declared_site(1), form);
+    codegen
+        .presentation
+        .authored_type_forms
+        .insert(declared_site(1), form);
     assert_eq!(
         codegen
             .type_to_faber_at(
@@ -288,7 +297,10 @@ fn authored_ranged_float_preserves_its_bounds_and_glyph() {
         vec![literal_range("0.0", "1.0", false)],
     );
     let mut codegen = fx.codegen();
-    codegen.authored_type_forms.insert(declared_site(1), form);
+    codegen
+        .presentation
+        .authored_type_forms
+        .insert(declared_site(1), form);
     assert_eq!(
         codegen
             .type_to_faber_at(
@@ -361,9 +373,11 @@ fn ranged_int_width_round_trips_across_surfaces() {
     );
     let mut codegen = fx.codegen();
     codegen
+        .presentation
         .authored_type_forms
         .insert(declared_site(1), lit_form);
     codegen
+        .presentation
         .authored_type_forms
         .insert(declared_site(2), witness_form);
     assert_eq!(

@@ -10,6 +10,7 @@
 //! glyphs are fixed. All helpers return values without diagnostics or external side effects.
 //! Assignment glyph selection lives in `expr`, while accepted operator syntax lives in the parser.
 
+use crate::state::ExprWitnessFlags;
 use crate::surface::KeywordSurface;
 use radix_hir::{HirBinOp, HirExpression, HirExpressionKind, HirUnOp};
 use radix_lexer::TokenKind;
@@ -55,14 +56,20 @@ impl super::FaberCodegen<'_> {
             HirExpressionKind::MethodCall(_, name, type_args, args, _)
                 if type_args.is_empty()
                     && args.is_empty()
-                    && self.glyph_ids.contains(&expr.id)
+                    && self
+                        .presentation
+                        .expr_surface
+                        .has_flag(expr.id, ExprWitnessFlags::GLYPH)
                     && radix_lexer::MATH_PREFIX_KEYS.contains(&self.interner.resolve(*name)) =>
             {
                 12
             }
             // Extrema are method twins semantically but print at the additive tier.
             HirExpressionKind::MethodCall(_, name, type_args, args, _)
-                if self.glyph_ids.contains(&expr.id)
+                if self
+                    .presentation
+                    .expr_surface
+                    .has_flag(expr.id, ExprWitnessFlags::GLYPH)
                     && type_args.is_empty()
                     && args.len() == 1
                     && matches!(self.interner.resolve(*name), "maximus" | "minimus") =>

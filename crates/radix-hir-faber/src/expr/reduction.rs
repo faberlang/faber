@@ -1,0 +1,756 @@
+//! Reduction, carried-state reduction, scan, and sort expression emission.
+//!
+//! Covers `Reduction`, `CarriedReduce`, `Scan`, `Sort`, paired binder/body clauses,
+//! carried-reduction nest unwrapping, and scan binder conversion recovery.
+
+use super::EmitEnv;
+use super::loops::{
+    implied_range_parts, loop_binder_keyword, project_step_facts_onto_authored_body,
+    write_loop_binder_marker,
+};
+use crate::state::ExprWitnessFlags;
+use crate::surface::KeywordSurface;
+use radix_codegen_shared::{CodeWriter, CodegenError};
+use radix_diagnostics::DiagnosticArg;
+use radix_hir::{
+    DefId, HirBlock, HirConversioTarget, HirExpression, HirExpressionKind, HirId, HirIteraMode,
+    HirLocal, HirOwnerRef, HirReductionOp, HirScanTotal, HirSortSource, HirStatementKind,
+    HirTypeSite, HirTypeSlot,
+};
+use radix_lexer::{Symbol, TokenKind};
+
+/// Borrowed payload of a `CarriedReduce` expression.
+#[derive(Clone, Copy)]
+pub(super) struct CarriedReduceSpec<'a> {
+    pub(super) init: &'a HirExpression,
+    pub(super) carry: (DefId, Symbol),
+    pub(super) levels: usize,
+    pub(super) nest: &'a HirExpression,
+}
+
+/// Paired binder, filter, and body clause shared by `Reduction` and `Sort`.
+///
+/// Only constructed when both binder and body are present, making half-present
+/// clauses unrepresentable.
+struct BinderBodyClause<'a> {
+    binder: Symbol,
+    extra_binders: &'a [(DefId, Symbol)],
+    filter: Option<&'a HirExpression>,
+    body: &'a HirBlock,
+    mutable: bool,
+    allow_compact_therefore: bool,
+}
+
+/// Source clause extracted from one level of a carried-state reduction nest.
+enum CarriedLevelSource<'a> {
+    /// Ordinary single-source `from` / `ref` / `range` (or implied-range) clause.
+    Single {
+        mode: HirIteraMode,
+        iter: &'a HirExpression,
+    },
+    /// Lockstep `from s0 and s1 ...` series.
+    Lockstep(&'a [HirExpression]),
+    /// Legacy comma-separated range product.
+    Ranges(&'a [HirExpression]),
+}
+
+/// Binder shape extracted from one level of a carried-state reduction nest.
+enum CarriedLevelBinder<'a> {
+    /// Single element binder (possibly synthetic when authored as `?` or omitted).
+    Single(Symbol),
+    /// Authored array/object destructuring pattern re-sugared from leading locals.
+    Destructure(&'a radix_hir::HirDestructurePattern),
+    /// Lockstep binder series joined with `cum`.
+    Lockstep(&'a [(DefId, Symbol)]),
+    /// Range-product binder series joined with `,`.
+    Ranges(&'a [(DefId, Symbol)]),
+}
+
+/// One level of a carried-state reduction head rebuilt from `levels`/`nest`.
+struct CarriedReduceLevel<'a> {
+    source: CarriedLevelSource<'a>,
+    coordinates: Vec<(DefId, Symbol)>,
+    binder: CarriedLevelBinder<'a>,
+    mutable: bool,
+}
+
+/// Leaf body of a carried-state reduction together with the statement offset
+/// past any re-sugared destructuring locals.
+enum CarriedLeafBody<'a> {
+    Borrowed(&'a HirBlock, usize),
+    Owned(HirBlock, usize),
+}
+
+impl CarriedLeafBody<'_> {
+    fn as_parts(&self) -> (&HirBlock, usize) {
+        match self {
+            Self::Borrowed(block, start) => (block, *start),
+            Self::Owned(block, start) => (block, *start),
+        }
+    }
+}
+
+/// Result of extracting one loop level during carried-reduce nest collection.
+struct CollectedStep<'a> {
+    level: CarriedReduceLevel<'a>,
+    body: CarriedLeafBody<'a>,
+    next_nest: Option<&'a HirExpression>,
+}
+
+impl crate::FaberCodegen<'_> {
+    /// Emit a `Reduction` expression (`∑`/`∏`/`∀`/`∃` or `reducta via <op> ...`).
+    pub(super) fn write_reduction_expr<S: KeywordSurface>(
+        &self,
+        expr: &HirExpression,
+        env: &EmitEnv<'_, S>,
+        writer: &mut CodeWriter,
+    ) {
+        let HirExpressionKind::Reduction {
+            op,
+            source,
+            lockstep,
+            coordinates,
+            group,
+            filum: thread_clause,
+            binding,
+            filter,
+            body,
+            identity,
+            mutable,
+            ..
+        } = &expr.kind
+        else {
+            return;
+        };
+
+        self.write_reduction_head(*op, body.is_some() || filter.is_some(), env.surface, writer);
+        writer.write(" ");
+        self.write_reduction_source(source, true, env, writer);
+        for extra in lockstep {
+            writer.write(" ");
+            writer.write(env.surface.keyword(TokenKind::Et));
+            writer.write(" ");
+            self.write_reduction_source(&extra.source, false, env, writer);
+        }
+        self.write_apud_coordinates(coordinates, env.surface, writer);
+        if let Some(group) = group {
+            writer.write(" ");
+            writer.write(env.surface.contextual_keyword("pro"));
+            writer.write(" ");
+            self.write_expr_prec_env(group, 12, env, writer);
+        }
+        self.write_thread_clause(*thread_clause, env.surface, writer);
+        let extra_binders: Vec<(DefId, Symbol)> =
+            lockstep.iter().map(|item| item.binding).collect();
+        if let (Some((_, binder)), Some(body)) = (*binding, body.as_ref()) {
+            self.write_binder_body_clause(
+                &BinderBodyClause {
+                    binder,
+                    extra_binders: &extra_binders,
+                    filter: filter.as_deref(),
+                    body,
+                    mutable: *mutable,
+                    allow_compact_therefore: identity.is_none(),
+                },
+                env,
+                writer,
+            );
+        }
+        if let Some(identity) = identity {
+            writer.write(" ");
+            writer.write(env.surface.contextual_keyword("vel"));
+            // A grouped extremum's fill was authored as `coalesce each`.
+            if self
+                .presentation
+                .expr_surface
+                .has_flag(expr.id, ExprWitnessFlags::COALESCE_EACH)
+            {
+                writer.write(" ");
+                writer.write(env.surface.contextual_keyword("singula"));
+            }
+            writer.write(" ");
+            self.write_expr_env(identity, env, writer);
+        }
+    }
+
+    /// Emit the reduction head glyph (`∑`/`∏`/`∀`/`∃`) or `reducta via <op>`.
+    fn write_reduction_head(
+        &self,
+        op: HirReductionOp,
+        has_body_or_filter: bool,
+        surface: &impl KeywordSurface,
+        writer: &mut CodeWriter,
+    ) {
+        let glyph = has_body_or_filter.then_some(op).and_then(|op| match op {
+            HirReductionOp::Sum => Some("∑"),
+            HirReductionOp::Product => Some("∏"),
+            HirReductionOp::All => Some("∀"),
+            HirReductionOp::Any => Some("∃"),
+            _ => None,
+        });
+        if let Some(glyph) = glyph {
+            writer.write(glyph);
+            return;
+        }
+        writer.write(surface.contextual_keyword("reducta"));
+        writer.write(" ");
+        writer.write(surface.keyword(TokenKind::Via));
+        writer.write(" ");
+        writer.write(surface.contextual_keyword(op.keyword_key()));
+    }
+
+    /// Emit a primary (`with_from = true`) or lockstep reduction source clause.
+    fn write_reduction_source<S: KeywordSurface>(
+        &self,
+        source: &HirExpression,
+        with_from: bool,
+        env: &EmitEnv<'_, S>,
+        writer: &mut CodeWriter,
+    ) {
+        if let Some((kind, end, step)) = implied_range_parts(source) {
+            // Reduction heads admit unary expressions, not bare binary bounds.
+            self.write_implied_range_clause(kind, end, step, 12, env, writer);
+            return;
+        }
+        if with_from {
+            writer.write(env.surface.keyword(TokenKind::Ex));
+            writer.write(" ");
+        }
+        self.write_expr_prec_env(source, 12, env, writer);
+    }
+
+    /// Emit a `Scan` expression, restoring any lowered binder head conversion.
+    pub(super) fn write_scan_expr<S: KeywordSurface>(
+        &self,
+        expr: &HirExpression,
+        env: &EmitEnv<'_, S>,
+        writer: &mut CodeWriter,
+    ) {
+        let HirExpressionKind::Scan {
+            op,
+            total,
+            source,
+            coordinates,
+            group,
+            order,
+            binding,
+            body,
+            ..
+        } = &expr.kind
+        else {
+            return;
+        };
+        let conversion = self.find_scan_binder_conversion(expr.id, body);
+        writer.write(env.surface.contextual_keyword("scan"));
+        writer.write(" ");
+        writer.write(env.surface.keyword(TokenKind::Via));
+        writer.write(" ");
+        writer.write(env.surface.contextual_keyword(op.keyword_key()));
+        if !matches!(total, HirScanTotal::Inclusive) {
+            writer.write(" ");
+            writer.write(env.surface.contextual_keyword("scan_total"));
+            writer.write(" ");
+            writer.write(env.surface.contextual_keyword(total.keyword_key()));
+        }
+        writer.write(" ");
+        writer.write(env.surface.keyword(TokenKind::Ex));
+        writer.write(" ");
+        self.write_expr_prec_env(source, 12, env, writer);
+        self.write_apud_coordinates(coordinates, env.surface, writer);
+        if let Some(group) = group {
+            writer.write(" ");
+            writer.write(env.surface.contextual_keyword("pro"));
+            writer.write(" ");
+            self.write_expr_prec_env(group, 12, env, writer);
+        }
+        writer.write(" ");
+        writer.write(env.surface.contextual_keyword("scan_order"));
+        writer.write(" ");
+        writer.write(env.surface.contextual_keyword(order.keyword_key()));
+        // The grammar requires `thread lane` on every scan, so the clause is unconditional.
+        self.write_thread_clause(true, env.surface, writer);
+        writer.write(" ");
+        writer.write(loop_binder_keyword(false, env.surface));
+        writer.write(" ");
+        writer.write(&self.symbol_to_string(conversion.map_or(binding.1, |(local, _)| local.name)));
+        if let Some((_, conversion_expr)) = conversion {
+            writer.write(" ↦ ");
+            self.write_scan_conversion_tail(conversion_expr, env, writer);
+        }
+        writer.writeln(" {");
+        writer.indented(|writer| {
+            self.write_scan_body(body, conversion.map(|(local, _)| local.def_id), env, writer);
+            self.write_block_end_trivia(body, writer);
+        });
+        writer.write("}");
+    }
+
+    /// Find the lowered local carrying a scan head conversion, when witnessed in presentation.
+    fn find_scan_binder_conversion<'a>(
+        &self,
+        expr_id: HirId,
+        body: &'a HirBlock,
+    ) -> Option<(&'a HirLocal, &'a HirExpression)> {
+        let local_id = *self
+            .presentation
+            .loops
+            .scan_binder_conversions
+            .get(&expr_id)?;
+        body.statements.iter().find_map(|statement| {
+            let HirStatementKind::Local(local) = &statement.kind else {
+                return None;
+            };
+            if local.def_id != local_id {
+                return None;
+            }
+            let init = local.init.as_ref()?;
+            matches!(init.kind, HirExpressionKind::Conversio { .. }).then_some((local, init))
+        })
+    }
+
+    /// Emit the body of a `Scan`, filtering out a re-sugared head conversion local if present.
+    fn write_scan_body<S: KeywordSurface>(
+        &self,
+        body: &HirBlock,
+        skip_local: Option<DefId>,
+        env: &EmitEnv<'_, S>,
+        writer: &mut CodeWriter,
+    ) {
+        let Some(skip_id) = skip_local else {
+            self.write_block(body, env.names, env.surface, writer);
+            return;
+        };
+        let mut authored_body = body.clone();
+        authored_body.statements.retain(|statement| {
+            !matches!(
+                &statement.kind,
+                HirStatementKind::Local(candidate) if candidate.def_id == skip_id
+            )
+        });
+        self.write_block(&authored_body, env.names, env.surface, writer);
+    }
+
+    /// Emit only the target and policy tail of a scan binder's lowered conversion.
+    fn write_scan_conversion_tail<S: KeywordSurface>(
+        &self,
+        expr: &HirExpression,
+        env: &EmitEnv<'_, S>,
+        writer: &mut CodeWriter,
+    ) {
+        let HirExpressionKind::Conversio {
+            target,
+            params,
+            recovery,
+            ..
+        } = &expr.kind
+        else {
+            return;
+        };
+        let HirConversioTarget::Type(ty) = *target;
+        let site = HirTypeSite {
+            owner: HirOwnerRef::Hir(expr.id),
+            slot: HirTypeSlot::ConversionTarget,
+        };
+        let mut target_str = self.render_type_at(&site, ty, env.names, env.surface);
+        if let Some(hint) = params.first() {
+            target_str.push(' ');
+            target_str.push_str(env.surface.keyword(TokenKind::Via));
+            target_str.push(' ');
+            target_str.push_str(&self.conversion_hint_spelling(*hint, env.surface));
+        }
+        writer.write(&target_str);
+        if let Some(recovery) = recovery {
+            writer.write(" ⊥ ");
+            self.write_expr_prec_env(recovery, 12, env, writer);
+        }
+    }
+
+    /// Emit a `Sort` expression (`ordinata via <dir> ex/de <source> [binder body]`).
+    pub(super) fn write_sort_expr<S: KeywordSurface>(
+        &self,
+        expr: &HirExpression,
+        env: &EmitEnv<'_, S>,
+        writer: &mut CodeWriter,
+    ) {
+        let HirExpressionKind::Sort {
+            direction,
+            source_mode,
+            source,
+            binding,
+            body,
+            mutable,
+        } = &expr.kind
+        else {
+            return;
+        };
+        writer.write(env.surface.contextual_keyword("ordinata"));
+        writer.write(" ");
+        writer.write(env.surface.keyword(TokenKind::Via));
+        writer.write(" ");
+        writer.write(env.surface.contextual_keyword(direction.keyword_key()));
+        writer.write(" ");
+        writer.write(env.surface.keyword(match source_mode {
+            HirSortSource::Values => TokenKind::Ex,
+            HirSortSource::Keys => TokenKind::De,
+        }));
+        writer.write(" ");
+        self.write_expr_prec_env(source, 12, env, writer);
+        if let (Some((_, binder)), Some(body)) = (*binding, body.as_ref()) {
+            self.write_binder_body_clause(
+                &BinderBodyClause {
+                    binder,
+                    extra_binders: &[],
+                    filter: None,
+                    body,
+                    mutable: *mutable,
+                    allow_compact_therefore: false,
+                },
+                env,
+                writer,
+            );
+        }
+    }
+
+    /// Emit the paired binder/body tail of a reduction or sort.
+    fn write_binder_body_clause<S: KeywordSurface>(
+        &self,
+        clause: &BinderBodyClause<'_>,
+        env: &EmitEnv<'_, S>,
+        writer: &mut CodeWriter,
+    ) {
+        writer.write(" ");
+        writer.write(loop_binder_keyword(clause.mutable, env.surface));
+        writer.write(" ");
+        writer.write(&self.symbol_to_string(clause.binder));
+        for &(_, extra) in clause.extra_binders {
+            writer.write(" ");
+            writer.write(env.surface.keyword(TokenKind::Et));
+            writer.write(" ");
+            writer.write(&self.symbol_to_string(extra));
+        }
+        if let Some(filter) = clause.filter {
+            writer.write(" ");
+            writer.write(env.surface.keyword(TokenKind::Si));
+            writer.write(" ");
+            self.write_expr_env(filter, env, writer);
+        }
+        if clause.allow_compact_therefore
+            && let Some(compact_expr) = self.ergo_return_expr(clause.body)
+        {
+            writer.write(" ∴ ");
+            self.write_expr_env(compact_expr, env, writer);
+            return;
+        }
+        writer.writeln(" {");
+        writer.indented(|writer| {
+            self.write_block(clause.body, env.names, env.surface, writer);
+            self.write_block_end_trivia(clause.body, writer);
+        });
+        writer.write("}");
+    }
+
+    /// Walk `levels` nested loop nodes of a `CarriedReduce` to recover each
+    /// head clause, its `apud` coordinates, its binder shape, and the leaf body.
+    fn collect_carried_reduce_levels<'a>(
+        &'a self,
+        nest: &'a HirExpression,
+        levels: usize,
+    ) -> Option<(Vec<CarriedReduceLevel<'a>>, CarriedLeafBody<'a>)> {
+        if levels == 0 {
+            return None;
+        }
+        let mut collected = Vec::with_capacity(levels);
+        let mut current = nest;
+        for depth in 0..levels {
+            let is_leaf = depth + 1 == levels;
+            let step = self.collect_carried_reduce_step(current, is_leaf)?;
+            collected.push(step.level);
+            if is_leaf {
+                return Some((collected, step.body));
+            }
+            current = step.next_nest?;
+        }
+        None
+    }
+
+    /// Extract one loop level from `current` during carried-reduce nest unwrapping.
+    fn collect_carried_reduce_step<'a>(
+        &'a self,
+        current: &'a HirExpression,
+        is_leaf: bool,
+    ) -> Option<CollectedStep<'a>> {
+        match &current.kind {
+            HirExpressionKind::Itera { .. } => self.collect_carried_itera_step(current, is_leaf),
+            HirExpressionKind::IteraLockstep {
+                sources,
+                coordinates,
+                bindings,
+                body,
+                mutable,
+                ..
+            } => Some(CollectedStep {
+                level: CarriedReduceLevel {
+                    source: CarriedLevelSource::Lockstep(sources),
+                    coordinates: coordinates.clone(),
+                    binder: CarriedLevelBinder::Lockstep(bindings),
+                    mutable: *mutable,
+                },
+                body: CarriedLeafBody::Borrowed(body, 0),
+                next_nest: (!is_leaf)
+                    .then(|| single_nested_loop_expr(body, 0))
+                    .flatten(),
+            }),
+            HirExpressionKind::IteraRange {
+                ranges,
+                bindings,
+                body,
+                mutable,
+                ..
+            } => Some(CollectedStep {
+                level: CarriedReduceLevel {
+                    source: CarriedLevelSource::Ranges(ranges),
+                    coordinates: Vec::new(),
+                    binder: CarriedLevelBinder::Ranges(bindings),
+                    mutable: *mutable,
+                },
+                body: CarriedLeafBody::Borrowed(body, 0),
+                next_nest: (!is_leaf)
+                    .then(|| single_nested_loop_expr(body, 0))
+                    .flatten(),
+            }),
+            HirExpressionKind::IteraCampi {
+                source,
+                name_binding,
+                name_binding_name,
+                value_binding_name,
+                authored_body,
+                steps,
+                ..
+            } => {
+                let body = if is_leaf && !steps.is_empty() {
+                    CarriedLeafBody::Owned(
+                        project_step_facts_onto_authored_body(authored_body, steps),
+                        0,
+                    )
+                } else {
+                    CarriedLeafBody::Borrowed(authored_body, 0)
+                };
+                Some(CollectedStep {
+                    level: CarriedReduceLevel {
+                        source: CarriedLevelSource::Single {
+                            mode: HirIteraMode::Ex,
+                            iter: source,
+                        },
+                        coordinates: vec![(*name_binding, *name_binding_name)],
+                        binder: CarriedLevelBinder::Single(*value_binding_name),
+                        mutable: false,
+                    },
+                    body,
+                    next_nest: (!is_leaf)
+                        .then(|| single_nested_loop_expr(authored_body, 0))
+                        .flatten(),
+                })
+            }
+            _ => None,
+        }
+    }
+
+    /// Extract one `Itera` level, handling synthesized range coordinates and destructuring runs.
+    fn collect_carried_itera_step<'a>(
+        &'a self,
+        current: &'a HirExpression,
+        is_leaf: bool,
+    ) -> Option<CollectedStep<'a>> {
+        let HirExpressionKind::Itera {
+            mode,
+            coordinates,
+            binding,
+            binding_name,
+            iter,
+            body,
+            mutable,
+            ..
+        } = &current.kind
+        else {
+            return None;
+        };
+        let range_witness = self.range_coord_for(current);
+        let range_skip = usize::from(range_witness.is_some());
+        let destructure = self
+            .is_synthetic_itera_binder(*binding_name)
+            .then(|| self.destructure_run(&body.statements[range_skip..]))
+            .flatten()
+            .filter(|(_, subject)| {
+                matches!(subject.kind, HirExpressionKind::Path(def_id) if def_id == *binding)
+            });
+        let start = range_skip + destructure.map_or(0, |(binding, _)| binding.stmt_ids.len());
+        let binder = match destructure {
+            Some((binding, _)) => CarriedLevelBinder::Destructure(&binding.pattern),
+            None => CarriedLevelBinder::Single(*binding_name),
+        };
+        let mut level_coordinates = coordinates.clone();
+        if let Some(witness) = range_witness {
+            level_coordinates.push((witness.local, witness.name));
+        }
+        Some(CollectedStep {
+            level: CarriedReduceLevel {
+                source: CarriedLevelSource::Single { mode: *mode, iter },
+                coordinates: level_coordinates,
+                binder,
+                mutable: *mutable,
+            },
+            body: CarriedLeafBody::Borrowed(body, start),
+            next_nest: (!is_leaf)
+                .then(|| single_nested_loop_expr(body, start))
+                .flatten(),
+        })
+    }
+
+    /// Re-emit `reduce <clauses> [at [...]] carry <init> as <carry> [let <binders>] { <body> }`.
+    pub(super) fn write_carried_reduce_expr<S: KeywordSurface>(
+        &self,
+        spec: CarriedReduceSpec<'_>,
+        env: &EmitEnv<'_, S>,
+        writer: &mut CodeWriter,
+    ) {
+        let Some((collected, leaf)) = self.collect_carried_reduce_levels(spec.nest, spec.levels)
+        else {
+            self.record_type_emission_error(CodegenError::impossible(
+                "carried-state reduction nest does not match declared head depth",
+                vec![DiagnosticArg::new("issue", "carried_reduce_malformed_nest")],
+            ));
+            return;
+        };
+
+        writer.write(env.surface.contextual_keyword("reducta"));
+        writer.write(" ");
+        for (index, level) in collected.iter().enumerate() {
+            if index > 0 {
+                writer.write(", ");
+            }
+            self.write_carried_level_source(&level.source, env, writer);
+        }
+
+        let coordinates: Vec<(DefId, Symbol)> = collected
+            .iter()
+            .flat_map(|level| level.coordinates.iter().copied())
+            .collect();
+        self.write_apud_coordinates(&coordinates, env.surface, writer);
+
+        writer.write(" ");
+        writer.write(env.surface.contextual_keyword("fer"));
+        writer.write(" ");
+        self.write_expr_env(spec.init, env, writer);
+        writer.write(" ");
+        writer.write(env.surface.keyword(TokenKind::Ut));
+        writer.write(" ");
+        let carry_sym = Self::resolved_binding_symbol(spec.carry.0, spec.carry.1, env.names);
+        writer.write(&self.symbol_to_string(carry_sym));
+
+        if self.carried_levels_have_authored_binder(&collected) {
+            let mutable = collected.iter().any(|level| level.mutable);
+            writer.write(" ");
+            write_loop_binder_marker(writer, mutable, env.surface);
+            writer.write(" ");
+            for (index, level) in collected.iter().enumerate() {
+                if index > 0 {
+                    writer.write(", ");
+                }
+                self.write_carried_level_binder(&level.binder, env.surface, writer);
+            }
+        }
+
+        let (leaf_body, leaf_start) = leaf.as_parts();
+        writer.writeln(" {");
+        writer.indented(|writer| {
+            self.write_block_from(leaf_body, leaf_start, env.names, env.surface, writer);
+            self.write_block_end_trivia(leaf_body, writer);
+        });
+        writer.write("}");
+    }
+
+    /// Whether any collected carried-reduce level carries a non-synthetic authored binder.
+    fn carried_levels_have_authored_binder(&self, levels: &[CarriedReduceLevel<'_>]) -> bool {
+        levels.iter().any(|level| match &level.binder {
+            CarriedLevelBinder::Single(name) => !self.is_synthetic_itera_binder(*name),
+            CarriedLevelBinder::Destructure(_) => true,
+            CarriedLevelBinder::Lockstep(bindings) | CarriedLevelBinder::Ranges(bindings) => {
+                bindings
+                    .iter()
+                    .any(|(_, name)| !self.is_synthetic_itera_binder(*name))
+            }
+        })
+    }
+
+    /// Emit one clause's source head for a carried-state reduction.
+    fn write_carried_level_source<S: KeywordSurface>(
+        &self,
+        source: &CarriedLevelSource<'_>,
+        env: &EmitEnv<'_, S>,
+        writer: &mut CodeWriter,
+    ) {
+        match source {
+            CarriedLevelSource::Single { mode, iter } => {
+                self.write_itera_clause_source(*mode, iter, env, writer);
+            }
+            CarriedLevelSource::Lockstep(sources) => {
+                writer.write(env.surface.keyword(TokenKind::Ex));
+                writer.write(" ");
+                for (index, item) in sources.iter().enumerate() {
+                    if index > 0 {
+                        writer.write(" ");
+                        writer.write(env.surface.contextual_keyword("cum"));
+                        writer.write(" ");
+                    }
+                    self.write_expr_env(item, env, writer);
+                }
+            }
+            CarriedLevelSource::Ranges(ranges) => {
+                for (index, range) in ranges.iter().enumerate() {
+                    if index > 0 {
+                        writer.write(", ");
+                    }
+                    writer.write(env.surface.contextual_keyword("ab"));
+                    writer.write(" ");
+                    self.write_expr_env(range, env, writer);
+                }
+            }
+        }
+    }
+
+    /// Emit one clause's binder group for a carried-state reduction.
+    fn write_carried_level_binder(
+        &self,
+        binder: &CarriedLevelBinder<'_>,
+        surface: &impl KeywordSurface,
+        writer: &mut CodeWriter,
+    ) {
+        match binder {
+            CarriedLevelBinder::Single(name) => self.write_binder_symbol(*name, writer),
+            CarriedLevelBinder::Destructure(pattern) => {
+                self.write_destructure_pattern(pattern, surface, writer);
+            }
+            CarriedLevelBinder::Lockstep(bindings) => {
+                let sep = format!(" {} ", surface.contextual_keyword("cum"));
+                self.write_separated_binders(bindings, &sep, writer);
+            }
+            CarriedLevelBinder::Ranges(bindings) => {
+                self.write_separated_binders(bindings, ", ", writer);
+            }
+        }
+    }
+}
+
+/// Extract the sole nested loop expression after `start` leading statements in a block.
+fn single_nested_loop_expr(block: &HirBlock, start: usize) -> Option<&HirExpression> {
+    if block.expr.is_some() {
+        return None;
+    }
+    let [statement] = block.statements.get(start..)? else {
+        return None;
+    };
+    let HirStatementKind::Expr(nested) = &statement.kind else {
+        return None;
+    };
+    Some(nested)
+}

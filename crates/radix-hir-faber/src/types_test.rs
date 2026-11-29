@@ -135,7 +135,8 @@ fn type_to_faber_prints_imported_qualified_spelling() {
     let type_id = types.intern(Type::Struct(DefId(0x9000_0001)));
     let mut codegen = FaberCodegen::new(&types, &interner);
     codegen
-        .imported_type_spellings
+        .imported
+        .types
         .insert(type_id, "base.Vector3".to_owned());
     assert_eq!(
         codegen.type_to_faber(type_id, &names, &surface),
@@ -469,7 +470,8 @@ fn imported_variant_pattern_uses_qualified_spelling() {
     let variant_def = DefId(0x9000_0001);
     let mut codegen = FaberCodegen::new(&types, &interner);
     codegen
-        .imported_def_spellings
+        .imported
+        .defs
         .insert(variant_def, "manifestum.Cognita".to_owned());
     codegen.write_pattern(
         &HirPattern::Variant(variant_def, Vec::new()),

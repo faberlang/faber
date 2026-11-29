@@ -44,9 +44,13 @@ fn variant_constructions_use_the_token_keyword_with_and_without_fields() {
         for spelling in [None, Some("Outcome.Done"), Some("remote.Outcome.Done")] {
             for with_fields in [false, true] {
                 let mut codegen = FaberCodegen::new(&types, &interner);
-                codegen.variant_def_ids.insert(variant_def);
+                codegen
+                    .module_defs
+                    .mark(variant_def, crate::state::ModuleDefFlags::VARIANT_DEF);
                 if let Some(spelling) = spelling {
                     codegen
+                        .presentation
+                        .decls
                         .authored_variant_spellings
                         .insert(variant_def, spelling.to_owned());
                 }
@@ -86,7 +90,9 @@ fn positional_variant_arguments_keep_the_call_form() {
     let names = FxHashMap::from_iter([(variant_def, variant_name)]);
 
     let mut codegen = FaberCodegen::new(&types, &interner);
-    codegen.variant_def_ids.insert(variant_def);
+    codegen
+        .module_defs
+        .mark(variant_def, crate::state::ModuleDefFlags::VARIANT_DEF);
     let fields = vec![HirCallArg {
         name: None,
         spread: false,
@@ -115,8 +121,12 @@ fn variant_value_paths_with_authored_spellings_stay_bare() {
     for keyword in ["variant", "构造"] {
         for spelling in ["Outcome.Done", "remote.Outcome.Done"] {
             let mut codegen = FaberCodegen::new(&types, &interner);
-            codegen.variant_def_ids.insert(variant_def);
             codegen
+                .module_defs
+                .mark(variant_def, crate::state::ModuleDefFlags::VARIANT_DEF);
+            codegen
+                .presentation
+                .decls
                 .authored_variant_spellings
                 .insert(variant_def, spelling.to_owned());
             let mut writer = CodeWriter::new();

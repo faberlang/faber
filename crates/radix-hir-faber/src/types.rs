@@ -346,7 +346,8 @@ impl super::FaberCodegen<'_> {
                 surface.type_surface(binding).to_owned()
             }
             Type::Struct(def_id) | Type::Enum(def_id) | Type::Interface(def_id) => self
-                .imported_type_spellings
+                .imported
+                .types
                 .get(&type_id)
                 .cloned()
                 .unwrap_or_else(|| self.name_for_def(*def_id, names)),
@@ -557,7 +558,7 @@ impl super::FaberCodegen<'_> {
         names: &FxHashMap<DefId, Symbol>,
         surface: &impl KeywordSurface,
     ) -> Result<String, CodegenError> {
-        let Some(form) = self.authored_type_forms.get(site) else {
+        let Some(form) = self.presentation.authored_type_forms.get(site) else {
             return Ok(self.type_to_faber(type_id, names, surface));
         };
         // Equal-looking types can share spellings while carrying different presentation trees.
@@ -1582,7 +1583,7 @@ impl super::FaberCodegen<'_> {
     /// semantic tuple. A returned symbol belongs to the generator's interner. This lookup does not
     /// validate the form's witness or inspect the interner.
     pub(super) fn authored_element_label(&self, site: &HirTypeSite) -> Option<Symbol> {
-        self.authored_type_forms.get(site)?.label
+        self.presentation.authored_type_forms.get(site)?.label
     }
 
     /// Render exactly `count` type children, prefixing labels (`iuncta<gx: int, gw: int>`).

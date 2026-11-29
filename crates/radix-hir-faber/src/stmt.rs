@@ -16,6 +16,7 @@
 //! buffered output on error. There is no filesystem access, process launch, or diagnostic I/O;
 //! expression precedence and literal spelling remain owned by `ops`, `expr`, and `literal`.
 
+use crate::state::DefWitnessFlags;
 use crate::surface::KeywordSurface;
 use handroll::FxHashMap;
 use radix_codegen_shared::CodeWriter;
@@ -99,7 +100,7 @@ impl super::FaberCodegen<'_> {
     /// stay braced (compact joints have no comment slot). Sharing one lookup
     /// between the gate and the emission keeps them from drifting.
     pub(super) fn ergo_return_expr<'a>(&self, block: &'a HirBlock) -> Option<&'a HirExpression> {
-        if self.trivia.block_has_trivia(block) {
+        if self.presentation.trivia.block_has_trivia(block) {
             return None;
         }
         self.return_expr(block)
@@ -109,7 +110,7 @@ impl super::FaberCodegen<'_> {
     /// brace. Synthesized blocks (no authored end) render nothing.
     pub(super) fn write_block_end_trivia(&self, block: &HirBlock, writer: &mut CodeWriter) {
         if let Some(end) = &block.end
-            && let Some(trivia) = self.trivia.for_anchor(&end.id)
+            && let Some(trivia) = self.presentation.trivia.for_anchor(&end.id)
         {
             crate::trivia::write_leading_trivia(trivia, self.interner, writer);
         }
@@ -217,6 +218,7 @@ impl super::FaberCodegen<'_> {
     ) {
         writer.newline();
         if self
+            .presentation
             .trivia
             .for_continuation_def(catch.binding_def_id)
             .is_some()
@@ -312,7 +314,7 @@ impl super::FaberCodegen<'_> {
         if then_block.expr.is_some() || then_block.statements.len() != 1 {
             return false;
         }
-        if self.trivia.block_has_trivia(then_block) {
+        if self.presentation.trivia.block_has_trivia(then_block) {
             return false;
         }
         let HirStatementKind::Expr(expr) = &then_block.statements[0].kind else {
@@ -381,8 +383,8 @@ impl super::FaberCodegen<'_> {
         else_block: Option<&'a HirBlock>,
     ) -> Option<(&'a HirExpression, &'a HirExpression)> {
         let else_block = else_block?;
-        if self.trivia.block_has_trivia(then_block)
-            || self.trivia.block_has_trivia(else_block)
+        if self.presentation.trivia.block_has_trivia(then_block)
+            || self.presentation.trivia.block_has_trivia(else_block)
             || self.as_sin_branch(else_block).is_some()
         {
             return None;
@@ -519,7 +521,7 @@ impl super::FaberCodegen<'_> {
             let separate = preceding_block;
             if separate {
                 writer.newline();
-            } else if self.trivia.for_hir(expr.id).is_none() {
+            } else if self.presentation.trivia.for_hir(expr.id).is_none() {
                 self.write_authored_blank_line(expr.id, start < block.statements.len(), writer);
             }
             self.write_statement_trivia_at_boundary(
@@ -637,7 +639,7 @@ impl super::FaberCodegen<'_> {
             .map(|expr| expr.id)
             .or_else(|| block.statements.first().map(|stmt| stmt.id));
         if let Some(owner) = owner
-            && self.trivia.for_continuation(owner).is_some()
+            && self.presentation.trivia.for_continuation(owner).is_some()
         {
             writer.newline();
             self.write_hir_continuation_trivia(owner, writer);
@@ -646,7 +648,7 @@ impl super::FaberCodegen<'_> {
 
     /// Emit a link comment run without choosing the preceding line boundary.
     pub(super) fn write_hir_continuation_trivia(&self, id: HirId, writer: &mut CodeWriter) -> bool {
-        let Some(trivia) = self.trivia.for_continuation(id) else {
+        let Some(trivia) = self.presentation.trivia.for_continuation(id) else {
             return false;
         };
         self.write_trivia_at_boundary(trivia, true, true, writer);
@@ -659,7 +661,11 @@ impl super::FaberCodegen<'_> {
         catch: &radix_hir::HirCape,
         writer: &mut CodeWriter,
     ) -> bool {
-        let Some(trivia) = self.trivia.for_continuation_def(catch.binding_def_id) else {
+        let Some(trivia) = self
+            .presentation
+            .trivia
+            .for_continuation_def(catch.binding_def_id)
+        else {
             return false;
         };
         self.write_trivia_at_boundary(trivia, true, true, writer);
@@ -674,7 +680,7 @@ impl super::FaberCodegen<'_> {
         trim_trailing: bool,
         writer: &mut CodeWriter,
     ) {
-        if let Some(trivia) = self.trivia.for_hir(id) {
+        if let Some(trivia) = self.presentation.trivia.for_hir(id) {
             self.write_trivia_at_boundary(trivia, trim_leading, trim_trailing, writer);
         }
     }
@@ -718,8 +724,8 @@ impl super::FaberCodegen<'_> {
     /// have no blank-line slot.
     fn write_authored_blank_line(&self, id: HirId, follows_node: bool, writer: &mut CodeWriter) {
         if follows_node
-            && self.trivia.for_hir(id).is_none()
-            && self.trivia.has_blank_line_before(id)
+            && self.presentation.trivia.for_hir(id).is_none()
+            && self.presentation.trivia.has_blank_line_before(id)
         {
             writer.newline();
         }
@@ -738,7 +744,7 @@ impl super::FaberCodegen<'_> {
         stmts: &'s [HirStatement],
     ) -> Option<(&'s radix_hir::HirDestructureBinding, &'s HirExpression)> {
         let first = stmts.first()?;
-        let binding = self.destructure_bindings.get(&first.id)?;
+        let binding = self.presentation.bindings.destructures.get(&first.id)?;
         let run = stmts.get(..binding.stmt_ids.len())?;
         if !run
             .iter()
@@ -827,7 +833,7 @@ impl super::FaberCodegen<'_> {
             HirStatementKind::Expr(expr) => {
                 // Authored discard binding (`sit T ? ← expr` or `sit T ? ↢ future`):
                 // lowering drops the declaration, so presentation facts restore it.
-                if let Some(discard) = self.discard_bindings.get(&expr.id) {
+                if let Some(discard) = self.presentation.bindings.discards.get(&expr.id) {
                     let keyword = match (discard.is_await, discard.mutable) {
                         (true, false) => surface.contextual_keyword("sit"),
                         (true, true) => surface.contextual_keyword("varia"),
@@ -999,11 +1005,17 @@ impl super::FaberCodegen<'_> {
             writer.newline();
             return;
         }
-        let await_assignment = self.await_assignment_bindings.contains(&local.def_id);
+        let await_assignment = self
+            .presentation
+            .decls
+            .has_flag(local.def_id, DefWitnessFlags::AWAIT_ASSIGNMENT);
         // `fixum` states a compile-time fact (`=`); a run-time read-only name
         // is `sit`. A `ref` view of a writable-name cell leads with the mode
         // word the type renders, with no `varia`.
-        let compile_time = self.compile_time_locals.contains(&local.def_id);
+        let compile_time = self
+            .presentation
+            .decls
+            .has_flag(local.def_id, DefWitnessFlags::COMPILE_TIME_LOCAL);
         let site = HirTypeSite {
             owner: HirOwnerRef::Def(local.def_id),
             slot: HirTypeSlot::Declared,
@@ -1060,7 +1072,12 @@ impl super::FaberCodegen<'_> {
             // A pre-finalization or hand-built local may not have a semantic
             // `ty` field yet. A present form still owns its authored spelling;
             // use its witness for the same site-aware render path.
-            let rendered = match self.authored_type_forms.get(&site).map(|form| form.ty) {
+            let rendered = match self
+                .presentation
+                .authored_type_forms
+                .get(&site)
+                .map(|form| form.ty)
+            {
                 Some(form_ty) => self.render_type_at(&site, form_ty, names, surface),
                 None => "_".to_owned(),
             };
@@ -1088,7 +1105,7 @@ impl super::FaberCodegen<'_> {
                     self.write_expr_prec(recovery, 12, names, surface, writer);
                 }
             } else {
-                let glyph = if self.compile_time_locals.contains(&local.def_id) {
+                let glyph = if compile_time {
                     " = "
                 } else if local.is_await || await_assignment {
                     " ↢ "

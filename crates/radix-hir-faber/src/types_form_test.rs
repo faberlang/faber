@@ -93,7 +93,7 @@ fn type_arg(form: HirTypeForm) -> HirTypeFormArg {
 
 fn codegen_with_forms(fx: &Fixture, forms: Vec<(HirTypeSite, HirTypeForm)>) -> FaberCodegen<'_> {
     let mut codegen = FaberCodegen::new(&fx.types, &fx.interner);
-    codegen.authored_type_forms = forms.into_iter().collect();
+    codegen.presentation.authored_type_forms = forms.into_iter().collect();
     codegen
 }
 
@@ -240,9 +240,9 @@ fn generic_size_arguments_keep_extent_aware_marker_spelling() {
     let runtime_name = fx.interner.intern("n");
     let codegen = codegen_with_forms(&fx, forms);
     codegen
-        .runtime_parameter_names
+        .render_state
         .borrow_mut()
-        .insert(0, runtime_name);
+        .insert_parameter_name(0, runtime_name);
 
     for (site, applied, expected) in rendered {
         assert_eq!(render_at(&codegen, &site, applied, &LaSurface), expected);
@@ -690,7 +690,7 @@ fn generate_builds_the_type_site_index_from_presentation() {
         .generate(&hir, &presentation, &LaSurface)
         .expect("empty program must emit");
     assert_eq!(
-        codegen.authored_type_forms.get(&site),
+        codegen.presentation.authored_type_forms.get(&site),
         presentation
             .authored_types
             .first()
@@ -704,5 +704,5 @@ fn generate_builds_the_type_site_index_from_presentation() {
     fresh
         .generate(&hir, &empty, &LaSurface)
         .expect("empty program must emit");
-    assert!(fresh.authored_type_forms.is_empty());
+    assert!(fresh.presentation.authored_type_forms.is_empty());
 }

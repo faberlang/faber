@@ -1,0 +1,520 @@
+//! Control-flow, block, handler, closure, and statement-like expression emission.
+//!
+//! Covers `Block`, `Si`, `Handled`, `Trap`, `CallDefault`, `Discerne`, `Clausura`,
+//! `Scribe`, `Adfirma`, `Ad`, and fail-closed legacy `Cede` rejection.
+
+use super::EmitEnv;
+use crate::state::ExprWitnessFlags;
+use crate::surface::KeywordSurface;
+use radix_codegen_shared::{CodeWriter, CodegenError};
+use radix_diagnostics::DiagnosticArg;
+use radix_hir::{
+    HirBlock, HirCape, HirCasuArm, HirExpression, HirExpressionKind, HirId, HirOwnerRef, HirParam,
+    HirScribeKind, HirTypeSite, HirTypeSlot,
+};
+use radix_lexer::{Symbol, TokenKind};
+use radix_types::{Type, TypeId};
+
+/// Borrowed payload of a `Si` conditional expression.
+#[derive(Clone, Copy)]
+pub(super) struct SiSpec<'a> {
+    pub(super) expr_id: HirId,
+    pub(super) cond: &'a HirExpression,
+    pub(super) then_block: &'a HirBlock,
+    pub(super) then_catch: Option<&'a HirCape>,
+    pub(super) else_block: Option<&'a HirBlock>,
+}
+
+/// Borrowed payload of a `Clausura` closure expression.
+#[derive(Clone, Copy)]
+pub(super) struct ClausuraSpec<'a> {
+    pub(super) expr: &'a HirExpression,
+    pub(super) params: &'a [HirParam],
+    pub(super) ret: Option<TypeId>,
+    pub(super) err: Option<TypeId>,
+    pub(super) body: &'a HirExpression,
+}
+
+impl crate::FaberCodegen<'_> {
+    /// Emit a block expression, preserving `fac [modifier]` on breakable scopes.
+    pub(super) fn write_block_expr<S: KeywordSurface>(
+        &self,
+        block: &HirBlock,
+        env: &EmitEnv<'_, S>,
+        writer: &mut CodeWriter,
+    ) {
+        // A plain `fac { }` body is a breakable scope: `rumpe` exits
+        // the block, not the enclosing loop. Dropping the keyword
+        // would change what `rumpe`/`perge` target.
+        if let Some(kind) = block.breakable
+            && kind.is_scope()
+        {
+            writer.write(env.surface.contextual_keyword("fac"));
+            if let Some(modifier) = kind.fac_modifier_key() {
+                writer.write(" ");
+                writer.write(env.surface.contextual_keyword(modifier));
+            }
+            writer.write(" ");
+        }
+        writer.writeln("{");
+        writer.indented(|writer| {
+            self.write_block(block, env.names, env.surface, writer);
+            self.write_block_end_trivia(block, writer);
+        });
+        writer.write("}");
+    }
+
+    /// Emit a `Si` expression, re-sugaring guard statements and ballot checks first.
+    pub(super) fn write_si_expr<S: KeywordSurface>(
+        &self,
+        spec: SiSpec<'_>,
+        env: &EmitEnv<'_, S>,
+        writer: &mut CodeWriter,
+    ) {
+        if spec.then_catch.is_none() {
+            if spec.else_block.is_none()
+                && self
+                    .presentation
+                    .expr_surface
+                    .has_flag(spec.expr_id, ExprWitnessFlags::GUARD_SI)
+                && self.write_guard_stmt(spec.cond, spec.then_block, env.names, env.surface, writer)
+            {
+                return;
+            }
+            if self.write_check_ballot(
+                spec.cond,
+                spec.then_block,
+                spec.else_block,
+                env.names,
+                env.surface,
+                writer,
+            ) {
+                return;
+            }
+        }
+        self.write_si_chain(
+            spec.cond,
+            spec.then_block,
+            spec.then_catch,
+            spec.else_block,
+            env.names,
+            env.surface,
+            writer,
+        );
+    }
+
+    /// Emit a `capta { ... }` capture boundary expression.
+    pub(super) fn write_trap_expr<S: KeywordSurface>(
+        &self,
+        body: &HirBlock,
+        env: &EmitEnv<'_, S>,
+        writer: &mut CodeWriter,
+    ) {
+        writer.write(env.surface.keyword(TokenKind::Trap));
+        writer.writeln(" {");
+        writer.indented(|writer| {
+            self.write_block(body, env.names, env.surface, writer);
+            self.write_block_end_trivia(body, writer);
+        });
+        writer.write("}");
+    }
+
+    /// Emit a fallible call default `call ⊥ default`.
+    pub(super) fn write_call_default_expr<S: KeywordSurface>(
+        &self,
+        body: &HirBlock,
+        default: &HirExpression,
+        env: &EmitEnv<'_, S>,
+        writer: &mut CodeWriter,
+    ) {
+        if let Some(call) = body.expr.as_deref() {
+            self.write_expr_prec_env(call, 13, env, writer);
+        }
+        writer.write(" ⊥ ");
+        self.write_expr_prec_env(default, 12, env, writer);
+    }
+
+    /// Emit a `discerne` / `elige` match expression.
+    pub(super) fn write_discerne_expr<S: KeywordSurface>(
+        &self,
+        expr_id: HirId,
+        scrutinees: &[HirExpression],
+        arms: &[HirCasuArm],
+        exhaustive: bool,
+        env: &EmitEnv<'_, S>,
+        writer: &mut CodeWriter,
+    ) {
+        let authored_elige = !exhaustive
+            && scrutinees.len() == 1
+            && self
+                .presentation
+                .expr_surface
+                .has_flag(expr_id, ExprWitnessFlags::ELIGE_EXPR);
+        writer.write(if authored_elige {
+            env.surface.contextual_keyword("elige")
+        } else {
+            env.surface.contextual_keyword("discerne")
+        });
+        if exhaustive {
+            writer.write(" ");
+            writer.write(env.surface.contextual_keyword("omnia"));
+        }
+        writer.write(" ");
+        for (idx, scrutinee) in scrutinees.iter().enumerate() {
+            if idx > 0 {
+                writer.write(" ");
+                writer.write(env.surface.contextual_keyword("cum"));
+                writer.write(" ");
+            }
+            self.write_expr_env(scrutinee, env, writer);
+        }
+        writer.writeln(" {");
+        writer.indented(|writer| {
+            self.write_match_arms(arms, authored_elige, env.names, env.surface, writer);
+        });
+        writer.write("}");
+    }
+
+    /// Reconstruct a handled body while retaining its grammar-level attachment.
+    pub(super) fn write_handled_expr<S: KeywordSurface>(
+        &self,
+        body: &HirBlock,
+        catch: &HirCape,
+        env: &EmitEnv<'_, S>,
+        writer: &mut CodeWriter,
+    ) {
+        if let Some(expr) = &body.expr
+            && let HirExpressionKind::Loop(loop_block) = &expr.kind
+            && let Some((body_stmts, cond)) = self.as_fac_loop(loop_block)
+        {
+            self.write_handled_fac_loop(loop_block, body_stmts, cond, catch, env, writer);
+            return;
+        }
+        // Attached handlers (`elige … cape`, `dum … cape`, `itera … cape`):
+        // the handled body's tail is the construct itself.
+        if body.statements.is_empty()
+            && let Some(expr) = &body.expr
+            && self.accepts_attached_cape(expr)
+        {
+            self.write_expr_env(expr, env, writer);
+            self.write_cape_clause(catch, false, env, writer);
+            return;
+        }
+        self.write_handled_fac_block(body, catch, env, writer);
+    }
+
+    /// Emit `fac [modifier] { body } cape err { ... } dum cond`.
+    fn write_handled_fac_loop<S: KeywordSurface>(
+        &self,
+        loop_block: &HirBlock,
+        body_stmts: &[radix_hir::HirStatement],
+        cond: &HirExpression,
+        catch: &HirCape,
+        env: &EmitEnv<'_, S>,
+        writer: &mut CodeWriter,
+    ) {
+        writer.write(env.surface.contextual_keyword("fac"));
+        self.write_fac_omnia_marker(loop_block, env.surface, writer);
+        writer.writeln(" {");
+        writer.indented(|writer| {
+            self.write_stmts(body_stmts, env.names, env.surface, writer);
+            self.write_block_end_trivia(loop_block, writer);
+        });
+        // Grammar order is `fac block cape_clause? (dum expression)?`:
+        // the handler precedes the loop condition.
+        writer.write("}");
+        self.write_cape_clause(catch, true, env, writer);
+        if self.presentation.trivia.for_continuation(cond.id).is_some() {
+            writer.newline();
+            writer.newline();
+            self.write_hir_continuation_trivia(cond.id, writer);
+        } else {
+            writer.write(" ");
+        }
+        writer.write(env.surface.contextual_keyword("dum"));
+        writer.write(" ");
+        self.write_expr_env(cond, env, writer);
+    }
+
+    /// Emit `fac [modifier] { body } cape err { ... }`.
+    fn write_handled_fac_block<S: KeywordSurface>(
+        &self,
+        body: &HirBlock,
+        catch: &HirCape,
+        env: &EmitEnv<'_, S>,
+        writer: &mut CodeWriter,
+    ) {
+        let modifier = if body.statements.is_empty() {
+            match body.expr.as_deref().map(|expr| &expr.kind) {
+                Some(HirExpressionKind::Block(inner)) => inner
+                    .breakable
+                    .and_then(radix_hir::HirBreakableKind::fac_modifier_key),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        writer.write(env.surface.contextual_keyword("fac"));
+        if let Some(modifier) = modifier {
+            writer.write(" ");
+            writer.write(env.surface.contextual_keyword(modifier));
+        }
+        writer.writeln(" {");
+        writer.indented(|writer| {
+            self.write_fac_body(body, env, writer);
+            self.write_block_end_trivia(body, writer);
+        });
+        writer.write("}");
+        self.write_cape_clause(catch, true, env, writer);
+    }
+
+    /// Emit the separator, optional continuation trivia, and `cape binding { ... }` clause.
+    fn write_cape_clause<S: KeywordSurface>(
+        &self,
+        catch: &HirCape,
+        newline_before_cape: bool,
+        env: &EmitEnv<'_, S>,
+        writer: &mut CodeWriter,
+    ) {
+        let has_trivia = self
+            .presentation
+            .trivia
+            .for_continuation_def(catch.binding_def_id)
+            .is_some();
+        if newline_before_cape {
+            writer.newline();
+            if has_trivia {
+                writer.newline();
+                self.write_cape_continuation_trivia(catch, writer);
+            }
+        } else if has_trivia {
+            writer.newline();
+            writer.newline();
+            self.write_cape_continuation_trivia(catch, writer);
+        } else {
+            writer.write(" ");
+        }
+        writer.write(env.surface.keyword(TokenKind::Cape));
+        writer.write(" ");
+        self.write_cape_block_named(
+            &catch.body,
+            Some(catch.binding_name),
+            env.names,
+            env.surface,
+            writer,
+        );
+    }
+
+    /// Whether the rendered form accepts an attached handler without a `fac` wrapper.
+    fn accepts_attached_cape(&self, expr: &HirExpression) -> bool {
+        match &expr.kind {
+            HirExpressionKind::Discerne { .. } => self
+                .presentation
+                .expr_surface
+                .has_flag(expr.id, ExprWitnessFlags::ELIGE_EXPR),
+            HirExpressionKind::Dum(..)
+            | HirExpressionKind::Itera { .. }
+            | HirExpressionKind::IteraRange { .. }
+            | HirExpressionKind::IteraLockstep { .. } => true,
+            _ => false,
+        }
+    }
+
+    /// Render a handled body, unwrapping a sole block tail when present.
+    fn write_fac_body<S: KeywordSurface>(
+        &self,
+        body: &HirBlock,
+        env: &EmitEnv<'_, S>,
+        writer: &mut CodeWriter,
+    ) {
+        if body.statements.is_empty()
+            && let Some(expr) = &body.expr
+            && let HirExpressionKind::Block(inner) = &expr.kind
+        {
+            self.write_block(inner, env.names, env.surface, writer);
+            return;
+        }
+        self.write_block(body, env.names, env.surface, writer);
+    }
+
+    /// Emit a closure expression in lexical-block or compact `∴` form.
+    pub(super) fn write_clausura_expr<S: KeywordSurface>(
+        &self,
+        spec: ClausuraSpec<'_>,
+        env: &EmitEnv<'_, S>,
+        writer: &mut CodeWriter,
+    ) {
+        // Compact block bodies require `fac`, which adds a break target.
+        // Preserve a plain lexical body via the live keyword grammar.
+        let lexical_body =
+            matches!(&spec.body.kind, HirExpressionKind::Block(block) if block.breakable.is_none());
+        if lexical_body {
+            writer.write(env.surface.keyword(TokenKind::Clausura));
+            if !spec.params.is_empty() {
+                writer.write(" ");
+            }
+        }
+        self.write_clausura_params(spec.params, lexical_body, env, writer);
+        let (is_free, is_pure) =
+            spec.expr
+                .ty
+                .map_or((false, false), |ty| match self.types.get(ty) {
+                    Type::Func(sig) => (sig.is_free, sig.is_pure),
+                    _ => (false, false),
+                });
+        self.write_callable_purity_modifiers(is_free, is_pure, env.surface, writer);
+        if let Some(ret) = spec.ret {
+            writer.write(" → ");
+            let site = HirTypeSite {
+                owner: HirOwnerRef::Hir(spec.expr.id),
+                slot: HirTypeSlot::Return,
+            };
+            let rendered = self.render_type_at(&site, ret, env.names, env.surface);
+            writer.write(&rendered);
+        }
+        if let Some(err) = spec.err {
+            writer.write(" ⇥ ");
+            let site = HirTypeSite {
+                owner: HirOwnerRef::Hir(spec.expr.id),
+                slot: HirTypeSlot::Error,
+            };
+            let rendered = self.render_type_at(&site, err, env.names, env.surface);
+            writer.write(&rendered);
+        }
+        writer.write(if lexical_body { " " } else { " ∴ " });
+        self.write_expr_env(spec.body, env, writer);
+    }
+
+    /// Emit closure parameter signatures, parenthesizing compact multi-param or union forms.
+    fn write_clausura_params<S: KeywordSurface>(
+        &self,
+        params: &[HirParam],
+        lexical_body: bool,
+        env: &EmitEnv<'_, S>,
+        writer: &mut CodeWriter,
+    ) {
+        let rendered_params: Vec<String> = params
+            .iter()
+            .enumerate()
+            .map(|(idx, param)| {
+                let site = HirTypeSite {
+                    owner: HirOwnerRef::Def(param.def_id),
+                    slot: HirTypeSlot::ClosureParameter(
+                        self.slot_ordinal(idx, "closure parameter count"),
+                    ),
+                };
+                self.render_type_at(&site, param.ty, env.names, env.surface)
+            })
+            .collect();
+        // WHY: the parser's compact-closure lookahead cannot distinguish an
+        // unparenthesized union annotation from the enclosing argument expression.
+        let union_typed = rendered_params.iter().any(|ty| ty.contains('∪'));
+        let parenthesized = !lexical_body && (params.len() != 1 || union_typed);
+        if parenthesized {
+            writer.write("(");
+        }
+        for (idx, (param, rendered)) in params.iter().zip(&rendered_params).enumerate() {
+            if idx > 0 {
+                writer.write(", ");
+            }
+            writer.write(rendered);
+            writer.write(" ");
+            writer.write(&self.symbol_to_string(param.name));
+            self.write_sponte_marker(param.sponte, env.surface, writer);
+            if let Some(default) = &param.default {
+                writer.write(" ");
+                writer.write(env.surface.contextual_keyword("vel"));
+                writer.write(" ");
+                self.write_expr_env(default, env, writer);
+            }
+        }
+        if parenthesized {
+            writer.write(")");
+        }
+    }
+
+    /// Emit an output statement expression (`nota`/`vide`/`mone`).
+    pub(super) fn write_output_expr<S: KeywordSurface>(
+        &self,
+        kind: HirScribeKind,
+        args: &[HirExpression],
+        env: &EmitEnv<'_, S>,
+        writer: &mut CodeWriter,
+    ) {
+        writer.write(match kind {
+            HirScribeKind::Vide => env.surface.contextual_keyword("vide"),
+            HirScribeKind::Mone => env.surface.contextual_keyword("mone"),
+            // `scribe` is an alias of `nota`; both canonicalize to nota.
+            HirScribeKind::Nota | HirScribeKind::Scribe => env.surface.contextual_keyword("nota"),
+        });
+        writer.write(" ");
+        for (idx, arg) in args.iter().enumerate() {
+            if idx > 0 {
+                writer.write(", ");
+            }
+            // A statement-head output keyword followed by `(` reads as a user call,
+            // so a first argument whose receiver needs parens prints as a rounding glyph.
+            if idx == 0
+                && let Some((receiver, open, close)) =
+                    self.parenthesized_rounding_receiver(arg, env.surface)
+            {
+                writer.write(open);
+                self.write_expr_env(receiver, env, writer);
+                writer.write(close);
+                continue;
+            }
+            self.write_expr_env(arg, env, writer);
+        }
+    }
+
+    /// Emit an assertion `adfirma cond [mori message]`.
+    pub(super) fn write_adfirma_expr<S: KeywordSurface>(
+        &self,
+        cond: &HirExpression,
+        message: Option<&HirExpression>,
+        env: &EmitEnv<'_, S>,
+        writer: &mut CodeWriter,
+    ) {
+        writer.write(env.surface.keyword(TokenKind::Adfirma));
+        writer.write(" ");
+        self.write_expr_env(cond, env, writer);
+        if let Some(message) = message {
+            // The message particle is `mori` (`panic`), not `secus`.
+            writer.write(" ");
+            writer.write(env.surface.keyword(TokenKind::Mori));
+            writer.write(" ");
+            self.write_expr_env(message, env, writer);
+        }
+    }
+
+    /// Emit a route/dispatch `ad 'route' [(opener)]` expression.
+    pub(super) fn write_ad_expr<S: KeywordSurface>(
+        &self,
+        route: Symbol,
+        opener: Option<&HirExpression>,
+        env: &EmitEnv<'_, S>,
+        writer: &mut CodeWriter,
+    ) {
+        writer.write(env.surface.contextual_keyword("ad"));
+        writer.write(" '");
+        writer.write(self.interner.resolve(route));
+        writer.write("'");
+        if let Some(opener) = opener {
+            writer.write(" (");
+            self.write_expr_env(opener, env, writer);
+            writer.write(")");
+        }
+    }
+
+    /// Fail closed when a legacy context-dependent `Cede` reaches expression emission.
+    pub(super) fn write_legacy_cede_error(&self, writer: &mut CodeWriter) {
+        let placeholder = self.record_type_emission_error(CodegenError {
+            message: "cannot emit legacy context-dependent cede HIR".into(),
+            args: vec![DiagnosticArg::new(
+                "issue",
+                "legacy_cede_reached_faber_codegen",
+            )],
+        });
+        writer.write(&placeholder);
+    }
+}

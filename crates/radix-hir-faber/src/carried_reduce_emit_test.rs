@@ -420,7 +420,7 @@ fn leading_body_destructure_of_non_loop_subject_stays_in_body() {
         (DefId(21), b),
     ]);
     let mut codegen = FaberCodegen::new(&types, &interner);
-    codegen.destructure_bindings.insert(
+    codegen.presentation.bindings.destructures.insert(
         HirId(201),
         radix_hir::HirDestructureBinding {
             stmt_ids: vec![HirId(201)],

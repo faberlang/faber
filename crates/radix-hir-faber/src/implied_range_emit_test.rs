@@ -488,7 +488,7 @@ fn range_coord_witness_emits_at_clause_and_omits_synthesized_local() {
     };
     let names = FxHashMap::from_iter([(DefId(1), n), (DefId(2), x), (DefId(3), i)]);
     let mut codegen = FaberCodegen::new(&types, &interner);
-    codegen.range_coordinates.insert(
+    codegen.presentation.loops.range_coordinates.insert(
         HirId(20),
         radix_hir::HirRangeCoordinate {
             expr: HirId(20),
@@ -612,7 +612,7 @@ fn same_lane_range_coord_comma_head_emits_combined_at_and_omits_locals() {
         (DefId(6), i),
     ]);
     let mut codegen = FaberCodegen::new(&types, &interner);
-    codegen.range_coordinates.insert(
+    codegen.presentation.loops.range_coordinates.insert(
         HirId(30),
         radix_hir::HirRangeCoordinate {
             expr: HirId(30),
@@ -621,7 +621,7 @@ fn same_lane_range_coord_comma_head_emits_combined_at_and_omits_locals() {
             name: i,
         },
     );
-    codegen.range_coordinates.insert(
+    codegen.presentation.loops.range_coordinates.insert(
         HirId(20),
         radix_hir::HirRangeCoordinate {
             expr: HirId(20),

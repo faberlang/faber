@@ -506,7 +506,9 @@ fn expression_item_lists_emit_between_only() {
         span: span(),
     };
     let mut finge_codegen = FaberCodegen::new(&types, &interner);
-    finge_codegen.variant_def_ids.insert(DefId(30));
+    finge_codegen
+        .module_defs
+        .mark(DefId(30), crate::state::ModuleDefFlags::VARIANT_DEF);
     assert_eq!(
         render_expr(&finge_codegen, &finge),
         "finge def_30 { x = 1, y = 2 }"

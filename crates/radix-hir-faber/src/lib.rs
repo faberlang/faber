@@ -46,8 +46,10 @@ pub mod module;
 pub mod names;
 /// Define operator spellings and the expression writer's grouping strengths.
 pub mod ops;
-/// Render pattern trees and match arms using the same names and literals as expressions.
+/// Render patterns and match arms using the same names and literals as expressions.
 pub mod pattern;
+/// Internal per-lifetime state tables and render-time latches for [`FaberCodegen`].
+pub(crate) mod state;
 /// Render statements, block tails, control-flow sugar, and attached block trivia.
 pub mod stmt;
 /// Define the caller-supplied keyword, type, and intrinsic spelling interface.

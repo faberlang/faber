@@ -1,0 +1,508 @@
+//! Internal state tables and lifecycle records for [`crate::FaberCodegen`].
+//!
+//! `FaberCodegen` separates its state by lifetime so every `generate` call replaces
+//! per-module and per-presentation indexes wholesale while retaining caller-installed
+//! import spellings and normalization policy:
+//!
+//! - [`ImportedSpellings`] and [`KernelHeadPolicy`] persist across `generate` calls.
+//! - [`PresentationIndex`] is built purely from one [`HirPresentation`] and interner
+//!   on installation, grouping expression witnesses, loop/reduction witnesses,
+//!   binding witnesses, declaration witnesses, authored type forms, and trivia.
+//! - [`ModuleDefIndex`] is built purely from one [`HirModule`] and installed import
+//!   spellings during `generate`.
+//! - [`RenderState`] holds the only render-time interior-mutable state: the enclosing
+//!   function's parameter-ordinal map and the first-error-wins deferred error latch.
+//!
+//! Parallel `HirId` and `DefId` boolean witness sets collapse into compact bitflag
+//! maps ([`ExprWitnessFlags`], [`DefWitnessFlags`], [`ModuleDefFlags`]), and
+//! expression-kind-exclusive payload witnesses share [`ExprSurfacePayload`].
+//! No I/O, resolution, or semantic validation happens in these data structures.
+
+use crate::trivia::TriviaIndex;
+use handroll::{FxHashMap, FxHashSet};
+use radix_codegen_shared::CodegenError;
+use radix_hir::{
+    DefId, HirAxisSugar, HirDestructureBinding, HirDiscardBinding, HirFunctionModifierKind, HirId,
+    HirOrdoMember, HirPresentation, HirRangeCoordinate, HirTemplateHoles, HirTypeForm, HirTypeSite,
+};
+use radix_lexer::{Interner, Symbol};
+use radix_types::TypeId;
+
+/// Policy controlling whether annotation-form kernels re-emit with the keyword head.
+///
+/// Retained across `generate` calls as part of caller-installed emitter configuration.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum KernelHeadPolicy {
+    /// Keep each function's authored declaration head (`kernel` vs `@ kernel fn`).
+    #[default]
+    PreserveAuthored,
+    /// Normalize every kernel-marked function to the keyword `kernel` head.
+    NormalizeKeyword,
+}
+
+impl KernelHeadPolicy {
+    /// Convert the public boolean opt-in into a typed policy.
+    pub(crate) const fn from_normalize(normalize: bool) -> Self {
+        if normalize {
+            Self::NormalizeKeyword
+        } else {
+            Self::PreserveAuthored
+        }
+    }
+
+    /// Whether every kernel-marked function should re-emit with the keyword head.
+    pub(crate) const fn normalizes_all(self) -> bool {
+        matches!(self, Self::NormalizeKeyword)
+    }
+}
+
+/// Caller-installed qualified spellings for imported types, values, and union patterns.
+///
+/// Retained across `generate` calls so a configured emitter can format coherent input
+/// against the same import contract without re-installing maps.
+#[derive(Debug, Default, Clone)]
+pub(crate) struct ImportedSpellings {
+    /// `TypeId` → qualified source spelling (`base.Vector3`) for imported nominal types.
+    pub(crate) types: FxHashMap<TypeId, String>,
+    /// `DefId` → qualified source spelling for imported nominals in construction/value sites.
+    pub(crate) defs: FxHashMap<DefId, String>,
+    /// `DefId` → union-qualified spelling (`base.Kind.VARIANT`) for imported union variants.
+    pub(crate) patterns: FxHashMap<DefId, String>,
+}
+
+/// Bitflag set of boolean presentation witnesses attached to a single [`HirId`].
+///
+/// Collapses eight parallel `FxHashSet<HirId>` tables into one bitmask per witnessed node.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ExprWitnessFlags(u8);
+
+impl ExprWitnessFlags {
+    /// `Si` expression lowered from a `requirit`/`reice` guard statement.
+    pub(crate) const GUARD_SI: Self = Self(1 << 0);
+    /// `Discerne` expression lowered from an `elige` statement.
+    pub(crate) const ELIGE_EXPR: Self = Self(1 << 1);
+    /// Expression authored with a mathematical/operator glyph (`⊺`, `π`, `⌊⌋`, `√`, `⊔`, `sin`, ...).
+    pub(crate) const GLYPH: Self = Self(1 << 2);
+    /// `Coalesce` node or grouped-extremum fill authored as `coalesce each`.
+    pub(crate) const COALESCE_EACH: Self = Self(1 << 3);
+    /// Outer `MethodCall` lowered from an authored `∜` fourth-root glyph.
+    pub(crate) const RADICAL_QUARTA: Self = Self(1 << 4);
+    /// Expression desugared from a numeric twin method call (operator, assignment, or hoisted block).
+    pub(crate) const NUMERIC_TWIN: Self = Self(1 << 5);
+    /// Empty literal rewritten to typed zero; recovers the localized empty-literal keyword.
+    pub(crate) const EMPTY_DENSE: Self = Self(1 << 6);
+    /// Expression authored with an inferred constructor head `_`.
+    pub(crate) const INFERRED_CONSTRUCTOR: Self = Self(1 << 7);
+
+    /// Record a flag bit in this mask.
+    pub(crate) fn insert(&mut self, flag: Self) {
+        self.0 |= flag.0;
+    }
+
+    /// Whether every bit in `flag` is set in this mask.
+    pub(crate) const fn contains(self, flag: Self) -> bool {
+        (self.0 & flag.0) == flag.0
+    }
+}
+
+/// Expression-kind-exclusive presentation payloads keyed by [`HirId`].
+///
+/// Each variant belongs to a disjoint `HirExpressionKind` (`Index`, `Literal`, or
+/// `Scriptum`/`Verte`), so one expression node carries at most one payload variant.
+#[derive(Debug, Clone)]
+pub(crate) enum ExprSurfacePayload {
+    /// Authored label of a by-label `iuncta` read (`Index` expression).
+    TupleLabel(Symbol),
+    /// Authored build-time embed path `insere "path"` (`Literal` expression).
+    InserePath(Symbol),
+    /// Authored template text and labeled actuals (`Scriptum` / `Verte` `forma` capture).
+    TemplateHoles(HirTemplateHoles),
+}
+
+/// Expression-surface presentation witnesses indexed by [`HirId`].
+#[derive(Debug, Default)]
+pub(crate) struct ExprSurfaceWitnesses {
+    flags: FxHashMap<HirId, ExprWitnessFlags>,
+    payloads: FxHashMap<HirId, ExprSurfacePayload>,
+}
+
+impl ExprSurfaceWitnesses {
+    /// Record a boolean expression witness flag for `id`.
+    pub(crate) fn insert_flag(&mut self, id: HirId, flag: ExprWitnessFlags) {
+        self.flags.entry(id).or_default().insert(flag);
+    }
+
+    /// Whether `id` carries the given boolean expression witness flag.
+    pub(crate) fn has_flag(&self, id: HirId, flag: ExprWitnessFlags) -> bool {
+        self.flags.get(&id).is_some_and(|bits| bits.contains(flag))
+    }
+
+    /// Look up an authored by-label tuple read on an `Index` expression.
+    pub(crate) fn tuple_label(&self, id: HirId) -> Option<Symbol> {
+        match self.payloads.get(&id) {
+            Some(ExprSurfacePayload::TupleLabel(label)) => Some(*label),
+            _ => None,
+        }
+    }
+
+    /// Look up an authored `insere "path"` embed on a folded `Literal` expression.
+    pub(crate) fn insere_path(&self, id: HirId) -> Option<Symbol> {
+        match self.payloads.get(&id) {
+            Some(ExprSurfacePayload::InserePath(path)) => Some(*path),
+            _ => None,
+        }
+    }
+
+    /// Look up authored template text and labeled actuals on a `Scriptum` or `forma` capture.
+    pub(crate) fn template_holes(&self, id: HirId) -> Option<&HirTemplateHoles> {
+        match self.payloads.get(&id) {
+            Some(ExprSurfacePayload::TemplateHoles(holes)) => Some(holes),
+            _ => None,
+        }
+    }
+}
+
+/// Loop, scan, and axis-reduction presentation witnesses indexed by [`HirId`].
+#[derive(Debug, Default)]
+pub(crate) struct LoopWitnesses {
+    /// Expanded axis-reduction calls (`t.sum(axis n)`, `t.mean(axis n)`, ...).
+    pub(crate) axis_sugar: FxHashMap<HirId, HirAxisSugar>,
+    /// Scan expression IDs mapped to the exact body local carrying a head conversion.
+    pub(crate) scan_binder_conversions: FxHashMap<HirId, DefId>,
+    /// Range `Itera` expression IDs mapped to their synthesized leading `apud` coordinate local.
+    pub(crate) range_coordinates: FxHashMap<HirId, HirRangeCoordinate>,
+}
+
+/// Statement and function-modifier binding witnesses from presentation.
+#[derive(Debug, Default)]
+pub(crate) struct BindingWitnesses {
+    /// Initializer-expression IDs of authored discard bindings (`sit T ? ← e`).
+    pub(crate) discards: FxHashMap<HirId, HirDiscardBinding>,
+    /// Authored destructuring declarations keyed by the first statement ID of their run.
+    pub(crate) destructures: FxHashMap<HirId, HirDestructureBinding>,
+    /// Function modifier bindings (`errors e`, `options o`, `exit code`) by introduced local.
+    pub(crate) function_modifiers: FxHashMap<DefId, HirFunctionModifierKind>,
+}
+
+/// Bitflag set of boolean presentation witnesses attached to a single [`DefId`].
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct DefWitnessFlags(u8);
+
+impl DefWitnessFlags {
+    /// Definition whose awaited initializer used the `↢` spelling.
+    pub(crate) const AWAIT_ASSIGNMENT: Self = Self(1 << 0);
+    /// Local authored as a compile-time binding (`fixum T x = e`), printed with `=`.
+    pub(crate) const COMPILE_TIME_LOCAL: Self = Self(1 << 1);
+    /// Function authored with the keyword `kernel` / `nucleum` declaration head.
+    pub(crate) const KERNEL_HEAD: Self = Self(1 << 2);
+
+    /// Record a flag bit in this mask.
+    pub(crate) fn insert(&mut self, flag: Self) {
+        self.0 |= flag.0;
+    }
+
+    /// Whether every bit in `flag` is set in this mask.
+    pub(crate) const fn contains(self, flag: Self) -> bool {
+        (self.0 & flag.0) == flag.0
+    }
+}
+
+/// Declaration and definition presentation witnesses indexed by [`DefId`].
+#[derive(Debug, Default)]
+pub(crate) struct DeclWitnesses {
+    def_flags: FxHashMap<DefId, DefWitnessFlags>,
+    /// Authored `ordo` enumerations by enum def ID.
+    pub(crate) ordo_enums: FxHashMap<DefId, Vec<HirOrdoMember>>,
+    /// Authored qualified variant spellings captured before lowering erased their path segments.
+    pub(crate) authored_variant_spellings: FxHashMap<DefId, String>,
+}
+
+impl DeclWitnesses {
+    /// Record a boolean definition witness flag for `def_id`.
+    pub(crate) fn insert_flag(&mut self, def_id: DefId, flag: DefWitnessFlags) {
+        self.def_flags.entry(def_id).or_default().insert(flag);
+    }
+
+    /// Whether `def_id` carries the given boolean definition witness flag.
+    pub(crate) fn has_flag(&self, def_id: DefId, flag: DefWitnessFlags) -> bool {
+        self.def_flags
+            .get(&def_id)
+            .is_some_and(|bits| bits.contains(flag))
+    }
+}
+
+/// Complete per-call presentation index installed atomically from one [`HirPresentation`].
+///
+/// Replacing this struct in [`crate::FaberCodegen::install_presentation`] guarantees no
+/// stale trivia or witness from an earlier `generate` call can survive.
+#[derive(Debug, Default)]
+pub(crate) struct PresentationIndex {
+    /// Flattened trivia attachments for the presentation being generated.
+    pub(crate) trivia: TriviaIndex,
+    /// Expression-surface flags and kind-exclusive payloads.
+    pub(crate) expr_surface: ExprSurfaceWitnesses,
+    /// Loop, scan, and axis-reduction witnesses.
+    pub(crate) loops: LoopWitnesses,
+    /// Discard, destructure, and function-modifier binding witnesses.
+    pub(crate) bindings: BindingWitnesses,
+    /// Declaration flags, `ordo` members, and authored variant spellings.
+    pub(crate) decls: DeclWitnesses,
+    /// Authored type forms by occurrence site.
+    pub(crate) authored_type_forms: FxHashMap<HirTypeSite, HirTypeForm>,
+}
+
+impl PresentationIndex {
+    /// Build a fresh index from `presentation` using `interner` for variant-path spellings.
+    ///
+    /// Repeated keys overwrite earlier entries; empty destructuring runs are ignored because
+    /// they cannot name a first statement.
+    pub(crate) fn from_presentation(presentation: &HirPresentation, interner: &Interner) -> Self {
+        let mut expr_surface = ExprSurfaceWitnesses::default();
+        for &id in &presentation.guard_si_ids {
+            expr_surface.insert_flag(id, ExprWitnessFlags::GUARD_SI);
+        }
+        for &id in &presentation.elige_expr_ids {
+            expr_surface.insert_flag(id, ExprWitnessFlags::ELIGE_EXPR);
+        }
+        for &id in &presentation.glyph_ids {
+            expr_surface.insert_flag(id, ExprWitnessFlags::GLYPH);
+        }
+        for &id in &presentation.coalesce_each_ids {
+            expr_surface.insert_flag(id, ExprWitnessFlags::COALESCE_EACH);
+        }
+        for &id in &presentation.radical_quarta_ids {
+            expr_surface.insert_flag(id, ExprWitnessFlags::RADICAL_QUARTA);
+        }
+        for &id in &presentation.numeric_twin_ids {
+            expr_surface.insert_flag(id, ExprWitnessFlags::NUMERIC_TWIN);
+        }
+        for &id in &presentation.empty_dense_ids {
+            expr_surface.insert_flag(id, ExprWitnessFlags::EMPTY_DENSE);
+        }
+        for &id in &presentation.inferred_constructor_ids {
+            expr_surface.insert_flag(id, ExprWitnessFlags::INFERRED_CONSTRUCTOR);
+        }
+        for access in &presentation.tuple_label_accesses {
+            expr_surface
+                .payloads
+                .insert(access.expr_id, ExprSurfacePayload::TupleLabel(access.label));
+        }
+        for insere in &presentation.insere_exprs {
+            expr_surface
+                .payloads
+                .insert(insere.expr, ExprSurfacePayload::InserePath(insere.path));
+        }
+        for holes in &presentation.template_holes {
+            expr_surface
+                .payloads
+                .insert(holes.expr, ExprSurfacePayload::TemplateHoles(holes.clone()));
+        }
+
+        let loops = LoopWitnesses {
+            axis_sugar: presentation
+                .axis_sugar
+                .iter()
+                .map(|sugar| (sugar.id, sugar.clone()))
+                .collect(),
+            scan_binder_conversions: presentation
+                .scan_binder_conversions
+                .iter()
+                .map(|binding| (binding.expr, binding.local))
+                .collect(),
+            range_coordinates: presentation
+                .range_coordinates
+                .iter()
+                .map(|witness| (witness.expr, *witness))
+                .collect(),
+        };
+
+        let bindings = BindingWitnesses {
+            discards: presentation
+                .discard_binding_stmts
+                .iter()
+                .map(|binding| (binding.expr_id, binding.clone()))
+                .collect(),
+            destructures: presentation
+                .destructure_bindings
+                .iter()
+                .filter_map(|binding| Some((*binding.stmt_ids.first()?, binding.clone())))
+                .collect(),
+            function_modifiers: presentation
+                .function_modifier_bindings
+                .iter()
+                .map(|binding| (binding.local, binding.kind))
+                .collect(),
+        };
+
+        let mut decls = DeclWitnesses {
+            def_flags: FxHashMap::default(),
+            ordo_enums: presentation
+                .ordo_enums
+                .iter()
+                .map(|ordo| (ordo.def_id, ordo.members.clone()))
+                .collect(),
+            authored_variant_spellings: presentation
+                .variant_paths
+                .iter()
+                .map(|path| {
+                    let spelling = path
+                        .path
+                        .iter()
+                        .map(|segment| interner.resolve(*segment))
+                        .collect::<Vec<_>>()
+                        .join(".");
+                    (path.def_id, spelling)
+                })
+                .collect(),
+        };
+        for &def_id in &presentation.await_assignment_bindings {
+            decls.insert_flag(def_id, DefWitnessFlags::AWAIT_ASSIGNMENT);
+        }
+        for &def_id in &presentation.compile_time_locals {
+            decls.insert_flag(def_id, DefWitnessFlags::COMPILE_TIME_LOCAL);
+        }
+        for &def_id in &presentation.kernel_head_defs {
+            decls.insert_flag(def_id, DefWitnessFlags::KERNEL_HEAD);
+        }
+
+        let authored_type_forms = presentation
+            .authored_types
+            .iter()
+            .map(|authored| (authored.site.clone(), authored.form.clone()))
+            .collect();
+
+        Self {
+            trivia: TriviaIndex::from_presentation(presentation),
+            expr_surface,
+            loops,
+            bindings,
+            decls,
+            authored_type_forms,
+        }
+    }
+}
+
+/// Bitflag roles derived from the current [`radix_hir::HirModule`] and installed imports.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ModuleDefFlags(u8);
+
+impl ModuleDefFlags {
+    /// Struct/enum item of this unit; a `Path` to it in value position re-emits as `ego`.
+    pub(crate) const SELF_DEF: Self = Self(1 << 0);
+    /// Local or imported union variant; a `Call` to it re-emits via `write_finge_construction`.
+    pub(crate) const VARIANT_DEF: Self = Self(1 << 1);
+    /// Imported variant whose pattern spelling requires the three-part `ns.Union.VARIANT` form.
+    pub(crate) const IMPORTED_VARIANT_UNION_PATH: Self = Self(1 << 2);
+
+    /// Record a role bit in this mask.
+    pub(crate) fn insert(&mut self, flag: Self) {
+        self.0 |= flag.0;
+    }
+
+    /// Whether every bit in `flag` is set in this mask.
+    pub(crate) const fn contains(self, flag: Self) -> bool {
+        (self.0 & flag.0) == flag.0
+    }
+}
+
+/// Per-call module definition index recomputed at the start of each `generate` call.
+#[derive(Debug, Default)]
+pub(crate) struct ModuleDefIndex {
+    flags: FxHashMap<DefId, ModuleDefFlags>,
+    /// `(struct def, field name)` of this unit's static (`fixum`) fields.
+    pub(crate) static_fields: FxHashSet<(DefId, Symbol)>,
+    /// Ambiguous local variant `DefId` → union-qualified `Union.VARIANT` spelling.
+    pub(crate) qualified_local_variants: FxHashMap<DefId, String>,
+}
+
+impl ModuleDefIndex {
+    /// Mark a role flag on `def_id`.
+    pub(crate) fn mark(&mut self, def_id: DefId, flag: ModuleDefFlags) {
+        self.flags.entry(def_id).or_default().insert(flag);
+    }
+
+    /// Whether `def_id` is a local struct/enum item (value-position `ego` target).
+    pub(crate) fn is_self(&self, def_id: DefId) -> bool {
+        self.flags
+            .get(&def_id)
+            .is_some_and(|bits| bits.contains(ModuleDefFlags::SELF_DEF))
+    }
+
+    /// Whether `def_id` is a local or imported union variant.
+    pub(crate) fn is_variant(&self, def_id: DefId) -> bool {
+        self.flags
+            .get(&def_id)
+            .is_some_and(|bits| bits.contains(ModuleDefFlags::VARIANT_DEF))
+    }
+
+    /// Whether `def_id` is an imported variant requiring the three-part `ns.Union.VARIANT` pattern.
+    pub(crate) fn needs_imported_variant_union_path(&self, def_id: DefId) -> bool {
+        self.flags
+            .get(&def_id)
+            .is_some_and(|bits| bits.contains(ModuleDefFlags::IMPORTED_VARIANT_UNION_PATH))
+    }
+}
+
+/// Scoped render-time state held behind a single `RefCell` on [`crate::FaberCodegen`].
+///
+/// Kept pure with explicit transitions so a bounded model check can prove:
+/// 1. First-error-wins latching (`record_error` never replaces an existing error).
+/// 2. Function parameter scope entry/exit never disturbs the recorded error.
+/// 3. Presentation/generation reset clears stale state cleanly.
+#[derive(Debug, Default)]
+pub(crate) struct RenderState {
+    /// Enclosing function's formal names, keyed by declaration-order ordinal.
+    runtime_parameter_names: FxHashMap<u32, Symbol>,
+    /// First type-rendering or slot-ordinal error; `None` means none recorded this call.
+    type_emission_error: Option<CodegenError>,
+}
+
+impl RenderState {
+    /// Clear the deferred error slot (used when installing a new presentation).
+    pub(crate) fn clear_error(&mut self) {
+        self.type_emission_error = None;
+    }
+
+    /// Replace the active function's parameter-ordinal map.
+    pub(crate) fn set_parameter_names(&mut self, names: FxHashMap<u32, Symbol>) {
+        self.runtime_parameter_names = names;
+    }
+
+    /// Insert one parameter ordinal mapping (used by focused unit tests).
+    #[cfg(test)]
+    pub(crate) fn insert_parameter_name(&mut self, ordinal: u32, name: Symbol) {
+        self.runtime_parameter_names.insert(ordinal, name);
+    }
+
+    /// Clear the active function's parameter-ordinal map on exit or generation start.
+    pub(crate) fn clear_parameter_names(&mut self) {
+        self.runtime_parameter_names.clear();
+    }
+
+    /// Look up the source symbol of a formal parameter by zero-based declaration ordinal.
+    pub(crate) fn parameter_name(&self, ordinal: u32) -> Option<Symbol> {
+        self.runtime_parameter_names.get(&ordinal).copied()
+    }
+
+    /// Latch the first deferred rendering error; later errors are ignored.
+    pub(crate) fn record_error(&mut self, error: CodegenError) {
+        if self.type_emission_error.is_none() {
+            self.type_emission_error = Some(error);
+        }
+    }
+
+    /// Take and clear the latched rendering error, if any.
+    pub(crate) fn take_error(&mut self) -> Option<CodegenError> {
+        self.type_emission_error.take()
+    }
+
+    /// Inspect the latched rendering error without consuming it.
+    #[cfg(test)]
+    pub(crate) fn peek_error(&self) -> Option<&CodegenError> {
+        self.type_emission_error.as_ref()
+    }
+}
+
+#[cfg(test)]
+#[path = "state_proof_test.rs"]
+mod proof_tests;

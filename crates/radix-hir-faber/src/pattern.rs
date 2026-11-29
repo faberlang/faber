@@ -171,18 +171,26 @@ impl super::FaberCodegen<'_> {
         names: &FxHashMap<DefId, Symbol>,
         surface: &impl KeywordSurface,
     ) -> String {
-        self.authored_variant_spellings
+        self.presentation
+            .decls
+            .authored_variant_spellings
             .get(&def_id)
             .and_then(|spelling| {
                 self.localize_fault_variant_path(spelling, names, surface)
                     .or_else(|| Some(spelling.clone()))
             })
-            .or_else(|| self.qualified_local_variants.get(&def_id).cloned())
             .or_else(|| {
-                self.imported_variant_union_path_ids
-                    .contains(&def_id)
+                self.module_defs
+                    .qualified_local_variants
+                    .get(&def_id)
+                    .cloned()
+            })
+            .or_else(|| {
+                self.module_defs
+                    .needs_imported_variant_union_path(def_id)
                     .then(|| {
-                        self.imported_pattern_spellings
+                        self.imported
+                            .patterns
                             .get(&def_id)
                             .cloned()
                             .unwrap_or_default()

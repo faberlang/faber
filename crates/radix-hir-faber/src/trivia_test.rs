@@ -816,7 +816,10 @@ fn render_in_place_twin(unary: bool, recorded: bool) -> String {
     let mut codegen = FaberCodegen::new(&types, &interner);
     let node = HirId(200);
     if recorded {
-        codegen.numeric_twin_ids.insert(node);
+        codegen
+            .presentation
+            .expr_surface
+            .insert_flag(node, crate::state::ExprWitnessFlags::NUMERIC_TWIN);
     }
     let literal = |id: u32, value: u64| {
         Box::new(HirExpression {

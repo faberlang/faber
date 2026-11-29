@@ -94,7 +94,7 @@ fn render_element_type_test(use_alias_form: bool) -> String {
     names.insert(xs_def, xs_name);
     let mut codegen = FaberCodegen::new(&types, &interner);
     if use_alias_form {
-        codegen.authored_type_forms.insert(
+        codegen.presentation.authored_type_forms.insert(
             HirTypeSite {
                 owner: HirOwnerRef::Hir(HirId(1)),
                 slot: HirTypeSlot::TypeCheckTarget,

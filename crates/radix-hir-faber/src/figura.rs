@@ -229,14 +229,10 @@ impl super::FaberCodegen<'_> {
     /// visibility here. The caller adds the localized size lift, if required.
     fn format_runtime_extent(&self, source: &RuntimeExtentId) -> String {
         let symbol = match source {
-            RuntimeExtentId::ScalarBinding(def_id) => {
-                self.runtime_value_names.borrow().get(def_id).copied()
+            RuntimeExtentId::ScalarBinding(def_id) => self.runtime_value_names.get(def_id).copied(),
+            RuntimeExtentId::ScalarParameter { parameter } => {
+                self.render_state.borrow().parameter_name(*parameter)
             }
-            RuntimeExtentId::ScalarParameter { parameter } => self
-                .runtime_parameter_names
-                .borrow()
-                .get(parameter)
-                .copied(),
             RuntimeExtentId::TensorBindingAxis { .. }
             | RuntimeExtentId::TensorBindingElementAxis { .. }
             | RuntimeExtentId::TensorFieldAxis { .. }
