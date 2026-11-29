@@ -8,8 +8,17 @@ use crate::GenericPolicyArg;
 /// Identity of a policy hole within one inference table.
 ///
 /// Use only with the table that allocated it; an out-of-range handle panics.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PolicyVar(usize);
+
+/// A policy slot participating in an inference constraint.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PolicyTerm {
+    /// An independently allocated inference hole.
+    Infer(PolicyVar),
+    /// A concrete policy or forwarded policy parameter.
+    Witness(GenericPolicyArg),
+}
 
 /// Conflicting policy witnesses for a single hole.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,6 +72,24 @@ impl PolicyInference {
         }
         self.witnesses[root] = Some(incoming);
         Ok(())
+    }
+
+    /// Constrain two policy slots to be equal.
+    ///
+    /// Conflicts leave the table unchanged, including when neither side is a hole.
+    pub fn unify(&mut self, left: PolicyTerm, right: PolicyTerm) -> Result<(), PolicyConflict> {
+        match (left, right) {
+            (PolicyTerm::Infer(a), PolicyTerm::Infer(b)) => self.equate(a, b),
+            (PolicyTerm::Infer(var), PolicyTerm::Witness(witness))
+            | (PolicyTerm::Witness(witness), PolicyTerm::Infer(var)) => self.bind(var, witness),
+            (PolicyTerm::Witness(existing), PolicyTerm::Witness(incoming)) => {
+                if existing == incoming {
+                    Ok(())
+                } else {
+                    Err(PolicyConflict { existing, incoming })
+                }
+            }
+        }
     }
 
     /// Require two holes to have the same witness, without changing either on conflict.

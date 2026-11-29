@@ -29,3 +29,46 @@ fn policy_hole_conflicts_leave_constraints_unchanged() {
     assert_eq!(inference.witness(a), Some(asc));
     assert_eq!(inference.witness(b), Some(desc));
 }
+
+#[test]
+fn policy_terms_unify_witnesses_and_independent_holes() {
+    let mut inference = PolicyInference::default();
+    let a = inference.fresh();
+    let b = inference.fresh();
+    let independent = inference.fresh();
+    let forwarded = GenericPolicyArg::Param(Symbol(1));
+    let concrete = GenericPolicyArg::Policy(Symbol(1));
+
+    inference
+        .unify(PolicyTerm::Infer(a), PolicyTerm::Infer(b))
+        .unwrap();
+    inference
+        .unify(PolicyTerm::Witness(forwarded), PolicyTerm::Infer(b))
+        .unwrap();
+    assert_eq!(inference.witness(a), Some(forwarded));
+    assert_eq!(inference.witness(independent), None);
+    assert!(
+        inference
+            .unify(
+                PolicyTerm::Witness(forwarded),
+                PolicyTerm::Witness(forwarded)
+            )
+            .is_ok()
+    );
+    assert_eq!(
+        inference.unify(
+            PolicyTerm::Witness(forwarded),
+            PolicyTerm::Witness(concrete)
+        ),
+        Err(PolicyConflict {
+            existing: forwarded,
+            incoming: concrete
+        }),
+    );
+    assert!(
+        inference
+            .unify(PolicyTerm::Infer(a), PolicyTerm::Witness(concrete))
+            .is_err()
+    );
+    assert_eq!(inference.witness(b), Some(forwarded));
+}
