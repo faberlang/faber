@@ -200,6 +200,26 @@ fn rope_half_row_is_generic_over_dim() {
 }
 
 #[test]
+fn catalog_row_policy_words_are_isolated_metadata() {
+    let rope = lookup_method_generic(IntrinsicReceiver::Tensor, "rope", 1, 2).expect("rope row");
+    let adjacent =
+        lookup_method_generic(IntrinsicReceiver::Tensor, "rope_half", 1, 2).expect("rope_half row");
+    let annotated = MethodIntrinsic {
+        valid_via_words: &["interleaved", "half"],
+        ..*rope
+    };
+    assert_eq!(annotated.valid_via_words, &["interleaved", "half"]);
+    assert!(rope.valid_via_words.is_empty());
+    assert!(adjacent.valid_via_words.is_empty());
+    assert!(annotated.admits_via_word("interleaved"));
+    assert!(annotated.admits_via_word("half"));
+    assert!(!annotated.admits_via_word("causal"));
+    assert!(!annotated.admits_via_word("Half"));
+    assert!(adjacent.admits_via_word("causal"));
+    assert_eq!(annotated.generic_arity(), rope.generic_arity());
+}
+
+#[test]
 fn catalog_generic_param_sorts_are_declaration_data() {
     const DIM: &[CatalogGenericParam] = &[CatalogGenericParam::magnitudo("dim")];
     let typus = CatalogGenericParam::typus("T");

@@ -355,6 +355,9 @@ pub struct MethodIntrinsic {
     /// Ordered call-local generic declarations; an empty slice forbids explicit generics.
     /// Defaults reduce the required count but remain part of declared generic arity.
     pub generic: &'static [CatalogGenericParam],
+    /// Concrete policy words admitted by this row; empty means no row-specific vocabulary.
+    /// This metadata does not itself validate generic arguments.
+    pub valid_via_words: &'static [&'static str],
     /// Number of value arguments, excluding the receiver and explicit generic arguments.
     pub arg_count: usize,
     /// One recipe per value argument in source order; empty exactly for a zero-value signature.
@@ -391,6 +394,13 @@ pub struct MethodIntrinsic {
 }
 
 impl MethodIntrinsic {
+    /// Whether a concrete policy word satisfies this row's optional closed vocabulary.
+    /// An empty vocabulary imposes no row-specific restriction.
+    #[must_use]
+    pub fn admits_via_word(&self, word: &str) -> bool {
+        self.valid_via_words.is_empty() || self.valid_via_words.contains(&word)
+    }
+
     /// Return the declared generic count, including defaults; zero denotes a nongeneric row.
     #[must_use]
     pub fn generic_arity(&self) -> usize {
@@ -422,6 +432,7 @@ macro_rules! intrinsic_row {
             receiver: IntrinsicReceiver::$receiver,
             faber_name: $name,
             generic: &[],
+            valid_via_words: &[],
             arg_count: $args,
             params: $params,
             return_kind: IntrinsicReturnKind::$ret,
@@ -1281,6 +1292,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         receiver: IntrinsicReceiver::Tensor,
         faber_name: "formata",
         generic: &[CatalogGenericParam::typus("T")],
+        valid_via_words: &[],
         arg_count: 0,
         params: &[],
         return_kind: IntrinsicReturnKind::GenericTypus,
@@ -1326,6 +1338,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         receiver: IntrinsicReceiver::Tensor,
         faber_name: "rope",
         generic: &[CatalogGenericParam::magnitudo("dim")],
+        valid_via_words: &[],
         arg_count: 2,
         params: &[
             IntrinsicParamKind::NumerusIndex,
@@ -1344,6 +1357,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         receiver: IntrinsicReceiver::Tensor,
         faber_name: "rope_half",
         generic: &[CatalogGenericParam::magnitudo("dim")],
+        valid_via_words: &[],
         arg_count: 2,
         params: &[
             IntrinsicParamKind::NumerusIndex,
@@ -1538,6 +1552,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         receiver: IntrinsicReceiver::Tensor,
         faber_name: "limes",
         generic: &[CatalogGenericParam::typus("Policy")],
+        valid_via_words: &[],
         arg_count: 0,
         params: &[],
         return_kind: IntrinsicReturnKind::SameAsReceiver,
