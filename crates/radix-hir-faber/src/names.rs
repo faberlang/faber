@@ -33,6 +33,46 @@ impl super::FaberCodegen<'_> {
         crate::surface::FrameFamily::from_latin(self.interner.resolve(*sym))
     }
 
+    /// Identity of a compiler-owned built-in fault-family union.
+    ///
+    /// The en pack re-spells two families, so fault type and variant paths must
+    /// project through the output pack just like other localized builtin types.
+    /// User definitions with a coincidentally matching name retain their spelling.
+    pub(super) fn builtin_fault_family(
+        &self,
+        def_id: DefId,
+        names: &FxHashMap<DefId, Symbol>,
+    ) -> Option<crate::surface::TypeBindingKind> {
+        if !def_id.is_builtin() {
+            return None;
+        }
+        let sym = names.get(&def_id)?;
+        let name = self.interner.resolve(*sym);
+        radix_semantic::builtins::faults::FaultFamilyKind::ALL
+            .into_iter()
+            .find(|kind| kind.latin() == name)
+            .map(crate::surface::TypeBindingKind::FaultFamily)
+    }
+
+    /// Project a captured qualified fault-variant path through the output locale.
+    ///
+    /// Presentation paths contain canonical Latin heads after parsing. Only a
+    /// head backed by a builtin fault-family identity is rewritten; all other
+    /// variant paths remain as authored.
+    pub(super) fn localize_fault_variant_path(
+        &self,
+        spelling: &str,
+        names: &FxHashMap<DefId, Symbol>,
+        surface: &impl crate::surface::KeywordSurface,
+    ) -> Option<String> {
+        let (head, tail) = spelling.split_once('.')?;
+        let (def_id, _) = names
+            .iter()
+            .find(|(def_id, sym)| def_id.is_builtin() && self.interner.resolve(**sym) == head)?;
+        let binding = self.builtin_fault_family(*def_id, names)?;
+        Some(format!("{}.{}", surface.type_surface(binding), tail))
+    }
+
     /// Carrier identity of the compiler-owned `erratum` genus.
     ///
     /// WHY: `erratum` is a compiler-owned builtin genus, so its type head

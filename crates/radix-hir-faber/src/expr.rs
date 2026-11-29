@@ -349,7 +349,11 @@ impl super::FaberCodegen<'_> {
                     // Lowering keeps only the resolved variant `DefId`; use the
                     // captured source path when present, or the necessary union
                     // qualifier when a local variant name is ambiguous.
-                    writer.write(spelling);
+                    writer.write(
+                        &self
+                            .localize_fault_variant_path(spelling, names, surface)
+                            .unwrap_or_else(|| spelling.clone()),
+                    );
                 } else {
                     writer.write(&self.name_for_def_imported(*def_id, names));
                 }
@@ -1572,7 +1576,11 @@ impl super::FaberCodegen<'_> {
                     && self.variant_def_ids.contains(def_id)
                     && let Some(spelling) = self.authored_variant_spellings.get(def_id)
                 {
-                    writer.write(spelling);
+                    writer.write(
+                        &self
+                            .localize_fault_variant_path(spelling, names, surface)
+                            .unwrap_or_else(|| spelling.clone()),
+                    );
                 } else {
                     // The target type occurrence belongs to this TypeCheck
                     // node, rather than the operand's expression site.
@@ -3189,14 +3197,16 @@ impl super::FaberCodegen<'_> {
         // call shape (including applied type arguments) instead of inventing
         // names or writing a positional braced form that cannot parse.
         if fields.iter().any(|field| field.name.is_none()) {
-            writer.write(
-                &self
-                    .authored_variant_spellings
-                    .get(&variant_def)
-                    .cloned()
-                    .or_else(|| self.qualified_local_variants.get(&variant_def).cloned())
-                    .unwrap_or_else(|| self.name_for_def_imported(variant_def, names)),
-            );
+            let spelling = self
+                .authored_variant_spellings
+                .get(&variant_def)
+                .and_then(|spelling| {
+                    self.localize_fault_variant_path(spelling, names, surface)
+                        .or_else(|| Some(spelling.clone()))
+                })
+                .or_else(|| self.qualified_local_variants.get(&variant_def).cloned())
+                .unwrap_or_else(|| self.name_for_def_imported(variant_def, names));
+            writer.write(&spelling);
             self.write_call_type_args(type_args, names, surface, writer);
             writer.write("(");
             self.write_call_args(fields, names, surface, writer);
@@ -3210,7 +3220,11 @@ impl super::FaberCodegen<'_> {
         {
             writer.write(surface.keyword(TokenKind::Finge));
             writer.write(" ");
-            writer.write(spelling);
+            writer.write(
+                &self
+                    .localize_fault_variant_path(spelling, names, surface)
+                    .unwrap_or_else(|| spelling.clone()),
+            );
             return;
         }
         writer.write(surface.keyword(TokenKind::Finge));
@@ -3218,14 +3232,16 @@ impl super::FaberCodegen<'_> {
         // Bare local names that two local unions share (or that collide with
         // an imported variant) re-parse ambiguously; use the union-qualified
         // two-part spelling exactly where the source needed it.
-        writer.write(
-            &self
-                .authored_variant_spellings
-                .get(&variant_def)
-                .cloned()
-                .or_else(|| self.qualified_local_variants.get(&variant_def).cloned())
-                .unwrap_or_else(|| self.name_for_def_imported(variant_def, names)),
-        );
+        let spelling = self
+            .authored_variant_spellings
+            .get(&variant_def)
+            .and_then(|spelling| {
+                self.localize_fault_variant_path(spelling, names, surface)
+                    .or_else(|| Some(spelling.clone()))
+            })
+            .or_else(|| self.qualified_local_variants.get(&variant_def).cloned())
+            .unwrap_or_else(|| self.name_for_def_imported(variant_def, names));
+        writer.write(&spelling);
         if !fields.is_empty() {
             writer.write(" { ");
             for (idx, field) in fields.iter().enumerate() {

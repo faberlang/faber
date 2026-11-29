@@ -104,7 +104,7 @@ impl super::FaberCodegen<'_> {
                 }
             }
             HirPattern::Variant(def_id, patterns) => {
-                let spelling = self.variant_pattern_spelling(*def_id, names);
+                let spelling = self.variant_pattern_spelling(*def_id, names, surface);
                 writer.write(&spelling);
                 if !patterns.is_empty() {
                     writer.write(" ");
@@ -163,13 +163,20 @@ impl super::FaberCodegen<'_> {
     /// Resolve the canonical spelling for a variant pattern.
     ///
     /// Precedence is authored path, ambiguous-local qualifier, required imported union path,
-    /// then imported-definition/local-name lookup (including its `def_N` fallback). Empty
-    /// required-imported spellings fall through; authored paths are used as supplied. This
-    /// selects among existing facts rather than checking whether a path will re-resolve.
-    fn variant_pattern_spelling(&self, def_id: DefId, names: &FxHashMap<DefId, Symbol>) -> String {
+    /// required-imported spellings fall through; authored fault-family heads are projected through
+    /// the target surface, while other authored paths remain as supplied.
+    fn variant_pattern_spelling(
+        &self,
+        def_id: DefId,
+        names: &FxHashMap<DefId, Symbol>,
+        surface: &impl KeywordSurface,
+    ) -> String {
         self.authored_variant_spellings
             .get(&def_id)
-            .cloned()
+            .and_then(|spelling| {
+                self.localize_fault_variant_path(spelling, names, surface)
+                    .or_else(|| Some(spelling.clone()))
+            })
             .or_else(|| self.qualified_local_variants.get(&def_id).cloned())
             .or_else(|| {
                 self.imported_variant_union_path_ids

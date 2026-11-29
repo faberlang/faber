@@ -342,6 +342,9 @@ impl super::FaberCodegen<'_> {
             Type::Struct(def_id) if self.builtin_erratum_carrier(*def_id, names).is_some() => {
                 surface.type_surface(TypeBindingKind::Erratum).to_owned()
             }
+            Type::Enum(def_id) if let Some(binding) = self.builtin_fault_family(*def_id, names) => {
+                surface.type_surface(binding).to_owned()
+            }
             Type::Struct(def_id) | Type::Enum(def_id) | Type::Interface(def_id) => self
                 .imported_type_spellings
                 .get(&type_id)
@@ -646,15 +649,18 @@ impl super::FaberCodegen<'_> {
             }
             _ => {}
         }
-        let head = match self.builtin_frame_family(def_id, names) {
-            Some(frame) => surface
-                .type_surface(TypeBindingKind::Frame(frame))
-                .to_owned(),
-            None => path
-                .iter()
-                .map(|segment| self.interner.resolve(*segment))
-                .collect::<Vec<_>>()
-                .join("."),
+        let head = match self.builtin_fault_family(def_id, names) {
+            Some(binding) => surface.type_surface(binding).to_owned(),
+            None => match self.builtin_frame_family(def_id, names) {
+                Some(frame) => surface
+                    .type_surface(TypeBindingKind::Frame(frame))
+                    .to_owned(),
+                None => path
+                    .iter()
+                    .map(|segment| self.interner.resolve(*segment))
+                    .collect::<Vec<_>>()
+                    .join("."),
+            },
         };
         if form.args.is_empty() {
             return Ok(head);
