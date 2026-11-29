@@ -1324,13 +1324,13 @@ pub(super) fn check_reduction_expr(
 /// interval facts, so a body indexing a tensor by `k` is proved by the range's bounds.
 /// Numeric ranges can be folded directly when no term body is written, except that a bodyless
 /// `count` folds only an implied zero-start range and a written two-bound count needs its
-/// predicate body; an authored body instead receives the range value as its binder and yields
-/// the term.
+/// predicate body; bodyless `first` selects the first range value, while an authored body receives
+/// the range value as its binder and yields the term.
 ///
 /// A range has no coordinates, no buckets and no lanes, so `at`, `per` and `thread` are
 /// refused by name. Positional arg-extrema are refused; `first` selects the first range value
-/// matching an optional predicate body and is always optional. Extrema are optional unless an
-/// identity is written or the range's constant bounds prove it nonempty.
+/// without a body, or the first value matching a predicate body, and is always optional. Extrema
+/// are optional unless an identity is written or the range's constant bounds prove it nonempty.
 #[allow(clippy::too_many_arguments)]
 fn check_range_reduction_expr(
     checker: &mut TypeChecker<'_>,
