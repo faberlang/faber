@@ -102,3 +102,21 @@ fn explicit_entry_function_prefers_vacuum_candidate_over_number() {
         .expect("vacuum candidate must win");
     assert_eq!(explicit.id, MirFunctionId(0));
 }
+
+#[test]
+fn host_lane_descriptor_round_trips_modes_and_threshold() {
+    use crate::{MirHostLaneCaptureMode as Mode, MirHostLaneLaunch};
+
+    for captures in [vec![], vec![Mode::Owned, Mode::Ref, Mode::MutRef]] {
+        let launch = MirHostLaneLaunch {
+            body: MirFunctionId(42),
+            captures,
+            min_parallel_lanes: u64::MAX,
+        };
+        let text = serde_json::to_string(&launch).unwrap();
+        assert_eq!(
+            serde_json::from_str::<MirHostLaneLaunch>(&text).unwrap(),
+            launch
+        );
+    }
+}

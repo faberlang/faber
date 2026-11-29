@@ -1265,6 +1265,34 @@ pub struct MirRuntimeCall {
     pub return_ty: MirType,
 }
 
+/// Capture access for a host lane body parameter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MirHostLaneCaptureMode {
+    /// A value owned by each invocation.
+    Owned,
+    /// A shared borrow lasting until the launch completes.
+    Ref,
+    /// A mutable borrow; the producer must guarantee lane-disjoint access.
+    MutRef,
+}
+
+/// Descriptor for a synchronous host lane launch.
+///
+/// The future runtime call supplies an i64 extent followed by the captures in
+/// this order. The body takes an i64 lane index and those captures and returns
+/// vacuum. Nonpositive extents execute no lanes. Captures remain live until all
+/// invocations complete; `min_parallel_lanes` selects the scheduling threshold.
+/// This descriptor is not yet an intrinsic and cannot be executed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MirHostLaneLaunch {
+    /// Function invoked once per lane.
+    pub body: MirFunctionId,
+    /// Access modes in capture argument order.
+    pub captures: Vec<MirHostLaneCaptureMode>,
+    /// Minimum lane count at which parallel scheduling may be used.
+    pub min_parallel_lanes: u64,
+}
+
 /// Runtime extent equality checked at a typed tensor boundary.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MirShapeRelation {
