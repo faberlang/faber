@@ -420,7 +420,9 @@
         return result; \
     }
 
-/* The exact sum of every element, rounded once, as the list sum does. */
+/* The exact whole-tensor float sum: every binary32/binary64 element widens into the exact
+   binary64 accumulator and rounds once, as faber_list_f32_sum does. The destination store
+   applies the declared float width. */
 #define FABER_TENSOR_SUM(NAME)                                                        \
     FABER_TENSOR_INLINE double faber_tensor_##NAME##_sum(                             \
         faber_tensor_##NAME tensor, unsigned release) {                               \
@@ -433,6 +435,78 @@
             faber_tensor_##NAME##_release(&tensor);                                   \
         }                                                                             \
         return faber_f64_sum_total(&sum);                                             \
+    }
+
+/* The checked exact whole-tensor integer sum in the shared exact window, as the
+   list sums do: each element widens exactly, each addition is range-checked, and
+   the destination store applies the declared integer width. */
+#define FABER_TENSOR_EXACT_SUM(NAME)                                                  \
+    FABER_TENSOR_INLINE faber_i128 faber_tensor_##NAME##_exact_sum(                   \
+        faber_tensor_##NAME tensor, unsigned release) {                               \
+        faber_i128 total = 0;                                                         \
+        size_t at;                                                                    \
+        for (at = 0; at < tensor.storage->length; at++) {                             \
+            total = faber_add(total, (faber_i128)tensor.storage->data[at]);           \
+        }                                                                             \
+        if ((release & 1u) != 0) {                                                    \
+            faber_tensor_##NAME##_release(&tensor);                                   \
+        }                                                                             \
+        return total;                                                                 \
+    }
+
+/* The whole-tensor mean in binary64: cells accumulate in order and divide by the
+   logical count, so an empty tensor yields NaN, as the runner does. */
+#define FABER_TENSOR_MEDIA(NAME)                                                      \
+    FABER_TENSOR_INLINE double faber_tensor_##NAME##_media(                           \
+        faber_tensor_##NAME tensor, unsigned release) {                               \
+        double sum = 0.0;                                                             \
+        size_t length = tensor.storage->length;                                       \
+        size_t at;                                                                    \
+        for (at = 0; at < length; at++) {                                             \
+            sum += (double)tensor.storage->data[at];                                  \
+        }                                                                             \
+        if ((release & 1u) != 0) {                                                    \
+            faber_tensor_##NAME##_release(&tensor);                                   \
+        }                                                                             \
+        return sum / (double)length;                                                  \
+    }
+
+/* Whole-tensor extrema fold in binary64 like the runner's NaN-skipping max/min:
+   a NaN cell never wins against a numeric cell and an all-NaN fold stays NaN.
+   An empty tensor violates the non-empty scalar result contract, so it traps. */
+#define FABER_TENSOR_EXTREMUM(NAME, DIRECTION, OP)                                    \
+    FABER_TENSOR_INLINE double faber_tensor_##NAME##_##DIRECTION(                     \
+        faber_tensor_##NAME tensor, unsigned release) {                               \
+        double result;                                                                \
+        size_t at;                                                                    \
+        if (tensor.storage->length == 0) {                                            \
+            faber_trap("tensor " #DIRECTION " of an empty tensor");                  \
+        }                                                                             \
+        result = (double)tensor.storage->data[0];                                     \
+        for (at = 1; at < tensor.storage->length; at++) {                             \
+            result = OP(result, (double)tensor.storage->data[at]);                    \
+        }                                                                             \
+        if ((release & 1u) != 0) {                                                    \
+            faber_tensor_##NAME##_release(&tensor);                                   \
+        }                                                                             \
+        return result;                                                                \
+    }
+
+/* The Euclidean norm: squares accumulate in binary64 over the logical cells and
+   the square root rounds once; the destination store casts to the element carrier. */
+#define FABER_TENSOR_NORM(NAME)                                                       \
+    FABER_TENSOR_INLINE double faber_tensor_##NAME##_norm(                            \
+        faber_tensor_##NAME tensor, unsigned release) {                               \
+        double sum = 0.0;                                                             \
+        size_t at;                                                                    \
+        for (at = 0; at < tensor.storage->length; at++) {                             \
+            double cell = (double)tensor.storage->data[at];                           \
+            sum += cell * cell;                                                       \
+        }                                                                             \
+        if ((release & 1u) != 0) {                                                    \
+            faber_tensor_##NAME##_release(&tensor);                                   \
+        }                                                                             \
+        return sqrt(sum);                                                             \
     }
 
 /* Copy every element of src into dst's existing storage, keeping dst's identity.

@@ -4,9 +4,10 @@
 //! rank and shape queries, full-coordinate reads and writes, checked `accipe`/`ponde`,
 //! `reple`, flatten, iteration, whole-tensor binary64 `sum`, float-family elementwise
 //! arithmetic and rank-two matmul, integer-element arithmetic under the store-time range
-//! rule, unary float math and integer absolute value, elementwise extrema, and materialized rank-two transpose use that carrier;
-//! `norm`, `forma`, slices, axis reductions, and other tensor methods remain named
-//! refusals.
+//! rule, unary float math and integer absolute value, elementwise extrema, materialized
+//! rank-two transpose, and the whole-tensor reductions `summa` (exact float and checked
+//! integer), `mean`, and `norm` use that carrier; extrema, `forma`, slices,
+//! axis reductions, and other tensor methods remain named refusals.
 
 use crate::Emitter;
 use crate::Local;
@@ -27,6 +28,43 @@ use std::fmt::Write as _;
 enum TensorCoordinates {
     Tuple(Vec<Operand>),
     List(Operand),
+}
+
+/// The read carrier for a whole-tensor reduction result typed as the tensor element.
+/// Float families keep the binary64 fold and round once at the destination; integer
+/// families saturate before conversion, matching the runner's float-to-integer casts.
+pub(crate) fn reduction_carrier(
+    elem: TensorElem,
+    call: String,
+) -> Result<(String, Value), CodegenError> {
+    Ok(match elem {
+        TensorElem::Float | TensorElem::Float32 => (call, Value::Float),
+        TensorElem::Int
+        | TensorElem::Sized(
+            IntWidth::I8
+            | IntWidth::I16
+            | IntWidth::I32
+            | IntWidth::U8
+            | IntWidth::U16
+            | IntWidth::U32,
+        ) => (
+            format!(
+                "(__extension__ ({{ double faber_r = ({call}); faber_r != faber_r ? INT64_C(0) : faber_r >= 0x1p63 ? INT64_MAX : faber_r < -0x1p63 ? INT64_MIN : (int64_t)faber_r; }}))"
+            ),
+            Value::Int,
+        ),
+        TensorElem::Sized(IntWidth::U64) => (
+            format!(
+                "(__extension__ ({{ double faber_r = ({call}); (faber_i128)(faber_r != faber_r || faber_r <= 0.0 ? UINT64_C(0) : faber_r >= 0x1p64 ? UINT64_MAX : (uint64_t)faber_r); }}))"
+            ),
+            Value::Exact,
+        ),
+        _ => {
+            return Err(not_yet(
+                "tensor reduction outside the numeric element families",
+            ));
+        }
+    })
 }
 
 impl Emitter<'_> {
@@ -1043,7 +1081,9 @@ impl Emitter<'_> {
     }
 
     /// Lower the catalogued count, shape, `accipe`, `ponde`, `reple`, flatten, and rank-two transpose methods.
-    /// Elementwise float math and integer absolute value are supported; other methods retain refusals.
+    /// Elementwise float math and integer absolute value are supported; the whole-tensor
+    /// reductions `summa`, `mean`, and `norm` lower through per-family helpers.
+    /// Extrema and other unsupported methods retain refusals.
     pub(crate) fn tensor_method(
         &mut self,
         receiver: &HirExpression,
@@ -1225,16 +1265,84 @@ impl Emitter<'_> {
                 .with_effect(tensor.effect))
             }
             IntrinsicMirKind::Collection(MirCollectionOp::Sum) if args.is_empty() => {
-                if elem != TensorElem::Float {
-                    return Err(not_yet("tensor sum outside binary64 elements"));
+                let release = u8::from(is_fresh_tensor(receiver, self.names, self.types));
+                match elem {
+                    // Float families sum through the exact binary64 accumulator and round
+                    // once at the destination, binary32 widening exactly on the way in.
+                    TensorElem::Float | TensorElem::Float32 => {
+                        self.support.need(Helper::TensorSum(elem.family()));
+                        Ok(Operand::new(
+                            format!(
+                                "faber_tensor_{}_sum({}, {release}u)",
+                                elem.marker(),
+                                tensor.text
+                            ),
+                            Value::Float,
+                        )
+                        .with_effect(tensor.effect))
+                    }
+                    // Integer families mirror the list sums: the exact shared-window
+                    // accumulator checks each addition, and the store applies the width.
+                    TensorElem::Int | TensorElem::Sized(_) | TensorElem::Modular(_) => {
+                        self.support.need(Helper::Types);
+                        self.support.need(Helper::Add);
+                        self.support.need(Helper::TensorExactSum(elem.family()));
+                        Ok(Operand::new(
+                            format!(
+                                "faber_tensor_{}_exact_sum({}, {release}u)",
+                                elem.marker(),
+                                tensor.text
+                            ),
+                            Value::Exact,
+                        )
+                        .with_effect(tensor.effect))
+                    }
+                    _ => Err(not_yet("tensor sum outside the numeric element families")),
                 }
-                self.support.need(Helper::TensorSum(elem.family()));
+            }
+            // The mean accumulates in binary64 and divides by the logical count,
+            // so an empty tensor yields NaN, as the runner does. The checker
+            // already picks the float result width from the element.
+            IntrinsicMirKind::Collection(MirCollectionOp::TensorMean) if args.is_empty() => {
+                if !matches!(
+                    elem,
+                    TensorElem::Float
+                        | TensorElem::Float32
+                        | TensorElem::Int
+                        | TensorElem::Sized(_)
+                ) {
+                    return Err(not_yet("tensor media outside the numeric element families"));
+                }
+                self.support.need(Helper::TensorMedia(elem.family()));
                 let release = u8::from(is_fresh_tensor(receiver, self.names, self.types));
                 Ok(Operand::new(
-                    format!("faber_tensor_f64_sum({}, {release}u)", tensor.text),
+                    format!(
+                        "faber_tensor_{}_media({}, {release}u)",
+                        elem.marker(),
+                        tensor.text
+                    ),
                     Value::Float,
                 )
                 .with_effect(tensor.effect))
+            }
+            // The scalar carrier cannot represent the runner's nil for an empty tensor.
+            IntrinsicMirKind::Collection(
+                MirCollectionOp::TensorMax | MirCollectionOp::TensorMin,
+            ) if args.is_empty() => Err(not_yet("whole-tensor extrema without an absence carrier")),
+            // The norm squares into binary64 and takes one square root; integer
+            // elements truncate the result in-expression, as the runner does.
+            IntrinsicMirKind::Collection(MirCollectionOp::TensorNorm) if args.is_empty() => {
+                let release = u8::from(is_fresh_tensor(receiver, self.names, self.types));
+                let (text, class) = reduction_carrier(
+                    elem,
+                    format!(
+                        "faber_tensor_{}_norm({}, {release}u)",
+                        elem.marker(),
+                        tensor.text
+                    ),
+                )?;
+                self.support.need(Helper::TensorNorm(elem.family()));
+                Ok(Operand::new(text, class).with_effect(tensor.effect))
             }
             // `magnitudines`/`shape`: a fresh `list<int>` of the live extents, read
             // from the carrier's rank and shape so run-time extents stay correct.

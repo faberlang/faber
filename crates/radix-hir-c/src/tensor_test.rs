@@ -409,8 +409,8 @@ fn tensor_rank_and_shape_read_a_fresh_transposed_tensor() {
 #[test]
 fn tensor_methods_outside_the_carrier_subset_remain_named_refusals() {
     let issue = rejected_construct(
-        "tensor_norm.corpus.fab",
-        "main {\n    let tensor<f32, []> value ← empty\n    print value.norm()\n}",
+        "tensor_silu.corpus.fab",
+        "main {\n    let tensor<f32, []> value ← empty\n    print value.silu()\n}",
     );
     assert!(
         issue.contains("tensor method outside the C carrier subset"),
@@ -1265,4 +1265,103 @@ fn tensor_math_discarded_results_release_float_and_integer_carriers() {
         "{code}"
     );
     assert_eq!(run_c_code(&code), "[0.0, 1.0]\n[-3, 5]\n");
+}
+
+#[test]
+fn whole_tensor_float_sums_round_the_exact_f64_total_once() {
+    // Naive binary32 accumulation loses the 1.0 between the two large cells;
+    // the exact binary64 accumulator keeps it and rounds once at the store.
+    let body = "main {\n    let tensor<f32, [3]> t ← [16777216.0, 1.0, -16777216.0] ↦ tensor<f32, [3]>\n    print t.sum()\n    let tensor<f64, [2]> u ← [1.5, 2.25] ↦ tensor<f64, [2]>\n    print u.sum()\n}";
+    assert_eq!(crate::test_support::run_c(body), "1.0\n3.75\n");
+}
+
+#[test]
+fn whole_tensor_integer_sums_accumulate_exactly_in_the_shared_window() {
+    let body = "main {\n    let tensor<int, [2]> wide ← [4611686018427387903, 4611686018427387903] ↦ tensor<int, [2]>\n    print wide.sum()\n    let tensor<i8, [3]> narrow ← [100, 100, 56] ↦ tensor<i8, [3]>\n    print narrow.sum()\n}";
+    assert_eq!(
+        crate::test_support::run_c(body),
+        "9223372036854775806\n256\n"
+    );
+}
+
+#[test]
+fn whole_tensor_integer_sum_overflow_traps_at_the_store() {
+    // The exact window holds the total during the fold, as the list sums do;
+    // the destination's integer store applies the trapping policy.
+    let stderr = run_c_failure(
+        "main {\n    let tensor<int, [2]> t ← [9223372036854775807, 1] ↦ tensor<int, [2]>\n    let int total ← t.sum()\n    print total\n}",
+    );
+    assert!(stderr.contains("does not fit in `i64`"), "{stderr}");
+}
+
+#[test]
+fn whole_tensor_mean_divides_binary64_cells_and_yields_nan_when_empty() {
+    let body = "main {\n    let tensor<f32, [4]> t ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [4]>\n    print t.mean()\n    let tensor<int, [4]> i ← [1, 2, 3, 4] ↦ tensor<int, [4]>\n    print i.mean()\n    let tensor<f32, [0]> none ← empty\n    print none.mean()\n}";
+    assert_eq!(crate::test_support::run_c(body), "2.5\n2.5\nNaN\n");
+}
+
+#[test]
+fn whole_tensor_extrema_refuse_without_an_absence_carrier() {
+    for method in ["max", "min"] {
+        for size in [0, 3] {
+            let body = format!(
+                "main {{\n    let tensor<f32, [{size}]> t ← empty\n    print t.{method}()\n}}"
+            );
+            let issue = rejected_construct("tensor_extrema.fab", &body);
+            assert!(
+                issue.contains("whole-tensor extrema without an absence carrier"),
+                "{issue}"
+            );
+        }
+    }
+}
+
+#[test]
+fn temporary_tensor_mean_retains_its_length() {
+    let body = "main {\n    let tensor<f32, [2]> t ← [-2.0, 4.0] ↦ tensor<f32, [2]>\n    print t.abs().mean()\n}";
+    assert_eq!(crate::test_support::run_c(body), "3.0\n");
+}
+
+#[test]
+fn integer_tensor_norm_saturates_at_i64_max() {
+    let body = "main {\n    let tensor<int, [1]> t ← [9223372036854775807] ↦ tensor<int, [1]>\n    print t.norm()\n}";
+    assert_eq!(crate::test_support::run_c(body), "9223372036854775807\n");
+}
+
+#[test]
+fn unsigned_tensor_norm_saturates_at_u64_max() {
+    let body = "main {\n    let list<u64> xs ← [9223372036854775807, 9223372036854775807, 9223372036854775807, 9223372036854775807]\n    let tensor<u64, [4]> t ← xs ↦ tensor<u64, [4]>\n    print t.norm()\n}";
+    assert_eq!(crate::test_support::run_c(body), "18446744073709551615\n");
+}
+
+#[test]
+fn vector_length_evaluates_effectful_receiver_once() {
+    let body = "fn make() → vector<f32, size 2> {\n    print \"made\"\n    return [3.0, 4.0] ↦ vector<f32, size 2>\n}\nmain {\n    print make().length()\n    print make().norm()\n}";
+    assert_eq!(crate::test_support::run_c(body), "made\n2\nmade\n5.0\n");
+}
+
+#[test]
+fn whole_tensor_norm_squares_into_binary64_and_rounds_to_the_element() {
+    let body = "main {\n    let tensor<f32, [4]> t ← [3.0, 4.0, 0.0, 0.0] ↦ tensor<f32, [4]>\n    print t.norm()\n    let tensor<f64, [2, 3]> grid ← [[3.0, 4.0, 0.0], [0.0, 0.0, 0.0]] ↦ tensor<f64, [2, 3]>\n    print grid.norm()\n    let tensor<int, [2]> i ← [3, 4] ↦ tensor<int, [2]>\n    print i.norm()\n}";
+    assert_eq!(crate::test_support::run_c(body), "5.0\n5.0\n5\n");
+}
+
+#[test]
+fn vector_norm_and_length_read_the_fixed_lanes() {
+    let body = "main {\n    let vf32[4] v ← [3.0, 4.0, 0.0, 0.0] ↦ vector<f32, size 4>\n    print v.length()\n    print v.norm()\n    let vector<int, size 2> i ← [3, 4] ↦ vector<int, size 2>\n    print i.norm()\n}";
+    assert_eq!(crate::test_support::run_c(body), "4\n5.0\n5\n");
+}
+
+#[test]
+fn vector_methods_outside_norm_and_length_keep_their_refusal() {
+    // `normalize` is not part of the admitted vector subset; the checker's
+    // arity gate handles a wrong-arity norm before the C leaf is reached.
+    let issue = rejected_construct(
+        "vector_normalize.fab",
+        "main {\n    let vf32[2] v ← [3.0, 4.0] ↦ vector<f32, size 2>\n    print v.normalize()\n}",
+    );
+    assert!(
+        issue.contains("vector method outside the C carrier subset"),
+        "{issue}"
+    );
 }

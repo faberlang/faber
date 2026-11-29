@@ -61,8 +61,16 @@ pub(crate) enum Helper {
     TensorMath(TensorElem, &'static str),
     /// Exact integer magnitude into the unsigned result family.
     TensorAbsInt(TensorElem, TensorElem),
-    /// The exact whole-tensor sum over a float tensor family.
+    /// The exact whole-tensor sum over a float tensor family, rounded once at the store.
     TensorSum(TensorElem),
+    /// The checked exact whole-tensor integer sum in the shared exact window.
+    TensorExactSum(TensorElem),
+    /// The binary64 whole-tensor mean; an empty tensor yields NaN.
+    TensorMedia(TensorElem),
+    /// The whole-tensor binary64 extremum fold (`max`/`min`); an empty tensor traps.
+    TensorExtremum(TensorElem, &'static str),
+    /// The binary64 Euclidean norm of a whole tensor.
+    TensorNorm(TensorElem),
     /// The opt-in copy-into move over a tensor family: writes into the target's existing storage.
     TensorCopy(TensorElem),
     /// The opt-in materialized transpose, which allocates fresh storage on the C heap.
@@ -218,6 +226,10 @@ impl Helper {
             | Helper::TensorMath(_, _)
             | Helper::TensorAbsInt(_, _)
             | Helper::TensorSum(_)
+            | Helper::TensorExactSum(_)
+            | Helper::TensorMedia(_)
+            | Helper::TensorExtremum(_, _)
+            | Helper::TensorNorm(_)
             | Helper::TensorCopy(_)
             | Helper::TensorTranspose(_)
             | Helper::GridReduce
@@ -415,6 +427,22 @@ impl Support {
                 }
                 Helper::TensorSum(elem) => {
                     out.push_str(&format!("FABER_TENSOR_SUM({})\n", elem.marker()));
+                }
+                Helper::TensorExactSum(elem) => {
+                    out.push_str(&format!("FABER_TENSOR_EXACT_SUM({})\n", elem.marker()));
+                }
+                Helper::TensorMedia(elem) => {
+                    out.push_str(&format!("FABER_TENSOR_MEDIA({})\n", elem.marker()));
+                }
+                Helper::TensorExtremum(elem, direction) => {
+                    let op = if *direction == "max" { "fmax" } else { "fmin" };
+                    out.push_str(&format!(
+                        "FABER_TENSOR_EXTREMUM({}, {direction}, {op})\n",
+                        elem.marker()
+                    ));
+                }
+                Helper::TensorNorm(elem) => {
+                    out.push_str(&format!("FABER_TENSOR_NORM({})\n", elem.marker()));
                 }
                 Helper::TensorCopy(elem) => {
                     out.push_str(&format!(

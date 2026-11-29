@@ -1458,6 +1458,35 @@ impl Emitter<'_> {
         width: u8,
     ) -> Result<Operand, CodegenError> {
         let name = self.names.resolve_symbol(method);
+        // Whole-vector reductions: `norm` squares the lanes into binary64 and takes
+        // one square root in the element carrier, and `longitudo` is the fixed lane
+        // count. Other zero-argument vector methods remain named refusals.
+        if matches!(name, "norm" | "longitudo") {
+            if !args.is_empty() {
+                return Err(unsupported("vector norm or length method arity"));
+            }
+            let mut receiver_value = self.expr(receiver)?;
+            if receiver_value.value != Value::Vector(element, width) {
+                return Err(unsupported("vector norm receiver carrier mismatch"));
+            }
+            let effect = receiver_value.effect;
+            let prelude = self.bind(&mut receiver_value)?;
+            if name == "longitudo" {
+                return Ok(Operand::new(wrap(&prelude, &width.to_string()), Value::Int)
+                    .with_effect(effect));
+            }
+            self.support.need(Helper::Float);
+            // Raw lane reads widen each element exactly; every numeric lane is a
+            // scalar C type, so one cast reaches binary64 without a carrier detour.
+            let mut terms = Vec::with_capacity(usize::from(width));
+            for lane in 0..width {
+                let term = format!("({}).lanes[{lane}]", receiver_value.text);
+                terms.push(format!("((double){term}) * ((double){term})"));
+            }
+            let (text, class) =
+                crate::tensor::reduction_carrier(element, format!("sqrt({})", terms.join(" + ")))?;
+            return Ok(Operand::new(wrap(&prelude, &text), class).with_effect(effect));
+        }
         let maximum = match name {
             "maximus" => true,
             "minimus" => false,
