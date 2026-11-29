@@ -968,6 +968,32 @@ impl TypeChecker<'_> {
         // returning the written target identity.
         let target_carrier = self.value_carrier_type(target_resolved);
 
+        // Matrix element conversions have no scalar-arrow execution route.
+        // Only suggest shaped arrows when equal shapes are established; a
+        // known mismatch must not suggest an operation that preserves shape.
+        let source_carrier = self.value_carrier_type(source_ty);
+        if let (Type::Matrix(_, source_shape), Type::Matrix(_, target_shape)) = (
+            self.types.get(source_carrier),
+            self.types.get(target_carrier),
+        ) {
+            let source_shape = *source_shape;
+            let target_shape = *target_shape;
+            let shapes = (
+                crate::literal_matrix_shape(source_shape, self.types),
+                crate::literal_matrix_shape(target_shape, self.types),
+            );
+            let issue = match shapes {
+                (Some(a), Some(b)) if a != b => "matrix_conversion_shape_mismatch",
+                (Some(_), Some(_)) => "matrix_conversion_requires_shaped_arrow",
+                _ if self.types.index_equals(source_shape, target_shape) => {
+                    "matrix_conversion_requires_shaped_arrow"
+                }
+                _ => ISSUE_UNSUPPORTED_CONVERSION,
+            };
+            self.invalid_conversion(issue, span);
+            return self.error_type;
+        }
+
         if let Some(result_ty) = self.check_json_genus_conversion(source_ty, target_resolved, span)
         {
             self.settle_conversion_result(recovery, source_ty, target_resolved, span);

@@ -4274,6 +4274,14 @@ help = "only an {ordo} whose members are numbers converts to and from numerus; c
 message = "this {ordo} conversion cannot fail, so it takes no `⊥` default"
 help = "remove the `⊥` default; this {ordo} conversion cannot fail"
 
+[diagnostics.SEM016.issues.matrix_conversion_requires_shaped_arrow]
+message = "conversio elementorum matricis eiusdem figurae sagittam figuratam requirit"
+help = "utere `↠` aut `↞` ad conversionem elementorum matricis"
+
+[diagnostics.SEM016.issues.matrix_conversion_shape_mismatch]
+message = "figurae matricum in conversione differunt"
+help = "figuram explicite muta ante conversionem"
+
 [diagnostics.SEM016.issues.shaped_conversion_execution_unsupported]
 message = "conversio per figuram nondum exsecutionem sustinet"
 help = "remove conversionem per figuram; `↠` et `↞` nondum exsequi possunt"

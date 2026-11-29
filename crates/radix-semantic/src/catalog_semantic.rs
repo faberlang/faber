@@ -721,6 +721,12 @@ fn semantic_invalid_conversion_help(args: &[DiagnosticArg]) -> Option<String> {
         "ordo_conversio_recovery_unsupported" => {
             Some("remove the `⊥` default; this ordo conversion cannot fail".to_owned())
         }
+        "matrix_conversion_requires_shaped_arrow" => {
+            Some("use `↠` or `↞` for an elementwise matrix conversion".to_owned())
+        }
+        "matrix_conversion_shape_mismatch" => {
+            Some("reshape explicitly before converting".to_owned())
+        }
         "shaped_conversion_execution_unsupported" => {
             Some("remove the shaped conversion; `↠` and `↞` cannot execute yet".to_owned())
         }

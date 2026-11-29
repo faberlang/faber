@@ -513,3 +513,33 @@ fn shaped_conversion_execution_refusal_has_catalog_and_pack_rows() {
         }
     }
 }
+
+#[test]
+fn matrix_conversion_firewall_has_localized_diagnostics() {
+    for issue in [
+        "matrix_conversion_requires_shaped_arrow",
+        "matrix_conversion_shape_mismatch",
+    ] {
+        let args = [DiagnosticArg::new("issue", issue)];
+        let help = super::semantic_help(SemanticErrorKind::ConversionInvalid, &args).unwrap();
+        assert_eq!(
+            help.contains('↠'),
+            issue == "matrix_conversion_requires_shaped_arrow"
+        );
+        for lang in ["en", "la"] {
+            let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join(format!("../../locale/{lang}/pack.toml"));
+            let text = fs::read_to_string(path).expect("read locale pack");
+            let pack: toml::Table = text.parse().expect("locale pack parses");
+            let row = &pack["diagnostics"]["SEM016"]["issues"][issue];
+            for field in ["message", "help"] {
+                let text = row[field].as_str().expect("localized field");
+                assert!(!text.is_empty());
+                assert_eq!(
+                    text.contains('↠'),
+                    field == "help" && issue == "matrix_conversion_requires_shaped_arrow"
+                );
+            }
+        }
+    }
+}

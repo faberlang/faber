@@ -1190,3 +1190,38 @@ fn empty_list_conversion_to_value_requires_element_annotation() {
 // Ruling 16: `tensor ↔ vector` and `tensor ↔ matrix` are family crossings, so
 // they always need the explicit `↦` — and the crossing is exact (equal element
 // type, equal static extents).
+
+#[test]
+fn matrix_conversion_firewall_distinguishes_shape_mismatch() {
+    for (target, issue) in [
+        (
+            "matrix<f32, [2, 2]>",
+            "matrix_conversion_requires_shaped_arrow",
+        ),
+        ("matrix<f32, [2, 3]>", "matrix_conversion_shape_mismatch"),
+    ] {
+        let source =
+            format!("functio convert(matrix<i32, [2, 2]> a) → {target} {{ redde a ↦ {target} }}");
+        test_support::assert_rejects_with_issue_la(&source, issue);
+        let assignment = format!(
+            "functio assign(matrix<i32, [2, 2]> a, {target} b) {{ varia {target} x ← b
+ x ↤ a }}"
+        );
+        test_support::assert_rejects_with_issue_la(&assignment, issue);
+    }
+}
+
+#[test]
+fn matrix_conversion_firewall_symbolic_shape_and_family_crossing() {
+    test_support::assert_rejects_with_issue_la(
+        "functio convert<magnitudo R, magnitudo C>(matrix<i32, [R, C]> a) → matrix<f32, [R, C]> { redde a ↦ matrix<f32, [R, C]> }",
+        "matrix_conversion_requires_shaped_arrow",
+    );
+    test_support::assert_rejects_with_issue_la(
+        "functio convert<magnitudo R, magnitudo C>(matrix<i32, [R, 2]> a) → matrix<f32, [C, 2]> { redde a ↦ matrix<f32, [C, 2]> }",
+        "unsupported_conversio",
+    );
+    test_support::assert_accepts_la(
+        "functio convert(tensor<f32, [2, 2]> a) → matrix<f32, [2, 2]> { redde a ↦ matrix<f32, [2, 2]> }",
+    );
+}
