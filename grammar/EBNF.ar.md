@@ -3678,11 +3678,12 @@ surfaces are not Norma declarations.
 
 `الأول` and `ultima` are ordinary method names, not transform keywords.
 
-`ordina(key)` (D1.7) sorts a `lista` in place by a key selector; `رتب(key)`
-returns a new sorted `lista` and leaves the receiver untouched. The zero-argument
-forms `ordina()` / `رتب()` sort by the element's natural order. Both are a
-**stable** sort. The key selector's result must be a number or `textus`; other
-key types are rejected.
+`ordina(key)` (D1.7) sorts a `lista` in place by a key selector. The zero-argument
+forms `ordina()` / `رتب()` sort by the element's natural order; `رتب()`
+returns a new list and leaves the receiver untouched. These sorts are **stable**.
+The key selector's result must be a number or `textus`; other key types are
+rejected. `رتب(key)` is retired (`SEM011:sorted_key_retired`); use the
+keyed `رتب عبر تصاعدي من xs ليكن x { أعد key }` expression for a copy.
 
 `من` is used for iteration (`كرر من items ليكن x`) and imports (`استورد من "path"`).
 

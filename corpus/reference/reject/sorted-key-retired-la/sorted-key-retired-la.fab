@@ -1,0 +1,21 @@
++++ toml
+locale = "la"
+term = "sorted-key-retired-la"
+kind = "reject"
+category = "list"
+grammar = ["call_expr", "compact_clausura_expr"]
+canonical = false
+summary = "The keyed copy-sort method is retired in Latin as well."
+no_expected = "rejects"
+diagnostic = "SEM011:sorted_key_retired"
+
+[case.expect]
+check_only = true
+
++++ faber
+
+incipit {
+    sit lista<numerus> xs ← [3, 1, 2]
+    sit lista<numerus> ys ← xs.ordinata(numerus x ∴ x)
+    nota ys
+}

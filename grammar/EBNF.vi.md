@@ -3678,11 +3678,12 @@ surfaces are not Norma declarations.
 
 `đầu_tiên` and `ultima` are ordinary method names, not transform keywords.
 
-`ordina(key)` (D1.7) sorts a `lista` in place by a key selector; `sắp_xếp(key)`
-returns a new sorted `lista` and leaves the receiver untouched. The zero-argument
-forms `ordina()` / `sắp_xếp()` sort by the element's natural order. Both are a
-**stable** sort. The key selector's result must be a number or `textus`; other
-key types are rejected.
+`ordina(key)` (D1.7) sorts a `lista` in place by a key selector. The zero-argument
+forms `ordina()` / `sắp_xếp()` sort by the element's natural order; `sắp_xếp()`
+returns a new list and leaves the receiver untouched. These sorts are **stable**.
+The key selector's result must be a number or `textus`; other key types are
+rejected. `sắp_xếp(key)` is retired (`SEM011:sorted_key_retired`); use the
+keyed `sắp_xếp thông_qua tăng_dần từ xs đặt x { trả key }` expression for a copy.
 
 `từ` is used for iteration (`lặp từ items đặt x`) and imports (`nhập từ "path"`).
 

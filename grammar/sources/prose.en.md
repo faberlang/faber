@@ -2475,11 +2475,12 @@ surfaces are not Norma declarations.
 
 `prima` and `ultima` are ordinary method names, not transform keywords.
 
-`ordina(key)` (D1.7) sorts a `lista` in place by a key selector; `ordinata(key)`
-returns a new sorted `lista` and leaves the receiver untouched. The zero-argument
-forms `ordina()` / `ordinata()` sort by the element's natural order. Both are a
-**stable** sort. The key selector's result must be a number or `textus`; other
-key types are rejected.
+`ordina(key)` (D1.7) sorts a `lista` in place by a key selector. The zero-argument
+forms `ordina()` / `ordinata()` sort by the element's natural order; `ordinata()`
+returns a new list and leaves the receiver untouched. These sorts are **stable**.
+The key selector's result must be a number or `textus`; other key types are
+rejected. `ordinata(key)` is retired (`SEM011:sorted_key_retired`); use the
+keyed `ordinata via ascendens ex xs sit x { redde key }` expression for a copy.
 
 `ex` is used for iteration (`itera ex items sit x`) and imports (`importa ex "path"`).
 

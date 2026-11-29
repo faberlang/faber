@@ -3678,11 +3678,12 @@ surfaces are not Norma declarations.
 
 `पहला` and `ultima` are ordinary method names, not transform keywords.
 
-`ordina(key)` (D1.7) sorts a `lista` in place by a key selector; `क्रमबद्ध_करो(key)`
-returns a new sorted `lista` and leaves the receiver untouched. The zero-argument
-forms `ordina()` / `क्रमबद्ध_करो()` sort by the element's natural order. Both are a
-**stable** sort. The key selector's result must be a number or `textus`; other
-key types are rejected.
+`ordina(key)` (D1.7) sorts a `lista` in place by a key selector. The zero-argument
+forms `ordina()` / `क्रमबद्ध_करो()` sort by the element's natural order; `क्रमबद्ध_करो()`
+returns a new list and leaves the receiver untouched. These sorts are **stable**.
+The key selector's result must be a number or `textus`; other key types are
+rejected. `क्रमबद्ध_करो(key)` is retired (`SEM011:sorted_key_retired`); use the
+keyed `क्रमबद्ध_करो द्वारा आरोही सेवन xs बैठा x { लौटाओ key }` expression for a copy.
 
 `सेवन` is used for iteration (`दोहराओ सेवन items बैठा x`) and imports (`आयात सेवन "path"`).
 

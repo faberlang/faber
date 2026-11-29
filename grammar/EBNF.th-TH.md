@@ -3678,11 +3678,12 @@ surfaces are not Norma declarations.
 
 `ตัวแรก` and `ultima` are ordinary method names, not transform keywords.
 
-`ordina(key)` (D1.7) sorts a `lista` in place by a key selector; `เรียง(key)`
-returns a new sorted `lista` and leaves the receiver untouched. The zero-argument
-forms `ordina()` / `เรียง()` sort by the element's natural order. Both are a
-**stable** sort. The key selector's result must be a number or `textus`; other
-key types are rejected.
+`ordina(key)` (D1.7) sorts a `lista` in place by a key selector. The zero-argument
+forms `ordina()` / `เรียง()` sort by the element's natural order; `เรียง()`
+returns a new list and leaves the receiver untouched. These sorts are **stable**.
+The key selector's result must be a number or `textus`; other key types are
+rejected. `เรียง(key)` is retired (`SEM011:sorted_key_retired`); use the
+keyed `เรียง ผ่านทาง น้อยไปมาก ออก xs กำหนด x { คืน key }` expression for a copy.
 
 `ออก` is used for iteration (`วน ออก items กำหนด x`) and imports (`นำเข้า ออก "path"`).
 
