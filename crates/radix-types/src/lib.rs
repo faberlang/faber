@@ -89,8 +89,8 @@ pub use filtrum::{
 };
 /// Execution/lowering vocabulary re-exported from [`vocabulary`].
 pub use vocabulary::{
-    CapabilityGap, KernelLowering, KernelModule, Lowerability, MirAtomicOp, MirBinaryMathFunction,
-    MirCollectionOp, MirKernelAxis, MirKernelBuiltin, MirMathFunction,
+    CapabilityGap, CharClassification, KernelLowering, KernelModule, Lowerability, MirAtomicOp,
+    MirBinaryMathFunction, MirCollectionOp, MirKernelAxis, MirKernelBuiltin, MirMathFunction,
 };
 
 /// First resolver-allocated authored definition ID, separating user and builtin bands.

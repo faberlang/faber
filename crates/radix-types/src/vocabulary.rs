@@ -253,6 +253,27 @@ impl MirAtomicOp {
     }
 }
 
+/// Identity of a Unicode scalar classification predicate.
+///
+/// This vocabulary does not by itself admit a method call or provide a MIR operation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum CharClassification {
+    /// Unicode general category Decimal_Number (Nd).
+    Digit,
+    /// Unicode derived property Alphabetic.
+    Letter,
+    /// Unicode White_Space property.
+    Space,
+    /// Unicode derived property Uppercase.
+    Upper,
+    /// Unicode derived property Lowercase.
+    Lower,
+    /// Unicode general category Control (Cc).
+    Control,
+    /// ASCII U+0000 through U+007F.
+    Ascii,
+}
+
 /// Untyped identity of a compiler-owned collection, text, interval, or numeric operation.
 ///
 /// Method-call lowering maps the `radix-intrinsics` catalog to these categories; operator and
@@ -1214,3 +1235,7 @@ impl KernelModule {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "char_classification_test.rs"]
+mod char_classification_test;

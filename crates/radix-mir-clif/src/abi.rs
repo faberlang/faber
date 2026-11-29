@@ -891,6 +891,24 @@ pub const CHAR_IS_ASCII: RuntimeSymbol = RuntimeSymbol {
     params: &[Ptr],
     ret: Some(I8),
 };
+/// Select the runtime import for a scalar classification identity.
+///
+/// This mapping does not admit source calls or perform MIR lowering. The caller supplies
+/// a live one-scalar text handle; each import returns an I8 boolean.
+#[must_use]
+pub fn char_classification_symbol(predicate: radix_types::CharClassification) -> RuntimeSymbol {
+    use radix_types::CharClassification;
+    match predicate {
+        CharClassification::Digit => CHAR_IS_DIGIT,
+        CharClassification::Letter => CHAR_IS_LETTER,
+        CharClassification::Space => CHAR_IS_SPACE,
+        CharClassification::Upper => CHAR_IS_UPPER,
+        CharClassification::Lower => CHAR_IS_LOWER,
+        CharClassification::Control => CHAR_IS_CONTROL,
+        CharClassification::Ascii => CHAR_IS_ASCII,
+    }
+}
+
 /// The letters of a text as a list: text -> list of one-letter texts, one
 /// per Unicode scalar.
 pub const TEXT_CHARS: RuntimeSymbol = RuntimeSymbol {
@@ -3787,3 +3805,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     device::DEVICE_FLUSH,
     device::DEVICE_FINISH,
 ];
+
+#[cfg(test)]
+#[path = "abi_char_classification_test.rs"]
+mod char_classification_tests;
