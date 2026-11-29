@@ -364,19 +364,107 @@ fn scan_template(chars: &mut SourceChars<'_>, out: &mut Extracted) {
     }
 }
 
+// A slash starts a regexp only where an expression can begin. In particular,
+// keywords following a dot are property names, not expression prefixes.
 fn scan_interpolation(chars: &mut SourceChars<'_>, out: &mut Extracted) {
     let mut depth = 0usize;
+    let mut expression_start = true;
+    let mut property = false;
     while let Some(ch) = chars.next() {
         let offset = chars.offset - ch.len_utf8();
         match ch {
-            '{' => depth += 1,
-            '}' if depth == 0 => return,
-            '}' => depth -= 1,
+            c if c.is_whitespace() => {}
             '/' if chars.peek() == Some(&'/') => skip_line_comment(chars),
             '/' if chars.peek() == Some(&'*') => skip_block_comment(chars),
-            '`' => scan_template(chars, out),
-            '"' | '\'' => scan_quoted(chars, ch, offset, Language::TypeScript, out),
-            _ => {}
+            '/' if expression_start => {
+                let mut class = false;
+                while let Some(c) = chars.next() {
+                    match c {
+                        '\\' => {
+                            chars.next();
+                        }
+                        '[' => class = true,
+                        ']' => class = false,
+                        '/' if !class => break,
+                        '\n' | '\r' => break,
+                        _ => {}
+                    }
+                }
+                while chars.peek().is_some_and(|c| c.is_ascii_alphabetic()) {
+                    chars.next();
+                }
+                expression_start = false;
+                property = false;
+            }
+            '{' => {
+                depth += 1;
+                expression_start = true;
+                property = false;
+            }
+            '}' if depth == 0 => return,
+            '}' => {
+                depth -= 1;
+                expression_start = false;
+                property = false;
+            }
+            '`' => {
+                scan_template(chars, out);
+                expression_start = false;
+                property = false;
+            }
+            '"' | '\'' => {
+                scan_quoted(chars, ch, offset, Language::TypeScript, out);
+                expression_start = false;
+                property = false;
+            }
+            c if c.is_ascii_alphabetic() || c == '_' || c == '$' => {
+                let mut word = String::from(c);
+                while chars
+                    .peek()
+                    .is_some_and(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '$')
+                {
+                    word.push(chars.next().unwrap());
+                }
+                expression_start = !property
+                    && matches!(
+                        word.as_str(),
+                        "return"
+                            | "throw"
+                            | "case"
+                            | "delete"
+                            | "void"
+                            | "typeof"
+                            | "instanceof"
+                            | "in"
+                            | "of"
+                            | "yield"
+                            | "await"
+                            | "new"
+                    );
+                property = false;
+            }
+            c if c.is_ascii_digit() => {
+                while chars
+                    .peek()
+                    .is_some_and(|c| c.is_ascii_alphanumeric() || *c == '.')
+                {
+                    chars.next();
+                }
+                expression_start = false;
+                property = false;
+            }
+            '.' => {
+                property = true;
+                expression_start = false;
+            }
+            ')' | ']' => {
+                expression_start = false;
+                property = false;
+            }
+            _ => {
+                expression_start = true;
+                property = false;
+            }
         }
     }
 }
@@ -692,5 +780,28 @@ fn typescript_runtime_messages_are_english() {
     assert!(
         go_display.contains(r#"DisplayTokens{True: "verum", False: "falsum", None: "nihil"}"#),
         "rt.go LatinTokens must stay intact"
+    );
+}
+
+#[test]
+fn typescript_interpolation_regex_and_property_division() {
+    let source = r#"`before ${obj.return / 2} after ${/"/.test(x) ? "numerus" : "ok"} end`"#;
+    let prose = template_prose(source);
+    assert_eq!(
+        prose.iter().map(|(_, s)| s.as_str()).collect::<Vec<_>>(),
+        ["before ", " after ", " end"]
+    );
+    let literals = quoted_literals(source, Language::TypeScript);
+    assert_eq!(
+        literals.iter().map(|(_, s)| s.as_str()).collect::<Vec<_>>(),
+        ["numerus", "ok"]
+    );
+    let source = r#"`${/[\/"}]/.test(x) ? "itera" : "ok"}`"#;
+    assert_eq!(
+        quoted_literals(source, Language::TypeScript)
+            .iter()
+            .map(|(_, s)| s.as_str())
+            .collect::<Vec<_>>(),
+        ["itera", "ok"]
     );
 }
