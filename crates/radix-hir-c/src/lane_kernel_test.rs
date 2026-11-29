@@ -548,14 +548,14 @@ main {
 fn allocating_lane_fault_text_survives_at_fixed_1_2_and_7_under_sanitizers() {
     let source = r#"
 @ public
-kernel report(int lane) → int ⇥ string {
+kernel report(i32 lane) → i32 ⇥ string {
     if lane ≡ 2 { throw "helper fault at lane " + (lane ↦ string) }
     return lane
 }
 @ public
 kernel throwing(tensor<i32, [16]> src) → void ⇥ string {
     for from src at [i] thread lane let v {
-        let int reported ← report(i)
+        let i32 reported ← report(i)
         if i ≡ 9 { throw "body fault at lane " + (i ↦ string) }
     }
 }
