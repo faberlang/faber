@@ -2,7 +2,7 @@
 //! extents, in-range conditions, and default tensor reads.
 
 use super::{
-    CollectionIteraKind, FunctionBuilder, HirArrayElement, HirBlock, HirExpression, HirExpressionKind,
+    CollectionIteraKind, FunctionBuilder, HirArrayElement, HirBinOp, HirBlock, HirExpression, HirExpressionKind,
     HirExpressionLoweringVisitor, HirIteraMode, HirStatementKind, LoweringFailure, LoweringProbe, MirAggregateFields,
     MirAggregateItem, MirAggregateKind, MirBinOp, MirCollectionOp, MirConstant, MirError, MirIntrinsic, MirOperand,
     MirPlace, MirProjection, MirTerminatorKind, MirType, MirValueKind, Primitive, Span, TrapCarrier, TrapContext, Type,
@@ -198,22 +198,34 @@ impl FunctionBuilder<'_> {
             return None;
         }
         let receiver_ty = self.method_receiver_payload_id(receiver.ty?);
-        let receiver_type = self.normalized_type(receiver_ty);
-        if !matches!(
-            receiver_type,
+        if !self.is_fractus_family(receiver_ty) {
+            return None;
+        }
+        let entry = radix_intrinsics::lookup_method_for_type(self.normalized_type(receiver_ty), "power", 1)?;
+        (entry.failable && matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Numeric)).then_some(call)
+    }
+
+    /// The float family: `float`, sized floats, policy floats, and range-bounded
+    /// floats. Every member lowers to IEEE-total scalar arithmetic in MIR.
+    fn is_fractus_family(&self, ty: TypeId) -> bool {
+        matches!(
+            self.normalized_type(ty),
             Type::Primitive(Primitive::Fractus)
                 | Type::SizedNumeric(Primitive::Fractus, _)
                 | Type::PolicyFloat(_, _)
                 | Type::RangedFloat { .. }
-        ) {
-            return None;
-        }
-        let entry = radix_intrinsics::lookup_method_for_type(receiver_type, "power", 1)?;
-        (entry.failable && matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Numeric)).then_some(call)
+        )
     }
 
-    /// Restrict calls to locally defined, parameterless literal-return functions.
-    /// Unknown callees and all compound expressions may have an alternate exit.
+    /// Decide whether evaluating one expression can take the handled alternate
+    /// exit. Admitted, recursively: literals; binding reads; locally defined
+    /// parameterless literal-return calls; float arithmetic (`+`, `-`, `*`, `/`, `÷`)
+    /// over float-typed total operands (IEEE-total, while integer arithmetic can trap); member
+    /// reads of total places; a constant lane on a sized vector (a static
+    /// `VectorLane` projection with no runtime bounds site, the lane already
+    /// proven against the width by the checker); and non-failable scalar float
+    /// intrinsic calls over total operands. Failable calls, other operand
+    /// families, and unknown callees stay refused.
     fn kernel_power_operand_is_total(&self, operand: &HirExpression) -> bool {
         match &operand.kind {
             HirExpressionKind::Literal(_) => true,
@@ -222,6 +234,47 @@ impl FunctionBuilder<'_> {
                 if type_args.is_empty() && args.is_empty() && conversion.is_none() =>
             {
                 matches!(&callee.kind, HirExpressionKind::Path(id) if self.context.literal_return_functions.contains(id))
+            }
+            HirExpressionKind::Binary(op, lhs, rhs)
+                if matches!(
+                    op,
+                    HirBinOp::Add | HirBinOp::Sub | HirBinOp::Mul | HirBinOp::Div | HirBinOp::TrueDiv
+                ) =>
+            {
+                operand.ty.is_some_and(|ty| self.is_fractus_family(ty))
+                    && lhs.ty.is_some_and(|ty| self.is_fractus_family(ty))
+                    && rhs.ty.is_some_and(|ty| self.is_fractus_family(ty))
+                    && self.kernel_power_operand_is_total(lhs)
+                    && self.kernel_power_operand_is_total(rhs)
+            }
+            HirExpressionKind::Field(base, _) => self.kernel_power_operand_is_total(base),
+            HirExpressionKind::Index(base, index) => {
+                base.ty.is_some_and(|ty| {
+                    matches!(self.normalized_type(self.types.peel_access_marker(ty).1), Type::Vector(..))
+                }) && radix_semantic::passes::const_int_value(index).is_some_and(|lane| u8::try_from(lane).is_ok())
+                    && self.kernel_power_operand_is_total(base)
+            }
+            HirExpressionKind::MethodCall(receiver, method, generic_args, args, conversion)
+                if generic_args.is_empty() && conversion.is_none() =>
+            {
+                let Some(name) = self.resolve_method_name(*method) else {
+                    return false;
+                };
+                let Some(receiver_ty) = receiver.ty else {
+                    return false;
+                };
+                let receiver_ty = self.method_receiver_payload_id(receiver_ty);
+                if !self.is_fractus_family(receiver_ty) {
+                    return false;
+                }
+                radix_intrinsics::lookup_method_for_type(self.normalized_type(receiver_ty), name, args.len())
+                    .is_some_and(|entry| {
+                        !entry.failable
+                            && self.kernel_power_operand_is_total(receiver)
+                            && args
+                                .iter()
+                                .all(|arg| self.kernel_power_operand_is_total(&arg.expr))
+                    })
             }
             _ => false,
         }

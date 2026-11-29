@@ -193,6 +193,86 @@ main {}
     assert!(issues(&errors).contains(&"kernel_call_default_pending"), "{errors:?}");
 }
 
+/// The A2 flood kernels handle `power` defaults whose operands are compound
+/// total float expressions: a `sin` call over arithmetic, arithmetic over a
+/// member read, and a constant vector lane. Each lowers once, in order, with
+/// the lazy default not emitted.
+#[test]
+fn kernel_call_default_lowers_compound_total_power_operands() {
+    let source = r#"
+class P {
+    let f32 flip_power
+    let f32 flip_duration
+}
+
+@ kernel
+@ public
+fn flip_rate(P p, f32 t) → f32 {
+    return 2.0 * ((3.0 * t / p.flip_duration).sin().power(2.0 * p.flip_power) ⊥ 987654.0)
+}
+
+@ kernel
+@ public
+fn finish(vector<f32, size 4> s) → f32 {
+    return s[0].power(4.0 ÷ 3.0) ⊥ 987654.0
+}
+main {}
+"#;
+    let dump = lower(source, KernelLowering::Device).unwrap_or_else(|errors| panic!("{errors:?}"));
+    assert!(dump.contains("sin"), "the compound receiver lowers its sin call:\n{dump}");
+    assert!(
+        dump.matches("const float 3.0").count() == 1,
+        "the receiver arithmetic lowers once:\n{dump}"
+    );
+    assert!(
+        dump.contains("lane"),
+        "the constant vector lane lowers as a static projection:\n{dump}"
+    );
+    assert!(
+        !dump.contains("987654"),
+        "the total float-power path does not lower its lazy default:\n{dump}"
+    );
+}
+
+/// The alternate exit of a checked tensor-read default: the out-of-range arm
+/// and only it evaluates the default, once, after the bounds branch.
+#[test]
+fn kernel_call_default_alternate_exit_evaluates_the_default_once_on_the_out_of_range_arm() {
+    for lowering in [KernelLowering::Device, KernelLowering::Host] {
+        let dump = lower(CALL_DEFAULT_KERNEL, lowering).unwrap_or_else(|errors| panic!("{lowering:?}: {errors:?}"));
+        assert!(dump.contains("branch"), "{lowering:?} lowers a bounds branch:\n{dump}");
+        assert_eq!(
+            dump.matches("const float 0").count(),
+            1,
+            "{lowering:?}: the default 0.0 lowers exactly once, on the alternate arm:\n{dump}"
+        );
+        let branch = dump.find("branch").expect("bounds branch");
+        let default = dump.find("const float 0").expect("default constant");
+        assert!(
+            branch < default,
+            "{lowering:?}: the default is emitted on the alternate arm, after the bounds branch:\n{dump}"
+        );
+    }
+}
+
+/// A failable call under a total method is still refused: the `sin` call's
+/// error-conversion arm keeps the receiver outside the admitted proof.
+#[test]
+fn kernel_call_default_refuses_fallible_operands_under_total_methods() {
+    let source = r#"
+@ kernel
+fn bad() → f32 ⇥ string {{ throw "bad" }}
+@ kernel
+@ public
+fn k(f32 exponent) → f32 ⇥ string {{
+    return bad().sin().power(exponent) ⊥ 17.0
+}}
+main {{}}
+"#;
+    let errors = lower(&source, KernelLowering::Device).expect_err("a failable receiver stays outside the proof");
+    assert!(issues(&errors).contains(&"kernel_call_default_pending"), "{errors:?}");
+}
+
 const GROUPED_KERNEL: &str = r"
 @ kernel
 @ public
