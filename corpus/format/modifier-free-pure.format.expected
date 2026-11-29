@@ -24,7 +24,7 @@ fn apply((int) → int f, int x) → int {
 }
 
 main {
-    let (int) free pure → int f ← (int x) free pure → int ∴ magic(x)
+    let (int) free pure → int f ← int x free pure → int ∴ magic(x)
     print f(5)
     print apply(f, 10)
 }

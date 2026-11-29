@@ -23,11 +23,11 @@ functio accumula(varia numerus acc, numerus delta) purus → numerus {
 
 incipit {
     varia numerus x ← 10
-    sit (numerus) purus → numerus inc ← (numerus n) purus → numerus ∴ n + 1
+    sit (numerus) purus → numerus inc ← numerus n purus → numerus ∴ n + 1
     sit (numerus) → numerus nuda ← inc
-    scribe accumula(varia x, 5)
-    scribe x
-    scribe nuda(7)
+    nota accumula(varia x, 5)
+    nota x
+    nota nuda(7)
 }
 
 +++ text stdout

@@ -345,6 +345,66 @@ fn purity_reference_modifier_reemit() {
 }
 
 #[test]
+fn purity_format_golden() {
+    let root = corpus_root().join("format");
+    let cases = [
+        ("modifier-liber", "la"),
+        ("modifier-purus", "la"),
+        ("modifier-free-pure", "en"),
+    ];
+    let packs = std::sync::Arc::new(Mutex::new(PackCache::new()));
+    let loader_packs = std::sync::Arc::clone(&packs);
+    let loader = LocalePackLoader::new(move |locale| cached_pack(locale, &loader_packs));
+    let mut config = Config::default();
+    config.locale_root = None;
+    config.target = Target::HirFaber;
+    let config = config.with_locale_pack_loader(loader);
+    let mut failures = Vec::new();
+
+    for (stem, locale) in cases {
+        let check = || -> Result<(), String> {
+            let path = root.join(format!("{stem}.fab"));
+            let source = fs::read_to_string(&path).map_err(|e| e.to_string())?;
+            let expected =
+                fs::read_to_string(root.join(format!("{stem}.format.expected"))).map_err(|e| e.to_string())?;
+            let expected_body = strip_frontmatter(&expected);
+            // The final newline separates the program from the following stream section.
+            let expected_body = expected_body
+                .strip_suffix('\n')
+                .ok_or("missing section separator")?;
+            if expected_body.is_empty() || !expected.contains("\n+++ text stdout\n") {
+                return Err("missing expected program or following section".into());
+            }
+            let pack = cached_pack(locale, &packs)?;
+            let session = Session::new(config.clone());
+            let name = path.to_str().ok_or("non-UTF-8 path")?;
+            let first = reemit_faber(&session, &pack, name, &source);
+            if !first.success() {
+                return Err(format!("first re-emit failed: {:?}", first.diagnostics));
+            }
+            let body = first.output.ok_or("missing first output")?.code;
+            if body != expected_body {
+                return Err(format!("golden body differs: expected {expected_body:?}, got {body:?}"));
+            }
+            let wrapped = format!("+++\nlocale = \"{locale}\"\n+++\n{body}");
+            let second = reemit_faber(&session, &pack, name, &wrapped);
+            if !second.success() {
+                return Err(format!("second re-emit failed: {:?}", second.diagnostics));
+            }
+            let second_body = second.output.ok_or("missing second output")?.code;
+            if body != second_body {
+                return Err(format!("second body differs: first {body:?}, second {second_body:?}"));
+            }
+            Ok(())
+        };
+        if let Err(err) = check() {
+            failures.push(format!("{stem}: {err}"));
+        }
+    }
+    assert!(failures.is_empty(), "purity golden failures: {failures:#?}");
+}
+
+#[test]
 #[ignore = "corpus-wide sweep; run with scripta/corpus-sweeps faber-reemit"]
 fn corpus_reemit_keeps_meaning_and_authored_witnesses() {
     let survey = survey_corpus();

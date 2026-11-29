@@ -24,9 +24,9 @@ functio applica((numerus) → numerus f, numerus v) → numerus {
 }
 
 incipit {
-    sit (numerus) liber → numerus f ← (numerus x) liber → numerus ∴ adde_unum(x)
-    scribe f(41)
-    scribe applica(f, 9)
+    sit (numerus) liber → numerus f ← numerus x liber → numerus ∴ adde_unum(x)
+    nota f(41)
+    nota applica(f, 9)
 }
 
 +++ text stdout
