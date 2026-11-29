@@ -3375,12 +3375,14 @@ fn analyze_semantic_program(input: SemanticAnalysisInput<'_>) -> Result<semantic
     // base semantic analysis does not duplicate that target-specific check.
     let mut pass_config = PassConfig::base();
     pass_config.target = session.config.target;
-    // The TypeScript (issue 2607), Go (issue 2658), C, Python, and Swift targets have no
-    // ranged-store lowering: their analysis erases the loop-proven `apud` coordinate range to
-    // the plain integer carrier. A genuinely declared ranged store still refuses by name at the
-    // shared gate.
-    pass_config.erase_coordinate_ranges =
-        matches!(session.config.target.as_str(), "ts" | "go" | "c" | "python" | "swift");
+    // The TypeScript (issue 2607), Go (issue 2658), C, Python, Swift, and wasm-text targets
+    // have no ranged-store lowering: their analysis erases the loop-proven `apud` coordinate
+    // range to the plain integer carrier. A genuinely declared ranged store still refuses by
+    // name at the shared gate.
+    pass_config.erase_coordinate_ranges = matches!(
+        session.config.target.as_str(),
+        "ts" | "go" | "c" | "python" | "swift" | "wasm-text"
+    );
     pass_config.namespace_exports = namespace_exports;
     pass_config.namespace_seams = namespace_seams;
     pass_config.namespace_declarations = namespace_declarations;

@@ -1932,33 +1932,30 @@ fn kernel_abi_admits_64_bit_integer_device_view_elements() {
 
 #[test]
 fn kernel_abi_rejects_unsupported_scalar_device_view_elements() {
-    for (primitive, width, element, expected) in [
-        (Primitive::Numerus, NumericWidth::I16, MirScalarLayout::I16, "i16"),
-        (Primitive::Fractus, NumericWidth::F16, MirScalarLayout::F16, "f16"),
-    ] {
-        let mut types = TypeTable::new();
-        let tensor_ty = rank1_tensor_type(&mut types, primitive, width);
-        let alias = MirType::semantic(types.intern(Type::Alias(DefId(100), tensor_ty.semantic_id())));
-        let alias_chain = MirType::semantic(types.intern(Type::Alias(DefId(101), alias.semantic_id())));
-        let index_ty = u32_type(&mut types);
-        let return_ty = MirType::semantic(types.primitive(Primitive::Vacuum));
-        let validation = validation_with_device_tensor_layouts(&types);
-        for tensor_ty in [tensor_ty, alias, alias_chain] {
-            assert_eq!(
-                validation
-                    .layouts
-                    .layout_for_type(tensor_ty)
-                    .expect("device view layout")
-                    .kind,
-                MirLayoutKind::DeviceView(MirDeviceViewLayout::device_handle_row_major(element, 1))
-            );
-            let function = indexed_kernel_function(tensor_ty, index_ty, return_ty);
-            let error = MirKernelSignature::storage_buffer_kernel(&function, &validation)
-                .expect_err("unsupported scalar device view should remain outside kernel ABI");
+    // f16 is admitted kernel-wide (03147db70e); i16 stays outside the ABI.
+    let (primitive, width, element, expected) = (Primitive::Numerus, NumericWidth::I16, MirScalarLayout::I16, "i16");
+    let mut types = TypeTable::new();
+    let tensor_ty = rank1_tensor_type(&mut types, primitive, width);
+    let alias = MirType::semantic(types.intern(Type::Alias(DefId(100), tensor_ty.semantic_id())));
+    let alias_chain = MirType::semantic(types.intern(Type::Alias(DefId(101), alias.semantic_id())));
+    let index_ty = u32_type(&mut types);
+    let return_ty = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let validation = validation_with_device_tensor_layouts(&types);
+    for tensor_ty in [tensor_ty, alias, alias_chain] {
+        assert_eq!(
+            validation
+                .layouts
+                .layout_for_type(tensor_ty)
+                .expect("device view layout")
+                .kind,
+            MirLayoutKind::DeviceView(MirDeviceViewLayout::device_handle_row_major(element, 1))
+        );
+        let function = indexed_kernel_function(tensor_ty, index_ty, return_ty);
+        let error = MirKernelSignature::storage_buffer_kernel(&function, &validation)
+            .expect_err("unsupported scalar device view should remain outside kernel ABI");
 
-            assert_eq!(error.issue, "mir_kernel_device_view_element_unsupported");
-            assert_eq!(error.detail.as_deref(), Some(expected));
-        }
+        assert_eq!(error.issue, "mir_kernel_device_view_element_unsupported");
+        assert_eq!(error.detail.as_deref(), Some(expected));
     }
 }
 
