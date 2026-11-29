@@ -268,3 +268,39 @@ fn contextual_via_name_remains_a_generic_argument() {
         radix_syntax::LiftExtent::Name(_)
     ));
 }
+
+#[test]
+fn generic_call_conversion_keeps_via_on_conversion() {
+    let result = parse_ok_la("sit _ x ← f<numerus, magnitudo 2>(value) ↦ u32 via hex");
+    let program = result.program.as_ref().expect("program");
+    let StmtKind::Var(var) = &program.statements[0].kind else {
+        panic!("expected var declaration");
+    };
+    let ExprKind::Conversio(conversion) = &var.init.as_ref().expect("initializer").kind else {
+        panic!("expected conversion");
+    };
+    let ExprKind::Call(call) = &conversion.expr.kind else {
+        panic!("expected generic call as conversion operand");
+    };
+    assert_eq!(call.type_args.len(), 2);
+    let via = conversion.via.as_ref().expect("conversion hint");
+    assert_eq!(result.interner.resolve(via.word.name), "hex");
+}
+
+#[test]
+fn generic_call_conversion_assignment_keeps_via_on_assignment() {
+    let result = parse_ok_la("sit u32 x ↤ f<numerus, magnitudo 2>(value) via hex");
+    let program = result.program.as_ref().expect("program");
+    let StmtKind::Var(var) = &program.statements[0].kind else {
+        panic!("expected var declaration");
+    };
+    let ExprKind::Assign(assignment) = &var.init.as_ref().expect("initializer").kind else {
+        panic!("expected conversion assignment");
+    };
+    let ExprKind::Call(call) = &assignment.value.kind else {
+        panic!("expected generic call as conversion operand");
+    };
+    assert_eq!(call.type_args.len(), 2);
+    let via = assignment.via.as_ref().expect("conversion hint");
+    assert_eq!(result.interner.resolve(via.word.name), "hex");
+}
