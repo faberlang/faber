@@ -633,11 +633,11 @@ mod packed_tensor_jit_real_bridge {
             .expect("packed codec storage");
         let tensor =
             TensorValue::try_contiguous_typed(storage, case.dims.clone()).expect("codec tensor");
-        let row: usize = usize::try_from(*case.dims.last().expect("rank")).expect("extent");
         for (coordinates, value) in &case.writes {
             let mut ordinal = 0_usize;
-            for coordinate in coordinates {
-                ordinal = ordinal * row + usize::try_from(*coordinate).expect("coordinate");
+            for (coordinate, extent) in coordinates.iter().zip(&case.dims) {
+                ordinal = ordinal * usize::try_from(*extent).expect("extent")
+                    + usize::try_from(*coordinate).expect("coordinate");
             }
             tensor
                 .set_value_at(ordinal, Value::Int(*value))
@@ -745,6 +745,17 @@ mod packed_tensor_jit_real_bridge {
                 ordinals: vec![(3, 0)],
                 raw: true,
                 expected: 1 + 8,
+            },
+            PackedBridgeCase {
+                name: "packed-u1-rank-three",
+                bits: 1,
+                signed: false,
+                dims: vec![2, 3, 4],
+                writes: vec![(vec![1, 1, 2], 1)],
+                reads: vec![(vec![1, 1, 2], 1), (vec![0, 0, 0], 0)],
+                ordinals: vec![(18, 1), (22, 0)],
+                raw: true,
+                expected: 65,
             },
             PackedBridgeCase {
                 name: "packed-i2-sign-extension",
