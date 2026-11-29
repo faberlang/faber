@@ -88,8 +88,9 @@ pub enum Target {
     /// Ordinary module codegen refuses it because serialization has a separate assembly boundary.
     HirFhir,
 
-    /// WebAssembly text from lowered MIR (`wasm-text`), for a supported subset.
-    /// The artifact is WAT, not a Wasm binary; binary conversion needs a separate tool step.
+    /// WebAssembly from lowered MIR (`wasm-text`), for a supported subset.
+    /// The package build artifact is one linked `.wasm` binary encoded
+    /// in-tree; text emission keeps the `wasm-text` spelling.
     MirWasm,
 
     /// Cranelift host-native output (`clif`), including object and JIT driver paths.

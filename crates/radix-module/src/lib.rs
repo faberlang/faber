@@ -196,9 +196,9 @@ pub enum Output {
     /// Canonical Faber source output.
     Faber(FaberOutput),
 
-    /// Experimental WebAssembly text output emitted from validated MIR.
-    /// Binary conversion is an external-tool step (`wat2wasm` /
-    /// `wasm-tools parse`).
+    /// WebAssembly text output emitted from validated MIR. The package
+    /// build's artifact is the linked `.wasm` binary encoded in-tree; this
+    /// variant carries the same module's WAT text.
     #[cfg(feature = "mir-wasm")]
     WasmText(WasmTextOutput),
 

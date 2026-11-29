@@ -6439,6 +6439,10 @@ help = "programma refere; vocatio lift a validator probata esse debuit"
 message = "tensor lift sine ullo fonte tensorum non emittitur"
 help = "uno saltem operando tensorio utere"
 
+[diagnostics.CODEGEN001.issues.mir_wasm_binary_encode_failed]
+message = "textus moduli WebAssembly emissi in modulum binarium codari non potuit"
+help = "hunc errorem internum compilatoris nuntia; modulus probatus codari debet"
+
 [diagnostics.CODEGEN001.issues.mir_wasm_tensor_lift_result_unsupported]
 message = "results tensor lift tensor non est"
 help = "programma refere; vocatio lift a validator probata esse debuit"

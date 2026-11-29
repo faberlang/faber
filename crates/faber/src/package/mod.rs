@@ -992,6 +992,11 @@ pub fn faber_analysis_seams() -> radix::program::analyze::AnalysisSeams {
 /// admit a target or provide a build/run route.
 pub fn faber_emission_seams() -> radix::program::emit::EmissionSeams {
     let seams = radix::program::emit::EmissionSeams::with_analysis(faber_analysis_seams());
+    #[cfg(feature = "mir-wasm")]
+    let seams = radix::program::emit::EmissionSeams {
+        mir: Some(mir::faber_mir_seams()),
+        ..seams
+    };
     #[cfg(feature = "hir-go")]
     let seams = radix::program::emit::EmissionSeams {
         emit_go: go_build::generate_package_go_result,

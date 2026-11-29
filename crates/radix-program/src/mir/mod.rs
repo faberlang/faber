@@ -773,6 +773,7 @@ pub use manifest::{escape_toml_basic_string, relative_or_display};
 pub use driver::cli_help_request;
 /// CLI-checking interpreted probe used by `faber check --lower`.
 pub use driver::with_check_lowered_package_mir;
+pub use driver::with_check_lowered_package_mir_from_graph;
 /// Interpreted-consumer probe with linked library bodies, implemented in `driver`.
 pub use driver::with_interpreted_lowered_package_mir;
 /// [`with_interpreted_lowered_package_mir`] that also lends the entry's native `--help` text.

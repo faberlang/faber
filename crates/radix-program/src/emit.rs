@@ -17,9 +17,8 @@
 //! primary output on any error; they do not clear collected sibling files.
 //! Consumers must withhold the entire artifact set when the primary result fails.
 //! Results carry files explicitly, without shared output state. Analysis can read
-//! source/library files and evaluate compile-time initializers; Wasm assembly
-//! writes its module set, and callbacks control their own effects and panics.
-//! The separate native route can allocate a JIT image but does not call it.
+//! source/library files and evaluate compile-time initializers. The separate
+//! native route can allocate a JIT image but does not call it.
 //! Output publication, external toolchains, and entry execution belong to product
 //! consumers. Neither callback failures nor filesystem writes are rolled back.
 
@@ -126,6 +125,10 @@ pub type PythonPackageEmit = fn(
 pub struct EmissionSeams {
     /// Locale loading, manifest validation, and library-resolver construction.
     pub analysis: AnalysisSeams,
+    /// Package MIR callbacks required for linked Wasm emission. Dispatch uses
+    /// `analysis` above for analysis policy even if this bundle differs.
+    #[cfg(feature = "mir-wasm")]
+    pub mir: Option<crate::mir::MirSeams>,
     /// Product Go assembler, called only for the Go route.
     #[cfg(feature = "hir-go")]
     pub emit_go: GoPackageEmit,
@@ -143,10 +146,13 @@ impl EmissionSeams {
     /// A feature-enabled assembler starts as a refusal. This keeps the bundle
     /// constructible when Cargo unifies a consumer's backend features into this
     /// crate while the product consumer itself does not implement that backend.
+    /// Set `mir` when using the public Wasm package compilation route.
     #[must_use]
     pub fn with_analysis(analysis: AnalysisSeams) -> Self {
         Self {
             analysis,
+            #[cfg(feature = "mir-wasm")]
+            mir: None,
             #[cfg(feature = "hir-go")]
             emit_go: unavailable_go_emission,
             #[cfg(feature = "hir-ts")]
@@ -482,6 +488,32 @@ fn compile_package_internal(
     proba_filter: Option<&TestSourceFilter>,
     seams: &EmissionSeams,
 ) -> PackageCompileResult {
+    #[cfg(feature = "mir-wasm")]
+    if config.target == Target::MirWasm {
+        return match seams.mir.as_ref() {
+            Some(mir) => PackageCompileResult {
+                compile_result: compile_package_wasm(
+                    config,
+                    input,
+                    &crate::mir::MirSeams {
+                        analysis: seams.analysis,
+                        ..*mir
+                    },
+                ),
+                #[cfg(feature = "hir-go")]
+                go_modules: Vec::new(),
+                python_modules: Vec::new(),
+            },
+            None => compile_failure(vec![
+                crate::package_diagnostic_error(
+                    "Wasm package compilation requires package MIR callbacks",
+                )
+                .with_file(input.display().to_string())
+                .with_arg("issue", "package_target_unavailable")
+                .with_arg("target", "wasm-text"),
+            ]),
+        };
+    }
     // Analyze before target rejection so assembly and planner diagnostics see
     // the same graph instead of independently rediscovering source per target.
     let config = match effective_package_config(config, input, seams.analysis.locale_loader) {
@@ -527,12 +559,6 @@ fn compile_package_internal(
 
     if config.target == Target::HirGo {
         return compile_package_go(&package, input, seams, config.host_worker_count);
-    }
-
-    // Text Wasm assembly writes the entry and siblings as separate modules;
-    // binary conversion belongs to the product, not this output dispatcher.
-    if config.target == Target::MirWasm {
-        return compile_package_wasm(package, input);
     }
 
     if config.target == Target::HirTypeScript {
@@ -901,60 +927,34 @@ pub fn compile_package_sexp(
     }
 }
 
-/// Build the full on-disk Wasm module set but return only its entry text.
-/// The builder selects exactly one entry before writing, so an ordinary successful
-/// build has entry text; this adapter's final lookup defensively defaults to empty.
-fn compile_package_wasm(package: AnalyzedProgram, input: &Path) -> PackageCompileResult {
-    #[cfg(not(feature = "mir-wasm"))]
-    return compile_failure(vec![
-        crate::package_diagnostic_error(
-            "target `wasm` is not available in this faber build; rebuild with feature `mir-wasm`",
-        )
-        .with_file(input.display().to_string())
-        .with_arg("issue", "package_target_unavailable")
-        .with_arg("target", "wasm"),
-    ]);
-
-    #[cfg(feature = "mir-wasm")]
-    {
-        let plan = plan_package(&package, Target::MirWasm);
-        if !plan.supported {
-            return unsupported_plan_failure(plan, input);
-        }
-        let mut package = package;
-        let options = crate::wasm::PackageWasmOptions::new(
-            package
-                .spec
-                .package_root
-                .join("target")
-                .join("faber")
-                .join("wasm"),
-        );
-        let build = match crate::wasm::build_package_wasm_from_graph(&mut package, &options) {
-            Ok(build) => build,
-            Err(diagnostics) => return compile_failure(diagnostics),
-        };
-        let Some(entry_wat) = build
-            .modules
-            .iter()
-            .find(|module| module.is_entry)
-            .map(|module| module.wat.clone())
-        else {
-            return compile_failure(vec![crate::package_diagnostic_error(
-                "internal invariant: Wasm package build contains no entry module",
-            )]);
-        };
-        PackageCompileResult {
-            compile_result: CompileResult {
-                output: Some(radix_module::Output::WasmText(
-                    radix_module::WasmTextOutput { code: entry_wat },
-                )),
-                diagnostics: package.diagnostics.clone(),
-            },
-            #[cfg(feature = "hir-go")]
-            go_modules: Vec::new(),
-            python_modules: Vec::new(),
-        }
+/// Build the package's linked Wasm module and return only its WAT text.
+///
+/// The whole package (entry, siblings, and linked library bodies) merges into
+/// one module through the interpreted package-MIR consumer; same-program calls
+/// resolve internally instead of staying `faber_external` imports. The linked
+/// `.wasm` binary is the product build's artifact; this emit surface returns
+/// the same module's WAT because there is no binary `Output` variant.
+///
+/// # Errors
+///
+/// Returns no output and the analysis, admission, linking, lowering, validation,
+/// or emission diagnostics of [`crate::wasm::compile_package_wasm_text`] on
+/// failure.
+#[cfg(feature = "mir-wasm")]
+#[must_use]
+pub fn compile_package_wasm(
+    config: &Config,
+    input: &Path,
+    mir_seams: &crate::mir::MirSeams,
+) -> CompileResult {
+    match crate::wasm::compile_package_wasm_text(config, input, mir_seams) {
+        Ok(text) => CompileResult {
+            output: Some(radix_module::Output::WasmText(
+                radix_module::WasmTextOutput { code: text.code },
+            )),
+            diagnostics: text.diagnostics,
+        },
+        Err(diagnostics) => compile_failure(diagnostics).compile_result,
     }
 }
 

@@ -1139,8 +1139,10 @@ fn haskell_pascal_segment(raw: &str) -> String {
     }
 }
 
-/// Describe one indexed text module per unit in analyzed-map iteration order.
-/// The package-root directory supplies the product label when available.
+/// Describe one linked binary for the whole package.
+/// The merged package MIR emits a single instantiable `.wasm`, so the plan
+/// carries one generated node whose path mirrors the builder's
+/// `<output_dir>/<product>.wasm` in the package-root conventional location.
 fn plan_wasm_artifacts(
     package: &AnalyzedProgram,
     package_id: &PackageId,
@@ -1148,9 +1150,22 @@ fn plan_wasm_artifacts(
     edges: &mut Vec<DependencyEdge>,
     seen: &mut BTreeSet<String>,
 ) {
-    // One package-aware `.wat` module per unit under target/faber/wasm, named
-    // deterministically like the package-to-Wasm builder writes them
-    // (zero-padded index + product + canonical module segments).
+    // Wasm packages land as one linked binary under target/faber/wasm, with no
+    // generated project: the entry binary is the whole artifact set.
+    if !package.nodes.values().any(|unit| unit.is_entry) {
+        return;
+    }
+    let source_ids: BTreeSet<_> = package
+        .nodes
+        .values()
+        .map(|unit| {
+            let module = ModuleId {
+                package: package_id.clone(),
+                segments: unit.module_segments.clone(),
+            };
+            format!("source:{}", module_key(&module))
+        })
+        .collect();
     let product = package
         .spec
         .package_root
@@ -1158,45 +1173,27 @@ fn plan_wasm_artifacts(
         .map(|name| name.to_string_lossy().into_owned())
         .filter(|name| !name.is_empty())
         .unwrap_or_else(|| package_id.name.clone());
-    let gen_root = package
-        .spec
-        .package_root
-        .join("target")
-        .join("faber")
-        .join("wasm");
-    for (index, unit) in package.nodes.values().enumerate() {
-        let module = ModuleId {
-            package: package_id.clone(),
-            segments: unit.module_segments.clone(),
-        };
-        let source_id = format!("source:{}", module_key(&module));
-        let gen_id = if unit.is_entry {
-            format!("wasm:entry:{}", package_id.name)
-        } else {
-            format!("wasm:module:{}", module_key(&module))
-        };
-        let segments = if unit.module_segments.is_empty() {
-            "root".to_owned()
-        } else {
-            unit.module_segments.join("-")
-        };
-        push_unique_node(
-            nodes,
-            seen,
-            ArtifactNode {
-                id: gen_id.clone(),
-                kind: if unit.is_entry {
-                    ArtifactKind::GeneratedEntry
-                } else {
-                    ArtifactKind::GeneratedModule
-                },
-                target: Some("wasm"),
-                path: gen_root.join(format!("{index:03}-{product}-{segments}.wat")),
-                depends_on: vec![source_id.clone()],
-            },
-        );
+    let binary_id = format!("wasm:entry:{}", package_id.name);
+    push_unique_node(
+        nodes,
+        seen,
+        ArtifactNode {
+            id: binary_id.clone(),
+            kind: ArtifactKind::GeneratedEntry,
+            target: Some("wasm"),
+            path: package
+                .spec
+                .package_root
+                .join("target")
+                .join("faber")
+                .join("wasm")
+                .join(format!("{product}.wasm")),
+            depends_on: source_ids.iter().cloned().collect(),
+        },
+    );
+    for source_id in source_ids {
         edges.push(DependencyEdge {
-            from: gen_id,
+            from: binary_id.clone(),
             to: source_id,
             kind: DependencyKind::SourceImport,
         });

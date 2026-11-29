@@ -233,7 +233,7 @@ pub fn report_diagnostics_and_exit_mode(
 /// policy is installed before compilation. `safe` is combined with the manifest setting to select
 /// the default kernel tier.
 ///
-/// Package artifact routes may write MIR/FHIR images or a Wasm module set; source-target builders
+/// Package artifact routes may write MIR/FHIR images or one linked Wasm binary; source-target builders
 /// may assemble multi-file projects and run their toolchain. Rust package builds emit a generated
 /// crate plus dependency crates and hold a build lock through Cargo invocation. When `-o` is
 /// explicit, the completed Rust artifact is also copied there while generated sources and Cargo's
@@ -515,11 +515,11 @@ pub fn cmd_build(
         return;
     }
 
-    // Package Wasm builds emit one package-aware module per unit and print the
-    // module output directory. Linking/running is external (the product host's
-    // job); the build artifact is the module set + link manifest. The `wasm`
-    // target is the text target — binary conversion is an external-tool step
-    // (`wat2wasm` / `wasm-tools parse`).
+    // Package Wasm builds emit one linked, instantiable `.wasm` binary for the
+    // whole package and print its path. The merged package-MIR consumer links
+    // sibling and Norma library bodies, so cross-module calls and exports
+    // resolve inside the artifact; only `faber_rt_v1` host rows stay imports.
+    // The target spelling stays `wasm-text`; binary encoding is in-tree.
     if is_package && target == Target::MirWasm {
         #[cfg(not(feature = "mir-wasm"))]
         exit_target_feature_unavailable(Target::MirWasm);
@@ -530,11 +530,11 @@ pub fn cmd_build(
                 Err(d) => fail_with_diagnostic(&d),
             };
             let options = radix::program::wasm::PackageWasmOptions::new(output_dir);
-            let build = match radix::program::wasm::build_package_wasm(
+            let build = match radix::program::wasm::build_package_wasm_binary(
                 &config,
                 &input_path,
                 &options,
-                &super::faber_analysis_seams(),
+                &super::mir::faber_mir_seams(),
             ) {
                 Ok(build) => build,
                 Err(diagnostics) => report_diagnostics_and_exit_mode(
@@ -544,7 +544,12 @@ pub fn cmd_build(
                     command.diagnostic_mode,
                 ),
             };
-            println!("{}", build.manifest.output.display());
+            crate::postprocess::print_diagnostics(
+                &build.diagnostics,
+                command.diagnostic_mode,
+                locale_pack.as_ref(),
+            );
+            println!("{}", build.binary_path.display());
             return;
         }
     }
@@ -2209,8 +2214,8 @@ fn lowering_units(config: &radix::module::Config, input_path: &Path) -> Vec<Lowe
 /// refused with a usage error. Most targets use that helper, while `metal-text` uses the merged
 /// package-MIR consumer so imported device registrations participate in emission. Unlike building,
 /// this handler does not materialize a generated Cargo crate or link/run a finished program.
-/// Compilation is not universally file-free: the Wasm package compiler writes its module set under
-/// the source package's `target/faber/wasm` even when the command prints only entry WAT.
+/// Compilation is file-free: the Wasm package emit returns the merged module's WAT text, and the
+/// linked `.wasm` binary is written only by the build command.
 ///
 /// With `command.reflection`, emits reflection JSON instead of source and rejects targets that
 /// expose no reflection; the reflection path requires `runner` integration. Compilation precedes
@@ -2366,10 +2371,11 @@ pub fn cmd_emit_package(
 ///
 /// Requires an absolute `input_path` and a `target` matching `config.target`. The separate `target`
 /// argument selects this adapter's special route; `config.target` drives compilation. The result
-/// owns its output and diagnostics; this adapter does not print them. Compilation can have target
-/// side effects: Wasm writes modules under the source package's `target/faber/wasm`. Unsupported
-/// package shapes and compile failures return no output with diagnostics rather than falling back
-/// to the module compiler. The caller owns feature gating and failure presentation.
+/// owns its output and diagnostics; this adapter does not print them. Compilation is file-free:
+/// Wasm emits the merged module's WAT text here, while the linked `.wasm` binary is the separate
+/// build command's artifact. Unsupported package shapes and compile failures return no output with
+/// diagnostics rather than falling back to the module compiler. The caller owns feature gating and
+/// failure presentation.
 #[cfg_attr(not(feature = "mir-clif"), allow(unused_variables))]
 pub(super) fn package_compile_result(
     config: &radix::module::Config,
@@ -2387,6 +2393,14 @@ pub(super) fn package_compile_result(
     #[cfg(feature = "mir-sexp")]
     if target == Target::MirSexp {
         return radix::program::emit::compile_package_sexp(
+            config,
+            input_path,
+            &super::mir::faber_mir_seams(),
+        );
+    }
+    #[cfg(feature = "mir-wasm")]
+    if target == Target::MirWasm {
+        return radix::program::emit::compile_package_wasm(
             config,
             input_path,
             &super::mir::faber_mir_seams(),
@@ -2672,8 +2686,8 @@ fn metal_text_kir_library_with_determinism(
 /// accompanies `CompileResult.diagnostics` for presentation: `None` means built-in rendering.
 /// `clif` uses the linked package-MIR emitter; other targets use `radix::program::emit` with the
 /// product emission seams. This is not the build-only routing rule for C. No postprocessing or
-/// final linking is performed here, but the Wasm compiler writes a module set below the source
-/// package's `target/faber/wasm` before returning its entry WAT. This is a single-stream adapter:
+/// final linking is performed here, and Wasm emits the merged package WAT without writing files.
+/// This is a single-stream adapter:
 /// Go siblings are folded by the compiler; Python packages with sibling modules are refused rather
 /// than returning an entry stream that cannot resolve them. Targets with separate artifact builders
 /// can still be refused after the shape predicate selected package compilation.

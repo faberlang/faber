@@ -58,6 +58,7 @@ postcard = { version = "1.1.3", default-features = false, features = ["alloc"] }
 faber = { path = "../faber", default-features = false, features = ["run", "hir-rust", "hir-faber"] }
 # RP5: moved mir tests build temp package fixtures (`test_temp_dir`).
 tempfile = "3"
+wasmparser = "0.261"
 
 [features]
 default = ["full-targets"]

@@ -748,6 +748,10 @@ help = "report this malformed MIR call; validated calls must have the operator's
 message = "a tensor lift without a tensor operand cannot be emitted"
 help = "use at least one tensor operand"
 
+[diagnostics.CODEGEN001.issues.mir_wasm_binary_encode_failed]
+message = "the emitted WebAssembly module text did not encode to a binary module"
+help = "report this internal compiler error; a validated package module must encode"
+
 [diagnostics.CODEGEN001.issues.mir_wasm_tensor_lift_result_unsupported]
 message = "the tensor-lift result type is not a tensor"
 help = "report this malformed MIR call; validated tensor lifts must return a tensor"

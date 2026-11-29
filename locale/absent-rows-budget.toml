@@ -101,10 +101,12 @@
 # (PARSE040.complex_sugar_bracket_form, 5 SEM008 component rows, 5 SEM011 op/field/arity rows,
 # 2 SEM004 field rows, 3 SEM016 via/endian rows, CODEGEN001.complex_type_target_unsupported_not_yet;
 # message + help each); en/la carry them, translated packs budget them.
+# 2026-11-29: +2 each for CODEGEN001.issues.mir_wasm_binary_encode_failed (message +
+# help); en/la carry it, translated packs budget the absent translation.
 [budget]
-ar = 989
-hi = 990
-"th-TH" = 990
-vi = 991
-"zh-Hans" = 996
-"zh-Hant" = 998
+ar = 991
+hi = 992
+"th-TH" = 992
+vi = 993
+"zh-Hans" = 998
+"zh-Hant" = 1000

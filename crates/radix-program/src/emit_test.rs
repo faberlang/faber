@@ -28,6 +28,8 @@ fn package_result_python_modules_start_empty() {
 fn test_seams() -> EmissionSeams {
     EmissionSeams {
         analysis: test_analysis_seams(),
+        #[cfg(feature = "mir-wasm")]
+        mir: Some(crate::test_support::test_mir_seams()),
         #[cfg(feature = "hir-go")]
         emit_go: never_exercised_go_emission,
         #[cfg(feature = "hir-ts")]
@@ -186,6 +188,8 @@ fn dispatch_probe_seams() -> EmissionSeams {
 
     EmissionSeams {
         analysis: test_analysis_seams(),
+        #[cfg(feature = "mir-wasm")]
+        mir: Some(crate::test_support::test_mir_seams()),
         #[cfg(feature = "hir-go")]
         emit_go: stub_go_emission,
         #[cfg(feature = "hir-ts")]
@@ -758,6 +762,8 @@ class Circle implements Figurable {
 
     let seams = EmissionSeams {
         analysis: test_analysis_seams(),
+        #[cfg(feature = "mir-wasm")]
+        mir: Some(crate::test_support::test_mir_seams()),
         #[cfg(feature = "hir-go")]
         emit_go: go_package_test_emission,
         #[cfg(feature = "hir-ts")]

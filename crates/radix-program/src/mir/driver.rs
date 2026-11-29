@@ -255,6 +255,55 @@ pub fn with_check_lowered_package_mir<R>(
     )
 }
 
+/// Lower an already-analyzed source package for a check-only consumer.
+///
+/// Takes ownership of the caller's analysis so a builder that must gate or
+/// inspect the graph before lowering can run its admissions first and then
+/// reuse this one analyzed graph instead of analyzing the input twice. The
+/// package must carry the target policy the caller wants: unlike
+/// [`with_check_lowered_package_mir`], the effective target is not re-resolved
+/// through `seams`, so `config` must be the same configuration the analysis
+/// used. Everything else matches that wrapper: check-only CLI planning with no
+/// runtime arguments, interpreted linking (external library bodies join the
+/// merged program), no explicit link table, and one callback invocation on the
+/// merged, validated unit after device configuration resolves.
+///
+/// `run` is called once and its result becomes `Ok(R)`; no unit borrows may
+/// escape. A result returned by `run` is not flattened.
+///
+/// # Errors
+/// Returns existing package errors, qualification, check-only CLI planning,
+/// linking, specialization, lowering, validation, or device-configuration
+/// diagnostics before `run`.
+///
+/// # Panics
+/// Panics from the callback or product callbacks propagate without being caught.
+pub fn with_check_lowered_package_mir_from_graph<R>(
+    config: &Config,
+    package: AnalyzedProgram,
+    seams: &MirSeams,
+    run: impl for<'a> FnOnce(&LoweredMirUnit<'a>) -> R,
+) -> Result<R, Vec<Diagnostic>> {
+    // Device manifest policy resolves after MIR succeeds; the analyzed spec's
+    // entry path is the only input identity this graph-only route has.
+    let device_input = package.spec.entry.clone();
+    prepare_package_mir(
+        package,
+        PackageMirPreparation {
+            config,
+            argumenta: &[],
+            cli_mode: CliPlanningMode::Check,
+            consumer: PackageMirConsumer::Interpreted,
+            loaded_links: None,
+            analysis_library_cache: None,
+            timing: super::MirPreparationTiming::default(),
+        },
+        seams,
+        || (seams.device_config_for_input)(&device_input),
+        |_, lowered| Ok(run(lowered)),
+    )
+}
+
 /// Link explicit test roots and lend validated MIR plus their source-identity lookup to `run`.
 ///
 /// Takes ownership of an already-analyzed, target-qualified package with coherent per-node
