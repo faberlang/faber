@@ -249,6 +249,149 @@ fn bounded_walk(
 }
 
 impl Emitter<'_> {
+    /// Emit aligned finite integer-range sources for one reduction fold. All source expressions
+    /// are held before exact lengths are computed; mismatches trap before the indexed body.
+    /// Each range step is checked while its axis is prepared, before emptiness can skip the walk.
+    /// A missing binding is used for bodyless folds; the primary value is always supplied to the
+    /// callback. Only range companions are admitted here (never list/tensor Cartesian products).
+    fn range_lockstep_walk(
+        &mut self,
+        out: &mut String,
+        sources: &[(&HirExpression, Option<(DefId, Symbol)>)],
+        mutable: bool,
+        body: impl FnOnce(&mut Self, &mut String, &Axis, &str) -> Result<(), CodegenError>,
+    ) -> Result<(), CodegenError> {
+        if sources.len() < 2 {
+            return Err(not_yet("range lockstep reduction without companions"));
+        }
+        self.support.need(Helper::Trap);
+        self.support.need(Helper::Types);
+        self.support.need(Helper::Add);
+        self.support.need(Helper::Sub);
+        self.support.need_bool();
+        let base = self.depth;
+        self.line(out, "{");
+        self.depth = base + 1;
+        let mut axes = Vec::with_capacity(sources.len());
+        for (source, _) in sources {
+            let axis = self.range_axis(out, source)?;
+            axis.lockstep_length()?;
+            axes.push(axis);
+        }
+        let lengths = axes
+            .iter()
+            .map(|axis| {
+                let name = format!("faber_t{}", self.temps);
+                self.temps += 1;
+                self.line(
+                    out,
+                    &format!("const faber_i128 {name} = {};", axis.lockstep_length()?),
+                );
+                Ok(name)
+            })
+            .collect::<Result<Vec<_>, CodegenError>>()?;
+        for length in &lengths[1..] {
+            self.line(
+                out,
+                &format!(
+                    "if ({length} != {}) {{ {}; }}",
+                    lengths[0],
+                    crate::trap::c_abort_lit(
+                        "iteration sources must have equal length",
+                        radix_runtime_contract::trap::TrapKind::ProgramLogic
+                    ),
+                ),
+            );
+        }
+        let index = format!("faber_i{}", self.temps);
+        self.temps += 1;
+        self.line(
+            out,
+            &format!(
+                "for (faber_i128 {index} = 0; {index} < {}; {index}++) {{",
+                lengths[0]
+            ),
+        );
+        self.depth = base + 2;
+        for (axis, (_, binding)) in axes.iter().zip(sources) {
+            self.line(out, &axis.lockstep_counter(&index));
+            let Some((id, name)) = binding else { continue };
+            let local = self.range_binder(out, axis, *id, *name, mutable)?;
+            self.locals.insert(*id, local);
+            if mutable {
+                self.mutable_defs.insert(*id);
+            }
+        }
+        let primary = &axes[0];
+        let value = if primary.narrow.is_some() || primary.native {
+            primary.counter.clone()
+        } else if primary.fits {
+            format!("(int64_t){}", primary.counter)
+        } else {
+            self.support.need(Helper::StoreI64);
+            format!("faber_store_i64({}, \"range binding\")", primary.counter)
+        };
+        self.loops += 1;
+        body(self, out, primary, &value)?;
+        self.loops -= 1;
+        self.depth = base + 1;
+        self.line(out, "}");
+        self.depth = base;
+        self.line(out, "}");
+        Ok(())
+    }
+
+    /// Reduction counterpart of `range_loop_with_body`, adding aligned range binders when
+    /// lockstep companions are present while retaining the single-axis path unchanged.
+    pub(crate) fn range_reduction_with_body(
+        &mut self,
+        out: &mut String,
+        binding: (DefId, Symbol),
+        source: &HirExpression,
+        lockstep: &[radix_hir::HirReductionLockstep],
+        mutable: bool,
+        body: impl FnOnce(&mut Self, &mut String) -> Result<(), CodegenError>,
+    ) -> Result<(), CodegenError> {
+        if lockstep.is_empty() {
+            return self.range_loop_with_body(out, binding, source, mutable, body);
+        }
+        let sources = std::iter::once((source, Some(binding)))
+            .chain(
+                lockstep
+                    .iter()
+                    .map(|extra| (&extra.source, Some(extra.binding))),
+            )
+            .collect::<Vec<_>>();
+        self.range_lockstep_walk(out, &sources, mutable, |emitter, out, _, _| {
+            body(emitter, out)
+        })
+    }
+
+    /// Reduction counterpart of `range_loop_with_value`; companions are still held and checked
+    /// even though a bodyless fold consumes only the primary range's value.
+    pub(crate) fn range_reduction_with_value(
+        &mut self,
+        out: &mut String,
+        source: &HirExpression,
+        lockstep: &[radix_hir::HirReductionLockstep],
+        mutable: bool,
+        body: impl FnOnce(&mut Self, &mut String, &str) -> Result<(), CodegenError>,
+    ) -> Result<(), CodegenError> {
+        if lockstep.is_empty() {
+            return self.range_loop_with_value(out, source, body);
+        }
+        let sources = std::iter::once((source, None))
+            .chain(
+                lockstep
+                    .iter()
+                    .map(|extra| (&extra.source, Some(extra.binding))),
+            )
+            .collect::<Vec<_>>();
+        self.range_lockstep_walk(out, &sources, mutable, |emitter, out, _, value| {
+            body(emitter, out, value)
+        })
+    }
+
     /// Emit one range loop by using the range-product machinery with one axis/binder.
     /// `iter` must be analyzed integer-range HIR; `binding` must name a catalogued local.
     /// `mutable` controls the visible binder declaration, not the induction variable.

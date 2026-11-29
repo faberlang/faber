@@ -633,9 +633,9 @@ fn integer_range_extrema_evaluate_every_term_and_refuse_float_terms() {
 }
 
 #[test]
-fn range_extrema_refuse_unimplemented_lockstep_and_walk_coordinates() {
+fn range_extrema_refuse_walk_coordinates() {
     use radix_codegen_shared::Codegen;
-    use radix_hir::{HirExpressionKind as E, HirReductionLockstep, HirStatementKind as S};
+    use radix_hir::{HirExpressionKind as E, HirStatementKind as S};
     use radix_module::driver::{AnalyzeRequest, Config, Session, analyze_source};
 
     let session = Session::new(Config::default().with_dev_locale_root());
@@ -643,39 +643,433 @@ fn range_extrema_refuse_unimplemented_lockstep_and_walk_coordinates() {
         crate::test_support::inline("main { print reduce via max inclusive 2 let i { return i } }");
     let analyzed =
         analyze_source(&session, "extremum.fab", &source, AnalyzeRequest::default()).unwrap();
-    for coordinates in [false, true] {
-        let mut hir = analyzed.hir.clone();
-        let S::Expr(print) = &mut hir.entry.as_mut().unwrap().statements[0].kind else {
+    let mut hir = analyzed.hir.clone();
+    let S::Expr(print) = &mut hir.entry.as_mut().unwrap().statements[0].kind else {
+        panic!("print")
+    };
+    let E::Scribe(_, args) = &mut print.kind else {
+        panic!("scribe")
+    };
+    let E::Reduction {
+        binding,
+        walk_coordinates,
+        ..
+    } = &mut args[0].kind
+    else {
+        panic!("reduction")
+    };
+    walk_coordinates.push(binding.unwrap());
+    let err = crate::CCodegen::new(&hir, &analyzed.interner)
+        .generate(&hir, &analyzed.types, &analyzed.interner)
+        .expect_err("walk coordinates remain unsupported");
+    assert!(
+        err.args.iter().any(|arg| arg.name == "construct"
+            && arg.value == "reduction outside the C range-sum subset")
+    );
+}
+
+#[test]
+fn range_reductions_refuse_nonrange_lockstep() {
+    use radix_codegen_shared::Codegen;
+    use radix_hir::{HirExpressionKind as E, HirReductionLockstep, HirStatementKind as S};
+    use radix_module::driver::{AnalyzeRequest, Config, Session, analyze_source};
+
+    let source = crate::test_support::inline(
+        "main { let tensor<int, [2]> xs ← [1, 2] ↦ tensor<int, [2]>\n print reduce via sum from xs let i { return i }\n print reduce via sum from 1 … 2 let j { return j } }",
+    );
+    let session = Session::new(
+        Config::default()
+            .with_dev_locale_root()
+            .with_target(radix_module::codegen::Target::HirFaber),
+    );
+    let analyzed = analyze_source(
+        &session,
+        "nonrange-lockstep.fab",
+        &source,
+        AnalyzeRequest::default(),
+    )
+    .expect("analyze list reduction");
+    let mut hir = analyzed.hir.clone();
+    let S::Expr(print) = &mut hir.entry.as_mut().unwrap().statements[1].kind else {
+        panic!("print")
+    };
+    let E::Scribe(_, args) = &mut print.kind else {
+        panic!("scribe")
+    };
+    let E::Reduction {
+        source,
+        binding,
+        lockstep,
+        ..
+    } = &mut args[0].kind
+    else {
+        panic!("reduction")
+    };
+    lockstep.push(HirReductionLockstep {
+        source: (**source).clone(),
+        binding: binding.unwrap(),
+    });
+    let err = crate::CCodegen::new(&hir, &analyzed.interner)
+        .generate(&hir, &analyzed.types, &analyzed.interner)
+        .expect_err("non-range primary lockstep reduction remains refused");
+    assert!(
+        err.args.iter().any(|arg| arg.name == "construct"
+            && arg.value == "reduction outside the C range-sum subset")
+    );
+
+    let mut range_hir = analyzed.hir.clone();
+    let S::Expr(list_print) = &range_hir.entry.as_ref().unwrap().statements[1].kind else {
+        panic!("list reduction")
+    };
+    let E::Scribe(_, list_args) = &list_print.kind else {
+        panic!("scribe")
+    };
+    let E::Reduction { source, .. } = &list_args[0].kind else {
+        panic!("reduction")
+    };
+    let list_source = (**source).clone();
+    let S::Expr(range_print) = &mut range_hir.entry.as_mut().unwrap().statements[2].kind else {
+        panic!("range reduction")
+    };
+    let E::Scribe(_, range_args) = &mut range_print.kind else {
+        panic!("scribe")
+    };
+    let E::Reduction {
+        binding, lockstep, ..
+    } = &mut range_args[0].kind
+    else {
+        panic!("reduction")
+    };
+    lockstep.push(HirReductionLockstep {
+        source: list_source,
+        binding: binding.unwrap(),
+    });
+    let err = crate::CCodegen::new(&range_hir, &analyzed.interner)
+        .generate(&range_hir, &analyzed.types, &analyzed.interner)
+        .expect_err("non-range companion remains refused for a range-led reduction");
+    assert!(
+        err.args.iter().any(|arg| arg.name == "construct"
+            && arg.value == "range loop over a value that is not a range")
+    );
+}
+
+#[test]
+fn implied_lockstep_reductions() {
+    use radix_codegen_shared::Codegen;
+    use radix_hir::HirExpressionKind as E;
+    use radix_module::driver::{AnalyzeRequest, Config, Session, analyze_source};
+
+    let source = "main {\n print reduce via sum from 1 … 3 and 10 … 12 let i and j { return i + j }\n print reduce via product from 1 … 3 and 10 … 12 let i and j { return i * j }\n print reduce via max from 1 … 3 and 10 … 12 let i and j { return i + j }\n print reduce via min from 1 … 3 and 10 … 12 let i and j { return i + j }\n print reduce via count from 1 … 3 and 10 … 12 let i and j { return i ≺ j }\n print reduce via all from 1 … 3 and 10 … 12 let i and j { return i ≺ j }\n print reduce via any from 1 … 3 and 10 … 12 let i and j { return i ≡ 2 }\n print reduce via first from 1 … 3 and 10 … 12 let i and j { return i ≡ 2 }\n}";
+    let session = Session::new(
+        Config::default()
+            .with_dev_locale_root()
+            .with_target(radix_module::codegen::Target::HirFaber),
+    );
+    let analyzed = analyze_source(
+        &session,
+        "lockstep-reduction.fab",
+        source,
+        AnalyzeRequest::default(),
+    )
+    .expect("semantic checking admits range-led lockstep reductions");
+    let code = crate::CCodegen::new(&analyzed.hir, &analyzed.interner)
+        .generate(&analyzed.hir, &analyzed.types, &analyzed.interner)
+        .expect("emit range-led lockstep reductions")
+        .code;
+    assert_eq!(
+        crate::test_support::run_c_code(&code),
+        "39\n7920\n15\n11\n3\nverum\nverum\n2\n"
+    );
+
+    let mut empty = analyzed.hir.clone();
+    for statement in 0..8 {
+        let E::Reduction {
+            source, lockstep, ..
+        } = &mut reduction_mut(&mut empty, statement).kind
+        else {
+            panic!("reduction")
+        };
+        for range in std::iter::once(source.as_mut())
+            .chain(lockstep.iter_mut().map(|extra| &mut extra.source))
+        {
+            let E::Intervallum {
+                start, end, kind, ..
+            } = &mut range.kind
+            else {
+                panic!("range")
+            };
+            let E::Literal(radix_hir::HirLiteral::Int(start_value)) = start.kind else {
+                panic!("integer start")
+            };
+            integer(end, start_value);
+            *kind = radix_hir::HirRangeKind::Exclusive;
+        }
+    }
+    let optional = reduction_mut(&mut empty, 7).ty;
+    reduction_mut(&mut empty, 2).ty = optional;
+    reduction_mut(&mut empty, 3).ty = optional;
+    let code = crate::CCodegen::new(&empty, &analyzed.interner)
+        .generate(&empty, &analyzed.types, &analyzed.interner)
+        .unwrap()
+        .code;
+    assert_eq!(
+        crate::test_support::run_c_code(&code),
+        "0\n1\nnihil\nnihil\n0\nverum\nfalsum\nnihil\n"
+    );
+
+    fn reduction_mut(
+        module: &mut radix_hir::HirModule,
+        statement: usize,
+    ) -> &mut radix_hir::HirExpression {
+        use radix_hir::{HirExpressionKind as E, HirStatementKind as S};
+        let S::Expr(print) = &mut module.entry.as_mut().unwrap().statements[statement].kind else {
             panic!("print")
         };
         let E::Scribe(_, args) = &mut print.kind else {
             panic!("scribe")
         };
-        let E::Reduction {
-            source,
-            binding,
-            lockstep,
-            walk_coordinates,
+        &mut args[0]
+    }
+    fn integer(expr: &mut radix_hir::HirExpression, value: u64) {
+        let radix_hir::HirExpressionKind::Literal(radix_hir::HirLiteral::Int(current)) =
+            &mut expr.kind
+        else {
+            panic!("integer range bound")
+        };
+        *current = value;
+    }
+    fn explicit_descending(range: &mut radix_hir::HirExpression) {
+        let radix_hir::HirExpressionKind::Intervallum {
+            start,
+            end,
+            kind,
+            implied_start,
             ..
-        } = &mut args[0].kind
+        } = &mut range.kind
+        else {
+            panic!("range")
+        };
+        integer(start, 3);
+        integer(end, 1);
+        *kind = radix_hir::HirRangeKind::Exclusive;
+        *implied_start = false;
+    }
+
+    // Source-level two-bound companions are admitted and emitted; the cloned HIR below
+    // changes them to descending axes to exercise the preserved explicit direction.
+    let mut descending = analyzed.hir.clone();
+    let radix_hir::HirExpressionKind::Reduction {
+        source, lockstep, ..
+    } = &mut reduction_mut(&mut descending, 0).kind
+    else {
+        panic!("reduction")
+    };
+    explicit_descending(source);
+    explicit_descending(&mut lockstep[0].source);
+    let code = crate::CCodegen::new(&descending, &analyzed.interner)
+        .generate(&descending, &analyzed.types, &analyzed.interner)
+        .unwrap()
+        .code;
+    assert_eq!(
+        crate::test_support::run_c_code(&code),
+        "10\n7920\n15\n11\n3\nverum\nverum\n2\n"
+    );
+
+    let mut mismatched = analyzed.hir.clone();
+    let radix_hir::HirExpressionKind::Reduction { lockstep, .. } =
+        &mut reduction_mut(&mut mismatched, 0).kind
+    else {
+        panic!("reduction")
+    };
+    let radix_hir::HirExpressionKind::Intervallum { end, .. } = &mut lockstep[0].source.kind else {
+        panic!("range")
+    };
+    integer(end, 2);
+    let code = crate::CCodegen::new(&mismatched, &analyzed.interner)
+        .generate(&mismatched, &analyzed.types, &analyzed.interner)
+        .unwrap()
+        .code;
+    let output = crate::test_support::run_c_output(&code);
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("iteration sources must have equal length")
+    );
+
+    let mut extreme_lengths = analyzed.hir.clone();
+    let radix_hir::HirExpressionKind::Reduction {
+        source, lockstep, ..
+    } = &mut reduction_mut(&mut extreme_lengths, 0).kind
+    else {
+        panic!("reduction")
+    };
+    let radix_hir::HirExpressionKind::Intervallum { end, .. } = &mut source.kind else {
+        panic!("range")
+    };
+    integer(end, u64::MAX);
+    let radix_hir::HirExpressionKind::Intervallum { end, .. } = &mut lockstep[0].source.kind else {
+        panic!("range")
+    };
+    integer(end, u64::MAX - 1);
+    let code = crate::CCodegen::new(&extreme_lengths, &analyzed.interner)
+        .generate(&extreme_lengths, &analyzed.types, &analyzed.interner)
+        .unwrap()
+        .code;
+    let output = crate::test_support::run_c_output(&code);
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("iteration sources must have equal length")
+    );
+
+    let mut bad_step = analyzed.hir.clone();
+    let radix_hir::HirExpressionKind::Reduction {
+        source, lockstep, ..
+    } = &mut reduction_mut(&mut bad_step, 0).kind
+    else {
+        panic!("reduction")
+    };
+    let radix_hir::HirExpressionKind::Intervallum { end, kind, .. } = &mut source.kind else {
+        panic!("range")
+    };
+    integer(end, 1); // Empty primary axis must not hide the companion's invalid step.
+    *kind = radix_hir::HirRangeKind::Exclusive;
+    let mut step = (**end).clone();
+    integer(&mut step, 0);
+    let radix_hir::HirExpressionKind::Intervallum { step: written, .. } =
+        &mut lockstep[0].source.kind
+    else {
+        panic!("range")
+    };
+    *written = Some(Box::new(step));
+    let code = crate::CCodegen::new(&bad_step, &analyzed.interner)
+        .generate(&bad_step, &analyzed.types, &analyzed.interner)
+        .unwrap()
+        .code;
+    let output = crate::test_support::run_c_output(&code);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("range step must be positive"));
+
+    let mut bodyless = analyzed.hir.clone();
+    {
+        let radix_hir::HirExpressionKind::Reduction { binding, body, .. } =
+            &mut reduction_mut(&mut bodyless, 0).kind
         else {
             panic!("reduction")
         };
-        let binder = binding.unwrap();
-        if coordinates {
-            walk_coordinates.push(binder);
-        } else {
-            lockstep.push(HirReductionLockstep {
-                source: (**source).clone(),
-                binding: binder,
-            });
-        }
-        let err = crate::CCodegen::new(&hir, &analyzed.interner)
-            .generate(&hir, &analyzed.types, &analyzed.interner)
-            .expect_err("unsupported reduction metadata");
-        assert!(err.args.iter().any(|arg| arg.name == "construct"
-            && arg.value == "reduction outside the C range-sum subset"));
+        *binding = None;
+        *body = None;
+        let radix_hir::HirExpressionKind::Reduction { binding, body, .. } =
+            &mut reduction_mut(&mut bodyless, 7).kind
+        else {
+            panic!("reduction")
+        };
+        *binding = None;
+        *body = None;
     }
+    let code = crate::CCodegen::new(&bodyless, &analyzed.interner)
+        .generate(&bodyless, &analyzed.types, &analyzed.interner)
+        .unwrap()
+        .code;
+    assert_eq!(
+        crate::test_support::run_c_code(&code),
+        "6\n7920\n15\n11\n3\nverum\nverum\n1\n"
+    );
+    {
+        let radix_hir::HirExpressionKind::Reduction {
+            source, lockstep, ..
+        } = &mut reduction_mut(&mut bodyless, 7).kind
+        else {
+            panic!("reduction")
+        };
+        for range in std::iter::once(source.as_mut())
+            .chain(lockstep.iter_mut().map(|extra| &mut extra.source))
+        {
+            let radix_hir::HirExpressionKind::Intervallum {
+                start, end, kind, ..
+            } = &mut range.kind
+            else {
+                panic!("range")
+            };
+            let radix_hir::HirExpressionKind::Literal(radix_hir::HirLiteral::Int(start_value)) =
+                start.kind
+            else {
+                panic!("integer start")
+            };
+            integer(end, start_value);
+            *kind = radix_hir::HirRangeKind::Exclusive;
+        }
+    }
+    let code = crate::CCodegen::new(&bodyless, &analyzed.interner)
+        .generate(&bodyless, &analyzed.types, &analyzed.interner)
+        .unwrap()
+        .code;
+    assert_eq!(
+        crate::test_support::run_c_code(&code),
+        "6\n7920\n15\n11\n3\nverum\nverum\nnihil\n"
+    );
+}
+
+#[test]
+fn implied_lockstep_reduction_bounds_and_steps_evaluate_once() {
+    use radix_codegen_shared::Codegen;
+    use radix_hir::{HirExpressionKind as E, HirStatementKind as S};
+    use radix_module::driver::{AnalyzeRequest, Config, Session, analyze_source};
+
+    let source = "fn bound() → int { print 7\n return 3 }\nfn stride() → int { print 8\n return 1 }\nmain { let int end ← bound()\n let int step ← stride()\n print reduce via sum exclusive 3 and exclusive 3 let i and j { return i + j } }";
+    let session = Session::new(
+        Config::default()
+            .with_dev_locale_root()
+            .with_target(radix_module::codegen::Target::HirFaber),
+    );
+    let mut analyzed = analyze_source(
+        &session,
+        "held-lockstep.fab",
+        source,
+        AnalyzeRequest::default(),
+    )
+    .expect("analyze range lockstep");
+    let statements = &mut analyzed.hir.entry.as_mut().unwrap().statements;
+    let S::Local(end_local) = &statements[0].kind else {
+        panic!("end local")
+    };
+    let end = end_local.init.clone().unwrap();
+    let S::Local(step_local) = &statements[1].kind else {
+        panic!("step local")
+    };
+    let step = step_local.init.clone().unwrap();
+    let S::Expr(print) = &mut statements[2].kind else {
+        panic!("print")
+    };
+    let E::Scribe(_, args) = &mut print.kind else {
+        panic!("scribe")
+    };
+    let E::Reduction {
+        source, lockstep, ..
+    } = &mut args[0].kind
+    else {
+        panic!("reduction")
+    };
+    for range in
+        std::iter::once(source.as_mut()).chain(lockstep.iter_mut().map(|extra| &mut extra.source))
+    {
+        let E::Intervallum {
+            end: bound,
+            step: stride,
+            ..
+        } = &mut range.kind
+        else {
+            panic!("range")
+        };
+        **bound = end.clone();
+        *stride = Some(Box::new(step.clone()));
+    }
+    statements.drain(..2);
+    let code = crate::CCodegen::new(&analyzed.hir, &analyzed.interner)
+        .generate(&analyzed.hir, &analyzed.types, &analyzed.interner)
+        .unwrap()
+        .code;
+    assert_eq!(crate::test_support::run_c_code(&code), "7\n8\n7\n8\n6\n");
 }
 
 #[test]
@@ -885,23 +1279,33 @@ fn implied_first_range_selects_members_and_evaluates_all_predicates() {
         panic!("scribe")
     };
     let E::Reduction {
-        source,
-        binding,
-        lockstep,
-        ..
+        source, lockstep, ..
     } = &mut args[0].kind
+    else {
+        panic!("reduction")
+    };
+    let S::Expr(other_print) = &analyzed.hir.entry.as_ref().unwrap().statements[1].kind else {
+        panic!("second reduction")
+    };
+    let E::Scribe(_, other_args) = &other_print.kind else {
+        panic!("scribe")
+    };
+    let E::Reduction {
+        binding: other_binding,
+        ..
+    } = &other_args[0].kind
     else {
         panic!("reduction")
     };
     lockstep.push(HirReductionLockstep {
         source: (**source).clone(),
-        binding: binding.unwrap(),
+        binding: other_binding.unwrap(),
     });
-    let err = crate::CCodegen::new(&trapping, &analyzed.interner)
+    let code = crate::CCodegen::new(&trapping, &analyzed.interner)
         .generate(&trapping, &analyzed.types, &analyzed.interner)
-        .expect_err("first lockstep remains refused");
-    assert!(
-        err.args.iter().any(|arg| arg.name == "construct"
-            && arg.value == "reduction outside the C range-sum subset")
-    );
+        .expect("first accepts range companions")
+        .code;
+    let output = crate::test_support::run_c_output(&code);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("integer division failed"));
 }

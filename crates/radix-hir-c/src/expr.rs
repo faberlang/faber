@@ -4593,6 +4593,7 @@ impl Emitter<'_> {
         else {
             return Err(not_yet("reduction outside the C range-sum subset"));
         };
+        let range_led = matches!(source.kind, HirExpressionKind::Intervallum { .. });
         if !matches!(
             op,
             radix_hir::HirReductionOp::Sum
@@ -4603,8 +4604,8 @@ impl Emitter<'_> {
                 | radix_hir::HirReductionOp::All
                 | radix_hir::HirReductionOp::Any
                 | radix_hir::HirReductionOp::First
-        ) || !lockstep.is_empty()
-            || !coordinates.is_empty()
+        ) || !coordinates.is_empty()
+            || (!lockstep.is_empty() && !range_led)
             || !walk_coordinates.is_empty()
             || group.is_some()
             || *filum
@@ -4646,14 +4647,20 @@ impl Emitter<'_> {
                 let candidate = format!("faber_candidate{n}");
                 let mut text =
                     format!("(__extension__ ({{ bool {seen} = false; int64_t {first} = 0; ");
-                self.range_loop_with_value(&mut text, source, |emitter, out, value| {
-                    emitter.line(out, &format!("int64_t {candidate} = (int64_t)({value});"));
-                    emitter.line(
-                        out,
-                        &format!("if (!{seen}) {{ {first} = {candidate}; {seen} = true; }}"),
-                    );
-                    Ok(())
-                })?;
+                self.range_reduction_with_value(
+                    &mut text,
+                    source,
+                    lockstep,
+                    *mutable,
+                    |emitter, out, value| {
+                        emitter.line(out, &format!("int64_t {candidate} = (int64_t)({value});"));
+                        emitter.line(
+                            out,
+                            &format!("if (!{seen}) {{ {first} = {candidate}; {seen} = true; }}"),
+                        );
+                        Ok(())
+                    },
+                )?;
                 self.need_class(Ty::Opt(Inner::Int));
                 text.push_str(&format!("((faber_opt_i64){{{seen}, {first}}}); }}))"));
                 return Ok(Operand::new(text, Value::Opt(Inner::Int)).with_effect(true));
@@ -4677,30 +4684,37 @@ impl Emitter<'_> {
             let candidate = format!("faber_candidate{n}");
             let predicate = format!("faber_predicate{n}");
             let mut text = format!("(__extension__ ({{ bool {seen} = false; int64_t {first} = 0; ");
-            self.range_loop_with_body(&mut text, binding, source, *mutable, |emitter, out| {
-                let local = emitter
-                    .locals
-                    .get(&binding.0)
-                    .ok_or_else(|| not_yet("range reduction without an element binding"))?;
-                if local.ty != Ty::Int {
-                    return Err(not_yet("range first outside integer elements"));
-                }
-                emitter.line(out, &format!("int64_t {candidate} = {};", local.name));
-                let value = emitter.expr(term)?;
-                if value.value != Value::Truth {
-                    return Err(unsupported(
-                        "first range reduction term that is not boolean",
-                    ));
-                }
-                emitter.line(out, &format!("bool {predicate} = {};", value.text));
-                emitter.line(
-                    out,
-                    &format!(
-                        "if (!{seen} && {predicate}) {{ {first} = {candidate}; {seen} = true; }}"
-                    ),
-                );
-                Ok(())
-            })?;
+            self.range_reduction_with_body(
+                &mut text,
+                binding,
+                source,
+                lockstep,
+                *mutable,
+                |emitter, out| {
+                    let local = emitter
+                        .locals
+                        .get(&binding.0)
+                        .ok_or_else(|| not_yet("range reduction without an element binding"))?;
+                    if local.ty != Ty::Int {
+                        return Err(not_yet("range first outside integer elements"));
+                    }
+                    emitter.line(out, &format!("int64_t {candidate} = {};", local.name));
+                    let value = emitter.expr(term)?;
+                    if value.value != Value::Truth {
+                        return Err(unsupported(
+                            "first range reduction term that is not boolean",
+                        ));
+                    }
+                    emitter.line(out, &format!("bool {predicate} = {};", value.text));
+                    emitter.line(
+                        out,
+                        &format!(
+                            "if (!{seen} && {predicate}) {{ {first} = {candidate}; {seen} = true; }}"
+                        ),
+                    );
+                    Ok(())
+                },
+            )?;
             self.need_class(Ty::Opt(Inner::Int));
             text.push_str(&format!("((faber_opt_i64){{{seen}, {first}}}); }}))"));
             return Ok(Operand::new(text, Value::Opt(Inner::Int)).with_effect(true));
@@ -4734,24 +4748,37 @@ impl Emitter<'_> {
                 let Some(binding) = *binding else {
                     return Err(not_yet("range reduction without an element binding"));
                 };
-                self.range_loop_with_body(&mut text, binding, source, *mutable, |emitter, out| {
-                    let value = emitter.expr(term)?;
-                    if !matches!(value.value, Value::Int | Value::Exact) {
-                        return Err(unsupported(
-                            "range extremum term that is not a finite integer",
-                        ));
-                    }
-                    update(emitter, out, &value.text);
-                    Ok(())
-                })?;
+                self.range_reduction_with_body(
+                    &mut text,
+                    binding,
+                    source,
+                    lockstep,
+                    *mutable,
+                    |emitter, out| {
+                        let value = emitter.expr(term)?;
+                        if !matches!(value.value, Value::Int | Value::Exact) {
+                            return Err(unsupported(
+                                "range extremum term that is not a finite integer",
+                            ));
+                        }
+                        update(emitter, out, &value.text);
+                        Ok(())
+                    },
+                )?;
             } else {
                 if binding.is_some() {
                     return Err(not_yet("range reduction with incomplete body metadata"));
                 }
-                self.range_loop_with_value(&mut text, source, |emitter, out, value| {
-                    update(emitter, out, value);
-                    Ok(())
-                })?;
+                self.range_reduction_with_value(
+                    &mut text,
+                    source,
+                    lockstep,
+                    *mutable,
+                    |emitter, out, value| {
+                        update(emitter, out, value);
+                        Ok(())
+                    },
+                )?;
             }
             self.support.need(Helper::StoreI64);
             if optional {
@@ -4777,13 +4804,19 @@ impl Emitter<'_> {
                 let accumulator = format!("faber_t{}", self.temps);
                 self.temps += 1;
                 let mut text = format!("(__extension__ ({{ faber_i128 {accumulator} = 0; ");
-                self.range_loop_with_value(&mut text, source, |emitter, out, _value| {
-                    emitter.line(
-                        out,
-                        &format!("{accumulator} = faber_add({accumulator}, (faber_i128)1);"),
-                    );
-                    Ok(())
-                })?;
+                self.range_reduction_with_value(
+                    &mut text,
+                    source,
+                    lockstep,
+                    *mutable,
+                    |emitter, out, _value| {
+                        emitter.line(
+                            out,
+                            &format!("{accumulator} = faber_add({accumulator}, (faber_i128)1);"),
+                        );
+                        Ok(())
+                    },
+                )?;
                 text.push_str(&accumulator);
                 text.push_str("; }))");
                 return Ok(Operand::new(text, Value::Exact).with_effect(true));
@@ -4811,26 +4844,33 @@ impl Emitter<'_> {
                 )
             };
             let mut text = format!("(__extension__ ({{ {ty} {accumulator} = {initial}; ");
-            self.range_loop_with_body(&mut text, binding, source, *mutable, |emitter, out| {
-                let value = emitter.expr(term)?;
-                if value.value != Value::Truth {
-                    return Err(unsupported(
-                        "boolean range reduction term that is not boolean",
-                    ));
-                }
-                let update = match op {
-                    HirReductionOp::Count => format!(
-                        "{accumulator} = faber_add({accumulator}, (faber_i128)({}));",
-                        value.text
-                    ),
-                    HirReductionOp::All => {
-                        format!("{accumulator} = {accumulator} & ({});", value.text)
+            self.range_reduction_with_body(
+                &mut text,
+                binding,
+                source,
+                lockstep,
+                *mutable,
+                |emitter, out| {
+                    let value = emitter.expr(term)?;
+                    if value.value != Value::Truth {
+                        return Err(unsupported(
+                            "boolean range reduction term that is not boolean",
+                        ));
                     }
-                    _ => format!("{accumulator} = {accumulator} | ({});", value.text),
-                };
-                emitter.line(out, &update);
-                Ok(())
-            })?;
+                    let update = match op {
+                        HirReductionOp::Count => format!(
+                            "{accumulator} = faber_add({accumulator}, (faber_i128)({}));",
+                            value.text
+                        ),
+                        HirReductionOp::All => {
+                            format!("{accumulator} = {accumulator} & ({});", value.text)
+                        }
+                        _ => format!("{accumulator} = {accumulator} | ({});", value.text),
+                    };
+                    emitter.line(out, &update);
+                    Ok(())
+                },
+            )?;
             text.push_str(&accumulator);
             text.push_str("; }))");
             return Ok(Operand::new(text, value_type).with_effect(true));
@@ -4850,28 +4890,41 @@ impl Emitter<'_> {
             let Some(binding) = *binding else {
                 return Err(not_yet("range sum without an element binding"));
             };
-            self.range_loop_with_body(&mut text, binding, source, *mutable, |emitter, out| {
-                let value = emitter.expr(term)?;
-                if !matches!(value.value, Value::Int | Value::Exact) {
-                    return Err(unsupported("range-sum term that is not a finite integer"));
-                }
-                emitter.line(
-                    out,
-                    &format!(
-                        "{accumulator} = {helper}({accumulator}, (faber_i128)({}));",
-                        value.text
-                    ),
-                );
-                Ok(())
-            })?;
+            self.range_reduction_with_body(
+                &mut text,
+                binding,
+                source,
+                lockstep,
+                *mutable,
+                |emitter, out| {
+                    let value = emitter.expr(term)?;
+                    if !matches!(value.value, Value::Int | Value::Exact) {
+                        return Err(unsupported("range-sum term that is not a finite integer"));
+                    }
+                    emitter.line(
+                        out,
+                        &format!(
+                            "{accumulator} = {helper}({accumulator}, (faber_i128)({}));",
+                            value.text
+                        ),
+                    );
+                    Ok(())
+                },
+            )?;
         } else {
-            self.range_loop_with_value(&mut text, source, |emitter, out, value| {
-                emitter.line(
-                    out,
-                    &format!("{accumulator} = {helper}({accumulator}, (faber_i128)({value}));"),
-                );
-                Ok(())
-            })?;
+            self.range_reduction_with_value(
+                &mut text,
+                source,
+                lockstep,
+                *mutable,
+                |emitter, out, value| {
+                    emitter.line(
+                        out,
+                        &format!("{accumulator} = {helper}({accumulator}, (faber_i128)({value}));"),
+                    );
+                    Ok(())
+                },
+            )?;
         }
         text.push_str(&accumulator);
         text.push_str("; }))");
