@@ -34,3 +34,45 @@ fn lowering_issue_suffix_follows_the_refusal_class() {
         assert_eq!(not_yet.span, impossible.span);
     }
 }
+
+#[test]
+fn reduction_prelude_is_refused_before_visiting_source() {
+    use super::expr::HirExpressionLoweringVisitor;
+    use radix_hir::{HirId, HirReductionOp, HirStatement, HirStatementKind};
+
+    let types = TypeTable::new();
+    let span = Span::default();
+    for body in [None, Some(HirBlock::default())] {
+        let source =
+            HirExpression { id: HirId(1), kind: HirExpressionKind::Literal(HirLiteral::Int(1)), ty: None, span };
+        let reduction = HirExpression {
+            id: HirId(2),
+            ty: None,
+            span,
+            kind: HirExpressionKind::Reduction {
+                op: HirReductionOp::Sum,
+                source: Box::new(source),
+                lockstep: vec![],
+                coordinates: vec![],
+                walk_coordinates: vec![],
+                group: None,
+                filum: false,
+                binding: None,
+                filter: None,
+                body,
+                identity: None,
+                mutable: false,
+                prelude: vec![HirStatement { id: HirId(3), kind: HirStatementKind::Tacet, span }],
+                raw_binding: None,
+            },
+        };
+        let mut builder = FunctionBuilder::new(&types);
+        assert!(builder.lower_expr_value(&reduction).is_none());
+        assert_eq!(builder.errors.len(), 1);
+        assert_eq!(
+            builder.errors[0].issue,
+            "unsupported_mir_lowering_reduction_binder_conversion_prelude_not_yet"
+        );
+        assert_eq!(builder.errors[0].span, span);
+    }
+}

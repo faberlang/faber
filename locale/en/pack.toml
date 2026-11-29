@@ -7454,3 +7454,11 @@ help = "remove `via le` / `via be` from this scalar conversion"
 [diagnostics.CODEGEN001.issues.complex_type_target_unsupported_not_yet]
 message = "the complex type `{type}` has no lowering on the {target} target yet"
 help = "run on CLIF (`faber run` / `--target clif`) or the MIR interpreter, or avoid `complex<T>` on this target"
+
+[diagnostics.CODEGEN001.issues.unsupported_mir_lowering_reduction_binder_conversion_prelude_not_yet]
+message = "reduction binder conversion preludes are not supported in MIR lowering yet"
+help = "this target does not lower reduction binder conversions yet"
+
+[diagnostics.CODEGEN001.issues.rust_reduction_prelude_unsupported_not_yet]
+message = "reduction binder conversion preludes are not supported by the Rust target yet"
+help = "this target does not emit reduction binder conversions yet"

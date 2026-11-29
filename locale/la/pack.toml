@@ -6865,3 +6865,11 @@ help = "tolle `via le` / `via be` ex hac conversione scalari"
 [diagnostics.CODEGEN001.issues.complex_type_target_unsupported_not_yet]
 message = "typus complexus `{type}` in scopo {target} nondum deprimitur"
 help = "adhibe scopum CLIF (`faber run` / `--target clif`) vel interpretem MIR pro `complexus<T>`"
+
+[diagnostics.CODEGEN001.issues.unsupported_mir_lowering_reduction_binder_conversion_prelude_not_yet]
+message = "conversio ligaminis reductionis in MIR nondum sustinetur"
+help = "conversio ligaminis reductionis in hoc scopo nondum deducitur"
+
+[diagnostics.CODEGEN001.issues.rust_reduction_prelude_unsupported_not_yet]
+message = "conversio ligaminis reductionis in Rust nondum sustinetur"
+help = "conversio ligaminis reductionis in hoc scopo nondum emittitur"
