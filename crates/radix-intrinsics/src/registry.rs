@@ -1540,7 +1540,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     // Rank-2 transpose: [R, C] → [C, R]. The return type is specialized in
     // typecheck (SameAsReceiver would keep the receiver shape).
     intrinsic!(Matrix, "transpose", 0, &[], SameAsReceiver, CodegenOnly),
-    // Cellwise extremum (`⤒`/`⤓`) against a scalar or a same-shape matrix.
+    // Cellwise extremum (`⊔`/`⊓`) against a scalar or a same-shape matrix.
     intrinsic!(
         Matrix,
         "maximus",
@@ -1670,7 +1670,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         SameAsReceiver,
         CodegenOnly
     ),
-    // Lanewise extremum (`⤒`/`⤓`) against a scalar or a same-shape vector;
+    // Lanewise extremum (`⊔`/`⊓`) against a scalar or a same-shape vector;
     // typecheck owns the peer rule, MIR lowering unrolls the lanes.
     intrinsic!(
         Vector,

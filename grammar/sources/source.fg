@@ -564,16 +564,16 @@ role = "transpose"
 claiming_slots = ["transpose_suffix"]
 
 [[glyphs]]
-glyph = "⤒"
-codepoint = "U+2912"
-unicode_name = "UPWARDS ARROW TO BAR"
+glyph = "⊔"
+codepoint = "U+2294"
+unicode_name = "SQUARE CUP"
 role = "arithmetic"
 claiming_slots = ["additive_expr"]
 
 [[glyphs]]
-glyph = "⤓"
-codepoint = "U+2913"
-unicode_name = "DOWNWARDS ARROW TO BAR"
+glyph = "⊓"
+codepoint = "U+2293"
+unicode_name = "SQUARE CAP"
 role = "arithmetic"
 claiming_slots = ["additive_expr"]
 
@@ -1634,9 +1634,9 @@ bitwise_and_expr := shift_expr ('∧' shift_expr)*
 shift_expr      := range_expr (('⇐' | '⇒') range_expr)*
 range_expr      := additive_expr range_tail?
 range_tail  := ('‥' | '…' | 'ante' | 'usque') additive_expr ('per' additive_expr)?
-# `⤒` (maximum) and `⤓` (minimum) are arithmetic extrema at the additive tier,
-# left-associative: `a ⤒ b ⤓ c` is `(a ⤒ b) ⤓ c`.
-additive_expr   := multiplicative_expr (('+' | '-' | '⤒' | '⤓') multiplicative_expr)*
+# `⊔` (maximum) and `⊓` (minimum) are arithmetic extrema at the additive tier,
+# left-associative: `a ⊔ b ⊓ c` is `(a ⊔ b) ⊓ c`.
+additive_expr   := multiplicative_expr (('+' | '-' | '⊔' | '⊓') multiplicative_expr)*
 # Glyph products (`·` `×` `⊗` `⊙`) and Hadamard divide `⊘` bind at the
 # multiplicative level with `*`, left-associative. `·` inner product
 # dispatches dot/matvec/matmul by rank.

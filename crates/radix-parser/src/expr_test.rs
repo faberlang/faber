@@ -343,12 +343,12 @@ fn vel_binds_tighter_than_multiplicative() {
 }
 
 // ---------------------------------------------------------------------------
-// Infix extrema (`⤒` / `⤓`) at additive precedence
+// Infix extrema (`⊔` / `⊓`) at additive precedence
 // ---------------------------------------------------------------------------
 
 #[test]
 fn minmax_glyphs_bind_at_additive_precedence() {
-    let result = parse_ok_la("sit _ value ← a ⤒ b * c + d ⤓ e");
+    let result = parse_ok_la("sit _ value ← a ⊔ b * c + d ⊓ e");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Var(var) = &program.statements[0].kind else {
         panic!("expected variable declaration");
@@ -374,7 +374,7 @@ fn minmax_glyphs_bind_at_additive_precedence() {
 
 #[test]
 fn minmax_glyph_chaining_is_left_associative() {
-    let result = parse_ok_la("sit _ value ← a ⤒ b ⤓ c");
+    let result = parse_ok_la("sit _ value ← a ⊔ b ⊓ c");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Var(var) = &program.statements[0].kind else {
         panic!("expected variable declaration");
@@ -391,7 +391,7 @@ fn minmax_glyph_chaining_is_left_associative() {
 
 #[test]
 fn minmax_glyphs_chain_beside_additive_operators() {
-    let result = parse_ok_la("sit _ value ← a + b ⤒ c - d");
+    let result = parse_ok_la("sit _ value ← a + b ⊔ c - d");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Var(var) = &program.statements[0].kind else {
         panic!("expected variable declaration");
@@ -2228,4 +2228,43 @@ fn equals_actual_reports_label_bind_distinction() {
         "expected label/bind diagnostic, got {:?}",
         result.errors
     );
+}
+
+#[test]
+fn extrema_glyph_retired_reports_each_site_and_recovers() {
+    let result = parse_program_la("sit _ value ← a ⤒ b ⊓ c ⤓ d ⤒ e");
+    let errors: Vec<_> = result
+        .errors
+        .iter()
+        .filter(|err| {
+            err.args
+                .iter()
+                .any(|arg| arg.name == "issue" && arg.value == "extrema_glyph_retired")
+        })
+        .collect();
+    assert_eq!(errors.len(), 3, "{:?}", result.errors);
+    for (error, (glyph, replacement)) in errors.iter().zip([("⤒", "⊔"), ("⤓", "⊓"), ("⤒", "⊔")])
+    {
+        assert_eq!(error.kind, ParseErrorKind::ExpressionInvalid);
+        for (name, value) in [("glyph", glyph), ("replacement", replacement)] {
+            assert!(
+                error
+                    .args
+                    .iter()
+                    .any(|arg| arg.name == name && arg.value == value)
+            );
+        }
+    }
+    let program = result.program.as_ref().expect("recovered program");
+    let StmtKind::Var(var) = &program.statements[0].kind else {
+        panic!("expected declaration")
+    };
+    let ExprKind::Binary(outer) = &var.init.as_ref().expect("initializer").kind else {
+        panic!("expected binary")
+    };
+    assert_eq!(outer.op, BinOp::Maximum);
+    let ExprKind::Binary(inner) = &outer.lhs.kind else {
+        panic!("expected binary lhs")
+    };
+    assert_eq!(inner.op, BinOp::Minimum);
 }

@@ -1314,7 +1314,7 @@ GLYPH_ROLE_BASELINE: dict[str, str] = {
     "⊗": "tensor_product", "⊘": "tensor_product", "⊙": "tensor_product", "⊥": "default",
     "⊺": "transpose", "⊻": "bitwise", "⌈": "rounding", "⌉": "rounding",
     "⌊": "rounding", "⌋": "rounding", "✓": "conditional", "✗": "conditional",
-    "⤒": "arithmetic", "⤓": "arithmetic",
+    "⊔": "arithmetic", "⊓": "arithmetic",
 }
 
 

@@ -425,8 +425,10 @@ impl<'a> Lexer<'a> {
             '∜' => TokenKind::RadicalFourth,
 
             // Infix extrema (minmax-infix-glyphs family).
-            '⤒' => TokenKind::Maximum,
-            '⤓' => TokenKind::Minimum,
+            '⊔' => TokenKind::Maximum,
+            '⊓' => TokenKind::Minimum,
+            '⤒' => TokenKind::MaximumRetired,
+            '⤓' => TokenKind::MinimumRetired,
 
             '∞' => TokenKind::Float(f64::INFINITY),
 

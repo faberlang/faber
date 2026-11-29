@@ -23,14 +23,14 @@ locale = "en"
 #     exponent runs at plain `numerus` over the exact 128-bit product and the
 #     slot rounds once, half-even, to scale 8. A negative exponent is
 #     `power_exponent_negative` on an integer receiver.
-#   • `minimum`, `maximum`, `abs`, `⤒` and `⤓` are the same numeric method
+#   • `minimum`, `maximum`, `abs`, `⊔` and `⊓` are the same numeric method
 #     surface for `d64` — they compare at the carrier and return the decimal,
-#     so `a.minimum(b)` is `-2.25`, `b.abs()` is `2.25`, `a ⤒ 2.0` is the
-#     larger `2` and `a ⤓ 1.0` the smaller `1`. `sum` folds a
+#     so `a.minimum(b)` is `-2.25`, `b.abs()` is `2.25`, `a ⊔ 2.0` is the
+#     larger `2` and `a ⊓ 1.0` the smaller `1`. `sum` folds a
 #     `list<d64>` at the carrier, so `[0.1, 0.2, 0.3].sum()` is `0.6`
 #     exactly.
-#   • A whole decimal prints without a fraction (D2.6) — `1.5 ⤒ 2.0` prints
-#     `2`, `1.5 ⤓ 1.0` prints `1`, and `0.0` prints `0`, never `2.0` or
+#   • A whole decimal prints without a fraction (D2.6) — `1.5 ⊔ 2.0` prints
+#     `2`, `1.5 ⊓ 1.0` prints `1`, and `0.0` prints `0`, never `2.0` or
 #     `0.0`; trailing zeros are dropped, so `0.6` keeps its digit text.
 #
 # Common mistakes:
@@ -38,7 +38,7 @@ locale = "en"
 #     `-1`/`0`/`1`, not the scale-8 integer behind it
 #   • expecting `power` to round at each multiply — the product is exact and
 #     the slot rounds once, so `1.5.power(2)` is `2.25`, not `2.2499999`
-#   • expecting a fractional whole number — `⤒`/`⤓`/`sum` results that land
+#   • expecting a fractional whole number — `⊔`/`⊓`/`sum` results that land
 #     whole print `2` and `1`, since a `.0` would read as a float
 #   • mixing a typed integer or float with a decimal — `a.minimum(n)` with
 #     `n` an `int` or `f64` variable is

@@ -1,6 +1,6 @@
 //! A2-LIFT (gap G02): the K4 arithmetic rule applies to a register `vector`
 //! (rule 15.1, "the same lifting rule applies to `vector` and `matrix`"):
-//! `+ - * / % ÷` against a scalar on either side, and unary `-`; `÷` and `⤒ ⤓`
+//! `+ - * / % ÷` against a scalar on either side, and unary `-`; `÷` and `⊔ ⊓`
 //! also pair two vectors of one width. `vector * vector` and `vector / vector`
 //! are the glyph diagnostics, `vector % vector` says `%` takes a scalar;
 //! vector with vector `+ -` is unchanged. Comparisons and select are not
@@ -330,7 +330,7 @@ fn true_division_pairs_vectors_of_one_width_only() {
 
 #[test]
 fn the_extrema_lift_over_a_vector() {
-    for op in ["⤒", "⤓"] {
+    for op in ["⊔", "⊓"] {
         accepts(&function(
             "vector<f32, magnitudo 3> a, f32 s",
             "vector<f32, magnitudo 3>",

@@ -24,7 +24,7 @@
 //! - `÷` converts integer lanes to the result float first and traps an
 //!   integer zero divisor through a discarded `1 / divisor`, exactly as the
 //!   scalar `÷` lowers; float lanes divide as `/` does.
-//! - `⤒`/`⤓` widen both lanes to the result element, then take the larger or
+//! - `⊔`/`⊓` widen both lanes to the result element, then take the larger or
 //!   smaller lane (the scalar `maximus`/`minimus`).
 
 use crate::{
@@ -167,7 +167,7 @@ impl LaneOp<'_> {
         sink.lane_binary(MirBinOp::Div, dividend, divisor, self.element)
     }
 
-    /// `⤒`/`⤓` on one lane: widen both lanes to the element type (a lane
+    /// `⊔`/`⊓` on one lane: widen both lanes to the element type (a lane
     /// already of the element type is only read into a temp, not converted),
     /// then take the larger or smaller value through the same
     /// `maximus`/`minimus` collection call the scalar extrema use — the

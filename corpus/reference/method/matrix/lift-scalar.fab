@@ -4,8 +4,8 @@ kind = "method"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "shape_suffix", "figura", "figura_list", "redde_stmt", "fixum_decl", "array_literal", "conversio_expr", "call_expr", "call_suffix", "argument_list", "argument", "unary_expr", "multiplicative_expr", "additive_expr", "expression", "literal", "nota_stmt"]
 category = "tensor"
 canonical = false
-summary = "A scalar operator against a matrix: + - * / % ÷ with the scalar on either side, unary minus, and ÷ ⤒ ⤓ between two matrices."
-syntax = "m * s | s * m | m / s | s - m | m + 1.0 | -m | m ÷ s | m ⤒ s | m ⤒ n"
+summary = "A scalar operator against a matrix: + - * / % ÷ with the scalar on either side, unary minus, and ÷ ⊔ ⊓ between two matrices."
+syntax = "m * s | s * m | m / s | s - m | m + 1.0 | -m | m ÷ s | m ⊔ s | m ⊔ n"
 related = ["matrix", "vector", "tensor", "fractus"]
 locale = "en"
 
@@ -17,7 +17,7 @@ locale = "en"
 # What this teaches:
 #   • Lifted arithmetic — `+ - * / % ÷` with a scalar on either side apply to each cell
 #   • Unary minus — `-m` negates each cell
-#   • True division and extrema — `÷`, `⤒`, `⤓` also pair two matrices of one shape
+#   • True division and extrema — `÷`, `⊔`, `⊓` also pair two matrices of one shape
 #   • New values — the result is a new matrix; the operand is not changed
 #   • Same rule as a vector and a tensor — an untyped literal adopts the element type
 #

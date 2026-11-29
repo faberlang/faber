@@ -53,7 +53,7 @@ Entry shape: `id` heading, bold one-line claim, one metadata line
 | tensor-glyph-device-form | preferred | device (`kernel`, la `nucleum`) bodies spell tensor ops with the same glyphs — `out ⇇ a · b` lowers through the tiled matmul recipe; method-call spellings in device bodies are non-preferred |
 | range-reduction-over-accumulator | non-preferred | a sum, product, count or extremum over `k` in `a ‥ b` is `reduce via <op> from a ‥ b let k { return … }`, not a `mut` accumulator and a `for range` loop |
 | tensor-extremum-over-hand-loop | non-preferred | shaped tensor extrema use `reduce via max from` / `reduce via min from` with caller-stated `coalesce`, not a hand-rolled counter loop and sentinel |
-| infix-extrema-over-hand-rolled-max | non-preferred | pairwise or elementwise extrema use `⤒` / `⤓`, not a hand-rolled max/min branch; reductions remain `reduce via max from` / `reduce via min from` |
+| infix-extrema-over-hand-rolled-max | non-preferred | pairwise or elementwise extrema use `⊔` / `⊓`, not a hand-rolled max/min branch; reductions remain `reduce via max from` / `reduce via min from` |
 | promoted-equality-over-width-blind-eq | non-preferred | compatible numeric widths use lossless `≅` / `≇` — a signed negative never wraps into an unsigned maximum — not a width-blind `==` mental model or strict-tier `≡` |
 | exact-list-equality-through-cast | non-preferred | strict list equality states the concrete bound with `↦`, not a loose untyped literal comparison |
 | equality-ladder-tier-choice | non-preferred | choose strict `≡`, promoted-exact `≅`, or fuzzy `≈` in the operands' own joined precision by intent; do not swap tiers |
@@ -570,7 +570,7 @@ constant bounds prove the range nonempty.
 
 **A shaped tensor maximum or minimum uses `reduce via max from` / `reduce via min from` with a caller-stated `coalesce` identity when the shape may be empty, not a hand-rolled counter loop with a sentinel. The operand must be a tensor (`tf32[4]`, `tensor<f32, …>`) or matrix; a `list` operand is `reducta_requires_shaped_iterable`.**
 
-non-preferred · Evidence: `corpus/reference/concept/summa/max-min.fab`; `crates/radix-parser/src/max_min_disambiguation_test.rs`; `grammar/EBNF.md` `reducta_expr`. For a `list`, use `.argmax()` / `.argmin()` or the infix `⤒` / `⤓` (see the next extremum entry). A bounded-prefix row max (a `for range` walk over a valid prefix, commented as deliberate) is not a finding.
+non-preferred · Evidence: `corpus/reference/concept/summa/max-min.fab`; `crates/radix-parser/src/max_min_disambiguation_test.rs`; `grammar/EBNF.md` `reducta_expr`. For a `list`, use `.argmax()` / `.argmin()` or the infix `⊔` / `⊓` (see the next extremum entry). A bounded-prefix row max (a `for range` walk over a valid prefix, commented as deliberate) is not a finding.
 
 ```text
 # ✗ row-max loop: a sentinel and a second counter walk the flat carrier
@@ -1113,9 +1113,9 @@ Guard conditions stay `if` — range checks (`if code ≤ 2`), boolean predicate
 
 ## infix-extrema-over-hand-rolled-max
 
-**Pairwise or elementwise extrema use `⤒` / `⤓`; a whole-tensor reduction uses `reduce via max from` / `reduce via min from` — neither needs a hand-rolled max/min branch.**
+**Pairwise or elementwise extrema use `⊔` / `⊓`; a whole-tensor reduction uses `reduce via max from` / `reduce via min from` — neither needs a hand-rolled max/min branch.**
 
-non-preferred · Evidence: `corpus/reference/operator-group/maximum/minmax-infix.fab` (scalar, list, tensor, and chained clamp); `corpus/reference/concept/summa/max-min.fab` (reduction expressions over shaped inputs); parser precedence in `crates/radix-parser/src/expr.rs`; `grammar/EBNF.md` `additive_expr` (`⤒ ⤓` sit at the `+ -` tier). Probed: `left ⤒ right` and `values ⤒ 4 ⤓ 8` over a `list<int>` check clean.
+non-preferred · Evidence: `corpus/reference/operator-group/maximum/minmax-infix.fab` (scalar, list, tensor, and chained clamp); `corpus/reference/concept/summa/max-min.fab` (reduction expressions over shaped inputs); parser precedence in `crates/radix-parser/src/expr.rs`; `grammar/EBNF.md` `additive_expr` (`⊔ ⊓` sit at the `+ -` tier). Probed: `left ⊔ right` and `values ⊔ 4 ⊓ 8` over a `list<int>` check clean.
 
 ```text
 # ✗ hand-rolled pairwise maximum and manual clamp (a `mut` loop binder is a fresh
@@ -1126,8 +1126,8 @@ if right ≻ high {
 }
 
 # ✓ infix extrema express the operation directly
-let int high ← left ⤒ right
-let list<int> clamped ← values ⤒ 4 ⤓ 8
+let int high ← left ⊔ right
+let list<int> clamped ← values ⊔ 4 ⊓ 8
 
 # ✓ whole-tensor reduction keeps its dedicated head and caller identity
 let f32 maximum ← reduce via max from scores coalesce 0.0
@@ -1138,8 +1138,8 @@ main {
     let int left ← 3
     let int right ← 7
     let list<int> values ← [1, 5, 12]
-    let int high ← left ⤒ right
-    let list<int> clamped ← values ⤒ 4 ⤓ 8
+    let int high ← left ⊔ right
+    let list<int> clamped ← values ⊔ 4 ⊓ 8
     print high
     print clamped
 }
@@ -1148,7 +1148,7 @@ main {
 Use the glyphs for two-operand scalar, list, or elementwise selection and chained
 clamping. Use `reduce via` when one result summarizes a whole shaped
 tensor; `coalesce` remains the caller-stated identity for an empty source. A
-`reduce via max from` over a plain `list` is rejected — use `.argmax()` or a `⤒` fold.
+`reduce via max from` over a plain `list` is rejected — use `.argmax()` or a `⊔` fold.
 
 ## promoted-equality-over-width-blind-eq
 

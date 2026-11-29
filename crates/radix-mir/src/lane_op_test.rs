@@ -1,6 +1,6 @@
 //! The per-lane rule of a lifted register operator ([`crate::lane_op`]), seen
 //! through the vector expander: `÷` converts integer lanes to the result float
-//! and traps a zero divisor, `⤒`/`⤓` widen both lanes then pick one, and a
+//! and traps a zero divisor, `⊔`/`⊓` widen both lanes then pick one, and a
 //! `checked` operator stores every lane under the element type.
 // Fixture casts are small known-in-range numbers.
 #![allow(clippy::cast_possible_truncation)]

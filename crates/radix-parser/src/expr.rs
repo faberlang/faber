@@ -971,11 +971,11 @@ impl Parser {
     /// Grammar sketch:
     ///
     /// ```text
-    ///   additive := multiplicative (('+' | '-' | '⤒' | '⤓') multiplicative)*
+    ///   additive := multiplicative (('+' | '-' | '⊔' | '⊓') multiplicative)*
     /// ```
     ///
-    /// WHY: `⤒` and `⤓` are pure arithmetic extrema, not multiplicative
-    /// operators. Keeping them in this loop makes `a ⤒ b ⤓ c` left-nested and
+    /// WHY: `⊔` and `⊓` are pure arithmetic extrema, not multiplicative
+    /// operators. Keeping them in this loop makes `a ⊔ b ⊓ c` left-nested and
     /// preserves distinct operator identities for semantic lowering.
     fn parse_additive_inner(&mut self) -> Result<Expr, ParseError> {
         let start = self.current_span();
@@ -987,6 +987,29 @@ impl Parser {
                 TokenKind::Minus => BinOp::Sub,
                 TokenKind::Maximum => BinOp::Maximum,
                 TokenKind::Minimum => BinOp::Minimum,
+                TokenKind::MaximumRetired | TokenKind::MinimumRetired => {
+                    let (glyph, replacement, op) = if self.peek().kind == TokenKind::MaximumRetired
+                    {
+                        ("⤒", "⊔", BinOp::Maximum)
+                    } else {
+                        ("⤓", "⊓", BinOp::Minimum)
+                    };
+                    let span = self.current_span();
+                    if !self.errors.iter().any(|err| {
+                        err.span == span
+                            && err.args.iter().any(|arg| {
+                                arg.name == "issue" && arg.value == "extrema_glyph_retired"
+                            })
+                    }) {
+                        self.errors.push(
+                            ParseError::structured(ParseErrorKind::ExpressionInvalid, span)
+                                .with_arg("issue", "extrema_glyph_retired")
+                                .with_arg("glyph", glyph)
+                                .with_arg("replacement", replacement),
+                        );
+                    }
+                    op
+                }
                 _ => break,
             };
             self.advance();

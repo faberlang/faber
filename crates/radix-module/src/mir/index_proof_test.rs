@@ -384,7 +384,7 @@ main {
 fn a_call_after_the_proof_leaves_the_access_checked() {
     let source = r#"
 fn grow(mut list<int> xs, int at) → int {
-    let int c ← at ⤒ 0
+    let int c ← at ⊔ 0
     if c ≺ xs.length() {
         let int first ← xs[c]
         xs.append(first)

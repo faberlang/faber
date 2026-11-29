@@ -26,7 +26,7 @@ postfix `↑` / `↓` as statements (not expressions).
 | `÷` | true division on every numeric family: `7 ÷ 2` is `3.5`; on integers the result is `f32` when the widest operand is 8/16-bit, else `f64`; never an integer. Same precedence as `/`. |
 | `·` `⊗` `⊙` `⊘` `×` | tensor dot/matvec/matmul (rank dispatch), outer/Kronecker, Hadamard product, Hadamard divide, cross product. Shapes must match exactly, with no broadcasting (`glyph_hadamard_shapes_mismatch`, `glyph_inner_dim_mismatch`, `glyph_cross_width_three_required`). `tensor * tensor` is rejected (`numeric_operands_required`); use `⊙`. Glyphs are canonical; method twins (`.dot`, `.matmul`) also exist. A scalar operator lifts elementwise over a tensor. |
 | `⊺` | postfix rank-2 transpose; `ᵗ` and `⊤` are rejected lookalikes, while retired `ᵀ` reports a migration diagnostic. |
-| `⤒` / `⤓` | infix maximum/minimum, additive tier, left-associative; chains on tensors express elementwise clamp. Whole-tensor reductions are `reduce via max from` / `reduce via min from` (`reducta via maxima` / `reducta via minima`), which take a shaped tensor or matrix, or a written range with a term body (`reduce via max from 0 ‥ n let k { return f(k) }`); a `list` operand is `reducta_requires_shaped_iterable`, and an empty-possible result needs a `coalesce` (la `vel`) identity or nullable handling. |
+| `⊔` / `⊓` | infix maximum/minimum, additive tier, left-associative; chains on tensors express elementwise clamp. Whole-tensor reductions are `reduce via max from` / `reduce via min from` (`reducta via maxima` / `reducta via minima`), which take a shaped tensor or matrix, or a written range with a term body (`reduce via max from 0 ‥ n let k { return f(k) }`); a `list` operand is `reducta_requires_shaped_iterable`, and an empty-possible result needs a `coalesce` (la `vel`) identity or nullable handling. |
 | `⌊x⌋` / `⌈x⌉` / `⌊x⌉` | rounding glyphs: floor, ceiling, nearest; each reads as a method twin (`floor`, `ceiling`, `round`, untranslated across locale packs alongside `truncate`, `sign`, `power` and `clamp`) and the result is an integer. Nearest sends ties to the even neighbour: `⌊2.5⌉` is 2, `⌊3.5⌉` is 4, `⌊-2.5⌉` is -2, on every target. `⌈x⌋` is the named `PARSE030 ceiling_floor_delimiters` error pointing at `⌊x⌉`; a tensor operand is `SEM011 glyph_rounding_tensor_unsupported` until the elementwise lift is built. |
 | `√` `∛` `∜` | radical prefixes, spaced prefix sugar binding like unary `-` / `¬` (`√ x + 1` is `(√ x) + 1`): `√` is `.sqrt()` exactly where the method is legal (floats and float tensors; an int operand is the `.sqrt()` error), `∛` is the real cube root of `.cbrt()` (`∛ -8.0` is `-2.0`), `∜` is `.sqrt().sqrt()` (NaN for negatives, as `sqrt`). Locale-invariant math glyphs, no word twin. |
 | `π` | Exact real literal, rounded once to its receiving width. `ℯ`, `ⅇ`, and `𝑒` are ordinary identifiers normalized to `e`; use `exp 1.0`, `exp x`, or `x.exp()` for natural exponentials. |
@@ -61,10 +61,10 @@ postfix `↑` / `↓` as statements (not expressions).
 | `∪` / `∩` | `T ∪ U` unions and `A ∩ B` nominal intersections in type position. Value-level set union/intersection are not admitted: `a ∪ b` is parse-refused, and the refusal names the enclosing construct — `PARSE030 expected_expression` as a statement or after a `let` initializer, `PARSE001 call_arguments_end` inside a call's argument list, `PARSE001 item_list_missing_separator` in `print` (la `nota`) arguments; they have no value semantics yet. |
 
 Precedence, loosest to tightest: `⇇`; `✓ ✗`; `or`; `and`; equality (`≡ ≅ ≈ is`);
-comparison (`≺ ≻ ≤ ≥ ∈ ∉`); `¶`; `∨`; `⊻`; `∧`; `⇐ ⇒`; ranges; `+ - ⤒ ⤓`;
+comparison (`≺ ≻ ≤ ≥ ∈ ∉`); `¶`; `∨`; `⊻`; `∧`; `⇐ ⇒`; ranges; `+ - ⊔ ⊓`;
 `* / ÷ % · ⊙ ⊗ ⊘ ×`; `coalesce`; unary (`- ¬ not √ ∛ ∜` and math prefix words). In la, `or`, `and`, `is`, `coalesce` and `not` are `aut`, `et`,
 `est`, `vel` and `non`. So `1 ∨ 2 ≡ 3` is true, `1 ⇐ 2 + 1`
-is 8, and `10 - 3 ⤒ 5` is 7. Confirm against the `EBNF.md` expression productions
+is 8, and `10 - 3 ⊔ 5` is 7. Confirm against the `EBNF.md` expression productions
 before relying on a corner.
 
 List values reach exactness through a typed cast: `X ≡ ([…] ↦ list<int>)`.

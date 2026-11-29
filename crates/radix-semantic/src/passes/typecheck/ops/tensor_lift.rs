@@ -791,7 +791,7 @@ impl TypeChecker<'_> {
         Some(self.lift_bool_result(pair.shape))
     }
 
-    /// `a ⤒ b` / `a ⤓ b` with a register receiver: the lanewise extremum
+    /// `a ⊔ b` / `a ⊓ b` with a register receiver: the lanewise extremum
     /// against a scalar of the element type or a register of the same kind
     /// and shape (a tensor peer is a mismatch).
     fn check_register_extremum(
@@ -834,7 +834,7 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// `a ⤒ b` / `a ⤓ b` with a tensor or register receiver: the elementwise
+    /// `a ⊔ b` / `a ⊓ b` with a tensor or register receiver: the elementwise
     /// extremum against a scalar of the element type or a same-shape peer.
     ///
     /// The intrinsic dispatcher supplies a checked receiver and exactly one unchecked

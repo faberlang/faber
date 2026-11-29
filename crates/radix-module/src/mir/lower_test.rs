@@ -5721,19 +5721,19 @@ fn minmax_infix_clamp_surfaces_route_through_method_twins() {
     let dump = dump_source(
         r"
 functio scalar(numerus value, numerus bound) → numerus {
-    redde value ⤒ bound
+    redde value ⊔ bound
 }
 
 functio collection(lista<numerus> values, numerus bound) → lista<numerus> {
-    redde values ⤒ bound
+    redde values ⊔ bound
 }
 
 functio tensorium(tensor<f32, [3]> values, f32 bound) → tensor<f32, [3]> {
-    redde values ⤒ bound
+    redde values ⊔ bound
 }
 
 functio chained(lista<numerus> values, numerus lower, numerus upper) → lista<numerus> {
-    redde values ⤒ lower ⤓ upper
+    redde values ⊔ lower ⊓ upper
 }
 ",
     );

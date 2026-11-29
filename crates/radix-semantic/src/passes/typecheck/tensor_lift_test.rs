@@ -1,5 +1,5 @@
 //! Tensor elementwise lifting (gpu-reset rule 15, faber-language-decisions K4):
-//! `+ - * / % ÷ ⤒ ⤓`, comparisons, `et`/`aut`/`non`, the `✓ ✗` select and `vel`
+//! `+ - * / % ÷ ⊔ ⊓`, comparisons, `et`/`aut`/`non`, the `✓ ✗` select and `vel`
 //! lift over tensors against a scalar or a same-shape tensor. Element widths
 //! follow F9: the scalar rule per element, never a second tensor model.
 //!
@@ -236,13 +236,13 @@ functio l(tensor<u8, [2]> a, i16 s) → tensor<f32, [2]> { redde a ÷ s }",
 #[test]
 fn extrema_lift_tensor_against_tensor() {
     accepts(
-        r"functio f(tensor<f32, [2, 2]> a, tensor<f32, [2, 2]> b) → tensor<f32, [2, 2]> { redde a ⤒ b }
-functio g(tensor<f32, [2, 2]> a, tensor<f32, [2, 2]> b) → tensor<f32, [2, 2]> { redde a ⤓ b }
-functio h(tensor<f32, [2, 2]> a) → tensor<f32, [2, 2]> { redde a ⤒ 2.5 }
-functio i(tensor<u8, [2]> a, tensor<u16, [2]> b) → tensor<u16, [2]> { redde a ⤒ b }",
+        r"functio f(tensor<f32, [2, 2]> a, tensor<f32, [2, 2]> b) → tensor<f32, [2, 2]> { redde a ⊔ b }
+functio g(tensor<f32, [2, 2]> a, tensor<f32, [2, 2]> b) → tensor<f32, [2, 2]> { redde a ⊓ b }
+functio h(tensor<f32, [2, 2]> a) → tensor<f32, [2, 2]> { redde a ⊔ 2.5 }
+functio i(tensor<u8, [2]> a, tensor<u16, [2]> b) → tensor<u16, [2]> { redde a ⊔ b }",
     );
     rejects(
-        "functio f(tensor<f32, [2, 2]> a, tensor<f32, [3, 2]> b) → tensor<f32, [2, 2]> { redde a ⤒ b }",
+        "functio f(tensor<f32, [2, 2]> a, tensor<f32, [3, 2]> b) → tensor<f32, [2, 2]> { redde a ⊔ b }",
         SemanticErrorKind::TypeMismatch,
         "incompatible_tensor_index",
         &[],

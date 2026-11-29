@@ -1,7 +1,7 @@
 //! Operator consistency (2026-10-04): the K4 lifting rule applies to a
 //! register `matrix` exactly as to a `vector` or a tensor (rule 15.1, "the
 //! same lifting rule applies to `vector` and `matrix`"): `+ - * / % ÷` against
-//! a scalar on either side, unary `-`, and `÷`, `⤒`, `⤓` between two matrices
+//! a scalar on either side, unary `-`, and `÷`, `⊔`, `⊓` between two matrices
 //! of one shape. `matrix * matrix` and `matrix / matrix` point at the
 //! elementwise glyphs, `matrix % matrix` says `%` takes a scalar, `≈ ≉` wait
 //! for the tensor ruling, and matrix with matrix `+ -` and the glyph products
@@ -193,7 +193,7 @@ fn matrix_with_matrix_plus_minus_and_the_glyph_products_are_unchanged() {
 #[test]
 fn true_division_and_the_extrema_pair_matrices_of_one_shape_only() {
     accepts(&function(&format!("{M} a, {M} b"), M, "a ÷ b"));
-    for op in ["÷", "⤒", "⤓"] {
+    for op in ["÷", "⊔", "⊓"] {
         rejects(
             &function(
                 &format!("{M} a, matrix<f32, [3, 2]> b"),
@@ -208,7 +208,7 @@ fn true_division_and_the_extrema_pair_matrices_of_one_shape_only() {
 
 #[test]
 fn the_extrema_lift_over_a_matrix() {
-    for op in ["⤒", "⤓"] {
+    for op in ["⊔", "⊓"] {
         accepts(&function(&format!("{M} a, f32 s"), M, &format!("a {op} s")));
         accepts(&function(&format!("{M} a"), M, &format!("a {op} 1.0")));
         accepts(&function(&format!("{M} a, {M} b"), M, &format!("a {op} b")));

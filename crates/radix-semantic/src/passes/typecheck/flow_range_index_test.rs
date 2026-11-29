@@ -183,7 +183,7 @@ fn an_unbounded_list_read_keeps_its_check() {
 fn an_upper_bound_chain_through_immutable_bindings_proves_a_list_read() {
     let source = list_fn(
         "lista<numerus> s, numerus limit, numerus x",
-        "    sit numerus c ← x ⤒ 0\n    si c ≺ limit {\n        si limit ≺ s.longitudo() { n ← s[c] }\n    }",
+        "    sit numerus c ← x ⊔ 0\n    si c ≺ limit {\n        si limit ≺ s.longitudo() { n ← s[c] }\n    }",
     );
     assert_eq!(proofs(&source), vec![true]);
 }
@@ -192,7 +192,7 @@ fn an_upper_bound_chain_through_immutable_bindings_proves_a_list_read() {
 fn a_non_strict_upper_bound_chain_keeps_the_list_check() {
     let source = list_fn(
         "lista<numerus> s, numerus limit, numerus x",
-        "    sit numerus c ← x ⤒ 0\n    si c ≤ limit {\n        si limit ≤ s.longitudo() { n ← s[c] }\n    }",
+        "    sit numerus c ← x ⊔ 0\n    si c ≤ limit {\n        si limit ≤ s.longitudo() { n ← s[c] }\n    }",
     );
     assert_eq!(proofs(&source), vec![false]);
 }
@@ -201,7 +201,7 @@ fn a_non_strict_upper_bound_chain_keeps_the_list_check() {
 fn mutating_the_list_breaks_an_upper_bound_chain() {
     let source = list_fn(
         "varia lista<numerus> s, numerus limit, numerus x",
-        "    sit numerus c ← x ⤒ 0\n    si c ≺ limit et limit ≺ s.longitudo() {\n        s.appende(1)\n        n ← s[c]\n    }",
+        "    sit numerus c ← x ⊔ 0\n    si c ≺ limit et limit ≺ s.longitudo() {\n        s.appende(1)\n        n ← s[c]\n    }",
     );
     assert_eq!(proofs(&source), vec![false]);
 }
@@ -238,7 +238,7 @@ fn a_guard_without_a_lower_bound_is_not_a_proof() {
 fn a_clamped_and_guarded_index_is_proven_until_a_call() {
     let source = list_fn(
         "varia lista<numerus> s, numerus x",
-        "    sit numerus c ← x ⤒ 0\n    si c ≺ s.longitudo() {\n        n ← s[c]\n        n ← g(1)\n        n ← s[c]\n    }",
+        "    sit numerus c ← x ⊔ 0\n    si c ≺ s.longitudo() {\n        n ← s[c]\n        n ← g(1)\n        n ← s[c]\n    }",
     );
     assert_eq!(
         proofs(&source),
@@ -251,7 +251,7 @@ fn a_clamped_and_guarded_index_is_proven_until_a_call() {
 fn a_pure_length_read_does_not_drop_the_proof() {
     let source = list_fn(
         "varia lista<numerus> s, numerus x",
-        "    sit numerus c ← x ⤒ 0\n    si c ≺ s.longitudo() {\n        n ← s.longitudo()\n        n ← s[c]\n    }",
+        "    sit numerus c ← x ⊔ 0\n    si c ≺ s.longitudo() {\n        n ← s.longitudo()\n        n ← s[c]\n    }",
     );
     assert_eq!(proofs(&source), vec![true]);
 }
@@ -284,7 +284,7 @@ fn a_store_is_proved_after_its_right_hand_side() {
     // the target is proven against what survives it, so it is not proven.
     let source = list_fn(
         "varia lista<numerus> s, numerus x",
-        "    sit numerus c ← x ⤒ 0\n    si c ≺ s.longitudo() {\n        s[c] ← g(c)\n    }",
+        "    sit numerus c ← x ⊔ 0\n    si c ≺ s.longitudo() {\n        s[c] ← g(c)\n    }",
     );
     assert_eq!(proofs(&source), vec![false]);
 }

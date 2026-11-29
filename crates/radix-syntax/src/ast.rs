@@ -2027,10 +2027,10 @@ pub enum BinOp {
     /// Subtraction.
     Sub,
     // Infix extrema (minmax-infix-glyphs family; additive precedence)
-    /// Infix maximum (`⤒`), parsed at additive precedence.
-    Maximum, // ⤒ upper/max
-    /// Infix minimum (`⤓`), parsed at additive precedence.
-    Minimum, // ⤓ lower/min
+    /// Infix maximum (`⊔`), parsed at additive precedence.
+    Maximum, // ⊔ upper/max
+    /// Infix minimum (`⊓`), parsed at additive precedence.
+    Minimum, // ⊓ lower/min
     /// Multiplication.
     Mul,
     /// Division with type-dependent result/rounding semantics.

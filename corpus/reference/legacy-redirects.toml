@@ -86,3 +86,13 @@ message = "Retired async posture annotation; write `async` after the function pa
 term = "ᵀ"
 canonical = "⊺"
 message = "Retired postfix transpose glyph; write ⊺."
+
+[[redirects]]
+term = "⤒"
+canonical = "⊔"
+message = "Retired maximum glyph; write ⊔."
+
+[[redirects]]
+term = "⤓"
+canonical = "⊓"
+message = "Retired minimum glyph; write ⊓."

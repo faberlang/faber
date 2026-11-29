@@ -602,10 +602,14 @@ pub enum TokenKind {
     CircledDivide, // ⊘ U+2298 Hadamard / elementwise divide
 
     // === Infix extrema (minmax-infix-glyphs family) ===
-    /// Infix maximum glyph `⤒`.
-    Maximum, // ⤒ U+2912 max / upper bound
-    /// Infix minimum glyph `⤓`.
-    Minimum, // ⤓ U+2913 min / lower bound
+    /// Infix maximum glyph `⊔`.
+    Maximum,
+    /// Infix minimum glyph `⊓`.
+    Minimum,
+    /// Retired maximum glyph, retained for parser recovery.
+    MaximumRetired,
+    /// Retired minimum glyph, retained for parser recovery.
+    MinimumRetired,
 
     // === Postfix tensor transpose (tensor-glyphs family) ===
     /// Postfix transpose glyph `⊺` (U+22BA).

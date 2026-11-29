@@ -1,6 +1,6 @@
 //! Producers of interval facts (need, slice 3): integer guards, range
 //! loops, list and tensor coordinates, reduction axes, `let` bindings, and the
-//! expression ranges (`⤒`, `⤓`, `%`, declared types) they draw on.
+//! expression ranges (`⊔`, `⊓`, `%`, declared types) they draw on.
 //!
 //! Every fact is observed through the test-only read observer: the interval the
 //! checker holds for a binding at each read of it. Nothing consumes the facts
@@ -582,11 +582,11 @@ fn a_mutable_let_keeps_no_initializer_fact() {
 #[test]
 fn max_gives_only_a_lower_bound_and_min_only_an_upper_one() {
     assert_eq!(
-        reads(&let_fn("numerus x", "x ⤒ 0"), "m"),
+        reads(&let_fn("numerus x", "x ⊔ 0"), "m"),
         vec![Some(at_least(0))]
     );
     assert_eq!(
-        reads(&let_fn("numerus x", "x ⤓ 9"), "m"),
+        reads(&let_fn("numerus x", "x ⊓ 9"), "m"),
         vec![Some(at_most(9))]
     );
 }
@@ -594,14 +594,14 @@ fn max_gives_only_a_lower_bound_and_min_only_an_upper_one() {
 #[test]
 fn a_clamp_composes_both_bounds() {
     assert_eq!(
-        reads(&let_fn("numerus x", "(x ⤒ 0) ⤓ 9"), "m"),
+        reads(&let_fn("numerus x", "(x ⊔ 0) ⊓ 9"), "m"),
         vec![Some(within(0, 9))]
     );
 }
 
 #[test]
 fn max_of_bounded_operands_is_bounded_above_by_the_larger_ceiling() {
-    let seen = reads(&let_fn("u8 x, u8 y", "x ⤒ y"), "m");
+    let seen = reads(&let_fn("u8 x, u8 y", "x ⊔ y"), "m");
     assert_eq!(lower_const(&seen[0]), Some(0));
 }
 
@@ -656,19 +656,19 @@ fn a_size_parameter_copied_into_a_let_is_that_extent() {
 
 #[test]
 fn a_clamp_against_an_extent_proves_the_ceiling_only_when_the_extent_is_known_positive() {
-    // `(x ⤒ 0) ⤓ ((w ⤒ 1) - 1)`: with `w` unknown the result may be 0 for an
+    // `(x ⊔ 0) ⊓ ((w ⊔ 1) - 1)`: with `w` unknown the result may be 0 for an
     // empty axis, so `< w` is not proven; guarded by `w ≥ 1` it is.
     let clamp = |guard: &str| {
         format!(
             "functio f<magnitudo W>(tensor<f32, [W]> t, i32 x) → numerus {{\n    varia numerus n ← 0\n    sit i32 w ← W\n{guard}\n    redde n\n}}"
         )
     };
-    let unguarded = clamp("    sit numerus cx ← (x ⤒ 0) ⤓ ((w ⤒ 1) - 1)\n    n ← cx");
+    let unguarded = clamp("    sit numerus cx ← (x ⊔ 0) ⊓ ((w ⊔ 1) - 1)\n    n ← cx");
     let seen = reads(&unguarded, "cx");
     assert_eq!(
         lower_const(&seen[0]),
         Some(0),
-        "`⤒ 0` is the floor: {seen:?}"
+        "`⊔ 0` is the floor: {seen:?}"
     );
     assert_eq!(
         relational_upper(&seen[0]),
@@ -677,7 +677,7 @@ fn a_clamp_against_an_extent_proves_the_ceiling_only_when_the_extent_is_known_po
     );
 
     let guarded = clamp(
-        "    si w ≥ 1 {\n        sit numerus cx ← (x ⤒ 0) ⤓ ((w ⤒ 1) - 1)\n        n ← cx\n    }",
+        "    si w ≥ 1 {\n        sit numerus cx ← (x ⊔ 0) ⊓ ((w ⊔ 1) - 1)\n        n ← cx\n    }",
     );
     let seen = reads(&guarded, "cx");
     assert_eq!(lower_const(&seen[0]), Some(0));

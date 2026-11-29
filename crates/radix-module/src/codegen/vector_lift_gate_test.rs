@@ -1,5 +1,5 @@
 //! A2-LIFT G02 and the operator-consistency lift: a scalar operator against a
-//! register vector or matrix (`v * s`, `s - m`, `-v`), `÷` and `⤒ ⤓` between
+//! register vector or matrix (`v * s`, `s - m`, `-v`), `÷` and `⊔ ⊓` between
 //! two registers unroll per lane in MIR. Rust, Python, Go and TypeScript
 //! emit the forms their backends own; Swift and Haskell refuse these lifts.
 //! Other unsupported forms retain the named vector or matrix lift diagnostic.
@@ -89,8 +89,8 @@ const LIFTED: &[&str] = &[
     "sit vector<f32, magnitudo 3> r ← -a",
     "sit vector<f32, magnitudo 3> r ← a ÷ s",
     "sit vector<f32, magnitudo 3> r ← a ÷ b",
-    "sit vector<f32, magnitudo 3> r ← a ⤒ s",
-    "sit vector<f32, magnitudo 3> r ← a ⤓ b",
+    "sit vector<f32, magnitudo 3> r ← a ⊔ s",
+    "sit vector<f32, magnitudo 3> r ← a ⊓ b",
     "sit vector<bivalens, magnitudo 3> r ← a ≺ b",
     "sit vector<bivalens, magnitudo 3> r ← a ≥ s",
     "sit vector<bivalens, magnitudo 3> r ← s ≻ a",
@@ -107,8 +107,8 @@ const LIFTED_MATRIX: &[&str] = &[
     "sit matrix<f32, [2, 2]> r ← -m",
     "sit matrix<f32, [2, 2]> r ← m ÷ s",
     "sit matrix<f32, [2, 2]> r ← m ÷ n",
-    "sit matrix<f32, [2, 2]> r ← m ⤒ s",
-    "sit matrix<f32, [2, 2]> r ← m ⤓ n",
+    "sit matrix<f32, [2, 2]> r ← m ⊔ s",
+    "sit matrix<f32, [2, 2]> r ← m ⊓ n",
     "sit matrix<bivalens, [2, 2]> r ← m ≺ n",
     "sit matrix<bivalens, [2, 2]> r ← m ≥ s",
     "sit matrix<bivalens, [2, 2]> r ← s ≻ m",

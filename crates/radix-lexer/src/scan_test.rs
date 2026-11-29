@@ -684,7 +684,7 @@ fn lexes_glyph_products_mixed_with_arithmetic_chain() {
 
 #[test]
 fn lexes_minmax_infix_glyphs() {
-    let result = lex("⤒ ⤓");
+    let result = lex("⊔ ⊓ ⤒ ⤓");
     assert!(
         result.errors.is_empty(),
         "min/max glyphs must lex cleanly: {:?}",
@@ -693,7 +693,13 @@ fn lexes_minmax_infix_glyphs() {
     let kinds: Vec<TokenKind> = result.tokens.iter().map(|t| t.kind.clone()).collect();
     assert_eq!(
         kinds,
-        vec![TokenKind::Maximum, TokenKind::Minimum, TokenKind::Eof]
+        vec![
+            TokenKind::Maximum,
+            TokenKind::Minimum,
+            TokenKind::MaximumRetired,
+            TokenKind::MinimumRetired,
+            TokenKind::Eof
+        ]
     );
 }
 

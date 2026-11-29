@@ -301,12 +301,12 @@ fn policy_float_math_methods_compute_as_on_the_bare_float() {
     for body in [
         "let trapping<f32> y ← 1.5\n let trapping<f32> z ← 2.5\n print y.maximum(z)",
         "let trapping<f32> y ← 1.5\n let trapping<f32> z ← 2.5\n print y.minimum(z)",
-        "let trapping<f32> y ← 1.5\n let trapping<f32> z ← 2.5\n print y ⤒ z",
-        "let trapping<f32> y ← 1.5\n let trapping<f32> z ← 2.5\n print y ⤓ z",
+        "let trapping<f32> y ← 1.5\n let trapping<f32> z ← 2.5\n print y ⊔ z",
+        "let trapping<f32> y ← 1.5\n let trapping<f32> z ← 2.5\n print y ⊓ z",
         "let trapping<f32> s ← 4.0\n print s.sqrt()",
         "let trapping<f32> s ← -1.5\n print s.abs()",
         "let saturating<f32> a ← 1.5\n let saturating<f32> b ← 2.5\n print a.maximum(b)",
-        "let saturating<f32> a ← 1.5\n let saturating<f32> b ← 2.5\n print a ⤓ b",
+        "let saturating<f32> a ← 1.5\n let saturating<f32> b ← 2.5\n print a ⊓ b",
         "let saturating<f64> a ← 4.0\n print a.sqrt()",
         "let trapping<f64> w ← 1.5\n print w.maximum(2.5)",
     ] {
@@ -321,7 +321,7 @@ main {
     let trapping<f32> z ← 2.5
     let f32 bare ← y.maximum(z)
     let trapping<f32> t ← y.maximum(z)
-    let trapping<f32> u ← y ⤒ z
+    let trapping<f32> u ← y ⊔ z
     let _ w ← y + z
     print bare
     print t

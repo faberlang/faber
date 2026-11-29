@@ -1646,13 +1646,13 @@ fn scalar_clamps_preserve_portable_sampler_coordinate_bounds() {
 @ kernel
 @ public
 fn sample<size H, size W>(tensor<f32, [H, W]> grid, i32 x, i32 y, i32 width, i32 height, i32 step) → f32 {
-    let i32 cx ← (x ⤒ 0) ⤓ ((width ⤒ 1) - 1)
-    let i32 cy ← (y ⤒ 0) ⤓ ((height ⤒ 1) - 1)
+    let i32 cx ← (x ⊔ 0) ⊓ ((width ⊔ 1) - 1)
+    let i32 cy ← (y ⊔ 0) ⊓ ((height ⊔ 1) - 1)
     if step ≻ 0 {
         let i32 qx ← cx / step
         let i32 qy ← cy / step
-        let i32 x0 ← qx ⤓ ((width ⤒ 2) - 2)
-        let i32 y0 ← qy ⤓ ((height ⤒ 2) - 2)
+        let i32 x0 ← qx ⊓ ((width ⊔ 2) - 2)
+        let i32 y0 ← qy ⊓ ((height ⊔ 2) - 2)
         return grid[[y0 + 1, x0 + 1]]
     }
     return 0.0
@@ -1660,7 +1660,7 @@ fn sample<size H, size W>(tensor<f32, [H, W]> grid, i32 x, i32 y, i32 width, i32
 @ kernel
 @ public
 fn bad(i32 x) → i32 {
-    return ((x ⤒ 0) + 1) * 3
+    return ((x ⊔ 0) + 1) * 3
 }
 ",
     );
@@ -1670,7 +1670,7 @@ fn bad(i32 x) → i32 {
         sample.failures,
         [] as [crate::passes::kernel_requirements::KernelRequirementFailure; 0]
     );
-    // `((x ⤒ 0) + 1) * 3` is 33 bits: legal Faber, so it is no longer an
+    // `((x ⊔ 0) + 1) * 3` is 33 bits: legal Faber, so it is no longer an
     // out-of-range intermediate; it needs a 64-bit lane (Metal carries it, the
     // other targets refuse it by name) and its i32 return store is checked at
     // run time.
@@ -2267,7 +2267,7 @@ fn edges<size H, size W>(tensor<f32, [H, W]> src, mut tensor<f32, [H, W]> dst) �
         mut f32 r ← c
         if j ≥ W - 2 then r ← r + 1000.0
         if i ≡ H - 1 then r ← r + 10.0
-        let i32 q ← (j * 3) ⤓ (W - 2)
+        let i32 q ← (j * 3) ⊓ (W - 2)
         dst[[i, j]] ← r + (q ↦ f32) + (W ↦ f32)
     }
 }

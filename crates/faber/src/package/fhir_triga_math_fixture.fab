@@ -631,22 +631,7 @@ fn box_contains_box(Box<3> box, Box<3> other) → bool {
 fn box_overlap(Box<3> a, Box<3> b) → vector<f32, size 3> ∪ none {
     if not box_intersects(a, b) then return null
 
-    let f32 amaxx ← a.maxima.dot(basis3(0))
-    let f32 amaxy ← a.maxima.dot(basis3(1))
-    let f32 amaxz ← a.maxima.dot(basis3(2))
-    let f32 aminx ← a.minima.dot(basis3(0))
-    let f32 aminy ← a.minima.dot(basis3(1))
-    let f32 aminz ← a.minima.dot(basis3(2))
-    let f32 bmaxx ← b.maxima.dot(basis3(0))
-    let f32 bmaxy ← b.maxima.dot(basis3(1))
-    let f32 bmaxz ← b.maxima.dot(basis3(2))
-    let f32 bminx ← b.minima.dot(basis3(0))
-    let f32 bminy ← b.minima.dot(basis3(1))
-    let f32 bminz ← b.minima.dot(basis3(2))
-    let f32 ox ← (amaxx ⤓ bmaxx) - (aminx ⤒ bminx)
-    let f32 oy ← (amaxy ⤓ bmaxy) - (aminy ⤒ bminy)
-    let f32 oz ← (amaxz ⤓ bmaxz) - (aminz ⤒ bminz)
-    return [ox, oy, oz] ↦ vector<f32, size 3>
+    return (a.maxima ⊓ b.maxima) - (a.minima ⊔ b.minima)
 }
 
 @ public
@@ -666,14 +651,8 @@ fn box_overlap_facts(Box<3> a, Box<3> b) → BoxOverlapFacts ∪ none {
 fn box_union(Box<3> a, Box<3> b) → Box<3> ∪ none {
     if not box_valid(a) or not box_valid(b) then return null
 
-    let f32 minx ← a.minima.dot(basis3(0)) ⤓ b.minima.dot(basis3(0))
-    let f32 miny ← a.minima.dot(basis3(1)) ⤓ b.minima.dot(basis3(1))
-    let f32 minz ← a.minima.dot(basis3(2)) ⤓ b.minima.dot(basis3(2))
-    let f32 maxx ← a.maxima.dot(basis3(0)) ⤒ b.maxima.dot(basis3(0))
-    let f32 maxy ← a.maxima.dot(basis3(1)) ⤒ b.maxima.dot(basis3(1))
-    let f32 maxz ← a.maxima.dot(basis3(2)) ⤒ b.maxima.dot(basis3(2))
-    let vector<f32, size 3> lo ← [minx, miny, minz] ↦ vector<f32, size 3>
-    let vector<f32, size 3> hi ← [maxx, maxy, maxz] ↦ vector<f32, size 3>
+    let vector<f32, size 3> lo ← a.minima ⊓ b.minima
+    let vector<f32, size 3> hi ← a.maxima ⊔ b.maxima
     let Box<3> united ← Box {minima = lo, maxima = hi}
     return united
 }
@@ -826,7 +805,7 @@ fn axis_interval(f32 origin, f32 direction, f32 minimum, f32 maximum) → RayInt
 
     let f32 first ← (minimum - origin) / direction
     let f32 second ← (maximum - origin) / direction
-    return RayInterval {minimum = first ⤓ second, maximum = first ⤒ second}
+    return RayInterval {minimum = first ⊓ second, maximum = first ⊔ second}
 }
 
 fn hit_normal(Box<3> bounds, vector<f32, size 3> point) → vector<f32, size 3> {
@@ -885,8 +864,8 @@ class Ray {
         let RayInterval x_axis ← x_interval
         let RayInterval y_axis ← y_interval
         let RayInterval z_axis ← z_interval
-        let f32 entry ← (((x_axis.minimum ⤒ y_axis.minimum) ⤒ z_axis.minimum) ⤒ 0.0)
-        let f32 exit ← (((x_axis.maximum ⤓ y_axis.maximum) ⤓ z_axis.maximum) ⤓ max_distance)
+        let f32 entry ← (((x_axis.minimum ⊔ y_axis.minimum) ⊔ z_axis.minimum) ⊔ 0.0)
+        let f32 exit ← (((x_axis.maximum ⊓ y_axis.maximum) ⊓ z_axis.maximum) ⊓ max_distance)
 
         if entry ≻ exit then return null
 
@@ -1066,7 +1045,7 @@ class CameraYawPitchFacts {
 
 @ public
 fn camera_pitch_clamped(f32 pitch_degrees) → f32 {
-    return pitch_degrees ⤒ -89.0 ⤓ 89.0
+    return pitch_degrees ⊔ -89.0 ⊓ 89.0
 }
 
 @ public

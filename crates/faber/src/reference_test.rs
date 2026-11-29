@@ -71,10 +71,10 @@ fn embedded_registry_loads_canonical_and_legacy_entries() {
         registry.entries().len(),
         pack.term_count() + pack.legacy_redirects().len()
     );
-    // 208 explained terms plus 15 legacy redirects.
+    // Two extrema terms and their legacy redirects are included.
     // Pinned in the private workspace only: the public export strips private exempla.
     if crate::explain_test::private_workspace() {
-        assert_eq!(registry.entries().len(), 223);
+        assert_eq!(registry.entries().len(), 227);
     }
     assert!(registry.lookup("functio").is_some());
     assert!(matches!(registry.lookup("=="), Some(Lookup::Legacy { .. })));
@@ -210,4 +210,18 @@ fn latin_none_entry_states_type_value_rule() {
     assert!(nihil.contains("null"), "names the null value");
     assert!(nihil.contains("nihil"), "keeps the la gloss");
     assert!(!nihil.contains("used for null/none values"));
+}
+
+#[test]
+fn extrema_glyphs_and_legacy_redirects_resolve() {
+    let registry = Registry::load().expect("embedded registry");
+    for glyph in ["⊔", "⊓"] {
+        assert!(matches!(registry.lookup(glyph), Some(Lookup::Exact(_))));
+    }
+    for glyph in ["⤒", "⤓"] {
+        assert!(matches!(
+            registry.lookup(glyph),
+            Some(Lookup::Legacy { .. })
+        ));
+    }
 }

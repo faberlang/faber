@@ -1562,7 +1562,7 @@ pub enum MirIntrinsic {
 ///
 /// `Div` floors on integers and is IEEE on floats; `TrueDiv` (`÷`) converts
 /// integer lanes to the result float first and traps an integer zero divisor;
-/// `Max` and `Min` (`⤒`, `⤓`) pick the larger or smaller lane (IEEE
+/// `Max` and `Min` (`⊔`, `⊓`) pick the larger or smaller lane (IEEE
 /// `maximum`/`minimum`). Every other operator is the plain [`MirBinOp`] of the
 /// same name. The comparisons (`Lt Gt LtEq GtEq`, and `Eq`/`NotEq` for `≅`/`≇`)
 /// and `And`/`Or` give a bool lane; both lanes are always evaluated.
@@ -1788,9 +1788,9 @@ pub enum MirLiftOp {
     Or,
     /// `vel`: the fallback where the element is `nihil`.
     Coalesce,
-    /// `⤒`: the larger element (IEEE `maximum`).
+    /// `⊔`: the larger element (IEEE `maximum`).
     Max,
-    /// `⤓`: the smaller element.
+    /// `⊓`: the smaller element.
     Min,
     /// Elementwise selection from `[mask, then, else]`; all three operands are evaluated.
     Select,

@@ -411,7 +411,7 @@ fn register_form(
                 } else {
                     Operands::Scalar
                 };
-                (family, "⤒ ⤓".to_owned(), operands)
+                (family, "⊔ ⊓".to_owned(), operands)
             })
         }
         _ => None,
@@ -515,7 +515,7 @@ fn lifted_form(
                 && register_family(types, args[0].expr.ty).is_none()
                 && !c_lifts_tensor_scalar_extremum(types, receiver.ty, args[0].expr.ty) =>
         {
-            Some((Family::Tensor, "⤒ ⤓".to_owned()))
+            Some((Family::Tensor, "⊔ ⊓".to_owned()))
         }
         // The Rust runtime carries `vel` over a nullable-element tensor (a
         // shifted edge view) with a scalar fallback as `Tensor::coalesce`.
@@ -586,7 +586,7 @@ fn plain_lift_label(
                 && args
                     .first()
                     .is_some_and(|arg| tensor_element(types, arg.expr.ty).is_some()))
-            .then(|| (Family::Tensor, "⤒ ⤓".to_owned()))
+            .then(|| (Family::Tensor, "⊔ ⊓".to_owned()))
         }
         _ => None,
     }

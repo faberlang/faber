@@ -4,8 +4,8 @@ kind = "operator-group"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "shape_suffix", "figura", "figura_list", "array_literal", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "additive_expr", "multiplicative_expr", "unary_expr", "expression", "literal", "nota_stmt"]
 category = "tensor"
 canonical = true
-summary = "Tensor arithmetic lifts over a scalar: + - * / % ÷ and unary minus apply per element; ⤒ ⤓ take the elementwise extremum of two tensors."
-syntax = "tensor + scalar | scalar - tensor | tensor * scalar | tensor / scalar | tensor % scalar | tensor ÷ scalar | -tensor | tensor ⤒ tensor"
+summary = "Tensor arithmetic lifts over a scalar: + - * / % ÷ and unary minus apply per element; ⊔ ⊓ take the elementwise extremum of two tensors."
+syntax = "tensor + scalar | scalar - tensor | tensor * scalar | tensor / scalar | tensor % scalar | tensor ÷ scalar | -tensor | tensor ⊔ tensor"
 related = ["tensor", "⊙", "÷"]
 locale = "en"
 
@@ -19,7 +19,7 @@ locale = "en"
 #   • `* / %` lift only against a scalar; a tensor times a tensor is `⊙` (elementwise) or `·` (contraction)
 #   • Division has two kinds — `/` floors on integers, `÷` is true division (16-bit and narrower integers give f32)
 #   • Integer results follow the scalar range rule and width applies at the store: `/` on `i16` is typed `i32` (the bound is [-M, M]), so storing it back into an `i16` tensor narrows at the store like a scalar, checked implicitly; the explicit `↦` stays optional; `%` by a positive constant is non-negative and fits a wider tensor directly
-#   • Extrema — `a ⤒ b` and `a ⤓ b` pick the larger or smaller element of two same-shape tensors
+#   • Extrema — `a ⊔ b` and `a ⊓ b` pick the larger or smaller element of two same-shape tensors
 #   • Widths follow the scalar rules: an untyped constant takes part by value, a family crossing needs `↦`
 #
 # Common mistakes:

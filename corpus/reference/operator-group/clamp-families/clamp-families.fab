@@ -4,30 +4,30 @@ kind = "operator-group"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "genus_decl", "genus_member", "field_decl", "functio_method_decl", "return_clause", "redde_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "typed_constructor", "field_list", "field_init", "field_key", "additive_expr", "expression", "literal", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "nota_stmt"]
 category = "arithmetic"
 canonical = false
-summary = "`⤒` and `⤓` pick the larger and the smaller of two numbers on every number family, and chain into a clamp inside methods."
-syntax = "<number> ⤒ <number> | <number> ⤓ <number>"
-related = ["⤒", "⤓", "maximus", "minimus", "numerus", "fractus"]
+summary = "`⊔` and `⊓` pick the larger and the smaller of two numbers on every number family, and chain into a clamp inside methods."
+syntax = "<number> ⊔ <number> | <number> ⊓ <number>"
+related = ["⊔", "⊓", "maximus", "minimus", "numerus", "fractus"]
 locale = "en"
 
 +++ faber
 # =============================================================================
-# clamp-families — `⤒` and `⤓` on integers and floats
+# clamp-families — `⊔` and `⊓` on integers and floats
 # =============================================================================
 #
 # What this teaches:
-#   • `x ⤒ low ⤓ high` clamps `x` into `[low, high]`: `⤒` keeps the larger
-#     operand, `⤓` keeps the smaller one.
+#   • `x ⊔ low ⊓ high` clamps `x` into `[low, high]`: `⊔` keeps the larger
+#     operand, `⊓` keeps the smaller one.
 #   • It is one operator on every number family: `numerus`, sized integers
 #     (`i32`, `u8`) and floats (`f64`, `f32`).
-#   • A class method reads its own fields: `x ⤒ self.low ⤓ self.high`.
+#   • A class method reads its own fields: `x ⊔ self.low ⊓ self.high`.
 #   • Floats follow IEEE 754-2019 `maximum` / `minimum`: a NaN operand gives
 #     NaN, and `-0.0` orders below `+0.0`.
 #
 # Common mistakes:
-#   • Expecting a NaN operand to be skipped (the C `fmax` rule): `nan ⤒ 1.0`
+#   • Expecting a NaN operand to be skipped (the C `fmax` rule): `nan ⊔ 1.0`
 #     is NaN, never 1.0.
 #
-# See also: ⤒, ⤓, maximus, minimus, numerus, fractus
+# See also: ⊔, ⊓, maximus, minimus, numerus, fractus
 # =============================================================================
 
 # operatores/clamp-families — the same clamp on integer and float families
