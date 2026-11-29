@@ -76,6 +76,31 @@ fn folded_module_constant_retains_implied_range_node_for_authored_body_and_loads
     range.visit_expr(authored);
     assert!(range.found, "authored range retains its implied-start node flag");
     assert_fhir_loads(&unit);
+    // End to end: re-emitting the folded unit must print the retained authored
+    // body's implied-range loop head (`for exclusive 5` in the en surface),
+    // never the folded literal's would-be explicit zero-start range (`0 ‥ 5`).
+    #[cfg(feature = "hir-faber")]
+    {
+        let pack = crate::driver::default_code_pack(&Config::default().with_dev_locale_root())
+            .expect("default en reader pack loads");
+        let surface = crate::locale::KeywordSurface::new(&pack);
+        let crate::Output::Faber(output) =
+            crate::codegen::generate_from_analyzed(crate::codegen::Target::HirFaber, &unit, &surface)
+                .expect("folded unit re-emits as Faber source")
+        else {
+            panic!("expected Faber output");
+        };
+        assert!(
+            output.code.contains("for exclusive 5"),
+            "folded module constant re-emits the authored implied-range loop head, got:\n{}",
+            output.code
+        );
+        assert!(
+            !output.code.contains("‥ 5"),
+            "implied range must not degrade to an explicit zero-start range, got:\n{}",
+            output.code
+        );
+    }
 }
 
 #[test]
@@ -142,6 +167,31 @@ fn folded_implied_reductions_keep_authored_origins() {
     ranges.visit_expr(authored);
     assert_eq!(ranges.0, [true, true]);
     assert_fhir_loads(&unit);
+    // End to end: the reduction heads' authored implied bounds (`inclusive N`)
+    // survive re-emission of the folded unit instead of degrading to explicit
+    // `0 ‥ N` ranges.
+    #[cfg(feature = "hir-faber")]
+    {
+        let pack = crate::driver::default_code_pack(&Config::default().with_dev_locale_root())
+            .expect("default en reader pack loads");
+        let surface = crate::locale::KeywordSurface::new(&pack);
+        let crate::Output::Faber(output) =
+            crate::codegen::generate_from_analyzed(crate::codegen::Target::HirFaber, &unit, &surface)
+                .expect("folded unit re-emits as Faber source")
+        else {
+            panic!("expected Faber output");
+        };
+        assert!(
+            output.code.contains("inclusive (-3)") && output.code.contains("inclusive 0"),
+            "folded module constant re-emits the authored implied reduction bounds, got:\n{}",
+            output.code
+        );
+        assert!(
+            !output.code.contains("‥"),
+            "implied reduction bounds must not degrade to explicit ranges, got:\n{}",
+            output.code
+        );
+    }
 }
 
 #[test]
