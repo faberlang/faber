@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "tensor"
 summary = "Postfix ⊺ transpose: rank-2 tensor [M,N] becomes [N,M]."
 syntax = "<rank-2 tensor expression> ⊺"
-related = ["tensor", "matmul"]
+related = ["tensor", "·"]
 locale = "en"
 
 +++ faber
@@ -28,7 +28,7 @@ locale = "en"
 # EXPECTED stdout:
 #   [[1.0, 3.0], [2.0, 4.0]]
 #
-# See also: tensor, matmul, ⊺
+# See also: tensor, ·, ⊺
 # =============================================================================
 
 fn transpose_demo(tensor<f32, [2, 2]> input) → tensor<f32, [2, 2]> {

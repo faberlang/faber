@@ -7,7 +7,7 @@ category = "reduction"
 canonical = true
 summary = "Maximum/minimum infix operators on scalars, lists, and tensors, including chained clamp syntax."
 syntax = "<expression> ⊔ <expression> | <expression> ⊓ <expression>"
-related = ["⊔", "⊓", "maximus", "minimus", "lista", "tensor"]
+related = ["⊔", "⊓", "lista", "tensor"]
 locale = "en"
 
 +++ faber
