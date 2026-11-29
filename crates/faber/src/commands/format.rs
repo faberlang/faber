@@ -26,8 +26,7 @@
 //! while later files continue. Refusal status wins over drift or write-failure status. Each file
 //! also reconfigures ambient library-home policy so earlier inputs cannot choose its import
 //! environment. Without `hir-faber`, single-document helpers print unavailability and return its
-//! status. Path discovery and reporting are also reused by `field_modifier_codemod`, whose
-//! insertion-only service does not use the HIR emitter.
+//! status.
 
 use faber_cli::exit_status;
 use radix::module::codegen::Target;
