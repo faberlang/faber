@@ -123,7 +123,8 @@ pub fn stored_lane<S: LaneSink>(
 /// `number` in any form (bare, any sized width — which includes the `inf`
 /// bignum and the `d64` decimal cell — a `modulus` word, a saturating word,
 /// or a ranged integer). Float lanes never classify as integers.
-fn is_integer_lane(types: &TypeTable, ty: MirType) -> bool {
+#[must_use]
+pub fn is_integer_lane(types: &TypeTable, ty: MirType) -> bool {
     matches!(
         types.get(types.peel_access_marker(ty.semantic_id()).1),
         Type::Primitive(Primitive::Numerus)
