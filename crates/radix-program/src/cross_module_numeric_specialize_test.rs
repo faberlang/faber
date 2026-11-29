@@ -943,3 +943,100 @@ main {
         "expected callee `scale`, got {callees:?}"
     );
 }
+
+#[test]
+fn package_cross_module_unsigned_and_bits_instances() {
+    let dir = test_temp_dir("cross-module-unsigned-bits");
+    let entry = write_package(
+        dir.as_ref(),
+        "cross-module-unsigned-bits",
+        &[
+            (
+                "math.fab",
+                r#"@ public
+fn keep_u<unsigned U>(U x) → U { return x }
+@ public
+fn keep_b<bits B>(B x) → B { return x }
+"#,
+            ),
+            (
+                "main.fab",
+                r#"import from "./math" math
+main {
+    let u32 x ← 7
+    let b32 y ← x ↦ b32
+    print math.keep_u(x)
+    print math.keep_b(y) ↦ u32
+}
+"#,
+            ),
+        ],
+    );
+    with_interpreted_lowered_package_mir(
+        &Config::default().with_target(Target::MirClif),
+        &entry,
+        &test_mir_seams(),
+        |lowered| {
+            let names: Vec<_> = lowered
+                .validated
+                .program()
+                .functions
+                .iter()
+                .filter_map(|f| f.name.map(|name| lowered.interner.resolve(name).to_owned()))
+                .collect();
+            assert!(names.iter().any(|name| name == "keep_u__u32"), "{names:?}");
+            assert!(names.iter().any(|name| name == "keep_b__b32"), "{names:?}");
+        },
+    )
+    .expect("numeric package MIR lowering succeeds");
+    let code = compile_rust_package_source(dir.as_ref());
+    assert!(code.contains("fn keep_u__u32("), "{code}");
+    assert!(code.contains("fn keep_b__b32("), "{code}");
+}
+
+#[test]
+fn package_cross_module_numeric_corpus_helper_lowers() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/behavior/monomorphization/cross-module-numeric-helper");
+    with_interpreted_lowered_package_mir(
+        &Config::default().with_target(Target::MirClif),
+        &dir.join("main.fab"),
+        &test_mir_seams(),
+        |lowered| {
+            let names: Vec<_> = lowered
+                .validated
+                .program()
+                .functions
+                .iter()
+                .filter_map(|f| f.name.map(|name| lowered.interner.resolve(name).to_owned()))
+                .collect();
+            for prefix in [
+                "affine__f32",
+                "affine__bf16",
+                "keep_u__u32",
+                "keep_b__b32",
+                "keep_u__u16",
+                "keep_b__b16",
+                "keep_i__i32",
+            ] {
+                assert!(
+                    names.iter().any(|name| name.starts_with(prefix)),
+                    "missing {prefix}: {names:?}"
+                );
+            }
+        },
+    )
+    .expect("corpus package MIR lowering succeeds");
+    let code = compile_rust_package_source(&dir);
+    for name in [
+        "affine__f32",
+        "affine__bf16",
+        "keep_u__u32",
+        "keep_b__b32",
+        "keep_u__u16",
+        "keep_b__b16",
+        "keep_i__i32",
+    ] {
+        assert!(code.contains(name), "missing {name} in Rust output");
+    }
+}
