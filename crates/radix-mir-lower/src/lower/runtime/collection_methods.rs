@@ -5,6 +5,29 @@
 use super::*;
 
 impl FunctionBuilder<'_> {
+    /// Read a saturating word operand as the exact integer carrier its method math runs in.
+    ///
+    /// A saturating integer cell reads as an exact integer: `abs`, `signum`, `minimus` and
+    /// `maximus` compute in the carrier the checker selected (`numerus`, or `u64` for
+    /// `saturating<u64>`), and the destination store applies saturation. A non-saturating
+    /// operand passes through unchanged.
+    pub(super) fn settle_saturating_word_operand(
+        &mut self,
+        operand: MirOperand,
+        source: &HirExpression,
+        carrier: MirType,
+        span: Span,
+    ) -> MirOperand {
+        let Some(source_ty) = source.ty else {
+            return operand;
+        };
+        let payload = self.method_receiver_payload_id(source_ty);
+        if !matches!(self.normalized_type(payload), Type::SaturatingWord(_)) {
+            return operand;
+        }
+        self.convert_operand_to(operand, MirType::semantic(payload), carrier.semantic_id(), span)
+    }
+
     /// Give an unsized float receiver the sized float result's width when contextual typing
     /// selected it.
     ///

@@ -340,3 +340,44 @@ fn failable_copy_orders_diagnostics_around_the_call_and_copy() {
         );
     }
 }
+
+#[test]
+fn saturating_word_numeric_methods_lower_to_valid_carrier_mir() {
+    for case in [
+        include_str!("../../../../corpus/behavior/saturating-word-methods/signed-abs-sign-min-max/main.fab"),
+        include_str!("../../../../corpus/behavior/saturating-word-methods/u64-abs-sign-min-max/main.fab"),
+    ] {
+        let lowered = lower_case(case);
+        let mut ops = Vec::new();
+        for function in &lowered.program.functions {
+            for block in &function.blocks {
+                for statement in &block.statements {
+                    if let MirStatementKind::RuntimeCall {
+                        call: MirRuntimeCall { intrinsic: MirIntrinsic::Collection(op), .. },
+                        ..
+                    } = &statement.kind
+                        && matches!(
+                            op,
+                            MirCollectionOp::Absolute
+                                | MirCollectionOp::Signum
+                                | MirCollectionOp::Minimum
+                                | MirCollectionOp::Maximum
+                        )
+                    {
+                        ops.push(*op);
+                    }
+                }
+            }
+        }
+        assert_eq!(
+            ops,
+            [
+                MirCollectionOp::Absolute,
+                MirCollectionOp::Signum,
+                MirCollectionOp::Minimum,
+                MirCollectionOp::Maximum,
+            ],
+            "all four numeric methods lower"
+        );
+    }
+}

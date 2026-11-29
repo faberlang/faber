@@ -646,6 +646,20 @@ impl FunctionBuilder<'_> {
         if matches!(op, MirCollectionOp::Minimum | MirCollectionOp::Maximum) {
             lowered_receiver = self.lift_extremum_receiver_to_call_width(lowered_receiver, receiver, expr_ty);
         }
+        // A saturating cell reads as an exact integer: these four numeric methods run in the
+        // carrier the checker selected, and the destination store applies saturation.
+        let saturating_receiver = matches!(
+            op,
+            MirCollectionOp::Absolute | MirCollectionOp::Signum | MirCollectionOp::Minimum | MirCollectionOp::Maximum
+        ) && receiver.ty.is_some_and(|ty| {
+            matches!(
+                self.normalized_type(self.method_receiver_payload_id(ty)),
+                Type::SaturatingWord(_)
+            )
+        });
+        if saturating_receiver {
+            lowered_receiver = self.settle_saturating_word_operand(lowered_receiver, receiver, expr_ty, expr.span);
+        }
         if matches!(
             op,
             MirCollectionOp::ScalarMath(_)
@@ -733,6 +747,9 @@ impl FunctionBuilder<'_> {
             let mut lowered_arg = self.lower_collection_call_arg(op, index, &arg.expr)?;
             if matches!(op, MirCollectionOp::Minimum | MirCollectionOp::Maximum) {
                 lowered_arg = self.adapt_lane_coordinate_operand(lowered_arg, &arg.expr);
+            }
+            if saturating_receiver {
+                lowered_arg = self.settle_saturating_word_operand(lowered_arg, &arg.expr, expr_ty, expr.span);
             }
             lowered_args.push(lowered_arg);
         }

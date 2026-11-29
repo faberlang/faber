@@ -26,6 +26,63 @@ fn builder(types: &TypeTable, tensor_ty: TypeId, kernel: bool) -> FunctionBuilde
 }
 
 #[test]
+fn ordinary_integer_operand_does_not_gain_a_saturating_conversion() {
+    let types = TypeTable::new();
+    let integer = types.primitive(Primitive::Numerus);
+    let input = receiver(integer);
+    let mut builder = builder(&types, integer, false);
+    let operand = builder.lower_expr_value(&input).expect("receiver lowers");
+    let before = builder
+        .blocks
+        .iter()
+        .map(|block| block.statements.len())
+        .sum::<usize>();
+    builder.settle_saturating_word_operand(operand, &input, MirType::semantic(integer), Span::default());
+    let after = builder
+        .blocks
+        .iter()
+        .map(|block| block.statements.len())
+        .sum::<usize>();
+    assert_eq!(before, after);
+}
+
+#[test]
+fn saturating_word_receiver_reads_in_its_exact_carrier_before_method_math() {
+    let mut types = TypeTable::new();
+    let sat_i8 = types.intern(Type::SaturatingWord(NumericWidth::I8));
+    let numerus = types.primitive(Primitive::Numerus);
+    let input = receiver(sat_i8);
+    let mut builder = builder(&types, sat_i8, false);
+
+    let operand = builder.lower_expr_value(&input).expect("receiver lowers");
+    let converted =
+        builder.settle_saturating_word_operand(operand, &input, MirType::semantic(numerus), Span::default());
+
+    let MirOperand::Temp(temp) = converted else {
+        panic!("saturating receiver should read through a carrier temp");
+    };
+    let temp = &builder.temps[usize::try_from(temp.0).expect("temp index")];
+    assert_eq!(temp.ty, MirType::semantic(numerus));
+    assert!(
+        builder
+            .blocks
+            .iter()
+            .flat_map(|block| &block.statements)
+            .any(|statement| matches!(
+                &statement.kind,
+                MirStatementKind::RuntimeCall { call, .. }
+                    if matches!(
+                        &call.intrinsic,
+                        MirIntrinsic::Convert(conversion)
+                            if conversion.source_ty.semantic_id() == sat_i8
+                                && conversion.target_ty.semantic_id() == numerus
+                    )
+            )),
+        "the carrier read is an explicit convert from the saturating cell"
+    );
+}
+
+#[test]
 fn host_silu_uses_one_f64_composition_and_kernel_silu_keeps_f32_operations() {
     let mut types = TypeTable::new();
     let f32 = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
