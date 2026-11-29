@@ -324,13 +324,23 @@ pub(super) fn range_length(source: &HirExpression) -> Option<u64> {
         Some(step) => super::integer_range::const_int_value(step)?,
         None => 1,
     };
-    literal_range_length(
-        start,
-        end,
-        step,
-        matches!(kind, radix_hir::HirRangeKind::Inclusive),
-        *implied_start,
-    )
+    if step <= 0 {
+        return None;
+    }
+    if *implied_start && end < start {
+        return Some(0);
+    }
+    // Bounds may span the full signed domain even when a large step makes
+    // their iteration count small enough to prove. Compute distance unsigned.
+    let distance = start.abs_diff(end);
+    let step = step as u128;
+    let count = if matches!(kind, radix_hir::HirRangeKind::Inclusive) {
+        (distance / step).checked_add(1)?
+    } else {
+        let quotient = distance / step;
+        quotient.checked_add(u128::from(distance % step != 0))?
+    };
+    u64::try_from(count).ok()
 }
 
 /// Exact length evidence for a list source, including immutable local snapshots.
@@ -481,35 +491,3 @@ fn all_same_immutable_path(checker: &TypeChecker<'_>, sources: &[HirExpression])
 #[cfg(test)]
 #[path = "lockstep_range_test.rs"]
 mod range_tests;
-/// Exact literal range length; `ascending` distinguishes implied-zero heads
-/// from explicit, bidirectional ranges. Nonpositive steps and counts that do
-/// not fit the length witness are not proof of a length.
-fn literal_range_length(
-    start: i128,
-    end: i128,
-    step: i128,
-    inclusive: bool,
-    ascending: bool,
-) -> Option<u64> {
-    if step <= 0 {
-        return None;
-    }
-    if ascending && end < start {
-        return Some(0);
-    }
-    // Bounds may span the full signed domain even when a large step makes
-    // their iteration count small enough to prove. Compute distance unsigned.
-    let distance = start.abs_diff(end);
-    let step = step as u128;
-    let count = if inclusive {
-        (distance / step).checked_add(1)?
-    } else {
-        let quotient = distance / step;
-        quotient.checked_add(u128::from(distance % step != 0))?
-    };
-    u64::try_from(count).ok()
-}
-
-#[cfg(test)]
-#[path = "lockstep_length_test.rs"]
-mod literal_range_length_tests;
