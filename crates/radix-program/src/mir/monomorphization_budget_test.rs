@@ -188,13 +188,14 @@ fn monomorphization_budget_boundary_refuses_the_1025th_key() {
 
 /// The restored multi-shape optimizer workloads: both training cases
 /// instantiate the unfused generic helpers across four decoder-layer shapes.
-/// Each must compile under the shared budget, and the expression case
-/// publishes more than the old 64-key cap, proving the raised limit is what
-/// admits it.
+/// Each must compile under the shared budget with its unfused breadth intact.
+/// Later merges folded rank-one and shared-operand matrix products, which
+/// removed several helper instances, so these workloads no longer cross the
+/// old 64-key cap; the 70-key budget tests above carry that proof, and the
+/// measured counts stay printed here so further drift stays visible.
 #[test]
 fn monomorphization_muon_workloads() {
     let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let mut exceeded_old_cap = 0;
     for name in ["muon-layer-expr", "muon-layer-lane"] {
         let source = manifest
             .join("../../corpus/training")
@@ -212,14 +213,11 @@ fn monomorphization_muon_workloads() {
             panic!("restored {name} workload must compile under the shared budget: {errors:?}")
         });
         println!("{name}: {keys} published generic keys");
-        if keys > 64 {
-            exceeded_old_cap += 1;
-        }
+        assert!(
+            keys >= 60,
+            "the unfused helper set must keep its breadth; expected at least 60 keys, got {keys}"
+        );
     }
-    assert!(
-        exceeded_old_cap >= 1,
-        "at least one restored workload must publish more than the old 64-key cap"
-    );
 }
 
 #[test]
@@ -248,6 +246,35 @@ fn monomorphization_behavior_imported_shapes() {
     let keys = published_key_count(&entry, &[])
         .unwrap_or_else(|errors| panic!("imported behavior case must lower: {errors:?}"));
     assert_eq!(keys, 70, "repeated imported key must be reused");
+}
+
+#[test]
+fn monomorphization_behavior_cross_package() {
+    let case = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/behavior/monomorphization/cross-package-shapes");
+    let entry = case.join("src/main.fab");
+    assert!(
+        entry.is_file(),
+        "case entry must exist: {}",
+        entry.display()
+    );
+    // The case's own manifest declares `library_home = "libhome"`; this test's
+    // resolver takes the home from the config, so the shipped files run unmodified.
+    let config = Config::default().with_library_home(case.join("libhome"));
+    let keys = with_prepared_package_mir_with_cli_mode_and_consumer(
+        &config,
+        &entry,
+        &[],
+        CliPlanningMode::Parsed,
+        PackageMirConsumer::Interpreted,
+        &crate::test_support::test_mir_seams(),
+        |_, lowered| Ok(lowered.monomorphizations.len()),
+    )
+    .unwrap_or_else(|errors| panic!("cross-package behavior case must lower: {errors:?}"));
+    assert_eq!(
+        keys, 70,
+        "one published key per distinct shape imported across the package boundary"
+    );
 }
 
 #[test]
