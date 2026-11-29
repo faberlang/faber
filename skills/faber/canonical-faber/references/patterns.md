@@ -77,8 +77,8 @@ Entry shape: `id` heading, bold one-line claim, one metadata line
 | switch-for-equality-dispatch | non-preferred | literal-equality dispatch chains use `switch`/`case`/`default` (la `elige`/`casu`/`ceterum`), not `if x ≡ k then return` ladders |
 | kernel-region-split | non-preferred | mixed host-policy/tensor-math functions split: the wrapper keeps policy and I/O; the math reuses existing `kernel` leaves or becomes a public `kernel` the wrapper calls (`@ public` before the head; a private kernel is a helper only kernels may call) |
 | field-over-trivial-getter | non-preferred | a stored class field is the public read (`m.loss`); do not wrap it as `fn loss() { return self.loss }` |
-| class-field-modifier | canon-violation | every class field carries `let` / `mut` / `const` (type-level constant, with `=`); a bare `T name` field is rejected (PARSE010); `static` is refused (`static_member_retired`) |
-| module-constant-const | canon-violation | a module constant is `const T X = e`; module-level `static` is refused (`PARSE010 static_decl_retired`) and a module-level `←` binding is rejected (`let`/`mut`/`const ← …` alike) |
+| class-field-modifier | canon-violation | class fields use `let` / `mut` / `const` (type-level constant, with `=`); a bare `T name` field is rejected (`PARSE010`), and `static` is not a member modifier (`static_member_retired`) |
+| module-constant-const | canon-violation | module constants use `const T X = e`; `static` is not a module declaration form (`PARSE010 static_decl_retired`), and module-level `←` bindings are rejected (`SEM062 top_level_binding`) |
 | true-division-glyph | non-preferred | `/` on integers is floor division; a real quotient is `÷`, never `/` into a float slot |
 
 ## type-first-decl
@@ -1431,9 +1431,9 @@ Note the preceding entries' `class` snippets elide fields for brevity; a real cl
 
 ## module-constant-const
 
-**A module constant is `const T NAME = e` (la `fixum`) — the `=` form is the compile-time fact. Module-level `static` is refused, and a module-level `←` binding is rejected.**
+**A module constant is `const T NAME = e` (la `fixum`) — `=` supplies the compile-time value. Module-level `static` is not a declaration form, and module-level `let` / `mut` bindings are not allowed.**
 
-canon-violation · Evidence: `const T x = e` (la `fixum`) is a typed compile-time constant; `grammar/EBNF.md` `fixum_decl` (`'=' const_init`); the "Common wrong guesses" section of `../../SKILL.md`. Probed: `static int X = 3` is `PARSE010 static_decl_retired`; `let f32 TOL ← 0.5` at module level is `SEM062 top_level_binding` (the run-time `const f32 TOL ← 0.5` is `PARSE010 runtime_const_retired`); `const int X = 3` and `const f32 Y = 0.5` check clean. `static` in class bodies is `static_member_retired` (the class-level constant is the member `const T X = e`).
+canon-violation · Evidence: `const T x = e` (la `fixum`) is a typed compile-time constant; `grammar/EBNF.md` `fixum_decl` (`'=' const_init`). `static int X = 3` reports `PARSE010 static_decl_retired`; `let f32 TOL ← 0.5` reports `SEM062 top_level_binding`; `const int X = 3` and `const f32 Y = 0.5` check clean. Class-level constants are members written `const T X = e`.
 
 ```text
 # ✗ rejected (PARSE010 static_decl_retired)

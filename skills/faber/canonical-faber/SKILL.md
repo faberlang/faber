@@ -89,14 +89,7 @@ finding. The live tree always wins over this library.
    spellings are pack facts, not style.
 2. **Separate law from style.** Run `faber check <path>` on the target (from
    the repo root: `cargo run -p faber -- check <path>`; the default output carries the
-   message and help; `--no-diagnostics` gives the compact form). Compile errors are reported separately as compile findings;
-   this review proceeds over the legal code. Compile findings include the refused
-   forms: `static` module constants and class
-   members (`PARSE010 static_decl_retired` / `static_member_retired`), `var`
-   and run-time `const T x ← e` (`PARSE010 var_retired` /
-   `runtime_const_retired`; write `mut` / `let`), `?:` ternary
-   (`PARSE030`), `T ∪ null` (`PARSE040`), `T?`, and the parent skill's other
-   mainstream-language priors. Violations of the parent skill's hard rules that still compile (banned or invented forms)
+   message and help; `--no-diagnostics` gives the compact form). Compile errors are reported separately as compile findings. Common mainstream forms that do not match Faber's rules include `static` module/class declarations, `var` or run-time `const` bindings, `?:` conditionals, `T ∪ null`, and `T?`; use the parent skill's current forms and diagnostics. Violations of the parent skill's hard rules that still compile (banned or invented forms)
    stay in scope.
 3. **Mechanical pass.** Walk every entry in `references/patterns.md` against
    the target. Every entry is asserted at its stated severity.
@@ -138,11 +131,7 @@ the tone list here. Two pairs the compiler now enforces or hints at:
   types. Literal and range dispatch is `switch` (la `elige`) or an `si` test; the
   pack help for `SEM010 discerne_literal_arm_not_in_closed_set` says "test values
   with `elige`".
-- Module constants are `const T X = e` with `=` (compile-time value; a
-  module-level `let`/`mut` binding there is `SEM062 top_level_binding`, and
-  `const … ←` there is `PARSE010 runtime_const_retired`). A failable `↦` is covered by `⊥ default`, a
-  local handler, or an enclosing `⇥ string` (`main` is exempt and traps):
-  `SEM011 failable_conversio_requires_handler` otherwise.
+- Module constants are `const T X = e` with `=` (compile-time value; a module-level `let`/`mut` binding there is `SEM062 top_level_binding`). A failable `↦` is covered by `⊥ default`, a local handler, or an enclosing `⇥ string` (`main` is exempt and traps): `SEM011 failable_conversio_requires_handler` otherwise.
 
 ## Growing the library
 

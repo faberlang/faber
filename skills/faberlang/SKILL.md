@@ -382,16 +382,15 @@ silence.
 - Tests live in dedicated `_test.rs` files, not in inline
   `#[cfg(test)] mod tests`.
 
-## Retired surfaces (do not reintroduce)
+## Refusal invariants
 
-These refusals are deliberate invariants: their named diagnostics are asserted
-in the tree and must keep firing — `PARSE040 numeric_wrapper_retired`,
+These current language boundaries have named diagnostics asserted in the tree:
 `PARSE010 static_decl_retired` / `static_member_retired`,
 `PARSE010 runtime_const_retired` / `var_retired` / `binding_type_slot_required` /
 `binder_fixum_retired`, `ref_binder_refused`, `ref_field_refused`,
-`field_modifier_missing`, `SEM012 transfer_sink_retired`, and
-`SEM010 discerne_pattern_not_in_closed_set` for `match` over open scrutinees.
-Run-time names are `let`, `mut`, `ref`; `const` is compile-time only and takes `=`.
+`field_modifier_missing`, and `SEM010 discerne_pattern_not_in_closed_set` for
+`match` over open scrutinees. Run-time names are `let`, `mut`, `ref`; `const`
+is compile-time only and takes `=`.
 
 ## Eligibility scope markers
 

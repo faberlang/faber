@@ -56,9 +56,9 @@ Avoid:
 - hiding meaning behind dense helper layers
 - mixing stylistic dialects in one file
 - sugaring every type with `tf32` / `lf32` outside numeric and tensor code
-- nullable or optional syntax that is not in `EBNF.md` (`T?`, prefix `if` (la `si`) on types, etc.); the null type is `T ∪ none` in en and `T ∪ nihil` in la, and the null value is `null` (la `nulla`)
-- `static` anywhere: a module-level `static` is `PARSE010 static_decl_retired` and a class member `static` is `static_member_retired`; a type-level constant is a class member `const T X = e`
-- refused binding words: `var` (`PARSE010 var_retired`; write `mut`) and the run-time use of `const` (`PARSE010 runtime_const_retired`; use `let`); the type-usable run-time form is `let size N ← e` (la `sit magnitudo N ← e`).
+- nullable or optional type spellings outside `EBNF.md` (including `T?` and prefix `if` (la `si`) on types); the null type is `T ∪ none` in en and `T ∪ nihil` in la, and the null value is `null` (la `nulla`)
+- `static` is not a declaration or class-member modifier; type-level constants are class members written `const T X = e`
+- `var` is not a binding word (`PARSE010 var_retired`); run-time bindings use `let` or `mut`, while `const` defines compile-time values with `=`. A type-usable run-time size witness is `let size N ← e` (la `sit magnitudo N ← e`).
 - a posture annotation above a declaration; write `async` / `generator` after the parameters
 - anonymous `{ key = expr }` objects — use JSON `{ "key": constant }` or `Type { field = expr }`
 
