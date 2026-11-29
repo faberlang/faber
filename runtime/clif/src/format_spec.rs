@@ -484,7 +484,3 @@ pub(crate) fn render_instans_preset(iso: &str, preset: InstansPreset) -> String 
         InstansPreset::Time => time.chars().take(8).collect(),
     }
 }
-
-#[cfg(test)]
-#[path = "format_spec_test.rs"]
-mod format_spec_test;

@@ -710,5 +710,8 @@ pub fn render_instans_preset(iso: &str, preset: InstansPreset) -> String {
 }
 
 #[cfg(test)]
+#[path = "format_spec_rt_parity_test.rs"]
+mod format_spec_rt_parity_test;
+#[cfg(test)]
 #[path = "format_spec_test.rs"]
 mod format_spec_test;

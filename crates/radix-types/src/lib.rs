@@ -59,6 +59,11 @@ pub use companion_abi::BackwardCompanionAbi;
 pub use device_mode::DeviceMode;
 /// Parameterized binary floating-point format; see [`float_format`].
 pub use float_format::FloatFormat;
+/// Radix tag for the same bignum, bound at the root only for the test-time
+/// path-include of the generated-Rust `¶` renderers, whose source reaches it
+/// as `crate::Radix` (see `format_spec_rt_parity_test`).
+#[cfg(test)]
+use handroll::Radix;
 
 /// Target-neutral proof/rejection carriers, defined in `capability.rs`.
 pub use capability::{

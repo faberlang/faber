@@ -39,6 +39,13 @@ mod regex_rt;
 #[allow(dead_code)]
 #[path = "../../rust/src/format.rs"]
 mod rust_format;
+// The `¶` runtime tests stay beside their module but are declared from this
+// host file, so `format_spec.rs` itself stays free of test-only `mod`
+// declarations: the radix-types parity test includes that file by path (the
+// crate-direction law forbids the reverse cargo edge), and would otherwise
+// drag these host-only bindings along.
+#[cfg(test)]
+mod format_spec_tests;
 mod symbols;
 pub(crate) mod tensor;
 mod words;
