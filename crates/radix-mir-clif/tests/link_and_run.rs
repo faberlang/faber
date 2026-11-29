@@ -3285,6 +3285,7 @@ fn repeated_bound_fill_program(types: &mut TypeTable) -> (MirProgram, TypeTable)
 /// registry and arithmetic: 4 elements of 3.0, lifted by the scalar 3.0, sum
 /// to 36 and mean to 9.
 #[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn host_tensor_object_runs_lift_sum_and_mean() {
     let mut types = TypeTable::new();
     let (program, types) = tensor_lift_program(&mut types);
@@ -3301,6 +3302,7 @@ fn host_tensor_object_runs_lift_sum_and_mean() {
 /// still-live first fill result and the closing mean read traps with
 /// `clif tensor handle`. The mean of the first fill's single 3.0 cell is 3.0.
 #[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn repeated_bound_fills_keep_the_first_result_live_across_collection() {
     let mut types = TypeTable::new();
     let (program, types) = repeated_bound_fill_program(&mut types);
@@ -3358,6 +3360,7 @@ fn host_tensor_object_imports_the_tensor_abi() {
 /// Dense tensor output uses the existing flat-list ABI, retaining the declared element tag.
 /// Exercise the linked archive as well as the JIT device bridge covered by the corpus cases.
 #[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn host_tensor_object_prints_dense_cells() {
     for (name, element, fill, expected) in [
         (
@@ -3465,6 +3468,7 @@ fn host_tensor_object_prints_dense_cells() {
 /// motivates the retag lowers through the collecting arithmetic entry, which
 /// the JIT bridge serves; its lowering is proven in `lower_test.rs`.)
 #[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn host_tensor_object_prints_an_explicitly_retagged_integer_product() {
     let mut types = TypeTable::new();
     let narrow = types.sized_numeric(Primitive::Numerus, NumericWidth::I16);
@@ -3745,6 +3749,7 @@ fn i8_matmul_program(
 /// A finished `i8` matmul cell past the element width ends the run at its
 /// store: the dot is exact, and only the landing cell is refused.
 #[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn host_tensor_i8_matmul_traps_when_a_finished_cell_leaves_i8() {
     let mut types = TypeTable::new();
     let (program, types) = i8_matmul_program(&mut types, 100, 1);
@@ -3770,6 +3775,7 @@ fn host_tensor_i8_matmul_traps_when_a_finished_cell_leaves_i8() {
 /// An in-range `i8` matmul cell is stored exactly: three exact partial dots of
 /// ten land as one finished `30`.
 #[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn host_tensor_i8_matmul_stores_in_range_cells_exactly() {
     let mut types = TypeTable::new();
     let (program, types) = i8_matmul_program(&mut types, 10, 1);
@@ -3793,6 +3799,7 @@ fn host_tensor_i8_matmul_stores_in_range_cells_exactly() {
 /// Invalid ASCII and character payloads take the conversion recovery; valid non-ASCII
 /// single-scalar characters remain accepted.
 #[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn json_struct_decode_validates_ascii_and_character_fields() {
     let (mut program, mut types) = fixture(vec![], vec![]);
     let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
@@ -4200,6 +4207,7 @@ fn vector_to_tensor_program(
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn vector_to_tensor_copies_lanes_in_order_and_preserves_scalar_kinds() {
     for (element, values, expected) in [
         (
@@ -4239,6 +4247,7 @@ fn vector_to_tensor_copies_lanes_in_order_and_preserves_scalar_kinds() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn vector_to_tensor_count_mismatch_recovers_or_reports_the_vector_failure() {
     for recover in [true, false] {
         let mut types = TypeTable::new();
@@ -4430,6 +4439,7 @@ fn min_over_minus_one_store_program(
 /// whole value and prints it, while the same store into `i64` traps at the
 /// slot, naming the value and the declaration. Only the store decides.
 #[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn min_over_minus_one_stores_exact_in_u64_and_traps_only_in_i64() {
     let mut types = TypeTable::new();
     let mut interner = Interner::new();
@@ -5095,6 +5105,7 @@ fn fill_row_program(case: &FillProgram, types: &mut TypeTable) -> (MirProgram, T
 /// dropped statement writes the receiver in place, and both results match the
 /// independent shape-aware reference.
 #[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn host_tensor_fill_row_broadcast_expands_distinct_rows() {
     let case = FillRowCase {
         name: "row-broadcast",
@@ -5126,6 +5137,7 @@ fn host_tensor_fill_row_broadcast_expands_distinct_rows() {
 /// A rank-zero fill tensor expands across a rank-one receiver; a zero-sized
 /// last axis must also produce an empty result without indexing the source.
 #[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn host_tensor_fill_row_broadcast_rank_one_and_empty_axis() {
     for (name, receiver_shape, fill_shape, fill_data) in [
         ("rank-one", vec![4], vec![], vec![3.5]),
@@ -5164,6 +5176,7 @@ fn host_tensor_fill_row_broadcast_rank_one_and_empty_axis() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn host_tensor_fill_row_broadcast_rank_three_prefix() {
     let fill = [1.5, 2.5, 3.5, 4.5, 5.5, 6.5];
     let name = "rank-three-prefix";
@@ -5196,6 +5209,7 @@ fn host_tensor_fill_row_broadcast_rank_three_prefix() {
 /// An incompatible fill shape traps the broadcast: a wrong prefix extent and a
 /// same-rank fill both refuse with the shared broadcast mismatch text.
 #[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn host_tensor_fill_row_broadcast_rejects_incompatible_row_shapes() {
     for (name, receiver_shape, fill_data, fill_shape) in [
         (
@@ -5241,6 +5255,7 @@ fn host_tensor_fill_row_broadcast_rejects_incompatible_row_shapes() {
 /// float across a rank-two receiver, and a dropped integer fill rewrites a
 /// rank-one tensor whose storage came from `TensorFromFlat`.
 #[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn host_tensor_fill_row_broadcast_and_scalar_fill_modes() {
     let mut types = TypeTable::new();
     let float_id = types.primitive(Primitive::Fractus);
