@@ -60,5 +60,9 @@ mod ref_param_tests;
 mod detach_tests;
 
 #[cfg(test)]
+#[path = "aggregate_test.rs"]
+mod aggregate_tests;
+
+#[cfg(test)]
 #[path = "intrinsic_test.rs"]
 mod intrinsic_tests;

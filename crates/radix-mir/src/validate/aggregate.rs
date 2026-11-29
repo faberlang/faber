@@ -23,13 +23,69 @@ use super::{FunctionScope, GenericTypeBindings, Validator};
 use crate::generic::MirShapeBindings;
 use crate::{
     MirAggregate, MirAggregateFields, MirAggregateItem, MirAggregateKind, MirClosureEnvironmentId,
-    MirClosureValue, MirConstant, MirGenericBindings, MirNamedOperand, MirOperand, MirPlace,
-    MirType,
+    MirClosureValue, MirConstant, MirGenericBindings, MirKeyValueOperand, MirNamedOperand,
+    MirOperand, MirPlace, MirType,
 };
 use handroll::{FxHashMap, FxHashSet};
 use radix_hir::DefId;
 use radix_lexer::{Span, Symbol};
-use radix_types::{IndexExpr, Primitive, RuntimeExtentId, Type};
+use radix_types::{IndexExpr, IndexId, Primitive, RuntimeExtentId, Type};
+
+#[derive(Clone, Copy)]
+enum EmptyOnlyAggregate {
+    Tensor,
+    SparseTensor,
+    Words,
+    Pages,
+}
+
+impl EmptyOnlyAggregate {
+    fn non_empty_message(self) -> &'static str {
+        match self {
+            Self::Tensor => "tensor aggregate construction supports only vacua in MIR",
+            Self::SparseTensor => "sparse tensor aggregate construction supports only vacua in MIR",
+            Self::Words => "words aggregate construction supports only zero-init in MIR",
+            Self::Pages => "pages aggregate construction supports only zero-init in MIR",
+        }
+    }
+
+    fn type_mismatch_message(self) -> &'static str {
+        match self {
+            Self::Tensor => "tensor aggregate type is not tensor",
+            Self::SparseTensor => "sparse tensor aggregate type is not sparsa",
+            Self::Words => "words aggregate type is not words",
+            Self::Pages => "pages aggregate type is not pages",
+        }
+    }
+
+    fn matches_type(self, ty: &Type) -> bool {
+        match self {
+            Self::Tensor => matches!(ty, Type::Tensor(_, _)),
+            Self::SparseTensor => matches!(ty, Type::Sparsa(_, _)),
+            Self::Words => matches!(ty, Type::Words { .. }),
+            Self::Pages => matches!(ty, Type::Pages { .. }),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum NamedAggregateTarget {
+    Struct(DefId),
+    Variant(DefId),
+}
+
+#[derive(Clone, Copy)]
+struct OrderedItemErrors {
+    mismatch: &'static str,
+    spread: &'static str,
+}
+
+fn unpack_aggregate_item(item: &MirAggregateItem) -> (&MirOperand, bool) {
+    match item {
+        MirAggregateItem::Operand(value) => (value, false),
+        MirAggregateItem::Spread(value) => (value, true),
+    }
+}
 
 impl Validator<'_, '_> {
     /// Check an aggregate's declared type, payload form, arity, and applicable element contracts.
@@ -52,377 +108,69 @@ impl Validator<'_, '_> {
         self.validate_mir_type(aggregate.ty, span);
         match (&aggregate.kind, &aggregate.fields) {
             (MirAggregateKind::Tuple, MirAggregateFields::Ordered(items)) => {
-                let Type::Tuple(elements) = self.type_kind(aggregate.ty) else {
-                    self.error(span, "tuple aggregate type is not tuple");
-                    return;
-                };
-                let elem_tys = elements.clone();
-                if items.len() != elem_tys.len() {
-                    self.error(
-                        span,
-                        format!(
-                            "tuple aggregate element count {} does not match tuple arity {}",
-                            items.len(),
-                            elem_tys.len()
-                        ),
-                    );
-                }
-                // Arity failure must not hide invalid operands, including any excess items.
-                // Only positions with a declared element type can receive a type comparison.
-                for (i, item) in items.iter().enumerate() {
-                    match item {
-                        MirAggregateItem::Operand(value) => {
-                            let value_ty = self.validate_operand(scope, value, span);
-                            if let (Some(value_ty), Some(expected_ty)) = (value_ty, elem_tys.get(i))
-                            {
-                                self.require_assignable(
-                                    value_ty,
-                                    MirType::semantic(*expected_ty),
-                                    span,
-                                    "tuple aggregate element type mismatch",
-                                );
-                            }
-                        }
-                        MirAggregateItem::Spread(value) => {
-                            self.validate_operand(scope, value, span);
-                            self.error(span, "tuple aggregate spread is unsupported");
-                        }
-                    }
-                }
+                self.validate_tuple_aggregate(scope, aggregate.ty, items, span);
             }
             (MirAggregateKind::Tensor, MirAggregateFields::Ordered(items)) => {
-                // Dense and sparse tensor data operations have separate MIR forms; this
-                // aggregate path admits only an empty construction marker, not an element list.
-                if !items.is_empty() {
-                    self.error(
-                        span,
-                        "tensor aggregate construction supports only vacua in MIR",
-                    );
-                }
-                if !matches!(self.type_kind(aggregate.ty), Type::Tensor(_, _)) {
-                    self.error(span, "tensor aggregate type is not tensor");
-                }
+                self.validate_empty_only_aggregate(
+                    EmptyOnlyAggregate::Tensor,
+                    aggregate.ty,
+                    items,
+                    span,
+                );
             }
             (MirAggregateKind::SparseTensor, MirAggregateFields::Ordered(items)) => {
-                if !items.is_empty() {
-                    self.error(
-                        span,
-                        "sparse tensor aggregate construction supports only vacua in MIR",
-                    );
-                }
-                if !matches!(self.type_kind(aggregate.ty), Type::Sparsa(_, _)) {
-                    self.error(span, "sparse tensor aggregate type is not sparsa");
-                }
+                self.validate_empty_only_aggregate(
+                    EmptyOnlyAggregate::SparseTensor,
+                    aggregate.ty,
+                    items,
+                    span,
+                );
             }
             (MirAggregateKind::Words, MirAggregateFields::Ordered(items)) => {
-                if !items.is_empty() {
-                    self.error(
-                        span,
-                        "words aggregate construction supports only zero-init in MIR",
-                    );
-                }
-                if !matches!(self.type_kind(aggregate.ty), Type::Words { .. }) {
-                    self.error(span, "words aggregate type is not words");
-                }
+                self.validate_empty_only_aggregate(
+                    EmptyOnlyAggregate::Words,
+                    aggregate.ty,
+                    items,
+                    span,
+                );
             }
             (MirAggregateKind::Pages, MirAggregateFields::Ordered(items)) => {
-                if !items.is_empty() {
-                    self.error(
-                        span,
-                        "pages aggregate construction supports only zero-init in MIR",
-                    );
-                }
-                if !matches!(self.type_kind(aggregate.ty), Type::Pages { .. }) {
-                    self.error(span, "pages aggregate type is not pages");
-                }
+                self.validate_empty_only_aggregate(
+                    EmptyOnlyAggregate::Pages,
+                    aggregate.ty,
+                    items,
+                    span,
+                );
             }
             (MirAggregateKind::Complex, MirAggregateFields::Ordered(items)) => {
-                let Some(component) = self
-                    .context
-                    .types
-                    .complex_component(aggregate.ty.semantic_id())
-                else {
-                    self.error(span, "complex aggregate type is not complex");
-                    return;
-                };
-                if items.len() != 2 {
-                    self.error(
-                        span,
-                        "complex aggregate construction expects exactly 2 items (re, im)",
-                    );
-                    return;
-                }
-                let component_ty = MirType::semantic(component);
-                for item in items {
-                    let MirAggregateItem::Operand(operand) = item else {
-                        self.error(
-                            span,
-                            "complex aggregate construction does not admit spreads",
-                        );
-                        continue;
-                    };
-                    if let Some(op_ty) = self.validate_operand(scope, operand, span) {
-                        self.require_assignable(
-                            op_ty,
-                            component_ty,
-                            span,
-                            "complex aggregate component type mismatch",
-                        );
-                    }
-                }
+                self.validate_complex_aggregate(scope, aggregate.ty, items, span);
             }
             (MirAggregateKind::Interval { .. }, MirAggregateFields::Ordered(items)) => {
-                let Type::Intervallum(element, _) = self.type_kind(aggregate.ty) else {
-                    self.error(span, "interval aggregate type is not intervallum");
-                    return;
-                };
-                let element = MirType::semantic(*element);
-                if !matches!(items.len(), 2 | 3) {
-                    self.error(
-                        span,
-                        "interval aggregate requires two bounds and an optional step",
-                    );
-                }
-                // The optional third operand is a window step; it is numeric,
-                // not an element of the interval.
-                let (bounds, step) = items.split_at(items.len().min(2));
-                for item in bounds {
-                    let MirAggregateItem::Operand(bound) = item else {
-                        self.error(span, "interval aggregate bound cannot spread");
-                        continue;
-                    };
-                    if let Some(bound_ty) = self.validate_operand(scope, bound, span) {
-                        self.require_assignable(
-                            bound_ty,
-                            element,
-                            span,
-                            "interval aggregate bound type mismatch",
-                        );
-                    }
-                }
-                if let Some(step) = step.first() {
-                    self.validate_interval_step(scope, step, span);
-                }
+                self.validate_interval_aggregate(scope, aggregate.ty, items, span);
             }
             (MirAggregateKind::Vector, MirAggregateFields::Ordered(items)) => {
-                let (element_ty, width) =
-                    if let Type::Vector(inner, width) = self.type_kind(aggregate.ty) {
-                        (Some(MirType::semantic(*inner)), Some(*width))
-                    } else {
-                        self.error(span, "vector aggregate type is not vector");
-                        (None, None)
-                    };
-                // Width must be a literal here: unlike a runtime-length collection, a vector
-                // constructor fixes the number of lanes before any execution consumer sees it.
-                let expected_len = width.and_then(|width| {
-                    if let IndexExpr::Literal(value) = self.context.types.get_index(width) {
-                        if let Ok(value) = usize::try_from(*value) {
-                            Some(value)
-                        } else {
-                            self.error(span, "vector aggregate width does not fit this target");
-                            None
-                        }
-                    } else {
-                        self.error(span, "vector aggregate width is not a literal");
-                        None
-                    }
-                });
-                if let Some(expected_len) = expected_len
-                    && items.len() != expected_len
-                {
-                    self.error(span, "vector aggregate element count does not match width");
-                }
-                for item in items {
-                    match item {
-                        MirAggregateItem::Operand(value) => {
-                            let value_ty = self.validate_operand(scope, value, span);
-                            if let (Some(value_ty), Some(element_ty)) = (value_ty, element_ty) {
-                                self.require_assignable_or_fitting_constant(
-                                    value,
-                                    value_ty,
-                                    element_ty,
-                                    span,
-                                    "vector aggregate element type mismatch",
-                                );
-                            }
-                        }
-                        MirAggregateItem::Spread(value) => {
-                            self.validate_operand(scope, value, span);
-                            self.error(span, "vector aggregate spread is unsupported");
-                        }
-                    }
-                }
+                self.validate_vector_aggregate(scope, aggregate.ty, items, span);
             }
             (MirAggregateKind::Matrix, MirAggregateFields::Ordered(items)) => {
-                let (element_ty, expected_len) =
-                    if let Type::Matrix(inner, shape) = self.type_kind(aggregate.ty).clone() {
-                        let expected_len = if let Some((rows, columns)) =
-                            crate::matrix_shape::literal_matrix_shape(
-                                shape,
-                                self.context.types.as_table(),
-                            ) {
-                            Some(usize::from(rows) * usize::from(columns))
-                        } else {
-                            self.error(span, "matrix aggregate shape is not literal");
-                            None
-                        };
-                        (Some(MirType::semantic(inner)), expected_len)
-                    } else {
-                        self.error(span, "matrix aggregate type is not matrix");
-                        (None, None)
-                    };
-                if let Some(expected_len) = expected_len
-                    && items.len() != expected_len
-                {
-                    self.error(span, "matrix aggregate element count does not match shape");
-                }
-                for item in items {
-                    match item {
-                        MirAggregateItem::Operand(value) => {
-                            let value_ty = self.validate_operand(scope, value, span);
-                            if let (Some(value_ty), Some(element_ty)) = (value_ty, element_ty) {
-                                self.require_assignable_or_fitting_constant(
-                                    value,
-                                    value_ty,
-                                    element_ty,
-                                    span,
-                                    "matrix aggregate element type mismatch",
-                                );
-                            }
-                        }
-                        MirAggregateItem::Spread(value) => {
-                            self.validate_operand(scope, value, span);
-                            self.error(span, "matrix aggregate spread is unsupported");
-                        }
-                    }
-                }
+                self.validate_matrix_aggregate(scope, aggregate.ty, items, span);
             }
             (
                 MirAggregateKind::Array | MirAggregateKind::Set,
                 MirAggregateFields::Ordered(items),
             ) => {
-                // This shared path checks element types, not collection capacities or set
-                // uniqueness. It admits all the listed collection types for either kind.
-                let element_ty = match self.type_kind(aggregate.ty) {
-                    Type::Array(inner)
-                    | Type::BoundedArray { element: inner, .. }
-                    | Type::RangedArray { element: inner, .. }
-                    | Type::Queue(inner)
-                    | Type::BoundedQueue { element: inner, .. }
-                    | Type::Stack(inner)
-                    | Type::BoundedStack { element: inner, .. }
-                    | Type::Set(inner) => Some(MirType::semantic(*inner)),
-                    Type::Primitive(Primitive::Valor)
-                        if matches!(aggregate.kind, MirAggregateKind::Array) =>
-                    {
-                        // Dynamic array elements have no single expected static type, but
-                        // their operands must still be valid in the current function scope.
-                        None
-                    }
-                    _ => {
-                        self.error(
-                            span,
-                            "ordered collection aggregate type is not array, queue, stack, or set",
-                        );
-                        None
-                    }
-                };
-                for item in items {
-                    match item {
-                        MirAggregateItem::Operand(value) => {
-                            let value_ty = self.validate_operand(scope, value, span);
-                            if let (Some(value_ty), Some(element_ty)) = (value_ty, element_ty) {
-                                self.require_assignable_or_fitting_constant(
-                                    value,
-                                    value_ty,
-                                    element_ty,
-                                    span,
-                                    "aggregate element type mismatch",
-                                );
-                            }
-                        }
-                        MirAggregateItem::Spread(value) => {
-                            let value_ty = self.validate_operand(scope, value, span);
-                            if matches!(aggregate.kind, MirAggregateKind::Set) {
-                                self.error(span, "set aggregate spread is unsupported");
-                            } else if let Some(value_ty) = value_ty {
-                                // A spread contributes elements, not the source's capacity.
-                                // Comparing whole bounded-array types would reject a compatible
-                                // element stream merely because its literal capacity differs.
-                                let spread_element = match self.type_kind(value_ty) {
-                                    Type::Array(inner)
-                                    | Type::BoundedArray { element: inner, .. }
-                                    | Type::RangedArray { element: inner, .. }
-                                        if matches!(aggregate.kind, MirAggregateKind::Array) =>
-                                    {
-                                        Some(MirType::semantic(*inner))
-                                    }
-                                    _ => None,
-                                };
-                                match (spread_element, element_ty) {
-                                    (Some(spread_element), Some(element_ty)) => {
-                                        self.require_assignable(
-                                            spread_element,
-                                            element_ty,
-                                            span,
-                                            "aggregate spread type mismatch",
-                                        );
-                                    }
-                                    _ => self.require_assignable(
-                                        value_ty,
-                                        aggregate.ty,
-                                        span,
-                                        "aggregate spread type mismatch",
-                                    ),
-                                }
-                            }
-                        }
-                    }
-                }
+                self.validate_ordered_collection_aggregate(
+                    scope,
+                    &aggregate.kind,
+                    aggregate.ty,
+                    items,
+                    span,
+                );
             }
             (MirAggregateKind::Map, MirAggregateFields::Keyed(items)) => {
-                let (key_ty, value_ty) = match self.type_kind(aggregate.ty) {
-                    Type::Map(key, value) | Type::Ledger(key, value) => (
-                        Some(MirType::semantic(*key)),
-                        Some(MirType::semantic(*value)),
-                    ),
-                    // Dynamic map-like values have no static key/value contract here; their
-                    // operands still need valid IDs and projections, so keep the common walk.
-                    Type::Primitive(Primitive::Valor | Primitive::Json) => (None, None),
-                    _ => {
-                        self.error(span, "map aggregate type is not map");
-                        (None, None)
-                    }
-                };
-                for item in items {
-                    let actual_key_ty = self.validate_operand(scope, &item.key, span);
-                    let actual_value_ty = self.validate_operand(scope, &item.value, span);
-                    if let (Some(actual_key_ty), Some(key_ty)) = (actual_key_ty, key_ty) {
-                        self.require_assignable_or_fitting_constant(
-                            &item.key,
-                            actual_key_ty,
-                            key_ty,
-                            span,
-                            "map aggregate key type mismatch",
-                        );
-                    }
-                    if let (Some(actual_value_ty), Some(value_ty)) = (actual_value_ty, value_ty) {
-                        self.require_assignable_or_fitting_constant(
-                            &item.value,
-                            actual_value_ty,
-                            value_ty,
-                            span,
-                            "map aggregate value type mismatch",
-                        );
-                    }
-                }
+                self.validate_map_aggregate(scope, aggregate.ty, items, span);
             }
             (MirAggregateKind::Record, MirAggregateFields::Named(items)) => {
-                let Type::Record(fields) = self.type_kind(aggregate.ty).clone() else {
-                    self.error(span, "record aggregate type is not record");
-                    return;
-                };
-                self.validate_record_aggregate_fields(scope, &fields, items, span);
+                self.validate_record_aggregate(scope, aggregate.ty, items, span);
             }
             (
                 MirAggregateKind::ClosureEnvironment(environment_id),
@@ -431,54 +179,13 @@ impl Validator<'_, '_> {
                 self.validate_closure_environment_aggregate(scope, *environment_id, items, span);
             }
             (MirAggregateKind::Struct(def_id), MirAggregateFields::Named(items)) => {
-                match self.type_kind(aggregate.ty) {
-                    Type::Struct(type_def) if type_def == def_id => {}
-                    Type::Struct(_) => {
-                        self.error(span, "struct aggregate DefId does not match aggregate type");
-                    }
-                    // A generic struct construction carries its applied type
-                    // (`Box<N>`); the base must still be this struct.
-                    Type::Applied(base, _) => {
-                        if !matches!(
-                            self.context.types.get(*base),
-                            Type::Struct(type_def) if type_def == def_id
-                        ) {
-                            self.error(span, "struct aggregate type is not struct");
-                        }
-                    }
-                    _ => self.error(span, "struct aggregate type is not struct"),
-                }
-                self.validate_named_aggregate_fields(
-                    scope,
-                    *def_id,
-                    Some(aggregate.ty),
-                    items,
-                    true,
-                    span,
-                );
+                self.validate_struct_aggregate(scope, *def_id, aggregate.ty, items, span);
             }
             (MirAggregateKind::EnumVariant(def_id), MirAggregateFields::Named(items)) => {
-                if let Some(enum_def) = self.enum_def_from_type(aggregate.ty) {
-                    self.validate_variant_parent(*def_id, enum_def, span);
-                } else {
-                    self.error(span, "enum variant aggregate type is not enum");
-                }
-                self.validate_named_aggregate_fields(
-                    scope,
-                    *def_id,
-                    Some(aggregate.ty),
-                    items,
-                    false,
-                    span,
-                );
+                self.validate_named_variant_aggregate(scope, *def_id, aggregate.ty, items, span);
             }
             (MirAggregateKind::EnumVariant(def_id), MirAggregateFields::Ordered(items)) => {
-                if let Some(enum_def) = self.enum_def_from_type(aggregate.ty) {
-                    self.validate_variant_parent(*def_id, enum_def, span);
-                } else {
-                    self.error(span, "enum variant aggregate type is not enum");
-                }
-                self.validate_ordered_variant_payload(scope, *def_id, aggregate.ty, items, span);
+                self.validate_ordered_variant_aggregate(scope, *def_id, aggregate.ty, items, span);
             }
             (MirAggregateKind::SharedCell, MirAggregateFields::Ordered(items)) => {
                 self.validate_shared_cell_aggregate(scope, aggregate.ty, items, span);
@@ -487,6 +194,510 @@ impl Validator<'_, '_> {
                 span,
                 "aggregate payload shape does not match aggregate kind",
             ),
+        }
+    }
+
+    fn validate_tuple_aggregate(
+        &mut self,
+        scope: &FunctionScope<'_, '_>,
+        aggregate_ty: MirType,
+        items: &[MirAggregateItem],
+        span: Span,
+    ) {
+        let Type::Tuple(elements) = self.type_kind(aggregate_ty) else {
+            self.error(span, "tuple aggregate type is not tuple");
+            return;
+        };
+        let elem_tys = elements.clone();
+        if items.len() != elem_tys.len() {
+            self.error(
+                span,
+                format!(
+                    "tuple aggregate element count {} does not match tuple arity {}",
+                    items.len(),
+                    elem_tys.len()
+                ),
+            );
+        }
+        // Arity failure must not hide invalid operands, including any excess items.
+        // Only positions with a declared element type can receive a type comparison.
+        for (i, item) in items.iter().enumerate() {
+            let (value, is_spread) = unpack_aggregate_item(item);
+            let value_ty = self.validate_operand(scope, value, span);
+            if is_spread {
+                self.error(span, "tuple aggregate spread is unsupported");
+                continue;
+            }
+            if let (Some(value_ty), Some(&expected_ty)) = (value_ty, elem_tys.get(i)) {
+                self.require_assignable(
+                    value_ty,
+                    MirType::semantic(expected_ty),
+                    span,
+                    "tuple aggregate element type mismatch",
+                );
+            }
+        }
+    }
+
+    fn validate_empty_only_aggregate(
+        &mut self,
+        kind: EmptyOnlyAggregate,
+        aggregate_ty: MirType,
+        items: &[MirAggregateItem],
+        span: Span,
+    ) {
+        // Dense/sparse tensor data ops and zero-init bit blocks have separate MIR forms;
+        // this aggregate path admits only an empty construction marker, not an element list.
+        if !items.is_empty() {
+            self.error(span, kind.non_empty_message());
+        }
+        if !kind.matches_type(self.type_kind(aggregate_ty)) {
+            self.error(span, kind.type_mismatch_message());
+        }
+    }
+
+    fn validate_complex_aggregate(
+        &mut self,
+        scope: &FunctionScope<'_, '_>,
+        aggregate_ty: MirType,
+        items: &[MirAggregateItem],
+        span: Span,
+    ) {
+        let Some(component) = self
+            .context
+            .types
+            .complex_component(aggregate_ty.semantic_id())
+        else {
+            self.error(span, "complex aggregate type is not complex");
+            return;
+        };
+        if items.len() != 2 {
+            self.error(
+                span,
+                "complex aggregate construction expects exactly 2 items (re, im)",
+            );
+            return;
+        }
+        let component_ty = MirType::semantic(component);
+        for item in items {
+            let MirAggregateItem::Operand(operand) = item else {
+                self.error(
+                    span,
+                    "complex aggregate construction does not admit spreads",
+                );
+                continue;
+            };
+            if let Some(op_ty) = self.validate_operand(scope, operand, span) {
+                self.require_assignable(
+                    op_ty,
+                    component_ty,
+                    span,
+                    "complex aggregate component type mismatch",
+                );
+            }
+        }
+    }
+
+    fn validate_interval_aggregate(
+        &mut self,
+        scope: &FunctionScope<'_, '_>,
+        aggregate_ty: MirType,
+        items: &[MirAggregateItem],
+        span: Span,
+    ) {
+        let Type::Intervallum(element, _) = self.type_kind(aggregate_ty) else {
+            self.error(span, "interval aggregate type is not intervallum");
+            return;
+        };
+        let element = MirType::semantic(*element);
+        if !matches!(items.len(), 2 | 3) {
+            self.error(
+                span,
+                "interval aggregate requires two bounds and an optional step",
+            );
+        }
+        // The optional third operand is a window step; it is numeric,
+        // not an element of the interval.
+        let (bounds, step) = items.split_at(items.len().min(2));
+        for item in bounds {
+            let MirAggregateItem::Operand(bound) = item else {
+                self.error(span, "interval aggregate bound cannot spread");
+                continue;
+            };
+            if let Some(bound_ty) = self.validate_operand(scope, bound, span) {
+                self.require_assignable(
+                    bound_ty,
+                    element,
+                    span,
+                    "interval aggregate bound type mismatch",
+                );
+            }
+        }
+        if let Some(step) = step.first() {
+            self.validate_interval_step(scope, step, span);
+        }
+    }
+
+    fn validate_vector_aggregate(
+        &mut self,
+        scope: &FunctionScope<'_, '_>,
+        aggregate_ty: MirType,
+        items: &[MirAggregateItem],
+        span: Span,
+    ) {
+        let (element_ty, expected_len) =
+            if let Type::Vector(inner, width) = self.type_kind(aggregate_ty) {
+                let element_ty = MirType::semantic(*inner);
+                let width = *width;
+                (Some(element_ty), self.resolve_vector_width(width, span))
+            } else {
+                self.error(span, "vector aggregate type is not vector");
+                (None, None)
+            };
+        if let Some(expected_len) = expected_len
+            && items.len() != expected_len
+        {
+            self.error(span, "vector aggregate element count does not match width");
+        }
+        self.validate_homogeneous_ordered_items(
+            scope,
+            items,
+            element_ty,
+            OrderedItemErrors {
+                mismatch: "vector aggregate element type mismatch",
+                spread: "vector aggregate spread is unsupported",
+            },
+            span,
+        );
+    }
+
+    fn resolve_vector_width(&mut self, width: IndexId, span: Span) -> Option<usize> {
+        // Width must be a literal here: unlike a runtime-length collection, a vector
+        // constructor fixes the number of lanes before any execution consumer sees it.
+        let IndexExpr::Literal(value) = self.context.types.get_index(width) else {
+            self.error(span, "vector aggregate width is not a literal");
+            return None;
+        };
+        let Ok(value) = usize::try_from(*value) else {
+            self.error(span, "vector aggregate width does not fit this target");
+            return None;
+        };
+        Some(value)
+    }
+
+    fn validate_matrix_aggregate(
+        &mut self,
+        scope: &FunctionScope<'_, '_>,
+        aggregate_ty: MirType,
+        items: &[MirAggregateItem],
+        span: Span,
+    ) {
+        let (element_ty, expected_len) =
+            if let Type::Matrix(inner, shape) = self.type_kind(aggregate_ty) {
+                let element_ty = MirType::semantic(*inner);
+                let shape = *shape;
+                (
+                    Some(element_ty),
+                    self.resolve_matrix_element_count(shape, span),
+                )
+            } else {
+                self.error(span, "matrix aggregate type is not matrix");
+                (None, None)
+            };
+        if let Some(expected_len) = expected_len
+            && items.len() != expected_len
+        {
+            self.error(span, "matrix aggregate element count does not match shape");
+        }
+        self.validate_homogeneous_ordered_items(
+            scope,
+            items,
+            element_ty,
+            OrderedItemErrors {
+                mismatch: "matrix aggregate element type mismatch",
+                spread: "matrix aggregate spread is unsupported",
+            },
+            span,
+        );
+    }
+
+    fn resolve_matrix_element_count(&mut self, shape: IndexId, span: Span) -> Option<usize> {
+        let Some((rows, columns)) =
+            crate::matrix_shape::literal_matrix_shape(shape, self.context.types.as_table())
+        else {
+            self.error(span, "matrix aggregate shape is not literal");
+            return None;
+        };
+        Some(usize::from(rows) * usize::from(columns))
+    }
+
+    fn validate_homogeneous_ordered_items(
+        &mut self,
+        scope: &FunctionScope<'_, '_>,
+        items: &[MirAggregateItem],
+        element_ty: Option<MirType>,
+        errors: OrderedItemErrors,
+        span: Span,
+    ) {
+        for item in items {
+            let (value, is_spread) = unpack_aggregate_item(item);
+            let value_ty = self.validate_operand(scope, value, span);
+            if is_spread {
+                self.error(span, errors.spread);
+                continue;
+            }
+            if let (Some(value_ty), Some(element_ty)) = (value_ty, element_ty) {
+                self.require_assignable_or_fitting_constant(
+                    value,
+                    value_ty,
+                    element_ty,
+                    span,
+                    errors.mismatch,
+                );
+            }
+        }
+    }
+
+    fn validate_ordered_collection_aggregate(
+        &mut self,
+        scope: &FunctionScope<'_, '_>,
+        kind: &MirAggregateKind,
+        aggregate_ty: MirType,
+        items: &[MirAggregateItem],
+        span: Span,
+    ) {
+        let element_ty = self.collection_element_type(kind, aggregate_ty, span);
+        for item in items {
+            let (value, is_spread) = unpack_aggregate_item(item);
+            let value_ty = self.validate_operand(scope, value, span);
+            if is_spread {
+                self.validate_collection_spread(kind, aggregate_ty, element_ty, value_ty, span);
+            } else if let (Some(value_ty), Some(element_ty)) = (value_ty, element_ty) {
+                self.require_assignable_or_fitting_constant(
+                    value,
+                    value_ty,
+                    element_ty,
+                    span,
+                    "aggregate element type mismatch",
+                );
+            }
+        }
+    }
+
+    fn collection_element_type(
+        &mut self,
+        kind: &MirAggregateKind,
+        aggregate_ty: MirType,
+        span: Span,
+    ) -> Option<MirType> {
+        // This shared path checks element types, not collection capacities or set
+        // uniqueness. It admits all the listed collection types for either kind.
+        match self.type_kind(aggregate_ty) {
+            Type::Array(inner)
+            | Type::BoundedArray { element: inner, .. }
+            | Type::RangedArray { element: inner, .. }
+            | Type::Queue(inner)
+            | Type::BoundedQueue { element: inner, .. }
+            | Type::Stack(inner)
+            | Type::BoundedStack { element: inner, .. }
+            | Type::Set(inner) => Some(MirType::semantic(*inner)),
+            Type::Primitive(Primitive::Valor) if matches!(kind, MirAggregateKind::Array) => {
+                // Dynamic array elements have no single expected static type, but
+                // their operands must still be valid in the current function scope.
+                None
+            }
+            _ => {
+                self.error(
+                    span,
+                    "ordered collection aggregate type is not array, queue, stack, or set",
+                );
+                None
+            }
+        }
+    }
+
+    fn validate_collection_spread(
+        &mut self,
+        kind: &MirAggregateKind,
+        aggregate_ty: MirType,
+        element_ty: Option<MirType>,
+        value_ty: Option<MirType>,
+        span: Span,
+    ) {
+        if matches!(kind, MirAggregateKind::Set) {
+            self.error(span, "set aggregate spread is unsupported");
+            return;
+        }
+        let Some(value_ty) = value_ty else {
+            return;
+        };
+        // A spread contributes elements, not the source's capacity.
+        // Comparing whole bounded-array types would reject a compatible
+        // element stream merely because its literal capacity differs.
+        let spread_element = match self.type_kind(value_ty) {
+            Type::Array(inner)
+            | Type::BoundedArray { element: inner, .. }
+            | Type::RangedArray { element: inner, .. }
+                if matches!(kind, MirAggregateKind::Array) =>
+            {
+                Some(MirType::semantic(*inner))
+            }
+            _ => None,
+        };
+        match (spread_element, element_ty) {
+            (Some(spread_element), Some(element_ty)) => {
+                self.require_assignable(
+                    spread_element,
+                    element_ty,
+                    span,
+                    "aggregate spread type mismatch",
+                );
+            }
+            _ => self.require_assignable(
+                value_ty,
+                aggregate_ty,
+                span,
+                "aggregate spread type mismatch",
+            ),
+        }
+    }
+
+    fn validate_map_aggregate(
+        &mut self,
+        scope: &FunctionScope<'_, '_>,
+        aggregate_ty: MirType,
+        items: &[MirKeyValueOperand],
+        span: Span,
+    ) {
+        let (key_ty, value_ty) = match self.type_kind(aggregate_ty) {
+            Type::Map(key, value) | Type::Ledger(key, value) => (
+                Some(MirType::semantic(*key)),
+                Some(MirType::semantic(*value)),
+            ),
+            // Dynamic map-like values have no static key/value contract here; their
+            // operands still need valid IDs and projections, so keep the common walk.
+            Type::Primitive(Primitive::Valor | Primitive::Json) => (None, None),
+            _ => {
+                self.error(span, "map aggregate type is not map");
+                (None, None)
+            }
+        };
+        for item in items {
+            let actual_key_ty = self.validate_operand(scope, &item.key, span);
+            let actual_value_ty = self.validate_operand(scope, &item.value, span);
+            if let (Some(actual_key_ty), Some(key_ty)) = (actual_key_ty, key_ty) {
+                self.require_assignable_or_fitting_constant(
+                    &item.key,
+                    actual_key_ty,
+                    key_ty,
+                    span,
+                    "map aggregate key type mismatch",
+                );
+            }
+            if let (Some(actual_value_ty), Some(value_ty)) = (actual_value_ty, value_ty) {
+                self.require_assignable_or_fitting_constant(
+                    &item.value,
+                    actual_value_ty,
+                    value_ty,
+                    span,
+                    "map aggregate value type mismatch",
+                );
+            }
+        }
+    }
+
+    fn validate_record_aggregate(
+        &mut self,
+        scope: &FunctionScope<'_, '_>,
+        aggregate_ty: MirType,
+        items: &[MirNamedOperand],
+        span: Span,
+    ) {
+        let Type::Record(fields) = self.type_kind(aggregate_ty).clone() else {
+            self.error(span, "record aggregate type is not record");
+            return;
+        };
+        self.validate_record_aggregate_fields(scope, &fields, items, span);
+    }
+
+    fn validate_struct_aggregate(
+        &mut self,
+        scope: &FunctionScope<'_, '_>,
+        def_id: DefId,
+        aggregate_ty: MirType,
+        items: &[MirNamedOperand],
+        span: Span,
+    ) {
+        self.validate_struct_aggregate_type(def_id, aggregate_ty, span);
+        self.validate_named_aggregate_fields(
+            scope,
+            NamedAggregateTarget::Struct(def_id),
+            aggregate_ty,
+            items,
+            span,
+        );
+    }
+
+    fn validate_struct_aggregate_type(&mut self, def_id: DefId, aggregate_ty: MirType, span: Span) {
+        match self.type_kind(aggregate_ty) {
+            Type::Struct(type_def) if *type_def == def_id => {}
+            Type::Struct(_) => {
+                self.error(span, "struct aggregate DefId does not match aggregate type");
+            }
+            // A generic struct construction carries its applied type
+            // (`Box<N>`); the base must still be this struct.
+            Type::Applied(base, _) => {
+                if !matches!(
+                    self.context.types.get(*base),
+                    Type::Struct(type_def) if *type_def == def_id
+                ) {
+                    self.error(span, "struct aggregate type is not struct");
+                }
+            }
+            _ => self.error(span, "struct aggregate type is not struct"),
+        }
+    }
+
+    fn validate_named_variant_aggregate(
+        &mut self,
+        scope: &FunctionScope<'_, '_>,
+        def_id: DefId,
+        aggregate_ty: MirType,
+        items: &[MirNamedOperand],
+        span: Span,
+    ) {
+        self.validate_variant_aggregate_type(def_id, aggregate_ty, span);
+        self.validate_named_aggregate_fields(
+            scope,
+            NamedAggregateTarget::Variant(def_id),
+            aggregate_ty,
+            items,
+            span,
+        );
+    }
+
+    fn validate_ordered_variant_aggregate(
+        &mut self,
+        scope: &FunctionScope<'_, '_>,
+        def_id: DefId,
+        aggregate_ty: MirType,
+        items: &[MirAggregateItem],
+        span: Span,
+    ) {
+        self.validate_variant_aggregate_type(def_id, aggregate_ty, span);
+        self.validate_ordered_variant_payload(scope, def_id, aggregate_ty, items, span);
+    }
+
+    fn validate_variant_aggregate_type(
+        &mut self,
+        def_id: DefId,
+        aggregate_ty: MirType,
+        span: Span,
+    ) {
+        if let Some(enum_def) = self.enum_def_from_type(aggregate_ty) {
+            self.validate_variant_parent(def_id, enum_def, span);
+        } else {
+            self.error(span, "enum variant aggregate type is not enum");
         }
     }
 
@@ -680,26 +891,24 @@ impl Validator<'_, '_> {
 
     /// Check nominal struct or variant fields using a definition-keyed schema.
     ///
-    /// `is_struct` selects the schema and enables struct omission/`Nil` allowances from
+    /// `target` selects the schema and enables struct omission/`Nil` allowances from
     /// `optional_struct_fields`; variants require every declared field. `aggregate_ty` supplies
-    /// applied generic arguments when known; `None` uses raw declaration types. Caller checks
-    /// nominal identity/variant parentage. Errors cover invalid operands, duplicate/unknown/
-    /// missing fields, absent metadata, and type mismatches, accepting fitting integer literals.
+    /// applied generic arguments when the aggregate type is applied. Caller checks nominal
+    /// identity/variant parentage. Errors cover invalid operands, duplicate/unknown/missing
+    /// fields, absent metadata, and type mismatches, accepting fitting integer literals.
     /// Missing schema metadata still permits operand/duplicate checks before one metadata error.
     /// Optionality permits omission but does not evaluate defaults or populate missing fields.
-    pub(crate) fn validate_named_aggregate_fields(
+    fn validate_named_aggregate_fields(
         &mut self,
         scope: &FunctionScope<'_, '_>,
-        def_id: DefId,
-        aggregate_ty: Option<MirType>,
+        target: NamedAggregateTarget,
+        aggregate_ty: MirType,
         items: &[MirNamedOperand],
-        is_struct: bool,
         span: Span,
     ) {
-        let fields = if is_struct {
-            self.context.struct_fields.get(&def_id)
-        } else {
-            self.context.variant_fields.get(&def_id)
+        let fields = match target {
+            NamedAggregateTarget::Struct(def_id) => self.context.struct_fields.get(&def_id),
+            NamedAggregateTarget::Variant(def_id) => self.context.variant_fields.get(&def_id),
         };
 
         let mut seen = FxHashSet::default();
@@ -708,46 +917,23 @@ impl Validator<'_, '_> {
             if !seen.insert(item.name) {
                 self.error(span, "named aggregate field is duplicated");
             }
-
             let Some(fields) = fields else {
                 continue;
             };
-            let Some(expected_ty) = fields.get(&item.name).copied() else {
+            let Some(raw_ty) = fields.get(&item.name).copied() else {
                 self.error(span, "named aggregate references unknown field");
                 continue;
             };
-            // A generic construction's field types must instantiate at the
-            // aggregate's applied arguments; the raw metadata still carries
-            // the declaration's size params.
-            let expected_ty = match (aggregate_ty, is_struct) {
-                (Some(aggregate_ty), true)
-                    if matches!(self.type_kind(aggregate_ty), Type::Applied(..)) =>
-                {
-                    match self.project_field(aggregate_ty, item.name, span) {
-                        Some(ty) => ty,
-                        None => continue,
-                    }
-                }
-                (Some(aggregate_ty), false)
-                    if matches!(self.type_kind(aggregate_ty), Type::Applied(..)) =>
-                {
-                    match self.instantiate_variant_field_ty(aggregate_ty, expected_ty, span) {
-                        Some(ty) => ty,
-                        None => continue,
-                    }
-                }
-                _ => expected_ty,
+            let Some(expected_ty) =
+                self.instantiate_named_field_ty(target, aggregate_ty, item.name, raw_ty, span)
+            else {
+                continue;
             };
-            if is_struct
-                && matches!(item.value, MirOperand::Constant(MirConstant::Nil))
-                && self
-                    .context
-                    .optional_struct_fields
-                    .get(&def_id)
-                    .is_some_and(|optional| optional.contains(&item.name))
+            // Omission is represented either by no field or an explicit nil placeholder.
+            // Consult construction optionality, not just the field's semantic nullability.
+            if matches!(item.value, MirOperand::Constant(MirConstant::Nil))
+                && self.is_optional_struct_field(target, item.name)
             {
-                // Omission is represented either by no field or an explicit nil placeholder.
-                // Consult construction optionality, not just the field's semantic nullability.
                 continue;
             }
             if let Some(value_ty) = value_ty {
@@ -766,19 +952,42 @@ impl Validator<'_, '_> {
             return;
         };
         for field in fields.keys() {
-            if !seen.contains(field) {
-                if is_struct
-                    && self
-                        .context
-                        .optional_struct_fields
-                        .get(&def_id)
-                        .is_some_and(|optional| optional.contains(field))
-                {
-                    continue;
-                }
+            if !seen.contains(field) && !self.is_optional_struct_field(target, *field) {
                 self.error(span, "named aggregate is missing required field");
             }
         }
+    }
+
+    fn instantiate_named_field_ty(
+        &mut self,
+        target: NamedAggregateTarget,
+        aggregate_ty: MirType,
+        field_name: Symbol,
+        raw_ty: MirType,
+        span: Span,
+    ) -> Option<MirType> {
+        // A generic construction's field types must instantiate at the
+        // aggregate's applied arguments; the raw metadata still carries
+        // the declaration's size params.
+        if !matches!(self.type_kind(aggregate_ty), Type::Applied(..)) {
+            return Some(raw_ty);
+        }
+        match target {
+            NamedAggregateTarget::Struct(_) => self.project_field(aggregate_ty, field_name, span),
+            NamedAggregateTarget::Variant(_) => {
+                self.instantiate_variant_field_ty(aggregate_ty, raw_ty, span)
+            }
+        }
+    }
+
+    fn is_optional_struct_field(&self, target: NamedAggregateTarget, field_name: Symbol) -> bool {
+        let NamedAggregateTarget::Struct(def_id) = target else {
+            return false;
+        };
+        self.context
+            .optional_struct_fields
+            .get(&def_id)
+            .is_some_and(|optional| optional.contains(&field_name))
     }
 
     /// Check positional variant payload arity/types against declaration-order field metadata.
@@ -798,17 +1007,7 @@ impl Validator<'_, '_> {
         let Some(fields) = self.context.variant_fields.get(&def_id).cloned() else {
             // No declared payload metadata to check against; still validate
             // every operand (and reject a positional spread).
-            for item in items {
-                match item {
-                    MirAggregateItem::Operand(value) => {
-                        self.validate_operand(scope, value, span);
-                    }
-                    MirAggregateItem::Spread(value) => {
-                        self.validate_operand(scope, value, span);
-                        self.error(span, "enum variant aggregate spread is unsupported");
-                    }
-                }
-            }
+            self.validate_untyped_variant_payload(scope, items, span);
             return;
         };
         let Some(field_tys) = self.variant_payload_field_tys(def_id, &fields, span) else {
@@ -825,10 +1024,7 @@ impl Validator<'_, '_> {
             );
         }
         for (i, item) in items.iter().enumerate() {
-            let (value, is_spread) = match item {
-                MirAggregateItem::Operand(value) => (value, false),
-                MirAggregateItem::Spread(value) => (value, true),
-            };
+            let (value, is_spread) = unpack_aggregate_item(item);
             let value_ty = self.validate_operand(scope, value, span);
             if is_spread {
                 self.error(span, "enum variant aggregate spread is unsupported");
@@ -839,13 +1035,10 @@ impl Validator<'_, '_> {
             };
             // A generic construction's payload field types instantiate at the
             // aggregate's applied arguments, as in the named-variant path.
-            let expected_ty = if matches!(self.type_kind(aggregate_ty), Type::Applied(..)) {
-                match self.instantiate_variant_field_ty(aggregate_ty, raw_field_ty, span) {
-                    Some(ty) => ty,
-                    None => continue,
-                }
-            } else {
-                raw_field_ty
+            let Some(expected_ty) =
+                self.instantiate_variant_field_ty(aggregate_ty, raw_field_ty, span)
+            else {
+                continue;
             };
             if let Some(value_ty) = value_ty {
                 self.require_assignable_or_fitting_constant(
@@ -855,6 +1048,21 @@ impl Validator<'_, '_> {
                     span,
                     "enum variant aggregate element type mismatch",
                 );
+            }
+        }
+    }
+
+    fn validate_untyped_variant_payload(
+        &mut self,
+        scope: &FunctionScope<'_, '_>,
+        items: &[MirAggregateItem],
+        span: Span,
+    ) {
+        for item in items {
+            let (value, is_spread) = unpack_aggregate_item(item);
+            self.validate_operand(scope, value, span);
+            if is_spread {
+                self.error(span, "enum variant aggregate spread is unsupported");
             }
         }
     }
@@ -905,9 +1113,10 @@ impl Validator<'_, '_> {
         raw_field_ty: MirType,
         span: Span,
     ) -> Option<MirType> {
-        let Type::Applied(base, args) = self.type_kind(aggregate_ty).clone() else {
+        let Type::Applied(base, args) = self.type_kind(aggregate_ty) else {
             return Some(raw_field_ty);
         };
+        let (base, args) = (*base, args.clone());
         let Type::Enum(enum_def) = self.context.types.get(base) else {
             return Some(raw_field_ty);
         };
