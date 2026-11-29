@@ -94,18 +94,18 @@ impl FunctionLower<'_, '_> {
     pub(super) fn declare(&mut self, slot: Slot, rep: Rep, ty: MirType) {
         if let Some(cl) = rep.cl_type() {
             let variable = self.builder.declare_var(cl);
-            self.slots.insert(slot, (variable, rep));
+            self.slots.declare_value(slot, variable, rep, ty);
             if rep == Rep::Tensor {
-                self.tensor_slots.push(slot);
+                self.device.roots.register_tensor_slot(slot);
             } else if rep == Rep::Tuple
                 && super::device::tuple_tensor_payload(self.state.input.types, ty.semantic_id())
             {
-                self.tuple_slots.push(variable);
+                self.device.roots.register_tuple_slot(variable);
             }
         } else {
             let variable = self.builder.declare_var(types::I8);
-            self.slots.insert(slot, (variable, Rep::Unit));
-            self.unit_variables.insert(variable.as_u32());
+            self.slots
+                .declare_unit(slot, variable, variable.as_u32(), ty);
         }
     }
 
@@ -141,8 +141,7 @@ impl FunctionLower<'_, '_> {
     /// Require declared function-local storage; missing slots decline.
     pub(super) fn slot(&self, slot: Slot) -> Lowered<(Variable, Rep)> {
         self.slots
-            .get(&slot)
-            .copied()
+            .get(slot)
             .ok_or_else(|| Decline::new(format!("undeclared storage slot {slot:?}")))
     }
 
@@ -162,7 +161,7 @@ impl FunctionLower<'_, '_> {
 
     /// Cache a function-local import reference, not a module declaration ID.
     pub(super) fn runtime_ref(&mut self, symbol: &RuntimeSymbol) -> Lowered<FuncRef> {
-        if let Some(found) = self.refs.get(symbol.name) {
+        if let Some(found) = self.call_refs.runtime.get(symbol.name) {
             return Ok(*found);
         }
         let id = self.state.runtime_id(symbol)?;
@@ -170,13 +169,13 @@ impl FunctionLower<'_, '_> {
             .state
             .module
             .declare_func_in_func(id, self.builder.func);
-        self.refs.insert(symbol.name, reference);
+        self.call_refs.runtime.insert(symbol.name, reference);
         Ok(reference)
     }
 
     /// Cache a reference, queuing newly discovered callees.
     pub(super) fn function_ref(&mut self, id: MirFunctionId) -> Lowered<FuncRef> {
-        if let Some(found) = self.function_refs.get(&id) {
+        if let Some(found) = self.call_refs.functions.get(&id) {
             return Ok(*found);
         }
         let func_id = self.state.function_id(id)?;
@@ -184,7 +183,7 @@ impl FunctionLower<'_, '_> {
             .state
             .module
             .declare_func_in_func(func_id, self.builder.func);
-        self.function_refs.insert(id, reference);
+        self.call_refs.functions.insert(id, reference);
         Ok(reference)
     }
 
@@ -200,7 +199,7 @@ impl FunctionLower<'_, '_> {
                     (Some(self.builder.ins().iconst(types::I64, value)), Rep::Int)
                 } else {
                     let constant = self.wide_const(i128::from(*value));
-                    self.huge.insert(constant);
+                    self.int_carriers.record_huge_value(constant);
                     (Some(constant), Rep::Int)
                 }
             }
@@ -313,7 +312,7 @@ impl FunctionLower<'_, '_> {
     ) -> Lowered<Option<Value>> {
         let reference = self.runtime_ref(symbol)?;
         let mut values = Vec::with_capacity(args.len() + 1);
-        values.push(self.arena.expect("arena entry parameter"));
+        values.push(self.abi.arena());
         values.extend_from_slice(args);
         let call = self.builder.ins().call(reference, &values);
         Ok(self.builder.inst_results(call).first().copied())
@@ -337,7 +336,7 @@ impl FunctionLower<'_, '_> {
     /// plain libm name; host runtime declarations prepend the arena, this
     /// does not.
     pub(super) fn libm_unary_ref(&mut self, name: &'static str) -> Lowered<FuncRef> {
-        if let Some(found) = self.refs.get(name) {
+        if let Some(found) = self.call_refs.runtime.get(name) {
             return Ok(*found);
         }
         let mut signature = self.state.module.make_signature();
@@ -352,7 +351,7 @@ impl FunctionLower<'_, '_> {
             .state
             .module
             .declare_func_in_func(id, self.builder.func);
-        self.refs.insert(name, reference);
+        self.call_refs.runtime.insert(name, reference);
         Ok(reference)
     }
 
@@ -670,9 +669,9 @@ impl FunctionLower<'_, '_> {
 
     /// Apply projections to semantic types, not overridden carriers.
     pub(super) fn place_type(&self, place: &MirPlace) -> Lowered<MirType> {
-        let mut ty = *self
-            .slot_tys
-            .get(&Self::base_slot(place))
+        let mut ty = self
+            .slots
+            .ty(Self::base_slot(place))
             .ok_or_else(|| Decline::new("undeclared storage slot"))?;
         for projection in &place.projections {
             ty = self.projected_type(ty, projection)?;
@@ -685,9 +684,8 @@ impl FunctionLower<'_, '_> {
         match operand {
             MirOperand::Place(place) => self.place_type(place),
             MirOperand::Temp(id) => self
-                .slot_tys
-                .get(&Slot::Temp(*id))
-                .copied()
+                .slots
+                .ty(Slot::Temp(*id))
                 .ok_or_else(|| Decline::new("undeclared storage slot")),
             _ => Err(Decline::new("operand type unknown")),
         }

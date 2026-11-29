@@ -29,8 +29,8 @@ use super::{
     AbiParam, Decline, FuncId, FunctionBuilder, FunctionBuilderContext, FunctionLower, InstBuilder,
     Lowered, MirAggregate, MirAggregateFields, MirAggregateItem, MirAggregateKind, MirCaptureMode,
     MirClosureEnvironment, MirClosureEnvironmentId, MirFunction, MirFunctionId, MirPlace,
-    MirPlaceBase, MirStatement, MirStatementKind, MirTempId, MirType, Module, ModuleState, Rep,
-    Slot, Type, Value, abi, cranelift_error, param_value_type, rep_of, resolve, types,
+    MirPlaceBase, MirStatement, MirStatementKind, MirType, Module, ModuleState, Rep, Slot, Type,
+    Value, abi, cranelift_error, param_value_type, rep_of, resolve, types,
 };
 
 /// Find a body's capture metadata by program-local function ID, returning an owned copy.
@@ -311,7 +311,7 @@ impl FunctionLower<'_, '_> {
             abi_signature.returns.push(AbiParam::new(cl));
         }
         let mut values = Vec::with_capacity(args.len() + 2);
-        values.push(self.arena.expect("arena entry parameter"));
+        values.push(self.abi.arena());
         values.push(environment);
         let returns = self.call_arguments(&flags, args, &wanted, None, &mut values)?;
         let signature_ref = self.builder.import_signature(abi_signature);
@@ -346,21 +346,9 @@ impl FunctionLower<'_, '_> {
         let ty = self.place_type(destination)?;
         let rep = rep_of(self.state.input.types, ty)?;
         // Stay above declared and previously synthesized temporaries, including unused MIR slots.
-        let scratch = MirTempId(
-            self.slots
-                .keys()
-                .filter_map(|slot| match slot {
-                    Slot::Temp(id) => Some(id.0 + 1),
-                    Slot::Local(_) => None,
-                })
-                .max()
-                .unwrap_or(0)
-                .max(self.scratch_floor),
-        );
-        self.scratch_floor = scratch.0 + 1;
+        let scratch = self.slots.allocate_scratch_temp();
         let slot = Slot::Temp(scratch);
         self.declare(slot, rep, ty);
-        self.slot_tys.insert(slot, ty);
         let target = MirPlace {
             base: MirPlaceBase::Temp(scratch),
             projections: Vec::new(),

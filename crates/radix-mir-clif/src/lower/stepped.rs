@@ -364,7 +364,7 @@ impl FunctionLower<'_, '_> {
                 self.builder.def_var(variable, zero);
             }
             let [handle, pulled, pending, current, failed, error_bits, env] = variables;
-            self.stepped.insert(
+            self.protocol.stepped.insert(
                 temp,
                 SteppedCursor {
                     handle,
@@ -397,7 +397,7 @@ impl FunctionLower<'_, '_> {
 
     /// The stepped cursor a projection-free temp place names, if this function lowers it lazily.
     fn stepped_temp(&self, place: &MirPlace) -> Option<MirTempId> {
-        temp_base(place).filter(|temp| self.stepped.contains_key(temp))
+        temp_base(place).filter(|temp| self.protocol.stepped.contains_key(temp))
     }
 
     /// Start the producer of a stepped walk: finish the producer this stream started on an
@@ -464,7 +464,7 @@ impl FunctionLower<'_, '_> {
                 )
             })
             .collect::<Lowered<_>>()?;
-        let cursor = &self.stepped[&temp];
+        let cursor = &self.protocol.stepped[&temp];
         let (handle, pulled, pending, current, failed, error_bits, env_var) = (
             cursor.handle,
             cursor.pulled,
@@ -504,7 +504,7 @@ impl FunctionLower<'_, '_> {
         let env = self.builder.ins().stack_addr(pointer, slot, 0);
         self.builder.def_var(env_var, env);
         let flags = MemFlagsData::new();
-        let arena = self.arena.expect("arena entry parameter");
+        let arena = self.abi.arena();
         self.builder.ins().store(flags, arena, env, 0);
         let mut position = 0usize;
         for (arg, want) in args.iter().zip(params) {
@@ -559,7 +559,7 @@ impl FunctionLower<'_, '_> {
         let Some(temp) = self.stepped_temp(place) else {
             return Ok(None);
         };
-        let cursor = &self.stepped[&temp];
+        let cursor = &self.protocol.stepped[&temp];
         let (handle, pulled, pending, current, failed, error_bits, env_var) = (
             cursor.handle,
             cursor.pulled,
@@ -644,8 +644,9 @@ impl FunctionLower<'_, '_> {
 
     /// Read a stepped walk's element: the value the last `Length` pulled, now marked read.
     pub(super) fn stepped_cursor_read(&mut self, place: &MirPlace) -> Option<(Value, Rep)> {
-        let temp = element_read_temp(place).filter(|temp| self.stepped.contains_key(temp))?;
-        let cursor = &self.stepped[&temp];
+        let temp =
+            element_read_temp(place).filter(|temp| self.protocol.stepped.contains_key(temp))?;
+        let cursor = &self.protocol.stepped[&temp];
         let (pending, current, element) = (cursor.pending, cursor.current, cursor.element);
         let zero = self.builder.ins().iconst(types::I64, 0);
         self.builder.def_var(pending, zero);
@@ -655,7 +656,12 @@ impl FunctionLower<'_, '_> {
 
     /// Cancel every producer this function may still hold, on each returning path.
     pub(super) fn finish_stepped_cursors(&mut self) -> Lowered<()> {
-        let handles: Vec<Variable> = self.stepped.values().map(|cursor| cursor.handle).collect();
+        let handles: Vec<Variable> = self
+            .protocol
+            .stepped
+            .values()
+            .map(|cursor| cursor.handle)
+            .collect();
         for handle in handles {
             let live = self.builder.use_var(handle);
             self.call_runtime(&abi::PRODUCER_FINISH, &[live])?;
@@ -675,13 +681,13 @@ impl FunctionLower<'_, '_> {
     ) -> Lowered<Option<()>> {
         let temp = match operand {
             MirOperand::Place(place) if place.projections.is_empty() => self.stepped_temp(place),
-            MirOperand::Temp(temp) if self.stepped.contains_key(temp) => Some(*temp),
+            MirOperand::Temp(temp) if self.protocol.stepped.contains_key(temp) => Some(*temp),
             _ => None,
         };
         let Some(temp) = temp else {
             return Ok(None);
         };
-        let cursor = &self.stepped[&temp];
+        let cursor = &self.protocol.stepped[&temp];
         let (failed, error_bits, error_rep) = (cursor.failed, cursor.error_bits, cursor.error_rep);
         let ok_target = self.block(ok_block)?;
         let error_target = self.block(error_block)?;

@@ -755,10 +755,11 @@ impl FunctionLower<'_, '_> {
         cap: bool,
     ) -> Lowered<(Value, Rep)> {
         // A none test reads an optional parameter's box, not its unwrapped value.
-        let previous = self.raw_optional_read;
-        self.raw_optional_read |= matches!(op, MirUnOp::IsNil | MirUnOp::IsNotNil);
+        let previous = self
+            .optional_reads
+            .enter_raw_if(matches!(op, MirUnOp::IsNil | MirUnOp::IsNotNil));
         let read = self.scalar_wide(operand);
-        self.raw_optional_read = previous;
+        self.optional_reads.restore(previous);
         let (value, rep) = read?;
         if rep == Rep::Tensor
             && let Some(operation) = tensor_unary_map_code(op)
@@ -1626,9 +1627,7 @@ impl FunctionLower<'_, '_> {
             .ins()
             .iconst(types::I64, i64::try_from(message.len()).unwrap_or(0));
         let reference = self.runtime_ref(&abi::TRAP)?;
-        let arena = self
-            .arena
-            .ok_or_else(|| Decline::new("arena entry parameter"))?;
+        let arena = self.abi.arena();
         self.builder
             .ins()
             .call(reference, &[arena, pointer, length]);

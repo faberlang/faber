@@ -25,7 +25,6 @@ impl FunctionLower<'_, '_> {
     ) -> Lowered<()> {
         let table = self.state.input.types;
         let (cells, environments) = closure::construction_slots(function);
-        self.cells = cells;
         // The exact-value plan for `b64 ↦ u64` conversions: its slots stay `I128`, so a pattern
         // above `i64::MAX` is never narrowed. Saturating `u64` locals and temporaries also use
         // `I128` slots, preserving the full clamp endpoint `u64::MAX`. A slot that cannot be
@@ -33,19 +32,18 @@ impl FunctionLower<'_, '_> {
         let environment_local = environment
             .as_ref()
             .map(|environment| environment.environment_local);
-        self.pattern_return = self.state.patterns.returns(function.id);
+        let pattern_return = self.state.patterns.returns(function.id);
         let (wide_temps, bit_plan) = bit_pattern_plan(
             table,
             function,
-            &self.cells,
+            &cells,
             &environments,
             environment_local,
             &self.state.patterns,
-            self.pattern_return,
+            pattern_return,
         );
-        self.bit_pattern_ok = bit_plan.is_some();
-        let bit_plan = bit_plan.unwrap_or_default();
-        self.pattern_slots.clone_from(&bit_plan);
+        self.int_carriers
+            .install_bit_pattern(bit_plan, pattern_return);
         let mut unsigned_literal_slots = FxHashSet::default();
         // Parameter bindings keep their ABI carrier; mutable parameters also copy that carrier
         // back through the saved address. A wide local declaration would mismatch both paths.
@@ -76,10 +74,10 @@ impl FunctionLower<'_, '_> {
                     Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)
                 )
             {
-                self.mutable_u64_params.insert(param.local);
+                self.int_carriers.mark_mutable_u64_param(param.local);
             }
             if self.state.patterns.param(function.id, index) {
-                self.pattern_params.insert(param.local);
+                self.int_carriers.mark_pattern_param(param.local);
             }
             if self
                 .state
@@ -88,7 +86,7 @@ impl FunctionLower<'_, '_> {
                 .optional_params
                 .contains_key(&(function.id, index))
             {
-                self.optional_param_locals.insert(param.local, param.ty);
+                self.optional_reads.register_param(param.local, param.ty);
             }
         }
         for local in &function.locals {
@@ -108,22 +106,19 @@ impl FunctionLower<'_, '_> {
                 resolve(table, declared.semantic_id()),
                 Type::SaturatingWord(NumericWidth::U64)
             );
-            if bit_plan.contains(&slot)
+            if self.int_carriers.is_pattern_slot(slot)
                 || (saturating_u64
                     && !parameter_locals.contains(&local.id)
-                    && !self.cells.contains(&slot)
+                    && !cells.contains(&slot)
                     && !env_slot)
-                || (unsigned_literal_slots.contains(&slot)
-                    && !self.cells.contains(&slot)
-                    && !env_slot)
+                || (unsigned_literal_slots.contains(&slot) && !cells.contains(&slot) && !env_slot)
             {
                 let variable = self.builder.declare_var(types::I128);
-                self.slots.insert(slot, (variable, Rep::Int));
-                self.slot_tys.insert(slot, declared);
-                self.wide_slots.insert(slot);
+                self.slots.declare_value(slot, variable, Rep::Int, declared);
+                self.int_carriers.mark_wide_slot(slot);
                 continue;
             }
-            let rep = if self.cells.contains(&slot) {
+            let rep = if cells.contains(&slot) {
                 Rep::List
             } else if env_slot {
                 Rep::Record
@@ -131,7 +126,6 @@ impl FunctionLower<'_, '_> {
                 rep_of(table, declared)?
             };
             self.declare(slot, rep, declared);
-            self.slot_tys.insert(slot, declared);
         }
         // EDGE: an omitted bare-optional argument is staged as `%t = const nil` in a temp typed
         // by the parameter's plain type; that temp holds none, so it lives as an optional box.
@@ -164,16 +158,15 @@ impl FunctionLower<'_, '_> {
             if (wide_temps.contains(&temp.id)
                 || unsigned_literal_slots.contains(&slot)
                 || saturating_u64)
-                && !self.cells.contains(&slot)
+                && !cells.contains(&slot)
                 && !environments.contains(&slot)
             {
                 let variable = self.builder.declare_var(types::I128);
-                self.slots.insert(slot, (variable, Rep::Int));
-                self.slot_tys.insert(slot, temp.ty);
-                self.wide_slots.insert(slot);
+                self.slots.declare_value(slot, variable, Rep::Int, temp.ty);
+                self.int_carriers.mark_wide_slot(slot);
                 continue;
             }
-            let rep = if self.cells.contains(&slot) {
+            let rep = if cells.contains(&slot) {
                 Rep::List
             } else if environments.contains(&slot) {
                 Rep::Record
@@ -183,7 +176,6 @@ impl FunctionLower<'_, '_> {
                 rep_of(table, temp.ty)?
             };
             self.declare(slot, rep, temp.ty);
-            self.slot_tys.insert(slot, temp.ty);
         }
         Ok(())
     }
@@ -218,10 +210,7 @@ impl FunctionLower<'_, '_> {
         environment: Option<&MirClosureEnvironment>,
     ) -> Lowered<()> {
         let table = self.state.input.types;
-        let mut cursor = 1 + usize::from(function.is_generator);
-        if function.is_generator {
-            self.collector = Some(self.builder.block_params(entry)[1]);
-        }
+        let mut cursor = self.abi.user_param_offset();
         if let Some(environment) = &environment {
             let value = self.builder.block_params(entry)[cursor];
             let (variable, _) = self.slot(Slot::Local(environment.environment_local))?;
@@ -243,25 +232,25 @@ impl FunctionLower<'_, '_> {
                 self.builder.def_var(address, value);
                 let loaded = self.builder.ins().load(cl, MemFlagsData::new(), value, 0);
                 self.builder.def_var(variable, loaded);
-                self.pointer_params
-                    .push((Slot::Local(param.local), address));
+                self.slots
+                    .push_pointer_param(Slot::Local(param.local), address);
             } else {
                 self.builder.def_var(variable, value);
             }
         }
-        for (slot, (variable, rep)) in &self.slots.clone() {
-            let is_param = matches!(slot, Slot::Local(id) if function.params.iter().any(|param| param.local == *id)
-                || environment.as_ref().is_some_and(|environment| environment.environment_local == *id));
+        for (slot, variable, rep) in self.slots.bindings_snapshot() {
+            let is_param = matches!(slot, Slot::Local(id) if function.params.iter().any(|param| param.local == id)
+                || environment.as_ref().is_some_and(|environment| environment.environment_local == id));
             if is_param {
                 continue;
             }
-            let zero = if self.wide_slots.contains(slot) {
+            let zero = if self.int_carriers.is_wide_slot(slot) {
                 Some(self.wide_zero())
             } else {
-                self.zero(*rep)
+                self.zero(rep)
             };
             if let Some(zero) = zero {
-                self.builder.def_var(*variable, zero);
+                self.builder.def_var(variable, zero);
             }
         }
 
@@ -319,7 +308,7 @@ impl FunctionLower<'_, '_> {
                         && place.projections.is_empty()
                         && let MirPlaceBase::Temp(id) = place.base
                     {
-                        self.recovery_regions.entry(id).or_insert(block.id);
+                        self.cfg.record_recovery_region(id, block.id);
                     }
                 }
             }
@@ -343,7 +332,7 @@ impl FunctionLower<'_, '_> {
                     let Some(MirOperand::Temp(id)) = &conversion.recovery else {
                         continue;
                     };
-                    let Some(entry) = self.recovery_regions.get(id).copied() else {
+                    let Some(entry) = self.cfg.recovery_region_id(*id) else {
                         continue;
                     };
                     for member in closure_from(vec![entry], &main) {

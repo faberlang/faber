@@ -189,7 +189,7 @@ impl FunctionLower<'_, '_> {
     ) -> Lowered<()> {
         let element = self.element_type(self.operand_type(receiver)?)?;
         let wide_destination =
-            destination.is_some_and(|place| self.wide_slots.contains(&Self::base_slot(place)));
+            destination.is_some_and(|place| self.int_carriers.is_wide_slot(Self::base_slot(place)));
         let result = match rep_of(self.state.input.types, element)? {
             Rep::Int
                 if matches!(

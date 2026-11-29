@@ -99,7 +99,7 @@ impl FunctionLower<'_, '_> {
         let (handle, _rep) = self.scalar(argument)?;
         let region = self.recovery_region(conversion);
         let crossing = conversion.recovery.is_none();
-        if crossing && !matches!(self.error_rep, None | Some(Rep::Opt | Rep::Text)) {
+        if crossing && !self.abi.error_exit().accepts_sermo_crossing() {
             return Err(crate::lower::decline_not_yet!(
                 "sermo_fault_channel",
                 "sermo fault channel"
@@ -247,8 +247,7 @@ impl FunctionLower<'_, '_> {
         let MirOperand::Temp(id) = conversion.recovery.as_ref()? else {
             return None;
         };
-        let region = self.recovery_regions.get(id)?;
-        self.blocks.get(region).copied()
+        self.cfg.recovery_block(*id)
     }
 
     /// Enter detached recovery on failure; its tail assigns the result and joins success.
@@ -322,7 +321,7 @@ impl FunctionLower<'_, '_> {
         let next = self.builder.create_block();
         self.builder.ins().brif(failed, fault, &[], next, &[]);
         self.builder.switch_to_block(fault);
-        match self.error_rep {
+        match self.abi.error_rep() {
             Some(Rep::Opt) => {
                 let record = self
                     .call_runtime(&abi::SERMO_FAULT_RECORD, &[handle])?
@@ -369,8 +368,8 @@ impl FunctionLower<'_, '_> {
     pub(super) fn error_return_bits(&mut self, payload: Value) -> Lowered<()> {
         self.write_back_pointer_params()?;
         let mut results = vec![self.builder.ins().iconst(types::I8, 1)];
-        if self.function_kind != super::FunctionKind::Generator
-            && let Some(zero) = self.zero(self.ret_rep)
+        if !self.abi.is_generator()
+            && let Some(zero) = self.zero(self.abi.ret_rep())
         {
             results.push(zero);
         }

@@ -535,31 +535,23 @@ impl FunctionLower<'_, '_> {
             }
             Rep::Int => {
                 let reference = self.runtime_ref(&abi::PRINT_I64)?;
-                self.builder.ins().call(
-                    reference,
-                    &[self.arena.expect("arena entry parameter"), stream, value],
-                );
+                self.builder
+                    .ins()
+                    .call(reference, &[self.abi.arena(), stream, value]);
             }
             Rep::Float => {
                 let reference = self.runtime_ref(&abi::PRINT_F64)?;
                 let narrow = self.float_narrow(argument);
                 let narrow = self.builder.ins().iconst(types::I32, narrow);
-                self.builder.ins().call(
-                    reference,
-                    &[
-                        self.arena.expect("arena entry parameter"),
-                        stream,
-                        value,
-                        narrow,
-                    ],
-                );
+                self.builder
+                    .ins()
+                    .call(reference, &[self.abi.arena(), stream, value, narrow]);
             }
             Rep::Bool => {
                 let reference = self.runtime_ref(&abi::PRINT_BOOL)?;
-                self.builder.ins().call(
-                    reference,
-                    &[self.arena.expect("arena entry parameter"), stream, value],
-                );
+                self.builder
+                    .ins()
+                    .call(reference, &[self.abi.arena(), stream, value]);
             }
             Rep::Bits(width) => {
                 let bits = self
@@ -567,24 +559,17 @@ impl FunctionLower<'_, '_> {
                     .ins()
                     .iconst(types::I32, i64::from(width.bits()));
                 let reference = self.runtime_ref(&abi::PRINT_BITS)?;
-                self.builder.ins().call(
-                    reference,
-                    &[
-                        self.arena.expect("arena entry parameter"),
-                        stream,
-                        value,
-                        bits,
-                    ],
-                );
+                self.builder
+                    .ins()
+                    .call(reference, &[self.abi.arena(), stream, value, bits]);
             }
             Rep::Tuple => {
                 let ty = self.operand_type(argument)?;
                 let text = self.tuple_or_interval_text(value, ty.semantic_id())?;
                 let reference = self.runtime_ref(&abi::PRINT_TEXT)?;
-                self.builder.ins().call(
-                    reference,
-                    &[self.arena.expect("arena entry parameter"), stream, text],
-                );
+                self.builder
+                    .ins()
+                    .call(reference, &[self.abi.arena(), stream, text]);
             }
             Rep::List | Rep::Tensor => {
                 // Tensor output has the same flat row-major display as a list. The barrier
@@ -604,22 +589,15 @@ impl FunctionLower<'_, '_> {
                 };
                 let mode = self.builder.ins().iconst(types::I32, i64::from(dynamic));
                 let reference = self.runtime_ref(&abi::PRINT_LIST)?;
-                self.builder.ins().call(
-                    reference,
-                    &[
-                        self.arena.expect("arena entry parameter"),
-                        stream,
-                        value,
-                        mode,
-                    ],
-                );
+                self.builder
+                    .ins()
+                    .call(reference, &[self.abi.arena(), stream, value, mode]);
             }
             Rep::Record => {
                 let reference = self.runtime_ref(&abi::PRINT_RECORD)?;
-                self.builder.ins().call(
-                    reference,
-                    &[self.arena.expect("arena entry parameter"), stream, value],
-                );
+                self.builder
+                    .ins()
+                    .call(reference, &[self.abi.arena(), stream, value]);
             }
             Rep::Opt
                 if let Ok(ty) = self.operand_type(argument)
@@ -627,51 +605,36 @@ impl FunctionLower<'_, '_> {
             {
                 let text = self.optional_interval_text(value, step)?;
                 let reference = self.runtime_ref(&abi::PRINT_TEXT)?;
-                self.builder.ins().call(
-                    reference,
-                    &[self.arena.expect("arena entry parameter"), stream, text],
-                );
+                self.builder
+                    .ins()
+                    .call(reference, &[self.abi.arena(), stream, text]);
             }
             Rep::Opt => {
                 let mode = self.builder.ins().iconst(types::I32, i64::from(dynamic));
                 let reference = self.runtime_ref(&abi::PRINT_OPT)?;
-                self.builder.ins().call(
-                    reference,
-                    &[
-                        self.arena.expect("arena entry parameter"),
-                        stream,
-                        value,
-                        mode,
-                    ],
-                );
+                self.builder
+                    .ins()
+                    .call(reference, &[self.abi.arena(), stream, value, mode]);
             }
             Rep::Map | Rep::Set => {
                 let mode = self.builder.ins().iconst(types::I32, i64::from(dynamic));
                 let reference = self.runtime_ref(&abi::PRINT_MAP)?;
-                self.builder.ins().call(
-                    reference,
-                    &[
-                        self.arena.expect("arena entry parameter"),
-                        stream,
-                        value,
-                        mode,
-                    ],
-                );
+                self.builder
+                    .ins()
+                    .call(reference, &[self.abi.arena(), stream, value, mode]);
             }
             Rep::Regex | Rep::Match | Rep::Dec | Rep::Inf | Rep::Ins => {
                 let text = self.render_text(value, rep)?;
                 let reference = self.runtime_ref(&abi::PRINT_TEXT)?;
-                self.builder.ins().call(
-                    reference,
-                    &[self.arena.expect("arena entry parameter"), stream, text],
-                );
+                self.builder
+                    .ins()
+                    .call(reference, &[self.abi.arena(), stream, text]);
             }
             Rep::Text | Rep::Char => {
                 let reference = self.runtime_ref(&abi::PRINT_TEXT)?;
-                self.builder.ins().call(
-                    reference,
-                    &[self.arena.expect("arena entry parameter"), stream, value],
-                );
+                self.builder
+                    .ins()
+                    .call(reference, &[self.abi.arena(), stream, value]);
             }
             Rep::Func => {
                 return Err(crate::lower::decline_not_yet!(
@@ -685,18 +648,15 @@ impl FunctionLower<'_, '_> {
                     .call_runtime(&abi::WORDS_TO_HEX, &[value])?
                     .ok_or_else(|| Decline::new("words print text"))?;
                 let reference = self.runtime_ref(&abi::PRINT_TEXT)?;
-                self.builder.ins().call(
-                    reference,
-                    &[self.arena.expect("arena entry parameter"), stream, text],
-                );
+                self.builder
+                    .ins()
+                    .call(reference, &[self.abi.arena(), stream, text]);
             }
             Rep::Complex => {
                 let text = self
                     .call_runtime(&abi::COMPLEX_TO_TEXT, &[value])?
                     .ok_or_else(|| Decline::new("complex print text"))?;
-                let arena = self
-                    .arena
-                    .ok_or_else(|| Decline::new("arena entry parameter"))?;
+                let arena = self.abi.arena();
                 let reference = self.runtime_ref(&abi::PRINT_TEXT)?;
                 self.builder.ins().call(reference, &[arena, stream, text]);
             }

@@ -317,12 +317,14 @@ impl FunctionLower<'_, '_> {
         }
         if let Some(destination) = destination
             && self.state.patterns.returns(id)
-            && !self.pattern_slots.contains(&Self::base_slot(destination))
+            && !self
+                .int_carriers
+                .is_pattern_slot(Self::base_slot(destination))
         {
             return Err(Decline::new("u64 call result without exact flow"));
         }
         let mut values = Vec::with_capacity(args.len() + 2);
-        values.push(self.arena.expect("arena entry parameter"));
+        values.push(self.abi.arena());
         values.extend(environment);
         let by_address = self.address_flags(id);
         let returns = self.call_arguments(&by_address, args, &params, Some(id), &mut values)?;
@@ -406,7 +408,7 @@ impl FunctionLower<'_, '_> {
         let result_rep = rep_of(self.state.input.types, function.return_ty)?;
         let reference = self.function_ref(id)?;
         let mut values = Vec::with_capacity(args.len() + 2);
-        values.push(self.arena.expect("arena entry parameter"));
+        values.push(self.abi.arena());
         let by_address = self.address_flags(id);
         let returns = self.call_arguments(&by_address, args, &params, Some(id), &mut values)?;
         self.publish_tensors();
@@ -419,7 +421,7 @@ impl FunctionLower<'_, '_> {
     /// A call result stored in an exact slot: the callee handed over a `u64` pattern, which the
     /// slot holds zero-extended.
     fn pattern_result(&mut self, destination: &MirPlace, result: Value) -> Value {
-        if !self.is_wide(result) && self.wide_slots.contains(&Self::base_slot(destination)) {
+        if !self.is_wide(result) && self.int_carriers.is_wide_slot(Self::base_slot(destination)) {
             self.builder.ins().uextend(types::I128, result)
         } else {
             result
@@ -456,10 +458,7 @@ impl FunctionLower<'_, '_> {
             .collect::<Lowered<Vec<_>>>()?;
         let reference = self.function_ref(prelaunch_id)?;
         let mut values = Vec::with_capacity(args.len() + 1);
-        values.push(
-            self.arena
-                .ok_or_else(|| Decline::new("arena entry parameter"))?,
-        );
+        values.push(self.abi.arena());
         let by_address = vec![false; param_reps.len()];
         let _staged = self.call_arguments(
             &by_address,
@@ -524,7 +523,7 @@ impl FunctionLower<'_, '_> {
         };
         let error_target = self.block(error_block)?;
         let call_block = self.builder.create_block();
-        if let Some(shape_error) = self.pending_shape_error.take() {
+        if let Some(shape_error) = self.device.shape_error.take_for_try_call() {
             let error_branch = self.builder.create_block();
             let zero = self.builder.ins().iconst(types::I64, 0);
             let failed = self.builder.ins().icmp(IntCC::NotEqual, shape_error, zero);
@@ -593,7 +592,7 @@ impl FunctionLower<'_, '_> {
             .ok_or_else(|| Decline::new("unknown callee"))?;
         // A failable kernel is launched without waiting only under an omnia region, whose
         // fault the bridge queues for the region's handler.
-        if callee.error_ty.is_some() && self.device_blocks.is_none() {
+        if callee.error_ty.is_some() && !self.device.blocks.is_omnia_routed() {
             return Err(crate::lower::decline_not_yet!(
                 "failable_device_call",
                 "failable device call"
@@ -1107,7 +1106,7 @@ impl FunctionLower<'_, '_> {
         let list = self
             .call_runtime(&abi::LIST_NEW, &[])?
             .ok_or_else(|| Decline::new("list new result"))?;
-        let mut values = vec![self.arena.expect("arena entry parameter"), list];
+        let mut values = vec![self.abi.arena(), list];
         for (position, arg) in args.iter().enumerate() {
             // A unit parameter has no ABI slot, so its argument crosses as nothing. Read the
             // operand for its placeholder anyway, as an ordinary call does.
@@ -1182,7 +1181,9 @@ impl FunctionLower<'_, '_> {
         if let TryTarget::Direct(id, _) = &target
             && self.state.patterns.returns(*id)
             && let Some(destination) = destination
-            && !self.pattern_slots.contains(&Self::base_slot(destination))
+            && !self
+                .int_carriers
+                .is_pattern_slot(Self::base_slot(destination))
         {
             return Err(Decline::new("u64 call result without exact flow"));
         }
@@ -1204,7 +1205,7 @@ impl FunctionLower<'_, '_> {
             });
         }
         let mut values = Vec::with_capacity(args.len() + 2);
-        values.push(self.arena.expect("arena entry parameter"));
+        values.push(self.abi.arena());
         if let TryTarget::Direct(_, Some(environment)) | TryTarget::Indirect(_, environment) =
             &target
         {
@@ -1221,7 +1222,7 @@ impl FunctionLower<'_, '_> {
         let returns = self.call_arguments(&by_address, args, &param_reps, direct, &mut values)?;
         let error_target = self.block(error_block)?;
         let call_block = self.builder.create_block();
-        if let Some(shape_error) = self.pending_shape_error.take() {
+        if let Some(shape_error) = self.device.shape_error.take_for_try_call() {
             let error_branch = self.builder.create_block();
             let zero = self.builder.ins().iconst(types::I64, 0);
             let failed = self.builder.ins().icmp(IntCC::NotEqual, shape_error, zero);
@@ -1884,7 +1885,8 @@ impl FunctionLower<'_, '_> {
         self.builder.switch_to_block(next);
         self.define_result(destination, Some(handle), Rep::Record)?;
         if let Some(handler) = handler {
-            self.sermo_handlers
+            self.protocol
+                .sermo_handlers
                 .insert(Self::base_slot(destination), handler);
             let handler_function = self
                 .state
@@ -2146,10 +2148,16 @@ impl FunctionLower<'_, '_> {
             return Err(Decline::new("sermo opener shape"));
         };
         let handler = match handle_operand {
-            MirOperand::Place(place) if place.projections.is_empty() => {
-                self.sermo_handlers.get(&Self::base_slot(place)).copied()
-            }
-            MirOperand::Temp(temp) => self.sermo_handlers.get(&Slot::Temp(*temp)).copied(),
+            MirOperand::Place(place) if place.projections.is_empty() => self
+                .protocol
+                .sermo_handlers
+                .get(&Self::base_slot(place))
+                .copied(),
+            MirOperand::Temp(temp) => self
+                .protocol
+                .sermo_handlers
+                .get(&Slot::Temp(*temp))
+                .copied(),
             _ => None,
         };
         if let Some(handler) = handler {
@@ -2247,7 +2255,7 @@ impl FunctionLower<'_, '_> {
         let args: Vec<MirOperand> = opener.into_iter().cloned().collect();
         let by_address = self.address_flags(id);
         let reference = self.function_ref(id)?;
-        let mut values = vec![self.arena.expect("arena entry parameter")];
+        let mut values = vec![self.abi.arena()];
         let returns =
             self.call_arguments(&by_address, &args, &param_reps, Some(id), &mut values)?;
         self.publish_tensors();
@@ -2332,7 +2340,7 @@ impl FunctionLower<'_, '_> {
 
     /// Publish mutable slots through saved addresses before return.
     pub(super) fn write_back_pointer_params(&mut self) -> Lowered<()> {
-        for (slot, address) in self.pointer_params.clone() {
+        for (slot, address) in self.slots.pointer_params_snapshot() {
             let (variable, _) = self.slot(slot)?;
             let value = self.builder.use_var(variable);
             let address = self.builder.use_var(address);
@@ -2485,7 +2493,7 @@ impl FunctionLower<'_, '_> {
                 MirOperand::Place(place) if place.projections.is_empty() => {
                     let (variable, slot_rep) = self.place_slot(place)?;
                     let (value, rep) = self.union_writeback(value, *rep, slot_rep, plan)?;
-                    let wide = self.wide_slots.contains(&Self::base_slot(place));
+                    let wide = self.int_carriers.is_wide_slot(Self::base_slot(place));
                     let value = if wide && unsigned_u64 {
                         self.builder.ins().uextend(types::I128, value)
                     } else {
@@ -2501,7 +2509,7 @@ impl FunctionLower<'_, '_> {
                 MirOperand::Temp(id) => {
                     let (variable, slot_rep) = self.slot(Slot::Temp(*id))?;
                     let (value, rep) = self.union_writeback(value, *rep, slot_rep, plan)?;
-                    let wide = self.wide_slots.contains(&Slot::Temp(*id));
+                    let wide = self.int_carriers.is_wide_slot(Slot::Temp(*id));
                     let value = if wide && unsigned_u64 {
                         self.builder.ins().uextend(types::I128, value)
                     } else {

@@ -11,10 +11,11 @@
 //! file or process I/O; generated runtime calls may allocate, print or terminate when executed.
 //!
 //! `abi.rs` owns runtime signatures/tags. This file keeps the module and function state and the
-//! dispatchers (`run`, `statement`, `assign`, `value`, `terminator`); children in `lower/` extend
-//! `FunctionLower` by concern: `frame`, `slots`, `operand`, `option`, `call` (including
-//! `runtime_call`), `runtime`, `device`, `conversation`, `display`, `store`, `arith`, plus closures,
-//! collections, conversions, decimal methods, list lifts, places and wide arithmetic.
+//! dispatchers (`run`, `statement`, `assign`, `value`, `terminator`); `lower/state.rs` holds the
+//! pure per-function state machines and children in `lower/` extend `FunctionLower` by concern:
+//! `frame`, `slots`, `operand`, `option`, `call` (including `runtime_call`), `runtime`, `device`,
+//! `conversation`, `display`, `store`, `arith`, plus closures, collections, conversions, decimal
+//! methods, list lifts, places and wide arithmetic.
 //! `entry_shims.rs` wraps entries and `jit.rs` finishes objects/images. MIR arrives via
 //! `radix-mir-lower`, `radix-mir` and `capability.rs`.
 
@@ -69,6 +70,7 @@ mod option;
 mod place;
 mod runtime;
 mod slots;
+mod state;
 mod stepped;
 mod store;
 mod wide;
@@ -86,6 +88,10 @@ pub(crate) use convert::{
 pub(crate) use jit::EntryMode;
 /// Host assembly and finalized-image APIs implemented in `lower/jit.rs`.
 pub use jit::{JitProgram, lower_program, lower_program_jit, lower_program_jit_value};
+use state::{
+    BodyMode, CallRefCache, DeviceLowerState, ErrorChannel, ErrorExit, FunctionAbi, FunctionCfg,
+    IntCarrierState, OptionalReadState, ProtocolState, ReturnRounding, SlotStorage,
+};
 
 /// First lowering/dependency refusal; partial output must be discarded.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -883,131 +889,28 @@ enum Slot {
     Temp(MirTempId),
 }
 
-/// Whether a scalar return needs the runner's binary32 store rounding.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ReturnRounding {
-    Preserve,
-    F32,
-}
-
-/// Function body mode selected by the MIR signature.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum FunctionKind {
-    Ordinary,
-    Generator,
-}
-
-/// Open-data versus other alternate-exit semantics.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ErrorChannel {
-    OpenData,
-    Other,
-}
-
-/// Per-function SSA and semantic/physical slots. Value IDs require definition-before-use;
-/// unit has no CLIF value.
+/// Per-function SSA and semantic/physical lowering state. Value IDs require definition-before-use;
+/// unit has no CLIF value. Sub-states live in `lower/state.rs` so coupled invariants are enforced
+/// by enum variants and verified by bounded model checks.
 struct FunctionLower<'f, 'a> {
     builder: FunctionBuilder<'f>,
     state: &'f mut ModuleState<'a>,
-    /// MIR block IDs mapped before any edges are translated.
-    blocks: FxHashMap<MirBlockId, Block>,
-    /// Physical frontend variables; cells/environments may override semantic carriers.
-    slots: FxHashMap<Slot, (Variable, Rep)>,
-    /// Indices of variables declared for unit slots; they carry no value and are never defined.
-    unit_variables: handroll::FxHashSet<u32>,
-    /// Semantic slot types for projection and conversion decisions.
-    slot_tys: FxHashMap<Slot, MirType>,
-    ret_rep: Rep,
-    return_rounding: ReturnRounding,
-    /// Alternate-exit carrier; `None` means an infallible function.
-    error_rep: Option<Rep>,
-    /// Whether the alternate exit is `ignotum`, the open-data channel that carries failure text.
-    error_channel: Option<ErrorChannel>,
-    /// Computed value IDs, recorded before destination-store fitting; unit uses `None`.
-    values: FxHashMap<MirValueId, (Option<Value>, Rep)>,
-    /// Semantic types of defined MIR value IDs.
-    value_tys: FxHashMap<MirValueId, MirType>,
-    refs: FxHashMap<&'static str, FuncRef>,
-    function_refs: FxHashMap<MirFunctionId, FuncRef>,
-    /// Hidden first argument; `None` only before entry binding, never a null-arena default.
-    arena: Option<Value>,
-    /// A generator's sink: the eager collector list, or 0 when it runs as a producer.
-    collector: Option<Value>,
-    function_kind: FunctionKind,
-    /// Consumer state of the stepped cursor walks this function lowers lazily.
-    stepped: FxHashMap<MirTempId, stepped::SteppedCursor>,
-    /// Static conversation route → handler function IDs known to this function.
-    sermo_handlers: FxHashMap<Slot, MirFunctionId>,
-    /// Slots holding a `valor` box whose static source type is a byte list. The
-    /// boxed list keeps its cells but not its element type, so the sermo runtime
-    /// needs this fact carried from the conversion that built the box.
-    byte_list_valors: handroll::FxHashSet<Slot>,
-    /// Slots physically holding shared-cell lists rather than their semantic content.
-    cells: handroll::FxHashSet<Slot>,
-    /// Next scratch temp ID, maintained above declared temps by `closure.rs`.
-    scratch_floor: u32,
-    pointer_params: Vec<(Slot, Variable)>,
-    wide_slots: handroll::FxHashSet<Slot>,
-    /// Slots whose exact arithmetic is observed only by a fixed-width wrapping store.
-    wrapping_temps: FxHashMap<MirTempId, NumericWidth>,
-    /// Whether this function's `b64 ↦ u64` conversions keep an exact flow (see
-    /// `wide::bit_pattern_flow`); false declines them.
-    bit_pattern_ok: bool,
-    /// The exact-value slots of that plan: the only values this function hands out as a pattern.
-    pattern_slots: handroll::FxHashSet<Slot>,
-    /// Parameters that take an exact `u64` as its pattern and are zero-extended at each read.
-    pattern_params: handroll::FxHashSet<MirLocalId>,
-    /// Mutable-reference `u64` parameters cannot use a widened local carrier.
-    mutable_u64_params: handroll::FxHashSet<MirLocalId>,
-    /// Optional-parameter locals (a bare `optional` slot some call passes none), by their
-    /// declared plain type. The slot holds an optional box; an ordinary read unwraps it.
-    optional_param_locals: FxHashMap<MirLocalId, MirType>,
-    /// While set, an optional-parameter read hands over the box itself (option operations).
-    raw_optional_read: bool,
-    /// Whether this function returns an exact `u64` as its pattern.
-    pattern_return: bool,
-    /// Unsigned constants beyond `i64`; invalid direct parameter writebacks still refuse.
-    huge: handroll::FxHashSet<Value>,
-    narrow: handroll::FxHashSet<Value>,
-    /// Recovery-temp to detached-root map; conversion failure adds the missing CFG edge.
-    recovery_regions: handroll::FxHashMap<MirTempId, MirBlockId>,
-    /// Tensor-typed slots in declaration order. A bridged tensor is freed once no frame names it,
-    /// so these are the roots the function publishes (see [`TensorRoots`]).
-    tensor_slots: Vec<Slot>,
-    /// Tensor-bearing tuple slots, including nested list payloads, published as tagged roots.
-    tuple_slots: Vec<Variable>,
-    /// The root frame of a function that holds tensors or tuple aggregates; `None` otherwise.
-    roots: Option<TensorRoots>,
-    /// Tensor values computed so far in the current block. A value is block-local and may be the
-    /// only name of a tensor between its definition and its store, so it is published as well.
-    block_tensors: Vec<Value>,
-    /// Error text returned by the latest shape obligation; consumed by an adjacent `TryCall`.
-    pending_shape_error: Option<Value>,
-    /// Handled-block routing state of a function that opens an omnia device block.
-    device_blocks: Option<device::DeviceBlocks>,
-}
-
-/// The shadow-stack frame through which generated code publishes the tensors it holds and the
-/// tuple aggregates that may contain them.
-///
-/// A bridged tensor is a registry handle in a variable, which the collector cannot see. A tuple
-/// variable is a runtime list whose tensor cells are likewise invisible unless its list pointer is
-/// published with the aggregate tag. Functions with either kind of slot open a frame and
-/// update tuple roots on assignment and publish tensor roots before collecting calls. The
-/// prologue is emitted last because the frame size is known only once the body has been lowered.
-struct TensorRoots {
-    /// The frame address, defined by the prologue.
-    base: Variable,
-    /// Base of the assignment-updated tuple region, after the transient tensor words.
-    tuples: Variable,
-    /// Tuple arguments bound in the entry block, published once by the prologue.
-    tuple_params: Vec<(usize, Value)>,
-    /// The block that opens the frame and enters the body.
-    prologue: Block,
-    /// The body's first block.
-    body: Block,
-    /// The most words any publication needed.
-    words: usize,
+    /// Immutable function-level ABI contract and entry bindings (arena, generator sink, exit types).
+    abi: FunctionAbi<Value>,
+    /// Mapped MIR blocks, detached recovery regions, and defined MIR SSA values.
+    cfg: FunctionCfg<Block, Value>,
+    /// Physical frontend variables, semantic slot types, unit sentinels, and by-address writebacks.
+    slots: SlotStorage<Variable>,
+    /// Integer widening, wrapping-store regions, and `u64` bit-pattern carrier state.
+    int_carriers: IntCarrierState<Value>,
+    /// Optional-parameter locals and scoped raw-box read mode.
+    optional_reads: OptionalReadState,
+    /// Device-execution state: tensor/tuple root frame, pending shape error, and omnia block routing.
+    device: DeviceLowerState<Variable, Value, Block, MirPlace>,
+    /// Cached Cranelift `FuncRef`s for runtime imports and direct MIR callees.
+    call_refs: CallRefCache<FuncRef>,
+    /// Lazy stepped-cursor walks and static conversation (`sermo`) protocol facts.
+    protocol: ProtocolState,
 }
 
 /// Seal all synthetic edges before defining the declared body.
@@ -1024,20 +927,21 @@ fn lower_function(state: &mut ModuleState<'_>, function: &MirFunction) -> Lowere
         } else {
             ReturnRounding::Preserve
         };
-    let error_rep = function
-        .error_ty
-        .map(|error_ty| rep_of(state.input.types, error_ty))
-        .transpose()?;
-    let error_channel = function.error_ty.map(|error_ty| {
-        if matches!(
-            resolve(state.input.types, error_ty.semantic_id()),
-            Type::Primitive(Primitive::Ignotum)
-        ) {
-            ErrorChannel::OpenData
-        } else {
-            ErrorChannel::Other
+    let error_exit = match function.error_ty {
+        Some(error_ty) => {
+            let rep = rep_of(state.input.types, error_ty)?;
+            let channel = if matches!(
+                resolve(state.input.types, error_ty.semantic_id()),
+                Type::Primitive(Primitive::Ignotum)
+            ) {
+                ErrorChannel::OpenData
+            } else {
+                ErrorChannel::Other
+            };
+            ErrorExit::Failable { rep, channel }
         }
-    });
+        None => ErrorExit::Infallible,
+    };
     let wrapping_temps = radix_mir::wrapping_store_regions(function, state.input.types)
         .into_iter()
         .flat_map(|region| {
@@ -1051,55 +955,46 @@ fn lower_function(state: &mut ModuleState<'_>, function: &MirFunction) -> Lowere
     context.func.signature = signature;
     let mut builder_context = FunctionBuilderContext::new();
     {
-        let builder = FunctionBuilder::new(&mut context.func, &mut builder_context);
+        let mut builder = FunctionBuilder::new(&mut context.func, &mut builder_context);
+        let mut cfg = FunctionCfg::default();
+        for block in &function.blocks {
+            let created = builder.create_block();
+            cfg.insert_block(block.id, created);
+        }
+        let entry = cfg
+            .block(
+                function
+                    .blocks
+                    .first()
+                    .ok_or_else(|| Decline::new("empty function"))?
+                    .id,
+            )
+            .ok_or_else(|| Decline::new("missing entry block"))?;
+        builder.append_block_params_for_function_params(entry);
+        builder.switch_to_block(entry);
+        let entry_params = builder.block_params(entry);
+        let arena = entry_params[0];
+        let body_mode = if function.is_generator {
+            BodyMode::Generator {
+                collector: entry_params[1],
+            }
+        } else {
+            BodyMode::Ordinary
+        };
+        let abi = FunctionAbi::new(arena, body_mode, ret_rep, return_rounding, error_exit);
         let mut lower = FunctionLower {
             builder,
             state,
-            blocks: FxHashMap::default(),
-            slots: FxHashMap::default(),
-            unit_variables: handroll::FxHashSet::default(),
-            slot_tys: FxHashMap::default(),
-            ret_rep,
-            return_rounding,
-            error_rep,
-            error_channel,
-            values: FxHashMap::default(),
-            value_tys: FxHashMap::default(),
-            refs: FxHashMap::default(),
-            function_refs: FxHashMap::default(),
-            sermo_handlers: FxHashMap::default(),
-            byte_list_valors: handroll::FxHashSet::default(),
-            collector: None,
-            stepped: FxHashMap::default(),
-            function_kind: if function.is_generator {
-                FunctionKind::Generator
-            } else {
-                FunctionKind::Ordinary
-            },
-            cells: handroll::FxHashSet::default(),
-            scratch_floor: 0,
-            pointer_params: Vec::new(),
-            wide_slots: handroll::FxHashSet::default(),
-            wrapping_temps,
-            bit_pattern_ok: false,
-            pattern_slots: handroll::FxHashSet::default(),
-            pattern_params: handroll::FxHashSet::default(),
-            mutable_u64_params: handroll::FxHashSet::default(),
-            optional_param_locals: FxHashMap::default(),
-            raw_optional_read: false,
-            pattern_return: false,
-            narrow: handroll::FxHashSet::default(),
-            huge: handroll::FxHashSet::default(),
-            arena: None,
-            recovery_regions: handroll::FxHashMap::default(),
-            tensor_slots: Vec::new(),
-            tuple_slots: Vec::new(),
-            roots: None,
-            block_tensors: Vec::new(),
-            pending_shape_error: None,
-            device_blocks: None,
+            abi,
+            cfg,
+            slots: SlotStorage::default(),
+            int_carriers: IntCarrierState::new(wrapping_temps),
+            optional_reads: OptionalReadState::default(),
+            device: DeviceLowerState::default(),
+            call_refs: CallRefCache::default(),
+            protocol: ProtocolState::default(),
         };
-        lower.run(function)?;
+        lower.run(function, entry)?;
         lower.builder.seal_all_blocks();
         let config = lower.state.module.isa().frontend_config();
         lower.builder.finalize(config);
@@ -1113,25 +1008,9 @@ fn lower_function(state: &mut ModuleState<'_>, function: &MirFunction) -> Lowere
 }
 
 impl FunctionLower<'_, '_> {
-    /// Map all blocks, bind slots, then translate live blocks in MIR order.
-    fn run(&mut self, function: &MirFunction) -> Lowered<()> {
-        for block in &function.blocks {
-            let created = self.builder.create_block();
-            self.blocks.insert(block.id, created);
-        }
-        let entry = *self
-            .blocks
-            .get(
-                &function
-                    .blocks
-                    .first()
-                    .ok_or_else(|| Decline::new("empty function"))?
-                    .id,
-            )
-            .ok_or_else(|| Decline::new("missing entry block"))?;
-        self.builder.append_block_params_for_function_params(entry);
-        self.builder.switch_to_block(entry);
-        self.arena = Some(self.builder.block_params(entry)[0]);
+    /// Bind slots and parameters on the already-entered `entry` block, then translate live blocks
+    /// in MIR order.
+    fn run(&mut self, function: &MirFunction, entry: Block) -> Lowered<()> {
         self.call_runtime(&abi::CALL_ENTER, &[])?;
         self.begin_device_blocks(function)?;
 
@@ -1143,14 +1022,13 @@ impl FunctionLower<'_, '_> {
 
         let reachable = self.reachable_blocks(function);
         for (position, block) in function.blocks.iter().enumerate() {
-            let created = self.blocks[&block.id];
+            let created = self.block(block.id)?;
             // With a root frame the entry block only declares and binds, then jumps to the
             // prologue; the first MIR block's statements start in the body block.
-            if position != 0 || self.roots.is_some() {
+            if position != 0 || self.device.roots.is_active() {
                 self.builder.switch_to_block(created);
             }
-            self.block_tensors.clear();
-            self.pending_shape_error = None;
+            self.device.on_block_start();
             if !reachable.contains(&block.id) {
                 self.builder.ins().trap(TrapCode::unwrap_user(1));
                 continue;
@@ -1207,12 +1085,12 @@ impl FunctionLower<'_, '_> {
             self.matrix_convert(place, &conversion, argument)?;
             let (variable, rep) = self.place_slot(place)?;
             let computed = self.builder.use_var(variable);
-            self.values.insert(value.id, (Some(computed), rep));
-            self.value_tys.insert(value.id, value.ty);
+            self.cfg
+                .define_value(value.id, Some(computed), rep, value.ty);
             return Ok(());
         }
         let wrapping_reduction = match place.base {
-            MirPlaceBase::Temp(id) => self.wrapping_temps.get(&id).copied(),
+            MirPlaceBase::Temp(id) => self.int_carriers.wrapping_width(id),
             MirPlaceBase::Local(_) => None,
         };
         let (computed, rep) = match (&value.kind, target_rep) {
@@ -1221,17 +1099,16 @@ impl FunctionLower<'_, '_> {
             }
             _ => self.value(value, wrapping_reduction)?,
         };
-        self.values.insert(value.id, (computed, rep));
-        self.value_tys.insert(value.id, value.ty);
+        self.cfg.define_value(value.id, computed, rep, value.ty);
         if rep == Rep::Tensor
             && let Some(handle) = computed
         {
-            self.block_tensors.push(handle);
+            self.device.roots.record_block_tensor(handle);
         }
         let computed = match computed {
             Some(computed) if rep == Rep::Int && target_rep != Rep::Inf => {
                 let wide = place.projections.is_empty()
-                    && self.wide_slots.contains(&Self::base_slot(place));
+                    && self.int_carriers.is_wide_slot(Self::base_slot(place));
                 let target_type = self.place_type(place)?;
                 let pattern = !wide
                     && self.is_wide(computed)
@@ -1254,7 +1131,7 @@ impl FunctionLower<'_, '_> {
                 let mutable_u64_parameter = unsigned_u64
                     && matches!(
                         &place.base,
-                        MirPlaceBase::Local(id) if self.mutable_u64_params.contains(id)
+                        MirPlaceBase::Local(id) if self.int_carriers.is_mutable_u64_param(*id)
                     );
                 if pattern {
                     Some(self.builder.ins().ireduce(types::I64, computed))
@@ -1355,7 +1232,7 @@ impl FunctionLower<'_, '_> {
     fn statement(&mut self, statement: &MirStatement) -> Lowered<()> {
         // A shape obligation is recoverable only when it immediately guards a failable call.
         // Any intervening statement preserves the interpreter's fatal-check behavior.
-        if self.pending_shape_error.is_some() {
+        if self.device.shape_error.is_pending() {
             self.trap_pending_shape_error()?;
         }
         match &statement.kind {
@@ -1557,15 +1434,15 @@ impl FunctionLower<'_, '_> {
     /// Emit CFG exits/status tuples/writeback; failable generators return status and error bits. `ReturnThread` declines;
     /// unreachable traps.
     fn terminator(&mut self, terminator: &MirTerminator) -> Lowered<()> {
-        if self.pending_shape_error.is_some()
+        if self.device.shape_error.is_pending()
             && !matches!(terminator.kind, MirTerminatorKind::TryCall { .. })
         {
             self.trap_pending_shape_error()?;
         }
         match &terminator.kind {
-            MirTerminatorKind::Return(_) if self.function_kind == FunctionKind::Generator => {
+            MirTerminatorKind::Return(_) if self.abi.is_generator() => {
                 self.leave_function_frame()?;
-                if self.error_rep.is_some() {
+                if self.abi.is_failable() {
                     let ok = self.builder.ins().iconst(types::I8, 0);
                     let zero = self.builder.ins().iconst(types::I64, 0);
                     self.builder.ins().return_(&[ok, zero]);
@@ -1577,21 +1454,21 @@ impl FunctionLower<'_, '_> {
             MirTerminatorKind::Return(value) => {
                 self.write_back_pointer_params()?;
                 let mut results = Vec::new();
-                if self.error_rep.is_some() {
+                if self.abi.is_failable() {
                     results.push(self.builder.ins().iconst(types::I8, 0));
                 }
                 if let Some(operand) = value
                     && let (Some(value), have) = self.returned_value(operand)?
                 {
-                    let value = self.coerce(value, have, self.ret_rep)?;
-                    let value = if self.return_rounding == ReturnRounding::F32 {
+                    let value = self.coerce(value, have, self.abi.ret_rep())?;
+                    let value = if self.abi.return_rounding() == ReturnRounding::F32 {
                         self.round_f32(value)
                     } else {
                         value
                     };
                     results.push(value);
                 }
-                if self.error_rep.is_some() {
+                if self.abi.is_failable() {
                     results.push(self.builder.ins().iconst(types::I64, 0));
                 }
                 self.leave_function_frame()?;
@@ -1603,7 +1480,7 @@ impl FunctionLower<'_, '_> {
                 "return_thread lowering is pending"
             )),
             MirTerminatorKind::ReturnError(operand) => {
-                let Some(error_rep) = self.error_rep else {
+                let Some(error_rep) = self.abi.error_rep() else {
                     return Err(Decline::new("error return outside a failable function"));
                 };
                 let (value, have) = self.scalar(operand)?;
@@ -1756,9 +1633,8 @@ impl FunctionLower<'_, '_> {
 
     /// Require a mapped function-local block ID.
     fn block(&self, id: MirBlockId) -> Lowered<Block> {
-        self.blocks
-            .get(&id)
-            .copied()
+        self.cfg
+            .block(id)
             .ok_or_else(|| Decline::new("unknown block"))
     }
 }

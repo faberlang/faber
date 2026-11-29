@@ -9,7 +9,7 @@ impl FunctionLower<'_, '_> {
     /// Preserve the original fatal behavior when a shape check is not the precondition of a
     /// failable call. `0` means valid; a nonzero pointer is the bridge-created error text.
     pub(super) fn trap_pending_shape_error(&mut self) -> Lowered<()> {
-        if let Some(error) = self.pending_shape_error.take() {
+        if let Some(error) = self.device.shape_error.take_for_trap() {
             let zero = self.builder.ins().iconst(types::I64, 0);
             let failed = self.builder.ins().icmp(IntCC::NotEqual, error, zero);
             let failing = self.builder.create_block();
@@ -116,7 +116,7 @@ impl FunctionLower<'_, '_> {
             return Err(Decline::new("cede shape"));
         };
         let (value, rep) = self.operand_narrow(argument)?;
-        if let (Some(sink), Some(item)) = (self.collector, value) {
+        if let (Some(sink), Some(item)) = (self.abi.collector(), value) {
             let bits = self.element_bits(item, rep);
             self.cede_to_sink(sink, rep, bits)?;
         }
@@ -152,12 +152,13 @@ impl FunctionLower<'_, '_> {
             // Integer runtime ABIs return I64 unless they explicitly supply both halves.
             // Collection sums can retain an exact I128 destination; adapt the carrier at
             // that boundary without changing the reduction or narrowing a wide result.
-            let value =
-                if rep == Rep::Int && self.wide_slots.contains(&Self::base_slot(destination)) {
-                    self.widen(value)
-                } else {
-                    value
-                };
+            let value = if rep == Rep::Int
+                && self.int_carriers.is_wide_slot(Self::base_slot(destination))
+            {
+                self.widen(value)
+            } else {
+                value
+            };
             self.define_slot(variable, value);
         }
         Ok(())

@@ -83,9 +83,9 @@ impl FunctionLower<'_, '_> {
 
     /// Read an option operation's operand: an optional parameter hands over its box.
     fn optional_scalar(&mut self, operand: &MirOperand) -> Lowered<(Value, Rep)> {
-        let previous = std::mem::replace(&mut self.raw_optional_read, true);
+        let previous = self.optional_reads.enter_raw();
         let read = self.scalar(operand);
-        self.raw_optional_read = previous;
+        self.optional_reads.restore(previous);
         read
     }
 

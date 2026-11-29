@@ -124,9 +124,7 @@ impl FunctionLower<'_, '_> {
             let kind = self.builder.ins().iconst(types::I64, kind);
             // Text/open-data channels carry the out-of-range message; a unit channel carries only
             // failure status. Every other function keeps the trapping conversion.
-            let checked = matches!(self.error_rep, Some(Rep::Text | Rep::Unit))
-                || (self.error_rep == Some(Rep::Opt)
-                    && self.error_channel == Some(super::ErrorChannel::OpenData));
+            let checked = self.abi.error_exit().accepts_checked_text_failure();
             let result = if checked {
                 let result = self
                     .call_runtime(&abi::device::TENSOR_NARROW_CHECKED, &[handle, kind])?
@@ -264,9 +262,9 @@ impl FunctionLower<'_, '_> {
                     .is_some_and(|operand| self.is_byte_list_valor(operand)));
         let slot = Self::base_slot(destination);
         if byte_list {
-            self.byte_list_valors.insert(slot);
+            self.protocol.byte_list_valors.insert(slot);
         } else {
-            self.byte_list_valors.remove(&slot);
+            self.protocol.byte_list_valors.remove(&slot);
         }
     }
 
@@ -277,7 +275,7 @@ impl FunctionLower<'_, '_> {
             MirOperand::Place(place) if place.projections.is_empty() => Self::base_slot(place),
             _ => return false,
         };
-        self.byte_list_valors.contains(&slot)
+        self.protocol.byte_list_valors.contains(&slot)
     }
 
     /// Whether a conversion's destination is an optional slot while the conversion yields a plain
@@ -321,11 +319,14 @@ impl FunctionLower<'_, '_> {
             ));
         };
         let slot = Self::base_slot(destination);
-        let (stored, stored_rep) = self.slot(slot)?;
         let scratch = self.builder.declare_var(cl);
-        self.slots.insert(slot, (scratch, target));
+        let previous = self
+            .slots
+            .override_binding(slot, scratch, target)
+            .ok_or_else(|| Decline::new(format!("undeclared storage slot {slot:?}")))?;
         let lowered = self.explicit_convert(destination, conversion, argument);
-        self.slots.insert(slot, (stored, stored_rep));
+        let stored = previous.var();
+        self.slots.restore_binding(slot, previous);
         lowered?;
         let converted = self.builder.use_var(scratch);
         let boxed = self.wrap_some(converted, target)?;
@@ -363,7 +364,7 @@ impl FunctionLower<'_, '_> {
                 &unwrapped,
                 value,
                 variable,
-                self.wide_slots.contains(&Self::base_slot(destination)),
+                self.int_carriers.is_wide_slot(Self::base_slot(destination)),
             );
         }
         if let Some(plan) = sequence_conversion(
@@ -394,7 +395,9 @@ impl FunctionLower<'_, '_> {
         ) {
             // The pattern's upper half does not fit the `i64` carrier, so the value is
             // zero-extended into an exact slot, which only a plan-checked flow may own.
-            if !self.bit_pattern_ok || !self.wide_slots.contains(&Self::base_slot(destination)) {
+            if !self.int_carriers.is_bit_pattern_active()
+                || !self.int_carriers.is_wide_slot(Self::base_slot(destination))
+            {
                 return Err(crate::lower::decline_not_yet!(
                     "b64_to_u64_conversion",
                     "b64 to u64 conversion"
@@ -413,7 +416,7 @@ impl FunctionLower<'_, '_> {
                 conversion.target_ty.semantic_id(),
             )
         {
-            if !self.wide_slots.contains(&Self::base_slot(destination)) {
+            if !self.int_carriers.is_wide_slot(Self::base_slot(destination)) {
                 return Err(crate::lower::decline_not_yet!(
                     "wrapping_u64_to_u64_without_exact_flow",
                     "wrapping u64 to u64 without exact flow"
@@ -769,7 +772,7 @@ impl FunctionLower<'_, '_> {
                 conversion,
                 value,
                 variable,
-                self.wide_slots.contains(&Self::base_slot(destination)),
+                self.int_carriers.is_wide_slot(Self::base_slot(destination)),
             );
         }
         if slot_rep != Rep::Text || rep == Rep::Unit {
@@ -854,10 +857,10 @@ impl FunctionLower<'_, '_> {
                 conversion,
                 value,
                 variable,
-                self.wide_slots.contains(&Self::base_slot(destination)),
+                self.int_carriers.is_wide_slot(Self::base_slot(destination)),
             );
         }
-        let wide_slot = self.wide_slots.contains(&Self::base_slot(destination));
+        let wide_slot = self.int_carriers.is_wide_slot(Self::base_slot(destination));
         let (value, rep) = if rep == Rep::Int && slot_rep == Rep::Dec {
             (self.decimal_operand(value, rep, true)?, Rep::Dec)
         } else {
@@ -1205,15 +1208,9 @@ impl FunctionLower<'_, '_> {
             .ins()
             .iconst(types::I64, i64::try_from(suffix.len()).unwrap_or(0));
         let reference = self.runtime_ref(&abi::TRAP_FLOAT_STORE)?;
-        self.builder.ins().call(
-            reference,
-            &[
-                self.arena.expect("arena entry parameter"),
-                value,
-                pointer,
-                length,
-            ],
-        );
+        self.builder
+            .ins()
+            .call(reference, &[self.abi.arena(), value, pointer, length]);
         self.builder.ins().trap(TrapCode::unwrap_user(1));
         Ok(())
     }
@@ -1234,7 +1231,7 @@ impl FunctionLower<'_, '_> {
             // destination's own policy — the Convert lowering's exact wrap or
             // clamp rows, neither of which fails, so no failure edge.
             Type::ModularWord(_) | Type::SaturatingWord(_) | Type::RangedInt { .. } => {
-                let wide = self.wide_slots.contains(&Self::base_slot(destination));
+                let wide = self.int_carriers.is_wide_slot(Self::base_slot(destination));
                 let converted = self.inf_word_store(target.semantic_id(), value, wide)?;
                 self.builder.def_var(variable, converted);
                 return Ok(());
@@ -1275,7 +1272,7 @@ impl FunctionLower<'_, '_> {
         let failed = self.builder.ins().icmp(IntCC::NotEqual, status, zero);
         self.trap_inf_store_if(failed, value, site, width)?;
         let converted = if width == NumericWidth::U64
-            && self.wide_slots.contains(&Self::base_slot(destination))
+            && self.int_carriers.is_wide_slot(Self::base_slot(destination))
         {
             self.builder.ins().uextend(types::I128, converted)
         } else {
@@ -1324,13 +1321,7 @@ impl FunctionLower<'_, '_> {
         let reference = self.runtime_ref(&abi::TRAP_STORE_INF)?;
         self.builder.ins().call(
             reference,
-            &[
-                self.arena.expect("arena entry parameter"),
-                value,
-                pointer,
-                length,
-                unsigned,
-            ],
+            &[self.abi.arena(), value, pointer, length, unsigned],
         );
         self.builder.ins().trap(TrapCode::unwrap_user(1));
         self.builder.switch_to_block(next);
@@ -1373,15 +1364,9 @@ impl FunctionLower<'_, '_> {
             .ins()
             .iconst(types::I64, i64::try_from(suffix.len()).unwrap_or(0));
         let reference = self.runtime_ref(&abi::DEC_TRAP_STORE)?;
-        self.builder.ins().call(
-            reference,
-            &[
-                self.arena.expect("arena entry parameter"),
-                value,
-                pointer,
-                length,
-            ],
-        );
+        self.builder
+            .ins()
+            .call(reference, &[self.abi.arena(), value, pointer, length]);
         self.builder.ins().trap(TrapCode::unwrap_user(1));
         self.builder.switch_to_block(next);
         Ok(stored)
@@ -1698,26 +1683,13 @@ impl FunctionLower<'_, '_> {
             let reference = self.runtime_ref(&abi::TRAP_STORE_WIDE)?;
             self.builder.ins().call(
                 reference,
-                &[
-                    self.arena.expect("arena entry parameter"),
-                    low,
-                    high,
-                    pointer,
-                    length,
-                    unsigned,
-                ],
+                &[self.abi.arena(), low, high, pointer, length, unsigned],
             );
         } else {
             let reference = self.runtime_ref(&abi::TRAP_STORE)?;
             self.builder.ins().call(
                 reference,
-                &[
-                    self.arena.expect("arena entry parameter"),
-                    value,
-                    pointer,
-                    length,
-                    unsigned,
-                ],
+                &[self.abi.arena(), value, pointer, length, unsigned],
             );
         }
         self.builder.ins().trap(TrapCode::unwrap_user(1));

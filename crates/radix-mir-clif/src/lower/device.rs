@@ -1,20 +1,9 @@
 use super::{
     Block, Decline, FunctionLower, InstBuilder, IntCC, Lowered, MemFlagsData, MirAggregate,
-    MirAggregateFields, MirBlockId, MirDeviceBlockOp, MirFunction, MirFunctionId, MirIntrinsic,
-    MirPlace, MirStatementKind, ModuleState, Rep, Slot, TensorRoots, TrapCode, Type, TypeId,
-    TypeTable, Value, Variable, abi, resolve, types,
+    MirAggregateFields, MirDeviceBlockOp, MirFunction, MirFunctionId, MirIntrinsic, MirPlace,
+    MirStatementKind, ModuleState, Rep, Slot, TrapCode, Type, TypeId, TypeTable, Value, Variable,
+    abi, resolve, types,
 };
-
-/// The handled-block routing state of a function that opens an omnia device block.
-///
-/// Such a function reads the bridge's block-stack depth once at entry (`base`); every block
-/// marker and every device call then names that base, so the bridge sees only this function's
-/// own blocks. `sites` lists each block this function opens, handler first, so a routed fault
-/// can write its text into the error place and jump to that block's `cape` entry.
-pub(super) struct DeviceBlocks {
-    base: Variable,
-    sites: Vec<(MirBlockId, MirPlace)>,
-}
 
 impl ModuleState<'_> {
     /// Whether `function` is a device dispatch target: never emitted, always routed
@@ -46,14 +35,17 @@ pub(super) fn tuple_tensor_payload(table: &TypeTable, ty: TypeId) -> bool {
 
 impl FunctionLower<'_, '_> {
     /// Give a function that declares tensor slots or tensor-bearing tuple slots a root frame
-    /// (see [`TensorRoots`]).
+    /// (see [`super::state::RootFrameState`]).
     ///
     /// The entry block jumps to a prologue that is filled in last; the first MIR block moves to a
     /// fresh body block so the prologue runs once, before any statement.
     pub(super) fn begin_tensor_roots(&mut self, function: &MirFunction, entry: Block) {
-        if self.tensor_slots.is_empty()
-            && (self.state.input.device.is_none() || self.tuple_slots.is_empty())
+        if !self
+            .device
+            .roots
+            .needs_frame(self.state.input.device.is_some())
         {
+            self.device.roots.finish_declaring_inactive();
             return;
         }
         let base = self.builder.declare_var(types::I64);
@@ -62,8 +54,8 @@ impl FunctionLower<'_, '_> {
             .params
             .iter()
             .filter_map(|param| {
-                let &(variable, _) = self.slots.get(&Slot::Local(param.local))?;
-                let word = self.tuple_slots.iter().position(|root| *root == variable)?;
+                let (variable, _) = self.slots.get(Slot::Local(param.local))?;
+                let word = self.device.roots.tuple_slot_index(variable)?;
                 Some((word, self.builder.use_var(variable)))
             })
             .collect();
@@ -71,36 +63,31 @@ impl FunctionLower<'_, '_> {
         let body = self.builder.create_block();
         self.builder.ins().jump(prologue, &[]);
         if let Some(first) = function.blocks.first() {
-            debug_assert_eq!(self.blocks.get(&first.id), Some(&entry));
-            self.blocks.insert(first.id, body);
+            self.cfg.redirect_entry_body(first.id, entry, body);
         }
-        self.roots = Some(TensorRoots {
-            base,
-            tuples,
-            tuple_params,
-            prologue,
-            body,
-            words: 0,
-        });
+        self.device
+            .roots
+            .activate(base, tuples, tuple_params, prologue, body);
     }
 
     /// Emit the prologue: open the frame at its final size and enter the body.
     pub(super) fn finish_tensor_roots(&mut self) -> Lowered<()> {
-        let Some(roots) = self.roots.as_ref() else {
+        let Some(roots) = self.device.roots.active() else {
             return Ok(());
         };
-        let (base, tuples, prologue, body, words) = (
+        let (base, tuples, prologue, body, words, tuple_count) = (
             roots.base,
             roots.tuples,
             roots.prologue,
             roots.body,
             roots.words,
+            roots.tuple_slots.len(),
         );
         let tuple_params = roots.tuple_params.clone();
         self.builder.switch_to_block(prologue);
         let count = self.builder.ins().iconst(
             types::I64,
-            i64::try_from(words + self.tuple_slots.len()).unwrap_or(i64::MAX),
+            i64::try_from(words + tuple_count).unwrap_or(i64::MAX),
         );
         let frame = self
             .call_unrooted(&abi::device::FRAME_ENTER, &[count])?
@@ -124,13 +111,16 @@ impl FunctionLower<'_, '_> {
     /// follow them. Emitted before each call that can collect, so a handle the collector must keep
     /// is in the frame whenever it runs.
     pub(super) fn publish_tensors(&mut self) {
-        let Some(roots) = self.roots.as_ref() else {
+        let Some(roots) = self.device.roots.active() else {
             return;
         };
-        let base = self.builder.use_var(roots.base);
+        let base_var = roots.base;
+        let tensor_slots = roots.tensor_slots.clone();
+        let block_tensors = roots.block_tensors.clone();
+        let base = self.builder.use_var(base_var);
         let mut word = 0i32;
-        for slot in self.tensor_slots.clone() {
-            if let Some(&(variable, Rep::Tensor)) = self.slots.get(&slot) {
+        for slot in tensor_slots {
+            if let Some((variable, Rep::Tensor)) = self.slots.get(slot) {
                 let handle = self.builder.use_var(variable);
                 self.builder
                     .ins()
@@ -138,15 +128,15 @@ impl FunctionLower<'_, '_> {
             }
             word += 1;
         }
-        for handle in self.block_tensors.clone() {
+        for handle in block_tensors {
             self.builder
                 .ins()
                 .store(MemFlagsData::new(), handle, base, word * 8);
             word += 1;
         }
-        if let Some(roots) = self.roots.as_mut() {
-            roots.words = roots.words.max(usize::try_from(word).unwrap_or(usize::MAX));
-        }
+        self.device
+            .roots
+            .record_published_words(usize::try_from(word).unwrap_or(usize::MAX));
     }
 
     /// Define a whole slot and update its aggregate root on assignment.
@@ -156,14 +146,12 @@ impl FunctionLower<'_, '_> {
     /// and reads already return none for it. A never-typed destination can still receive a
     /// concrete cell, so defining that variable would give Cranelift a type mismatch.
     pub(super) fn define_slot(&mut self, variable: Variable, value: Value) {
-        if self.unit_variables.contains(&variable.as_u32()) {
+        if self.slots.is_unit_variable(variable.as_u32()) {
             return;
         }
         self.builder.def_var(variable, value);
-        if let Some(roots) = &self.roots
-            && let Some(word) = self.tuple_slots.iter().position(|root| *root == variable)
-        {
-            let base = self.builder.use_var(roots.tuples);
+        if let Some((tuples, word)) = self.device.roots.tuple_root_slot(variable) {
+            let base = self.builder.use_var(tuples);
             self.store_tuple_root(base, word, value);
         }
     }
@@ -185,10 +173,10 @@ impl FunctionLower<'_, '_> {
 
     /// Close this function's root frame; emitted before every return.
     pub(super) fn leave_tensor_roots(&mut self) -> Lowered<()> {
-        let Some(roots) = self.roots.as_ref() else {
+        let Some(base_var) = self.device.roots.active().map(|roots| roots.base) else {
             return Ok(());
         };
-        let base = self.builder.use_var(roots.base);
+        let base = self.builder.use_var(base_var);
         self.call_unrooted(&abi::device::FRAME_LEAVE, &[base])?;
         Ok(())
     }
@@ -323,14 +311,14 @@ impl FunctionLower<'_, '_> {
             .ok_or_else(|| Decline::new("device block depth"))?;
         let base = self.builder.declare_var(types::I64);
         self.builder.def_var(base, depth);
-        self.device_blocks = Some(DeviceBlocks { base, sites });
+        self.device.blocks.enable_omnia(base, sites);
         Ok(())
     }
 
     /// Tag the next device launch with this function's innermost open block.
     pub(super) fn tag_launch_owner(&mut self) -> Lowered<()> {
-        if let Some(blocks) = &self.device_blocks {
-            let base = self.builder.use_var(blocks.base);
+        if let Some(base) = self.device.blocks.base() {
+            let base = self.builder.use_var(base);
             self.call_unrooted(&abi::device::DEVICE_BLOCK_OWNER, &[base])?;
         }
         Ok(())
@@ -346,7 +334,7 @@ impl FunctionLower<'_, '_> {
     /// drives the bridge's block stack instead: launches queue under their block, and the
     /// delivery points route a queued fault to its owner's `cape` entry.
     pub(super) fn device_block_marker(&mut self, op: MirDeviceBlockOp) -> Lowered<()> {
-        let Some(base) = self.device_blocks.as_ref().map(|blocks| blocks.base) else {
+        let Some(base) = self.device.blocks.base() else {
             return match op {
                 MirDeviceBlockOp::Enter { omnia: true, .. } => Err(crate::lower::decline_not_yet!(
                     "omnia_device_block",
@@ -386,9 +374,10 @@ impl FunctionLower<'_, '_> {
     /// block's error place and jump to that block's `cape` entry.
     fn route_device_fault(&mut self, routed: Value) -> Lowered<()> {
         let sites = self
-            .device_blocks
-            .as_ref()
-            .map(|blocks| blocks.sites.clone())
+            .device
+            .blocks
+            .sites()
+            .map(<[(radix_mir::MirBlockId, MirPlace)]>::to_vec)
             .ok_or_else(|| Decline::new("device block routing state"))?;
         let route = self.builder.create_block();
         let resume = self.builder.create_block();

@@ -37,8 +37,8 @@ impl FunctionLower<'_, '_> {
         let ty = match operand {
             MirOperand::Constant(super::MirConstant::UInt(_)) => return true,
             MirOperand::Place(place) => self.place_type(place).ok(),
-            MirOperand::Temp(id) => self.slot_tys.get(&Slot::Temp(*id)).copied(),
-            MirOperand::Value(id) => self.value_tys.get(id).copied(),
+            MirOperand::Temp(id) => self.slots.ty(Slot::Temp(*id)),
+            MirOperand::Value(id) => self.cfg.value_ty(*id),
             _ => None,
         };
         ty.is_some_and(|ty| {
@@ -474,10 +474,12 @@ impl FunctionLower<'_, '_> {
     /// The value a `return` hands over. A function that returns an exact `u64` as its pattern
     /// hands over the pattern of a tracked exact value; every other integer narrows to `i64`.
     pub(super) fn returned_value(&mut self, operand: &MirOperand) -> Lowered<(Option<Value>, Rep)> {
-        if self.pattern_return {
+        if self.int_carriers.returns_u64_pattern() {
             let tracked = match operand {
-                MirOperand::Temp(id) => self.pattern_slots.contains(&Slot::Temp(*id)),
-                MirOperand::Place(place) => self.pattern_slots.contains(&Self::base_slot(place)),
+                MirOperand::Temp(id) => self.int_carriers.is_pattern_slot(Slot::Temp(*id)),
+                MirOperand::Place(place) => {
+                    self.int_carriers.is_pattern_slot(Self::base_slot(place))
+                }
                 _ => false,
             };
             if tracked && let (Some(value), Rep::Int) = self.operand(operand)? {
@@ -551,7 +553,7 @@ impl FunctionLower<'_, '_> {
             MirOperand::Place(MirPlace {
                 base: MirPlaceBase::Local(local),
                 projections,
-            }) if projections.is_empty() && self.pattern_params.contains(local)
+            }) if projections.is_empty() && self.int_carriers.is_pattern_param(*local)
         )
     }
 
@@ -626,8 +628,7 @@ impl FunctionLower<'_, '_> {
                 // read unwraps it (none traps, as using none as a value does in the runner).
                 // Option operations read the box itself.
                 if let MirPlaceBase::Local(id) = place.base
-                    && !self.raw_optional_read
-                    && let Some(declared) = self.optional_param_locals.get(&id).copied()
+                    && let Some(declared) = self.optional_reads.unwrap_target(id)
                 {
                     let want = rep_of(self.state.input.types, declared)?;
                     return Ok((Some(self.coerce(value, rep, want)?), want));
@@ -642,9 +643,8 @@ impl FunctionLower<'_, '_> {
                 Ok((Some(self.builder.use_var(variable)), rep))
             }
             MirOperand::Value(id) => self
-                .values
-                .get(id)
-                .copied()
+                .cfg
+                .value(*id)
                 .ok_or_else(|| Decline::new("value used before definition")),
         }
     }

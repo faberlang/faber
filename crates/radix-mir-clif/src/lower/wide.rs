@@ -1047,7 +1047,7 @@ impl FunctionLower<'_, '_> {
             return value;
         }
         let wide = self.builder.ins().sextend(types::I128, value);
-        self.narrow.insert(wide);
+        self.int_carriers.record_narrow_wide(wide);
         wide
     }
 
@@ -1116,7 +1116,7 @@ impl FunctionLower<'_, '_> {
         if !self.is_wide(value) {
             return Ok(value);
         }
-        if self.huge.contains(&value) {
+        if self.int_carriers.is_huge_value(value) {
             return Err(crate::lower::decline_not_yet!(
                 "integer_constant_beyond_i64",
                 "integer constant beyond i64"
@@ -1227,9 +1227,10 @@ impl FunctionLower<'_, '_> {
         zero_message: &'static str,
     ) -> Lowered<Value> {
         let (a, b) = (self.widen(a), self.widen(b));
-        // `narrow` holds the wide values `widen` produced, so after the two
+        // `wide_values` records the wide values `widen` produced, so after the two
         // widens it tells whether both operands are mathematically `i64`s.
-        let both_narrow = self.narrow.contains(&a) && self.narrow.contains(&b);
+        let both_narrow =
+            self.int_carriers.is_narrow_wide(a) && self.int_carriers.is_narrow_wide(b);
         let result = match op {
             // PERF: two sign-extended `i64`s cannot reach past the exact interval's
             // upper edge — `i64::MAX + i64::MAX` is `EXACT_MAX - 1` and a difference
@@ -1493,15 +1494,9 @@ impl FunctionLower<'_, '_> {
     pub(super) fn print_wide(&mut self, stream: Value, value: Value) -> Lowered<()> {
         let (low, high) = self.split_wide(value);
         let reference = self.runtime_ref(&abi::PRINT_WIDE)?;
-        self.builder.ins().call(
-            reference,
-            &[
-                self.arena.expect("arena entry parameter"),
-                stream,
-                low,
-                high,
-            ],
-        );
+        self.builder
+            .ins()
+            .call(reference, &[self.abi.arena(), stream, low, high]);
         Ok(())
     }
 

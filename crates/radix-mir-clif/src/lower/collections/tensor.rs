@@ -927,7 +927,7 @@ impl FunctionLower<'_, '_> {
         let error = self
             .shape_bridge_call(&abi::device::TENSOR_SHAPE_CHECK, &bytes, &args)?
             .ok_or_else(|| Decline::new("tensor shape check result"))?;
-        self.pending_shape_error = Some(error);
+        self.device.shape_error.arm(error);
         Ok(())
     }
 }

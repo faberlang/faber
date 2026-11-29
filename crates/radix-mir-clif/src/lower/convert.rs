@@ -1384,7 +1384,7 @@ impl FunctionLower<'_, '_> {
             let source_rep = rep_of(self.state.input.types, MirType::semantic(*inner))?;
             self.element_value(bits, source_rep)
         };
-        let wide = self.wide_slots.contains(&Self::base_slot(destination));
+        let wide = self.int_carriers.is_wide_slot(Self::base_slot(destination));
         let (converted, numeric_failure) = self.numeric_value(plan, conversion, payload, wide)?;
         let zero = self.builder.ins().iconst(types::I64, 0);
         let absent = self.builder.ins().icmp(IntCC::Equal, boxed, zero);
@@ -1582,8 +1582,7 @@ impl FunctionLower<'_, '_> {
         let Some(MirOperand::Temp(id)) = &conversion.recovery else {
             return None;
         };
-        let entry = self.recovery_regions.get(id)?;
-        self.blocks.get(entry).copied()
+        self.cfg.recovery_block(*id)
     }
 
     /// Route an optional failure through a lazy region, eager default selection, or `raise`.
@@ -2031,13 +2030,13 @@ impl FunctionLower<'_, '_> {
         conversion: &MirConversion,
         argument: &MirOperand,
     ) -> Lowered<()> {
-        if !self.bit_pattern_ok {
+        if !self.int_carriers.is_bit_pattern_active() {
             return Err(crate::lower::decline_not_yet!(
                 "byte_list_read_as_u64_without_exact_flow",
                 "byte list read as u64 without exact flow"
             ));
         }
-        if !self.wide_slots.contains(&Self::base_slot(destination)) {
+        if !self.int_carriers.is_wide_slot(Self::base_slot(destination)) {
             return Err(crate::lower::decline_not_yet!(
                 "byte_list_read_as_u64_without_exact_slot",
                 "byte list read as u64 without exact slot"
@@ -4934,10 +4933,7 @@ impl FunctionLower<'_, '_> {
         // Only text-compatible channels and unit payloads carry conversion failures. Any other
         // channel type ends the run as an internal error, as the interpreter does when the
         // failure reaches such a function; `ignotum` carries the failure text.
-        if let Some(rep) = self.error_rep
-            && (!matches!(rep, Rep::Text | Rep::Opt | Rep::Unit)
-                || (rep == Rep::Opt && self.error_channel != Some(super::ErrorChannel::OpenData)))
-        {
+        if self.abi.error_exit().rejects_recoverable_text_channel() {
             return self.trap_if(failed, trap_text::RECOVERABLE_FAILURE_CHANNEL);
         }
         let raise = self.builder.create_block();
@@ -4945,9 +4941,11 @@ impl FunctionLower<'_, '_> {
         let next = self.builder.create_block();
         self.builder.ins().brif(failed, raise, &[], next, &[]);
         self.builder.switch_to_block(raise);
-        if self.error_rep == Some(Rep::Unit) {
+        if self.abi.error_rep() == Some(Rep::Unit) {
             self.error_return_unit()?;
-        } else if let (None, Failure::FloatStore { value, suffix }) = (self.error_rep, &failure) {
+        } else if let (None, Failure::FloatStore { value, suffix }) =
+            (self.abi.error_rep(), &failure)
+        {
             self.call_trap_float_store(*value, suffix)?;
         } else {
             let message = match failure {
@@ -4965,7 +4963,7 @@ impl FunctionLower<'_, '_> {
                     self.text_literal(text.as_bytes())?
                 }
             };
-            match self.error_rep {
+            match self.abi.error_rep() {
                 Some(Rep::Text) => {
                     self.error_return_bits(message)?;
                 }
@@ -4992,10 +4990,9 @@ impl FunctionLower<'_, '_> {
                             .map_err(|_| Decline::new("text header offset"))?,
                     );
                     let reference = self.runtime_ref(&abi::TRAP_CONVERSION)?;
-                    self.builder.ins().call(
-                        reference,
-                        &[self.arena.expect("arena entry parameter"), bytes, length],
-                    );
+                    self.builder
+                        .ins()
+                        .call(reference, &[self.abi.arena(), bytes, length]);
                     self.builder.ins().trap(TrapCode::unwrap_user(1));
                 }
                 Some(_) => {
@@ -5465,7 +5462,7 @@ impl FunctionLower<'_, '_> {
         };
         let (raw_value, rep) = self.scalar_wide(argument)?;
         let (variable, slot_rep) = self.place_slot(destination)?;
-        let wide_dest = self.wide_slots.contains(&Self::base_slot(destination));
+        let wide_dest = self.int_carriers.is_wide_slot(Self::base_slot(destination));
 
         match plan {
             WordsPlan::Identity => {
