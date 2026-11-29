@@ -296,3 +296,79 @@ main {
         .unwrap_or_else(|errors| panic!("same-key recursion must lower: {errors:?}"));
     assert_eq!(keys, 1, "recursive calls must reuse their published key");
 }
+
+/// A source-level attempt to construct the next, larger recursive argument is
+/// rejected before either MIR specialization worklist runs.
+#[test]
+fn monomorphization_runaway_source_refusal() {
+    let recursive = r#"fn recur<size N>(tensor<f32, [N]> x) → tensor<f32, [N]> {
+    let tensor<f32, [N + 1]> next ← empty
+    let _ ignored ← recur(next)
+    return x
+}
+"#;
+    for imported in [false, true] {
+        let (source, library) = if imported {
+            (
+                "import from \"./z_shapes\" z\n".to_owned(),
+                format!("+++\nlocale = \"en\"\n+++\n@ public\n{recursive}"),
+            )
+        } else {
+            (recursive.to_owned(), String::new())
+        };
+        let callee = if imported { "z.recur" } else { "recur" };
+        let source = format!(
+            "+++\nlocale = \"en\"\n+++\n{source}\nmain {{\n    let tensor<f32, [3]> x ← empty\n    let _ y ← {callee}(x)\n}}\n"
+        );
+        let dir = crate::test_support::test_temp_dir("mono-runaway-refusal");
+        let entry = if imported {
+            write_package(
+                dir.as_ref(),
+                &[("main.fab", &source), ("z_shapes.fab", &library)],
+            )
+        } else {
+            write_package(dir.as_ref(), &[("main.fab", &source)])
+        };
+        let errors =
+            published_key_count(&entry, &[]).expect_err("growing recursion must be refused");
+        assert!(
+            errors.iter().any(|error| error.code == Some("SEM011")
+                && error.args.iter().any(
+                    |arg| arg.name == "issue" && arg.value == "vacua_requires_resolved_extents"
+                )),
+            "expected unresolved extent refusal (imported={imported}): {errors:?}"
+        );
+    }
+}
+
+#[test]
+fn monomorphization_budget_imported_recursive_key_reuse() {
+    let main = r#"+++
+locale = "en"
++++
+import from "./z_shapes" z
+main {
+    let tensor<f32, [3]> x ← empty
+    let _ y ← z.recur<size 3>(x)
+}
+"#;
+    let library = r#"+++
+locale = "en"
++++
+@ public
+fn recur<size N>(tensor<f32, [N]> x) → tensor<f32, [N]> {
+    return recur<size N>(x)
+}
+"#;
+    let dir = crate::test_support::test_temp_dir("mono-imported-recursive-reuse");
+    let entry = write_package(
+        dir.as_ref(),
+        &[("main.fab", main), ("z_shapes.fab", library)],
+    );
+    let keys = published_key_count(&entry, &[])
+        .unwrap_or_else(|errors| panic!("imported same-key recursion must lower: {errors:?}"));
+    assert_eq!(
+        keys, 1,
+        "imported recursive calls must reuse their published key"
+    );
+}
