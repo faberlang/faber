@@ -374,7 +374,7 @@ functio three_clause_split(tensor<i32, [2, 2]> a, tensor<i32, [2, 2]> b) → i32
         r"
 functio lockstep_and_range() → numerus {
     varia numerus total ← 0
-    itera ex [1, 2] et [3, 4], ab 0‥3 apud [i, j] sit a et b, k {
+    itera ex [1, 2] cum [3, 4], ab 0‥3 apud [i, j] sit a cum b, k {
         total ← total + a + b + i + j + k
     }
     redde total

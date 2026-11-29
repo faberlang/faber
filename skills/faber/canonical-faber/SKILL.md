@@ -31,14 +31,14 @@ Faber puts the fold into the expression itself:
 the comma opens the next loop inward, so `i` is outer and `j` inner. For a
 zero-start single loop, prefer `for exclusive n` or `for inclusive n` over
 writing the explicit zero endpoint. Implied `exclusive`/`inclusive` ranges ascend from 0 and run zero times on negative bounds; explicit two-bound ranges remain bidirectional. Aligned
-lists use lockstep `for from a and b let x and y`. It folds through closure
+lists use lockstep `for from a with b let x with y`. It folds through closure
 intrinsics, whose parameters are typed: `nums.reduce((int acc, int x) ∴ acc + x, 0)`.
 Prefer the construct that states the operation's shape instead of reproducing
 its imperative scaffolding.
 
 | Hand-rolled habit | Faber construct |
 | --- | --- |
-| counter-`while` / managed counter walks | nested `for range` clauses (the first is outermost); aligned collections use lockstep `for from a and b let x and y` (`corpus/reference/keyword/itera/lockstep-n2.fab`) |
+| counter-`while` / managed counter walks | nested `for range` clauses (the first is outermost); aligned collections use lockstep `for from a with b let x with y` (`corpus/reference/keyword/itera/lockstep-n2.fab`) |
 | accumulator variable + loop | `.reduce((int acc, int x) ∴ expr, init)` — no managed binding; closure parameters are typed |
 | transform loop building a new list | `.map(int x ∴ expr)` |
 | predicate loop with appends | `.filter(int x ∴ pred)` |
@@ -396,7 +396,7 @@ Sub-forms:
 
 - Inclusive bound becomes an exclusive end `+ 1`: `mut int k ← 0; while k ≤ k_max { …; k ← k + 1 }` → `for exclusive (k_max + 1) let k`.
 - Non-zero start rides the range: `mut int k ← 7; while k ≺ parts.length() { … }` → `for range 7 ‥ parts.length() let k`.
-- An unused loop name is `?`, not `_`: `mut int j3 ← end; while j3 ≺ cols { out.append(0.0); j3 ← j3 + 1 }` → `for range end ‥ cols ? { out.append(0.0) }`. `?` binds nothing; `_` remains a type/shape hole and a `case _` catch-all. The `let` particle may be omitted from any `for` head.
+- An unused loop name is `?`, not `_`: `mut int j3 ← end; while j3 ≺ cols { out.append(0.0); j3 ← j3 + 1 }` → `for range end ‥ cols { out.append(0.0) }` (or `let ?`). `?` binds nothing; `_` remains a type/shape hole and a `case _` catch-all. Written `for` binders open with `let` or `mut`.
 
 This is the conversion that `range-loop-over-open-while` in
 `references/patterns.md` records.
@@ -497,7 +497,7 @@ The leftover class is correct, not missed:
 - **Byte-list walks** — `for from o` over `list<b8>` now checks and binds `u8`, but the MIR runner rejects it (`unsupported MIR lowering: itera collection before iterator MIR lowering`); a byte-list helper keeps `for range` + `get(i) coalesce 0 ∷ u8`.
 
 Aligned collections use the lockstep walk
-`for from a and b let x and y` (`corpus/reference/keyword/itera/lockstep-n2.fab`,
+`for from a with b let x with y` (`corpus/reference/keyword/itera/lockstep-n2.fab`,
 `lockstep-n3.fab`; equal lengths are required, and a mismatch is refused) for
 parallel-list comparisons. Flag a hand-indexed zip over two lists whose lengths are equal by contract.
 

@@ -331,7 +331,7 @@ incipit {
 fn lockstep_tensor_shape_and_binding_checks() {
     use crate::test_support::analyze_source_la;
     let ok = analyze_source_la(
-        "functio total(tensor<numerus, [4]> a, tensor<fractus, [4]> b) → fractus { redde reducta via summa ex a et b sit x et y { redde y } }",
+        "functio total(tensor<numerus, [4]> a, tensor<fractus, [4]> b) → fractus { redde reducta via summa ex a cum b sit x cum y { redde y } }",
     );
     assert!(ok.success(), "{:?}", ok.diagnostics);
     for (signature, reason) in [
@@ -349,7 +349,7 @@ fn lockstep_tensor_shape_and_binding_checks() {
         ),
     ] {
         let source = format!(
-            "functio total({signature}) → numerus {{ redde reducta via summa ex a et b sit x et y {{ redde x }} }}"
+            "functio total({signature}) → numerus {{ redde reducta via summa ex a cum b sit x cum y {{ redde x }} }}"
         );
         let result = analyze_source_la(&source);
         let error = result
@@ -370,7 +370,7 @@ fn lockstep_tensor_shape_and_binding_checks() {
         );
     }
     let result = analyze_source_la(
-        "functio total(tensor<numerus, [2, 2]> a, tensor<numerus, [2, 2]> b) → numerus { redde reducta via summa ex a et b apud [i] sit x et y { redde x } }",
+        "functio total(tensor<numerus, [2, 2]> a, tensor<numerus, [2, 2]> b) → numerus { redde reducta via summa ex a cum b apud [i] sit x cum y { redde x } }",
     );
     assert!(
         result
@@ -402,7 +402,7 @@ fn lockstep_tensor_walk_coordinates_cover_rank() {
         }
     }
     let result = crate::test_support::analyze_source_la(
-        "functio total(tensor<numerus, [2, 2]> a, tensor<numerus, [2, 2]> b) → numerus { redde reducta via summa ex a et b sit x et y { redde x + y } }",
+        "functio total(tensor<numerus, [2, 2]> a, tensor<numerus, [2, 2]> b) → numerus { redde reducta via summa ex a cum b sit x cum y { redde x + y } }",
     );
     assert!(result.success(), "{:?}", result.diagnostics);
     let mut walk = Walk(Vec::new());
@@ -413,14 +413,14 @@ fn lockstep_tensor_walk_coordinates_cover_rank() {
 #[test]
 fn lockstep_parenthesized_ranges_check_before_qualification() {
     let result = crate::test_support::analyze_source_la(
-        "functio total() → numerus { redde reducta via summa ex (0 ‥ 4) et (0 ‥ 4) sit x et y { redde x + y } }",
+        "functio total() → numerus { redde reducta via summa ex (0 ‥ 4) cum (0 ‥ 4) sit x cum y { redde x + y } }",
     );
     assert!(result.success(), "{:?}", result.diagnostics);
 }
 
 #[test]
 fn lockstep_tensor_checks_each_extra_source_before_binding() {
-    let source = "functio total(tensor<numerus, [4]> a, tensor<numerus, [5]> b, tensor<numerus, [6]> c) → numerus { redde reducta via summa ex a et b et c sit x et y et z { redde x + y + z } }";
+    let source = "functio total(tensor<numerus, [4]> a, tensor<numerus, [5]> b, tensor<numerus, [6]> c) → numerus { redde reducta via summa ex a cum b cum c sit x cum y cum z { redde x + y + z } }";
     let result = crate::test_support::analyze_source_la(source);
     let errors: Vec<_> = result
         .diagnostics
@@ -445,7 +445,7 @@ fn lockstep_tensor_checks_each_extra_source_before_binding() {
         ));
     }
     let result = crate::test_support::analyze_source_la(
-        "functio total(tensor<numerus, [4]> a, numerus b) → numerus { redde reducta via summa ex a et b sit x et y { redde x } }",
+        "functio total(tensor<numerus, [4]> a, numerus b) → numerus { redde reducta via summa ex a cum b sit x cum y { redde x } }",
     );
     assert!(
         result
@@ -461,7 +461,7 @@ fn lockstep_tensor_checks_each_extra_source_before_binding() {
 #[test]
 fn lockstep_tensor_shared_coordinate_is_in_scope() {
     let result = crate::test_support::analyze_source_la(
-        "functio total(tensor<numerus, [4]> a, tensor<numerus, [4]> b) → numerus { redde reducta via summa ex a et b apud [i] sit x et y { redde x + y + i } }",
+        "functio total(tensor<numerus, [4]> a, tensor<numerus, [4]> b) → numerus { redde reducta via summa ex a cum b apud [i] sit x cum y { redde x + y + i } }",
     );
     assert!(result.success(), "{:?}", result.diagnostics);
 }

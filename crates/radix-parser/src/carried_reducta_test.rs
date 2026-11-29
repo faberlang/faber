@@ -25,6 +25,7 @@ impl KeywordPack for CarriedReductionEnPack {
             "at" => Some("apud"),
             "let" => Some("sit"),
             "with" => Some("cum"),
+            "carry" => Some("fer"),
             "as" => Some("ut"),
             "per" => Some("pro"),
             "thread" => Some("filum"),
@@ -64,6 +65,7 @@ impl KeywordPack for CarriedReductionEnPack {
             "apud" => Some("at"),
             "sit" => Some("let"),
             "cum" => Some("with"),
+            "fer" => Some("carry"),
             "ut" => Some("as"),
             "pro" => Some("per"),
             "filum" => Some("thread"),
@@ -90,13 +92,14 @@ fn carried_reduction_head_shapes_and_stop_statement_parse() {
     use radix_syntax::{ExprKind, IfBody, StmtKind};
 
     for source in [
-        "reduce from a and b with 0 as total let x and y { stop }",
-        "reduce from a, from b with 0 as total let x, y { stop }",
-        "reduce range 4 with 0 as total let i { stop }",
-        "reduce ref map with 0 as total let key { stop }",
-        "reduce exclusive 4 with 0 as total let i { stop }",
-        "reduce from xs at [i] with 0 as total let ? { if condition then stop }",
-        "reduce from xs with 0 as total { stop }",
+        "reduce from a with b carry 0 as total let x with y { stop }",
+        "reduce from a, from b carry 0 as total let x, y { stop }",
+        "reduce range 4 carry 0 as total let i { stop }",
+        "reduce ref map carry 0 as total let key { stop }",
+        "reduce exclusive 4 carry 0 as total let i { stop }",
+        "reduce from xs at [i] carry 0 as total let ? { if condition then stop }",
+        "reduce from xs carry 0 as total { stop }",
+        "reduce from xs carry 0 as total if condition { stop }",
     ] {
         let result = parse_en(source);
         assert!(result.success(), "{source}: {:?}", result.errors);
@@ -118,7 +121,7 @@ fn carried_reduction_head_shapes_and_stop_statement_parse() {
             if source.contains(", from") { 2 } else { 1 }
         );
         assert_eq!(reduction.bindings.len(), reduction.clauses.len());
-        if source.contains("if condition") {
+        if source.contains("if condition then stop") {
             let StmtKind::Si(if_stmt) = &reduction.body.statements[0].kind else {
                 panic!("expected conditional carrying stop");
             };
@@ -136,28 +139,36 @@ fn carried_reduction_parser_refusals_have_named_issues() {
     for (source, expected) in [
         ("reduce from xs", "reducta_requires_via"),
         (
-            "reduce from xs per key with 0 as total {}",
+            "reduce from xs per key carry 0 as total {}",
             "reducta_carry_group_refused",
         ),
         (
-            "reduce from xs thread lane with 0 as total {}",
+            "reduce from xs thread lane carry 0 as total {}",
             "reducta_carry_filum_refused",
         ),
         (
-            "reduce from xs with 0 let x {}",
+            "reduce from xs carry 0 let x {}",
             "reducta_carry_requires_as",
         ),
-        ("reduce from xs with 0 as {}", "reducta_carry_requires_as"),
+        ("reduce from xs carry 0 as {}", "reducta_carry_requires_as"),
         (
-            "reduce from xs and ys with 0 as total let x {}",
+            "reduce from xs with ys carry 0 as total let x {}",
             "reducta_carry_binder_arity",
         ),
         (
-            "reduce from xs with 0 as total let x {} coalesce 1",
+            "reduce from xs carry 0 as total x {}",
+            "itera_binder_introducer_required",
+        ),
+        (
+            "reduce from xs carry 0 as total let x {} coalesce 1",
             "reducta_carry_coalesce_refused",
         ),
         (
-            "reduce via sum from xs with 0 as total",
+            "reduce via sum from xs carry 0 as total",
+            "reducta_carry_via_exclusive",
+        ),
+        (
+            "reduce via sum from xs with ys carry 0 as total",
             "reducta_carry_via_exclusive",
         ),
     ] {
@@ -180,7 +191,8 @@ fn carried_reduction_parser_refusals_have_named_issues() {
 fn stop_call_on_its_own_line_stays_an_expression_in_carried_body() {
     use radix_syntax::{ExprKind, StmtKind};
 
-    let result = parse_en("reduce from xs with 0 as total {\n    stop()\n    let int after ← 1\n}");
+    let result =
+        parse_en("reduce from xs carry 0 as total {\n    stop()\n    let int after ← 1\n}");
     assert!(
         result.success(),
         "ordinary stop call must parse: {:?}",
@@ -207,11 +219,11 @@ fn stop_call_on_its_own_line_stays_an_expression_in_carried_body() {
 #[test]
 fn translated_carried_reduction_words_remain_ordinary_names_outside_their_slots() {
     let result = parse_en(
-        "main {\n    let int with ← 1\n    let int stop ← with\n    stop()\n    server.stop()\n}",
+        "main {\n    let int with ← 1\n    let int carry ← with\n    let int stop ← carry\n    stop()\n    server.stop()\n}",
     );
     assert!(
         result.success(),
-        "ordinary with/stop identifier uses must parse: {:?}",
+        "ordinary with/carry/stop identifier uses must parse: {:?}",
         result.errors
     );
 }

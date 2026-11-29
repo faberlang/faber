@@ -168,7 +168,8 @@ fn conversion_policy_words_are_tokenless_contextual_rows_with_policy_owner() {
 #[test]
 fn carried_reduction_words_are_tokenless_and_contextual() {
     let rows: &[(&str, KeywordOwner)] = &[
-        ("cum", KeywordOwner::CarriedReductionWith),
+        ("cum", KeywordOwner::PairingSeparator),
+        ("fer", KeywordOwner::CarriedReductionCarry),
         ("siste", KeywordOwner::CarriedReductionStop),
     ];
     for &(text, owner) in rows {

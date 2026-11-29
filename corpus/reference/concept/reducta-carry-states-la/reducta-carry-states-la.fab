@@ -6,19 +6,19 @@ category = "reduction"
 grammar = ["carried_reducta_expr"]
 canonical = false
 summary = "Reducta cum statu statum per gradus plicat, statum immutatum servat, cum ultimo statu accepto sistit, valorem non redditum abicit, et ex fonte vacuo initium reddit."
-syntax = "reducta ex <fons> cum <initium> ut <status> sit <elementum> { redde <sequens> }"
+syntax = "reducta ex <fons> fer <initium> ut <status> sit <elementum> { redde <sequens> }"
 related = ["reducta", "itera"]
 
 +++ faber
 incipit {
     sit lista<numerus> numeri ← [1, 2, 3, 4]
 
-    sit numerus summa ← reducta ex numeri cum 0 ut total sit x {
+    sit numerus summa ← reducta ex numeri fer 0 ut total sit x {
         redde total + x
     }
     nota summa
 
-    sit numerus par_summa ← reducta ex numeri cum 0 ut acc sit x {
+    sit numerus par_summa ← reducta ex numeri fer 0 ut acc sit x {
         si x % 2 ≢ 0 {
             redde acc
         }
@@ -27,7 +27,7 @@ incipit {
     }
     nota par_summa
 
-    sit numerus sistens ← reducta ex [10, 20, -1, 40] cum 0 ut acc sit x {
+    sit numerus sistens ← reducta ex [10, 20, -1, 40] fer 0 ut acc sit x {
         si x ≺ 0 {
             siste
         }
@@ -36,7 +36,7 @@ incipit {
     }
     nota sistens
 
-    sit numerus non_redditum ← reducta ex [5, 6, 7] cum 1 ut acc sit x {
+    sit numerus non_redditum ← reducta ex [5, 6, 7] fer 1 ut acc sit x {
         sit numerus candidatus ← acc + x * 10
 
         si x ≡ 6 {
@@ -48,7 +48,7 @@ incipit {
     nota non_redditum
 
     sit lista<numerus> vacua ← []
-    sit numerus intactum ← reducta ex vacua cum 42 ut acc sit x {
+    sit numerus intactum ← reducta ex vacua fer 42 ut acc sit x {
         redde acc + x
     }
     nota intactum

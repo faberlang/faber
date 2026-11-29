@@ -130,7 +130,7 @@ incipit {
         nota i, j
     }
 
-    itera ante 2 et usque 1 sit i et j {
+    itera ante 2 cum usque 1 sit i cum j {
         nota i, j
     }
 
@@ -138,7 +138,7 @@ incipit {
         nota i, j
     }
 
-    itera ante 2 et usque terminus_negativus sit i et j {
+    itera ante 2 cum usque terminus_negativus sit i cum j {
         nota i, j
     }
 

@@ -5,7 +5,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "loop"
 canonical = false
 summary = "Lockstep tensor sources must name distinct storage: the same path twice, or a local alias of one source, is refused even when the shapes are equal."
-syntax = "for from <xs> and <xs> let <x> and <y>"
+syntax = "for from <xs> with <xs> let <x> with <y>"
 related = ["ex", "itera", "et"]
 locale = "en"
 diagnostics = ["SEM010:filum_independence_unproven"]
@@ -15,11 +15,11 @@ check_only = true
 
 +++ faber
 fn same(tensor<int, [2]> xs) → void {
-    for from xs and xs let x and y { print x, y }
+    for from xs with xs let x with y { print x, y }
 }
 
 fn local_alias(tensor<int, [2]> xs) → void {
     let tensor<int, [2]> ys ← xs
 
-    for from xs and ys let x and y { print x, y }
+    for from xs with ys let x with y { print x, y }
 }

@@ -75,7 +75,7 @@ fn construct_negative_spelled_lift_rejects() {
 
 #[test]
 fn lockstep_reduction_lowers_extra_binder_for_its_body() {
-    let source = "functio t(tensor<numerus, [4]> a, tensor<numerus, [4]> b) → numerus { redde reducta via summa ex a et b sit x et y { redde x * y } }";
+    let source = "functio t(tensor<numerus, [4]> a, tensor<numerus, [4]> b) → numerus { redde reducta via summa ex a cum b sit x cum y { redde x * y } }";
     let pack = crate::locale::latin_locale_pack();
     let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &pack));
     assert!(parsed.success(), "parse errors: {:?}", parsed.errors);
@@ -168,7 +168,7 @@ fn construct_non_extent_type_is_refused_by_name() {
 fn lockstep_reduction_sources_resolve_before_shadowing_binders() {
     let source =
         "functio t(tensor<numerus, [4]> a, tensor<numerus, [4]> b) → tensor<numerus, [4]> {
-    sit _ v ← reducta via summa ex a et b sit a et b { redde a * b }
+    sit _ v ← reducta via summa ex a cum b sit a cum b { redde a * b }
     redde a
 }";
     let pack = crate::locale::latin_locale_pack();

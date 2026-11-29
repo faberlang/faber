@@ -5,7 +5,7 @@ category = "reduction"
 grammar = ["carried_reducta_expr"]
 canonical = false
 summary = "A carried reduction head over dynamic sources refuses until equal lockstep lengths are proven."
-syntax = "reduce from <list> and <list> with <init> as <carry> let <x> and <y> { return <term> }"
+syntax = "reduce from <list> with <list> carry <init> as <carry> let <x> with <y> { return <term> }"
 related = ["reduce", "and", "for"]
 locale = "en"
 diagnostics = ["SEM010:itera_lockstep_length_unproven"]
@@ -16,7 +16,7 @@ check_only = true
 +++ faber
 
 fn fold(list<int> xs, list<int> ys) → int {
-    return reduce from xs and ys with 0 as acc let x and y {
+    return reduce from xs with ys carry 0 as acc let x with y {
         return acc + x * y
     }
 }

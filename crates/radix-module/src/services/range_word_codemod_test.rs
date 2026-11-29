@@ -61,14 +61,14 @@ fn one_qualifying_comma_clause_leaves_the_other_alone() {
 
 #[test]
 fn lockstep_first_only_rewrites_the_first_source() {
-    let source = "itera ab 0 ‥ 4 et xs sit i, x {\n    nota i, x\n}\n";
-    let expected = "itera ante 4 et xs sit i, x {\n    nota i, x\n}\n";
+    let source = "itera ab 0 ‥ 4 cum xs sit i, x {\n    nota i, x\n}\n";
+    let expected = "itera ante 4 cum xs sit i, x {\n    nota i, x\n}\n";
     assert_rewrite("la", source, expected, 1);
 }
 
 #[test]
 fn lockstep_second_only_leaves_the_whole_clause_alone() {
-    let source = "itera ab 1 ‥ n et 0 ‥ m sit i, j {\n    nota i, j\n}\n";
+    let source = "itera ab 1 ‥ n cum 0 ‥ m sit i, j {\n    nota i, j\n}\n";
     assert_rewrite("la", source, source, 0);
 }
 
@@ -121,8 +121,8 @@ fn ranges_outside_a_loop_head_are_left_alone() {
 
 #[test]
 fn a_parenthesized_later_source_is_left_alone() {
-    let source = "itera ab 0 ‥ 4 et (0 ‥ m) sit i, j {\n    nota i, j\n}\n";
-    let expected = "itera ante 4 et (0 ‥ m) sit i, j {\n    nota i, j\n}\n";
+    let source = "itera ab 0 ‥ 4 cum (0 ‥ m) sit i, j {\n    nota i, j\n}\n";
+    let expected = "itera ante 4 cum (0 ‥ m) sit i, j {\n    nota i, j\n}\n";
     assert_rewrite("la", source, expected, 1);
 }
 

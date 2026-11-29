@@ -165,6 +165,7 @@ imperia = "आदेश_सूची"
 # Reduction expression surface (`reducta via Op ex source`).
 reducta = "समेटो"
 cum = "साथ"
+fer = "वहन"
 siste = "रुकें"
 pro = "अनुसार"
 factum = "गुणनफल"
@@ -570,7 +571,7 @@ help = "वैकल्पिक panic संदेश के लिए '{mori}'
 
 [diagnostics.PARSE001.issues.item_list_missing_separator]
 message = "सूची के आइटम अलग होने चाहिए; इस आइटम से पहले विभाजक अनुपस्थित है"
-help = "आइटमों के बीच अल्पविराम लगाएं ('{et}' पैटर्न के बीच)"
+help = "आइटमों के बीच अल्पविराम लगाएं ('{cum}' पैटर्न के बीच)"
 
 [diagnostics.PARSE001.issues.item_list_trailing_comma]
 message = "सूची अपने समापन सीमांकक से पहले अल्पविराम पर समाप्त नहीं हो सकती"
@@ -814,7 +815,7 @@ help = "केवल एक संशोधक रखें: '{gregatim}' बै
 
 [diagnostics.PARSE020.issues.discerne_subject_comma_retired]
 message = "अब अल्पविराम '{discerne}' के विषयों को अलग नहीं करता"
-help = "विषयों को '{et}' से अलग करें"
+help = "विषयों को '{cum}' से अलग करें"
 
 [diagnostics.PARSE020.issues.discerne_subject_not_path]
 message = "'{discerne}' का विषय एक नाम या सदस्य पथ होना चाहिए"
@@ -850,7 +851,7 @@ help = "'{wildcard}', एक literal, या {identifier} पैटर्न उ
 
 [diagnostics.PARSE023.issues.discerne_pattern_comma_retired]
 message = "अब अल्पविराम '{casu}' के पैटर्न को अलग नहीं करता"
-help = "पैटर्न को '{et}' से अलग करें"
+help = "पैटर्न को '{cum}' से अलग करें"
 
 [diagnostics.PARSE024]
 message = "'{casu}' arm या '{ceterum}' default अपेक्षित है"
@@ -5086,7 +5087,7 @@ help = "समान ज्ञात रैंक और हर अक्ष प
 
 [diagnostics.PARSE001.issues.itera_bare_comma_source]
 message = "itera शीर्ष में अल्पविराम के बाद नया {ex} या {ab} खंड होना चाहिए"
-help = "साथ चलने वाले स्रोतों के बीच {et} लिखें, या अल्पविराम के बाद {ex} / {ab} दोहराएँ"
+help = "साथ चलने वाले स्रोतों के बीच {cum} लिखें, या अल्पविराम के बाद {ex} / {ab} दोहराएँ"
 
 [diagnostics.PARSE001.issues.itera_de_comma_clause]
 message = "de पुनरावृत्ति में केवल एक स्रोत होता है; उसके साथ अल्पविराम वाला खंड नहीं हो सकता"

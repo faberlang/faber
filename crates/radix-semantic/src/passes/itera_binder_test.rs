@@ -69,14 +69,14 @@ fn lockstep_reuses_dominating_length_guards_on_immutable_bindings() {
 functio require_guard(lista<numerus> xs, lista<bivalens> keep) → numerus ⇥ textus {
     requirit xs.longitudo() ≡ keep.longitudo() iace "lengths differ"
     varia numerus n ← 0
-    itera ex xs et keep sit x et k {
+    itera ex xs cum keep sit x cum k {
         si k { n ← n + 1 }
     }
     redde n
 }
 functio reject_guard(lista<numerus> xs, lista<numerus> ys) → vacuum ⇥ textus {
     reice xs.longitudo() ≢ ys.longitudo() iace "lengths differ"
-    itera ex xs et ys sit x et y { nota x, y }
+    itera ex xs cum ys sit x cum y { nota x, y }
 }
 "#,
     );
@@ -90,7 +90,7 @@ functio changed(in lista<numerus> xs, lista<numerus> ys) → vacuum ⇥ textus {
     sit lista<numerus> stable ← xs
     requirit stable.longitudo() ≡ ys.longitudo() iace "lengths differ"
     xs.appende(0)
-    itera ex stable et ys sit x et y { nota x, y }
+    itera ex stable cum ys sit x cum y { nota x, y }
 }
 "#,
         crate::SemanticErrorKind::TypeMismatch,
@@ -104,13 +104,13 @@ fn lockstep_length_guards_must_dominate_the_walk_over_immutable_bindings() {
         r#"
 functio mutable_bindings(in lista<numerus> a, in lista<numerus> b) → vacuum ⇥ textus {
     requirit a.longitudo() ≡ b.longitudo() iace "lengths differ"
-    itera ex a et b sit x et y { nota x, y }
+    itera ex a cum b sit x cum y { nota x, y }
 }
 functio guarded_branch(lista<numerus> xs, lista<numerus> ys, bivalens gate) → vacuum ⇥ textus {
     si gate {
         requirit xs.longitudo() ≡ ys.longitudo() iace "lengths differ"
     }
-    itera ex xs et ys sit x et y { nota x, y }
+    itera ex xs cum ys sit x cum y { nota x, y }
 }
 "#,
     );
@@ -133,7 +133,7 @@ fn lockstep_admits_adjacent_pair_windows_of_one_immutable_list() {
         r"
 functio adjacent(lista<numerus> xs) → vacuum {
     sit numerus n ← xs.longitudo()
-    itera ex xs[0 ‥ n - 1] et xs[1 ‥ n] sit left et right {
+    itera ex xs[0 ‥ n - 1] cum xs[1 ‥ n] sit left cum right {
         nota left, right
     }
 }
@@ -147,7 +147,7 @@ fn lockstep_adjacent_windows_keep_length_refusals() {
         r"
 functio other_binding(lista<numerus> xs, lista<numerus> ys) → vacuum {
     sit numerus n ← xs.longitudo()
-    itera ex xs[0 ‥ n - 1] et ys[1 ‥ n] sit left et right {
+    itera ex xs[0 ‥ n - 1] cum ys[1 ‥ n] sit left cum right {
         nota left, right
     }
 }
@@ -160,7 +160,7 @@ functio other_binding(lista<numerus> xs, lista<numerus> ys) → vacuum {
 functio mutable_binding() → vacuum {
     varia lista<numerus> xs ← [1, 2, 3]
     sit numerus n ← xs.longitudo()
-    itera ex xs[0 ‥ n - 1] et xs[1 ‥ n] sit left et right {
+    itera ex xs[0 ‥ n - 1] cum xs[1 ‥ n] sit left cum right {
         nota left, right
     }
 }
@@ -172,7 +172,7 @@ functio mutable_binding() → vacuum {
         r"
 functio unequal_ranges(lista<numerus> xs) → vacuum {
     sit numerus n ← xs.longitudo()
-    itera ex xs[0 ‥ n - 1] et xs[2 ‥ n] sit left et right {
+    itera ex xs[0 ‥ n - 1] cum xs[2 ‥ n] sit left cum right {
         nota left, right
     }
 }
@@ -187,7 +187,7 @@ fn lockstep_literals_must_have_equal_static_lengths() {
     assert_issue_kind(
         r#"
 functio unequal() → vacuum {
-    itera ex [1, 2] et [3] sit x et y { nota x, y }
+    itera ex [1, 2] cum [3] sit x cum y { nota x, y }
 }
 "#,
         crate::SemanticErrorKind::TypeMismatch,
@@ -196,7 +196,7 @@ functio unequal() → vacuum {
     let _ = test_support::analyze_ok_la(
         r#"
 functio equal() → vacuum {
-    itera ex [1, 2] et [3, 4] sit x et y { nota x, y }
+    itera ex [1, 2] cum [3, 4] sit x cum y { nota x, y }
 }
 "#,
     );
@@ -209,10 +209,10 @@ fn lockstep_sources_accept_two_and_three_provably_equal_lists() {
 functio two() → vacuum {
     sit lista<numerus> xs ← [1, 2]
     sit lista<numerus> ys ← [3, 4]
-    itera ex xs et ys sit x et y { nota x, y }
+    itera ex xs cum ys sit x cum y { nota x, y }
 }
 functio three() → vacuum {
-    itera ex [1, 2] et [3, 4] et [5, 6] sit x et y et z { nota x, y, z }
+    itera ex [1, 2] cum [3, 4] cum [5, 6] sit x cum y cum z { nota x, y, z }
 }
 "#,
     );
@@ -223,7 +223,7 @@ fn lockstep_at_names_one_shared_coordinate() {
     let _ = test_support::analyze_ok_la(
         r#"
 functio coordinated() → vacuum {
-    itera ex [1, 2] et [3, 4] apud [i] sit x et y {
+    itera ex [1, 2] cum [3, 4] apud [i] sit x cum y {
         nota i, x, y
     }
 }
@@ -236,7 +236,7 @@ fn lockstep_tensors_keep_the_carrier_refusal_and_named_shape_check() {
     let diagnostics = test_support::analyze_and_get_diagnostics_la(
         r#"
 functio tensors(tensor<numerus, [2]> xs, tensor<numerus, [3]> ys) → vacuum {
-    itera ex xs et ys sit x et y { nota x, y }
+    itera ex xs cum ys sit x cum y { nota x, y }
 }
 "#,
     );
@@ -260,17 +260,17 @@ fn lockstep_equal_shape_independent_tensors_are_admitted() {
     for source in [
         r#"
 functio tensors(tensor<numerus, [2]> xs, tensor<numerus, [2]> ys) → vacuum {
-    itera ex xs et ys sit x et y { nota x, y }
+    itera ex xs cum ys sit x cum y { nota x, y }
 }
 "#,
         r#"
 functio coordinated(tensor<numerus, [2]> xs, tensor<numerus, [2]> ys) → vacuum {
-    itera ex xs et ys apud [i] sit x et y { nota i, x, y }
+    itera ex xs cum ys apud [i] sit x cum y { nota i, x, y }
 }
 "#,
         r#"
 functio generic<magnitudo N>(tensor<numerus, [N]> xs, tensor<numerus, [N]> ys) → vacuum {
-    itera ex xs et ys sit x et y { nota x, y }
+    itera ex xs cum ys sit x cum y { nota x, y }
 }
 "#,
     ] {
@@ -283,7 +283,7 @@ fn lockstep_mixing_a_tensor_with_a_list_keeps_the_carrier_refusal() {
     let diagnostics = test_support::analyze_and_get_diagnostics_la(
         r#"
 functio mixed(tensor<numerus, [2]> xs, lista<numerus> ys) → vacuum {
-    itera ex xs et ys sit x et y { nota x, y }
+    itera ex xs cum ys sit x cum y { nota x, y }
 }
 "#,
     );
@@ -301,7 +301,7 @@ fn lockstep_admitted_tensor_binders_keep_their_element_type() {
     let diagnostics = test_support::analyze_and_get_diagnostics_la(
         r#"
 functio typed(tensor<numerus, [2]> xs, tensor<numerus, [2]> ys) → vacuum {
-    itera ex xs et ys apud [i] sit x et y {
+    itera ex xs cum ys apud [i] sit x cum y {
         sit textus s ← x
         nota s
     }
@@ -327,7 +327,7 @@ fn lockstep_tensor_sources_need_independent_storage_not_equal_shape() {
     let diagnostics = test_support::analyze_and_get_diagnostics_la(
         r#"
 functio same_binding(tensor<numerus, [2]> xs) → vacuum {
-    itera ex xs et xs sit x et y { nota x, y }
+    itera ex xs cum xs sit x cum y { nota x, y }
 }
 "#,
     );
@@ -346,7 +346,7 @@ functio same_binding(tensor<numerus, [2]> xs) → vacuum {
         r#"
 functio local_alias(tensor<numerus, [2]> xs) → vacuum {
     sit tensor<numerus, [2]> ys ← xs
-    itera ex xs et ys sit x et y { nota x, y }
+    itera ex xs cum ys sit x cum y { nota x, y }
 }
 "#,
     );
@@ -368,7 +368,7 @@ fn lockstep_tensor_body_keeps_neighbour_reads_refused() {
     let diagnostics = test_support::analyze_and_get_diagnostics_la(
         r#"
 functio neighbour(in tensor<numerus, [4]> xs, tensor<numerus, [4]> ys) → vacuum {
-    itera ex xs et ys apud [i] sit x et y {
+    itera ex xs cum ys apud [i] sit x cum y {
         xs[i] ← x
         sit numerus n ← xs[i - 1] + y
         nota n
@@ -394,7 +394,7 @@ fn lockstep_unknown_lengths_need_proof_and_immutable_identity_is_proof() {
     assert_issue_kind(
         r#"
 functio unknown(lista<numerus> xs, lista<numerus> ys) → vacuum {
-    itera ex xs et ys sit x et y { nota x, y }
+    itera ex xs cum ys sit x cum y { nota x, y }
 }
 "#,
         crate::SemanticErrorKind::TypeMismatch,
@@ -403,7 +403,7 @@ functio unknown(lista<numerus> xs, lista<numerus> ys) → vacuum {
     let _ = test_support::analyze_ok_la(
         r#"
 functio same(lista<numerus> xs) → vacuum {
-    itera ex xs et xs sit x et y { nota x, y }
+    itera ex xs cum xs sit x cum y { nota x, y }
 }
 "#,
     );
@@ -411,7 +411,7 @@ functio same(lista<numerus> xs) → vacuum {
         r#"
 functio mutable_source() → vacuum {
     varia lista<numerus> xs ← [1, 2]
-    itera ex xs et xs sit x et y { nota x, y }
+    itera ex xs cum xs sit x cum y { nota x, y }
 }
 "#,
         crate::SemanticErrorKind::TypeMismatch,
@@ -426,7 +426,7 @@ fn lockstep_initializer_lengths_are_static_proofs() {
 functio known() → vacuum {
     sit lista<numerus> xs ← [1, 2]
     sit lista<numerus> ys ← [3, 4]
-    itera ex xs et ys sit x et y { nota x, y }
+    itera ex xs cum ys sit x cum y { nota x, y }
 }
 "#,
     );
@@ -435,7 +435,7 @@ functio known() → vacuum {
 functio known_unequal() → vacuum {
     sit lista<numerus> xs ← [1, 2]
     sit lista<numerus> ys ← [3]
-    itera ex xs et ys sit x et y { nota x, y }
+    itera ex xs cum ys sit x cum y { nota x, y }
 }
 "#,
         crate::SemanticErrorKind::TypeMismatch,
@@ -451,13 +451,13 @@ functio matching_after_mutation() → vacuum {
     varia lista<numerus> xs ← [1]
     xs.appende(2)
     sit lista<numerus> ys ← xs
-    itera ex ys et [3, 4] sit y et z { nota y, z }
+    itera ex ys cum [3, 4] sit y cum z { nota y, z }
 }
 functio mismatching_after_mutation() → vacuum {
     varia lista<numerus> xs ← [1]
     xs.appende(2)
     sit lista<numerus> ys ← xs
-    itera ex ys et [3] sit y et z { nota y, z }
+    itera ex ys cum [3] sit y cum z { nota y, z }
 }
 ",
     );
@@ -487,12 +487,12 @@ functio matching_after_call() → vacuum {
     sit lista<numerus> xs ← [1, 2]
     sit lista<numerus> ys ← xs
     pinge()
-    itera ex ys et [3, 4] sit y et z { nota y, z }
+    itera ex ys cum [3, 4] sit y cum z { nota y, z }
 }
 functio mismatching_after_call() → vacuum {
     sit lista<numerus> xs ← [1, 2]
     pinge()
-    itera ex xs et [3] sit x et z { nota x, z }
+    itera ex xs cum [3] sit x cum z { nota x, z }
 }
 ",
     );
@@ -513,12 +513,12 @@ fn lockstep_maps_and_sets_have_their_own_refusal() {
     for source in [
         r#"
 functio bad(tabula<textus, numerus> m, lista<numerus> xs) → vacuum {
-    itera ex m et xs sit x et y { nota x, y }
+    itera ex m cum xs sit x cum y { nota x, y }
 }
 "#,
         r#"
 functio bad(copia<numerus> s, lista<numerus> xs) → vacuum {
-    itera ex s et xs sit x et y { nota x, y }
+    itera ex s cum xs sit x cum y { nota x, y }
 }
 "#,
     ] {
@@ -535,7 +535,7 @@ fn parenthesized_boolean_lockstep_source_is_refused_as_not_iterable() {
     assert_issue_kind(
         r#"
 functio bad() → vacuum {
-    itera ex (1 ≡ 2) et [3] sit x et y { nota x, y }
+    itera ex (1 ≡ 2) cum [3] sit x cum y { nota x, y }
 }
 "#,
         crate::SemanticErrorKind::TypeMismatch,
@@ -548,7 +548,7 @@ fn varia_makes_every_lockstep_binder_mutable() {
     let _ = test_support::analyze_ok_la(
         r#"
 functio mutate() → vacuum {
-    itera ex [1, 2] et [3, 4] varia x et y {
+    itera ex [1, 2] cum [3, 4] varia x cum y {
         x ← x + 1
         y ← y + 1
     }
@@ -607,7 +607,7 @@ fn joined_range_lockstep_head_is_retained_for_checking() {
     let unit = test_support::analyze_ok_la(
         r"
 functio walk(numerus m, numerus n) → vacuum {
-    itera ante 4 et usque 3 sit i et j { nota i, j }
+    itera ante 4 cum usque 3 sit i cum j { nota i, j }
 }
 ",
     );
@@ -640,7 +640,7 @@ fn joined_range_lockstep_checks_lengths_and_binder_scope() {
     let diagnostics = test_support::analyze_and_get_diagnostics_la(
         r"
 functio bad() → vacuum {
-    itera ante 4 et usque 2 sit i et j { nota i, j }
+    itera ante 4 cum usque 2 sit i cum j { nota i, j }
 }
 ",
     );
@@ -663,7 +663,7 @@ functio bad() → vacuum {
     test_support::assert_rejects_with_issue_la(
         r"
 functio unproven(numerus m, numerus n) → vacuum {
-    itera ab 0‥m et 0‥n sit i et j { nota i, j }
+    itera ab 0‥m cum 0‥n sit i cum j { nota i, j }
 }
 ",
         "itera_lockstep_length_unproven",
@@ -675,7 +675,7 @@ fn joined_range_lockstep_binders_bind_in_the_body_scope_only() {
     test_support::assert_rejects_with_issue_la(
         r"
 functio leaks() → vacuum {
-    itera ante 4 et usque 3 sit i et j { nota i, j }
+    itera ante 4 cum usque 3 sit i cum j { nota i, j }
     nota j
 }
 ",
@@ -688,7 +688,7 @@ fn nested_joined_range_clause_retains_inner_lockstep_scope() {
     let unit = test_support::analyze_ok_la(
         r"
 functio grid() → vacuum {
-    itera ab 0‥2, ante 4 et usque 3 sit i, j et k { nota i, j, k }
+    itera ab 0‥2, ante 4 cum usque 3 sit i, j cum k { nota i, j, k }
 }
 ",
     );
@@ -732,7 +732,7 @@ fn invalid_joined_range_source_is_checked_without_length_errors() {
     let diagnostics = test_support::analyze_and_get_diagnostics_la(
         r"
 functio bad() → vacuum {
-    itera ante 4 et ante verum sit i et j { nota i }
+    itera ante 4 cum ante verum sit i cum j { nota i }
 }
 ",
     );
@@ -756,7 +756,7 @@ fn range_and_from_sources_are_refused_with_the_mixed_mode_issue() {
     assert_issue_kind(
         r#"
 functio bad(lista<numerus> xs, numerus n) → vacuum {
-    itera ex xs et 0‥n sit x et i { nota x, i }
+    itera ex xs cum 0‥n sit x cum i { nota x, i }
 }
 "#,
         crate::SemanticErrorKind::LoweringError,
@@ -769,7 +769,7 @@ fn lockstep_patterns_are_refused_by_name() {
     assert_issue_kind(
         r#"
 functio bad() → vacuum {
-    itera ex [[1, 2], [3, 4]] et [[5, 6], [7, 8]] sit [x, y] et [z, w] {
+    itera ex [[1, 2], [3, 4]] cum [[5, 6], [7, 8]] sit [x, y] cum [z, w] {
         nota x, z
     }
 }
@@ -1084,7 +1084,7 @@ functio range_product(numerus m, numerus n) → vacuum {
         r#"
 functio lockstep_coordinates() → vacuum {
     sit lista<numerus> zs ← [5, 6]
-    itera ex [1, 2] et [3, 4], ex zs apud [i, ii] varia x et y, z {
+    itera ex [1, 2] cum [3, 4], ex zs apud [i, ii] varia x cum y, z {
         x ← x + 1
         y ← y + 1
         z ← z + 1
@@ -1126,7 +1126,7 @@ fn lockstep_clause_inside_nested_head_matches_hand_written_nesting() {
     let combined = test_support::analyze_ok_la(
         r#"
 functio f() → vacuum {
-    itera ex [10, 20], ex [1, 2] et [3, 4] sit outer, x et y {
+    itera ex [10, 20], ex [1, 2] cum [3, 4] sit outer, x cum y {
         nota outer, x, y
     }
 }
@@ -1136,7 +1136,7 @@ functio f() → vacuum {
         r#"
 functio f() → vacuum {
     itera ex [10, 20] sit outer {
-        itera ex [1, 2] et [3, 4] sit x et y { nota outer, x, y }
+        itera ex [1, 2] cum [3, 4] sit x cum y { nota outer, x, y }
     }
 }
 "#,
@@ -1242,7 +1242,7 @@ fn range_clause_rejects_source_binder_count_mismatch() {
     test_support::assert_rejects_with_issue_la(
         r"
 functio short(numerus m) → vacuum {
-    itera ab 0‥m sit i et j {
+    itera ab 0‥m sit i cum j {
         nota i
     }
 }
@@ -1252,7 +1252,7 @@ functio short(numerus m) → vacuum {
     let diagnostics = test_support::analyze_and_get_diagnostics_la(
         r"
 functio short(numerus m) → vacuum {
-    itera ab 0‥m sit i et j {
+    itera ab 0‥m sit i cum j {
         nota i
     }
 }
@@ -1294,7 +1294,7 @@ fn joined_range_head_refuses_non_iterable_companion_source() {
     test_support::assert_rejects_with_issue_la(
         r"
 functio mixed(numerus m, numerus n) → vacuum {
-    itera ab 0‥m et n sit i et j {
+    itera ab 0‥m cum n sit i cum j {
         nota i
     }
 }
@@ -1308,7 +1308,7 @@ fn single_clause_lockstep_retains_its_node_and_checks_arity() {
     test_support::assert_rejects_with_issue_la(
         r"
 functio zip() → vacuum {
-    itera ex [1, 2] et [3, 4] sit x {
+    itera ex [1, 2] cum [3, 4] sit x {
         nota x
     }
 }
@@ -1318,7 +1318,7 @@ functio zip() → vacuum {
     let unit = test_support::analyze_ok_la(
         r"
 functio zip() → vacuum {
-    itera ex [1, 2] et [3, 4] sit x et y {
+    itera ex [1, 2] cum [3, 4] sit x cum y {
         nota x
     }
 }
@@ -1387,7 +1387,7 @@ fn declines_filum_clause_on_lockstep_series() {
     test_support::assert_rejects_with_issue_la(
         r"
 functio zip_walk(lista<numerus> ks, lista<numerus> vs) → vacuum {
-    itera ex ks et vs apud [i] filum lane sit k et v {
+    itera ex ks cum vs apud [i] filum lane sit k cum v {
         nota k, v
     }
 }
@@ -1414,7 +1414,7 @@ fn nested_multi_binder_range_still_refuses_filum() {
     test_support::assert_rejects_with_issue_la(
         r"
 functio bad() → vacuum {
-    itera ab 0‥4, ab 0‥4 filum lane sit i, j et k {
+    itera ab 0‥4, ab 0‥4 filum lane sit i, j cum k {
     }
 }
 ",
@@ -1423,7 +1423,7 @@ functio bad() → vacuum {
     test_support::assert_rejects_with_issue_la(
         r"
 functio declined(numerus n, lista<numerus> left, lista<numerus> right) → vacuum {
-    itera ante n, ex left et right filum lane sit i, a et b { }
+    itera ante n, ex left cum right filum lane sit i, a cum b { }
 }
 ",
         "itera_filum_requires_single_source",
@@ -1433,8 +1433,8 @@ functio declined(numerus n, lista<numerus> left, lista<numerus> right) → vacuu
 #[test]
 fn nested_lockstep_mixed_range_and_collection_keeps_mixed_mode_diagnostic() {
     for source in [
-        "functio bad(lista<numerus> xs, numerus n) → vacuum { itera ante n, ex xs et 0‥n sit outer, x et i { nota outer, x, i } }",
-        "functio bad(lista<numerus> xs, numerus n) → vacuum { itera ante n, ex 0‥n et xs sit outer, i et x { nota outer, x, i } }",
+        "functio bad(lista<numerus> xs, numerus n) → vacuum { itera ante n, ex xs cum 0‥n sit outer, x cum i { nota outer, x, i } }",
+        "functio bad(lista<numerus> xs, numerus n) → vacuum { itera ante n, ex 0‥n cum xs sit outer, i cum x { nota outer, x, i } }",
     ] {
         assert_issue_kind(
             source,

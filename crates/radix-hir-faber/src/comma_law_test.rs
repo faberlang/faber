@@ -132,7 +132,7 @@ fn cs1_every_position_has_an_emitter_pin_or_verified_note() {
     assert_eq!(
         CS1_ROWS.len(),
         35,
-        "CS-1 census rows must stay exhaustive (discerne subjects and arm patterns are `et` lists, no longer comma-law rows)"
+        "CS-1 census rows must stay exhaustive (discerne subjects and arm patterns are `cum` lists, no longer comma-law rows)"
     );
     for (position, disposition) in CS1_ROWS {
         assert!(
@@ -523,7 +523,7 @@ fn expression_item_lists_emit_between_only() {
         span: span(),
     };
     let discerne_output = render_expr(&FaberCodegen::new(&types, &interner), &discerne);
-    assert!(discerne_output.starts_with("discerne 1 et 2 et 3 {"));
+    assert!(discerne_output.starts_with("discerne 1 cum 2 cum 3 {"));
 
     for output in [
         "0 ∇ [1, 2, 3]",
@@ -627,4 +627,99 @@ fn tuple_without_type_args_derives_iuncta_prefix_from_expression_type() {
         render_expr(&FaberCodegen::new(&types, &interner), &untyped),
         "[1]"
     );
+}
+
+#[test]
+fn match_separators_and_alternatives_use_the_output_locale() {
+    struct English;
+    impl KeywordSurface for English {
+        fn keyword(&self, kind: TokenKind) -> &str {
+            if kind == TokenKind::Aut { "or" } else { "kw" }
+        }
+        fn contextual_keyword(&self, key: &'static str) -> &str {
+            match key {
+                "discerne" => "match",
+                "casu" => "case",
+                "cum" => "with",
+                _ => key,
+            }
+        }
+        fn type_surface(&self, _: TypeBindingKind) -> &str {
+            "type"
+        }
+    }
+    let interner = Interner::new();
+    let types = TypeTable::new();
+    let expr = HirExpression {
+        id: radix_hir::HirId(1),
+        kind: HirExpressionKind::Discerne {
+            scrutinees: vec![int(&interner, 1), int(&interner, 2)],
+            arms: vec![radix_hir::HirCasuArm {
+                patterns: vec![
+                    radix_hir::HirPattern::Or(vec![
+                        radix_hir::HirPattern::Wildcard,
+                        radix_hir::HirPattern::Wildcard,
+                    ]),
+                    radix_hir::HirPattern::Wildcard,
+                ],
+                body: int(&interner, 3),
+                span: span(),
+            }],
+            exhaustive: false,
+        },
+        ty: None,
+        span: span(),
+    };
+    let mut writer = CodeWriter::new();
+    FaberCodegen::new(&types, &interner).write_expr(
+        &expr,
+        &FxHashMap::default(),
+        &English,
+        &mut writer,
+    );
+    let output = writer.finish();
+    assert!(output.contains("match 1 with 2"), "{output}");
+    assert!(output.contains("case _ or _ with _"), "{output}");
+}
+
+#[test]
+fn multi_subject_alternatives_roundtrip_through_hir() {
+    struct Latin;
+    impl KeywordSurface for Latin {
+        fn keyword(&self, kind: TokenKind) -> &str {
+            match kind {
+                TokenKind::Aut => "aut",
+                TokenKind::Verum => "verum",
+                TokenKind::Falsum => "falsum",
+                _ => "kw",
+            }
+        }
+        fn type_surface(&self, kind: TypeBindingKind) -> &str {
+            match kind {
+                TypeBindingKind::Primitive(Primitive::Bivalens) => "bivalens",
+                TypeBindingKind::Primitive(Primitive::Vacuum) => "vacuum",
+                _ => "type",
+            }
+        }
+    }
+    let source = "functio compare(bivalens a, bivalens b) → vacuum { discerne a cum b { casu verum aut falsum cum verum { tacet } ceterum { tacet } } }";
+    let mut parsed = radix_parser::parse(radix_lexer::lex(source));
+    assert!(parsed.success(), "{:?}", parsed.errors);
+    let program = parsed.program.take().expect("program");
+    let mut interner = parsed.interner;
+    let analysis =
+        radix_semantic::analyze(&program, &radix_semantic::PassConfig::base(), &mut interner);
+    assert!(analysis.success(), "{:?}", analysis.diagnostics);
+    let output = FaberCodegen::new(&analysis.types, &interner)
+        .generate(
+            analysis.hir.as_ref().expect("HIR"),
+            &analysis.presentation,
+            &Latin,
+        )
+        .expect("emit")
+        .code;
+    assert!(output.contains("discerne a cum b"), "{output}");
+    assert!(output.contains("verum aut falsum cum verum"), "{output}");
+    let reparsed = radix_parser::parse(radix_lexer::lex(&output));
+    assert!(reparsed.success(), "{:?}\n{output}", reparsed.errors);
 }

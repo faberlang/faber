@@ -6,7 +6,7 @@ category = "reduction"
 grammar = ["carried_reducta_expr"]
 canonical = false
 summary = "Reducta cum statu campos immutatos, substitutiones constantes et permutationes ex statu intranti sustinet."
-syntax = "reducta ex <fons> cum Status { ... } ut ctx sit <elementum> { redde Status { ... } }"
+syntax = "reducta ex <fons> fer Status { ... } ut ctx sit <elementum> { redde Status { ... } }"
 related = ["reducta", "genus"]
 
 +++ faber
@@ -23,7 +23,7 @@ genus Par {
 
 incipit {
     sit Status init_status ← Status { servatum = 7, nota_id = 0, summa = 0 }
-    sit Status finis ← reducta ex [3, 4, 5] cum init_status ut ctx sit x {
+    sit Status finis ← reducta ex [3, 4, 5] fer init_status ut ctx sit x {
         redde Status {
             servatum = ctx.servatum,
             nota_id = 99,
@@ -34,7 +34,7 @@ incipit {
     nota finis.nota_id
     nota finis.summa
 
-    sit Par permutatum ← reducta ex [1, 2, 3] cum Par { sinister = 1, dexter = 2 } ut p sit ? {
+    sit Par permutatum ← reducta ex [1, 2, 3] fer Par { sinister = 1, dexter = 2 } ut p sit ? {
         redde Par { sinister = p.dexter, dexter = p.sinister }
     }
     nota permutatum.sinister

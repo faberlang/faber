@@ -6,7 +6,7 @@ category = "reduction"
 grammar = ["carried_reducta_expr"]
 canonical = false
 summary = "A fault inside a carried-state reduction body propagates to an enclosing `do`/`catch` handler with no final state produced."
-syntax = "do { out ← reduce from xs with 0 as acc let x { throw \"bad\" } } catch err { ... }"
+syntax = "do { out ← reduce from xs carry 0 as acc let x { throw \"bad\" } } catch err { ... }"
 related = ["reduce", "throw", "catch"]
 
 +++ faber
@@ -23,7 +23,7 @@ main {
     mut string caught ← "none"
 
     do {
-        result ← reduce from [3, 4, -1, 8] with 0 as acc let x {
+        result ← reduce from [3, 4, -1, 8] carry 0 as acc let x {
             let int v ← accept_positive(x)
             return acc + v
         }

@@ -4,14 +4,14 @@ kind = "feature"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "discretio_decl", "variant", "variant_fields", "type_annotation", "owned_type", "base_type", "qualified_type", "functio_decl", "param_list", "parameter", "return_clause", "discerne_stmt", "discriminants", "subject_path", "casu_variant_clause", "patterns", "pattern", "pattern_atom", "type_pattern", "ut_pattern", "pattern_binding", "ceterum_clause", "redde_stmt", "expression", "literal", "nota_stmt", "call_expr", "call_suffix", "argument_list", "argument", "incipit_stmt"]
 category = "branch"
 canonical = false
-summary = "One discerne can match several scrutinees at once: the header lists subject paths joined by et, each arm lists one pattern per subject, and the first arm whose patterns all match runs."
-syntax = "discerne <a> et <b> { casu <pattern> et <pattern> { ... } ceterum { ... } }"
+summary = "One discerne can match several scrutinees at once: the header lists subject paths joined by cum, each arm lists one pattern per subject, and the first arm whose patterns all match runs."
+syntax = "discerne <a> cum <b> { casu <pattern> cum <pattern> { ... } ceterum { ... } }"
 related = ["discerne", "casu", "discretio", "ceterum"]
 locale = "en"
 
 +++ faber
-# A match over two scrutinees. The header is `match a and b`; every arm lists
-# one pattern per subject joined by `and`; the arms are tried in order and the
+# A match over two scrutinees. The header is `match a with b`; every arm lists
+# one pattern per subject joined by `with`; the arms are tried in order and the
 # first arm whose patterns all match runs. `_` matches anything for its subject,
 # and `default` is the catch-all arm. A pattern with `let` binds the
 # variant's fields for that arm only.
@@ -26,17 +26,17 @@ union Shape {
 }
 
 fn describe(Shape a, Shape b) → string {
-    match a and b {
-        case Circle let r and Square let s {
+    match a with b {
+        case Circle let r with Square let s {
             return "circle-square §,§"(r, s)
         }
-        case Circle let r and _ {
+        case Circle let r with _ {
             return "circle-first §"(r)
         }
-        case _ and Dot {
+        case _ with Dot {
             return "dot-second"
         }
-        case _ and _ {
+        case _ with _ {
             return "other"
         }
     }
@@ -49,11 +49,11 @@ union Side {
 }
 
 fn pair(Side a, Side b) → string {
-    match a and b {
-        case Left and Right {
+    match a with b {
+        case Left with Right {
             return "left-right"
         }
-        case _ and _ {
+        case _ with _ {
             return "other"
         }
     }

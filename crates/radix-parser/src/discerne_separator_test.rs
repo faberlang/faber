@@ -1,13 +1,13 @@
 //! Parser tests for the `discerne` header and arm separators (M1-1).
 //!
-//! Contract: `et` is the only separator between subjects and between arm
+//! Contract: `cum` is the only separator between subjects and between arm
 //! patterns; a comma in either position is a named migration diagnostic
 //! (`discerne_subject_comma_retired`, `discerne_pattern_comma_retired`), a
 //! subject is a name or member path (`discerne_subject_not_path` otherwise),
 //! and the exhaustive marker is a keyword only where a subject path follows
 //! it, so a binding named like the marker can be matched on. Latin sources
-//! use `et`/`omnia`; the English cases map the same identities to
-//! `and`/`all`. Assertions pin `issue` and structure, never prose.
+//! use `cum`/`omnia`; the English cases map the same identities to
+//! `with`/`all`. Assertions pin `issue` and structure, never prose.
 
 use crate::test_support::{has_arg, parse_ok_la, parse_program_la, symbol_name};
 use crate::{ParseResult, parse};
@@ -32,6 +32,8 @@ impl KeywordPack for EnDiscernePack {
             "all" => Some("omnia"),
             "case" => Some("casu"),
             "and" => Some("et"),
+            "or" => Some("aut"),
+            "with" => Some("cum"),
             "const" => Some("fixum"),
             "let" => Some("sit"),
             _ => None,
@@ -93,8 +95,8 @@ fn subject_names<'a>(result: &'a ParseResult, subjects: &[Expr]) -> Vec<&'a str>
 }
 
 #[test]
-fn et_separates_header_subjects_and_arm_patterns() {
-    let result = parse_ok_la("discerne a et b { casu x et y { } casu _ et _ { } }");
+fn cum_separates_header_subjects_and_arm_patterns() {
+    let result = parse_ok_la("discerne a cum b { casu x cum y { } casu _ cum _ { } }");
     let stmt = discerne_of(&result);
     assert!(!stmt.exhaustive);
     assert_eq!(subject_names(&result, &stmt.subjects), ["a", "b"]);
@@ -103,8 +105,8 @@ fn et_separates_header_subjects_and_arm_patterns() {
 }
 
 #[test]
-fn header_comma_is_one_named_diagnostic_and_recovers_as_et() {
-    let result = parse_program_la("discerne a, b { casu x et y { } }");
+fn header_comma_is_one_named_diagnostic_and_recovers_as_cum() {
+    let result = parse_program_la("discerne a, b { casu x cum y { } }");
     only_issue(&result, "discerne_subject_comma_retired");
     let stmt = discerne_of(&result);
     assert_eq!(subject_names(&result, &stmt.subjects), ["a", "b"]);
@@ -112,8 +114,8 @@ fn header_comma_is_one_named_diagnostic_and_recovers_as_et() {
 }
 
 #[test]
-fn arm_comma_is_one_named_diagnostic_and_recovers_as_et() {
-    let result = parse_program_la("discerne a et b { casu x, y { } }");
+fn arm_comma_is_one_named_diagnostic_and_recovers_as_cum() {
+    let result = parse_program_la("discerne a cum b { casu x, y { } }");
     only_issue(&result, "discerne_pattern_comma_retired");
     assert_eq!(discerne_of(&result).arms[0].patterns.len(), 2);
 }
@@ -187,15 +189,15 @@ fn a_subject_that_is_not_a_path_is_one_named_diagnostic() {
 
 #[test]
 fn a_non_path_subject_before_et_still_reports_once_without_a_cascade() {
-    // Recovery reads the whole header as one expression (`et` is also the
+    // Recovery reads the whole header as one expression (`et` is the
     // logical operator there), so the report stays a single named error.
-    let result = parse_program_la("discerne f(x) et b { casu _ et _ { } }");
+    let result = parse_program_la("discerne f(x) et b { casu _ cum _ { } }");
     only_issue(&result, "discerne_subject_not_path");
 }
 
 #[test]
 fn omnia_is_the_exhaustive_marker_only_before_a_subject_path() {
-    let result = parse_ok_la("discerne omnia a et b { casu x et y { } }");
+    let result = parse_ok_la("discerne omnia a cum b { casu x cum y { } }");
     let stmt = discerne_of(&result);
     assert!(stmt.exhaustive);
     assert_eq!(subject_names(&result, &stmt.subjects), ["a", "b"]);
@@ -208,7 +210,7 @@ fn omnia_before_a_brace_or_separator_is_the_first_subject() {
     assert!(!stmt.exhaustive);
     assert_eq!(subject_names(&result, &stmt.subjects), ["omnia"]);
 
-    let result = parse_ok_la("discerne omnia et b { casu x et y { } }");
+    let result = parse_ok_la("discerne omnia cum b { casu x cum y { } }");
     let stmt = discerne_of(&result);
     assert!(!stmt.exhaustive);
     assert_eq!(subject_names(&result, &stmt.subjects), ["omnia", "b"]);
@@ -233,13 +235,13 @@ fn english_all_binding_is_the_subject_and_the_keyword_is_kept_before_paths() {
     assert!(stmt.exhaustive);
     assert_eq!(subject_names(&result, &stmt.subjects), ["all"]);
 
-    let result = parse_en("match all a and b { case x and y { } }");
+    let result = parse_en("match all a with b { case x with y { } }");
     assert!(result.success(), "{:?}", result.errors);
     let stmt = discerne_of(&result);
     assert!(stmt.exhaustive);
     assert_eq!(subject_names(&result, &stmt.subjects), ["a", "b"]);
 
-    let result = parse_en("match all and b { case x and y { } }");
+    let result = parse_en("match all with b { case x with y { } }");
     assert!(result.success(), "{:?}", result.errors);
     let stmt = discerne_of(&result);
     assert!(!stmt.exhaustive);
@@ -265,4 +267,78 @@ fn omnia_stays_a_legal_binding_name_elsewhere() {
         result.program.as_ref().expect("program").statements.len(),
         1
     );
+}
+
+#[test]
+fn localized_alternatives_use_with_and_and_remains_boolean() {
+    let result = parse_en("match left with right { case A or B with C or D { } }");
+    assert!(result.success(), "{:?}", result.errors);
+    let stmt = discerne_of(&result);
+    assert_eq!(stmt.subjects.len(), 2);
+    assert!(
+        stmt.arms[0]
+            .patterns
+            .iter()
+            .all(|p| matches!(p, Pattern::Or(items) if items.len() == 2))
+    );
+
+    let rejected = parse_en("match left and right { case _ with _ { } }");
+    assert!(!rejected.success());
+    let boolean = parse_en("left and right");
+    assert!(boolean.success(), "{:?}", boolean.errors);
+    let program = boolean.program.as_ref().expect("program");
+    let StmtKind::Expr(statement) = &program.statements[0].kind else {
+        panic!("expected expression statement");
+    };
+    assert!(
+        matches!(&statement.expr.kind, ExprKind::Binary(binary) if binary.op == radix_syntax::BinOp::And)
+    );
+}
+
+#[test]
+fn contextual_separator_can_also_be_a_subject_name() {
+    let result = parse_ok_la("discerne cum cum other { casu _ cum _ { } }");
+    assert_eq!(
+        subject_names(&result, &discerne_of(&result).subjects),
+        ["cum", "other"]
+    );
+}
+
+#[test]
+fn contextual_separator_works_as_exhaustive_match_subject() {
+    let single = parse_ok_la("discerne omnia cum { casu _ { } }");
+    let stmt = discerne_of(&single);
+    assert!(stmt.exhaustive);
+    assert_eq!(subject_names(&single, &stmt.subjects), ["cum"]);
+
+    let member = parse_ok_la("discerne omnia cum.x { casu _ { } }");
+    let stmt = discerne_of(&member);
+    assert!(stmt.exhaustive);
+    assert_eq!(stmt.subjects.len(), 1);
+
+    let multi = parse_ok_la("discerne omnia cum cum other { casu _ cum _ { } }");
+    let stmt = discerne_of(&multi);
+    assert!(stmt.exhaustive);
+    assert_eq!(subject_names(&multi, &stmt.subjects), ["cum", "other"]);
+
+    let two_subjects_ending_in_cum = parse_ok_la("discerne omnia cum cum { casu _ cum _ { } }");
+    let stmt = discerne_of(&two_subjects_ending_in_cum);
+    assert!(!stmt.exhaustive);
+    assert_eq!(
+        subject_names(&two_subjects_ending_in_cum, &stmt.subjects),
+        ["omnia", "cum"]
+    );
+
+    let english = parse_en("match all with { case _ { } }");
+    assert!(english.success(), "{:?}", english.errors);
+    let stmt = discerne_of(&english);
+    assert!(stmt.exhaustive);
+    assert_eq!(subject_names(&english, &stmt.subjects), ["with"]);
+}
+
+#[test]
+fn non_path_before_contextual_separator_recovers_both_subjects() {
+    let result = parse_program_la("discerne f(x) cum b { casu _ cum _ { } }");
+    only_issue(&result, "discerne_subject_not_path");
+    assert_eq!(discerne_of(&result).subjects.len(), 2);
 }

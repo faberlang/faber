@@ -794,7 +794,7 @@ fn implied_lockstep_reductions() {
     use radix_hir::HirExpressionKind as E;
     use radix_module::driver::{AnalyzeRequest, Config, Session, analyze_source};
 
-    let source = "main {\n print reduce via sum from 1 … 3 and 10 … 12 let i and j { return i + j }\n print reduce via product from 1 … 3 and 10 … 12 let i and j { return i * j }\n print reduce via max from 1 … 3 and 10 … 12 let i and j { return i + j }\n print reduce via min from 1 … 3 and 10 … 12 let i and j { return i + j }\n print reduce via count from 1 … 3 and 10 … 12 let i and j { return i ≺ j }\n print reduce via all from 1 … 3 and 10 … 12 let i and j { return i ≺ j }\n print reduce via any from 1 … 3 and 10 … 12 let i and j { return i ≡ 2 }\n print reduce via first from 1 … 3 and 10 … 12 let i and j { return i ≡ 2 }\n}";
+    let source = "main {\n print reduce via sum from 1 … 3 with 10 … 12 let i with j { return i + j }\n print reduce via product from 1 … 3 with 10 … 12 let i with j { return i * j }\n print reduce via max from 1 … 3 with 10 … 12 let i with j { return i + j }\n print reduce via min from 1 … 3 with 10 … 12 let i with j { return i + j }\n print reduce via count from 1 … 3 with 10 … 12 let i with j { return i ≺ j }\n print reduce via all from 1 … 3 with 10 … 12 let i with j { return i ≺ j }\n print reduce via any from 1 … 3 with 10 … 12 let i with j { return i ≡ 2 }\n print reduce via first from 1 … 3 with 10 … 12 let i with j { return i ≡ 2 }\n}";
     let session = Session::new(
         Config::default()
             .with_dev_locale_root()
@@ -1099,7 +1099,7 @@ fn implied_lockstep_reductions() {
 
 #[test]
 fn implied_lockstep_reductions_exclusive_source() {
-    let source = "main {\n print reduce via sum exclusive 3 and exclusive 3 let i and j { return i + j }\n print reduce via sum exclusive 0 and exclusive 0 let i and j { return i + j }\n print reduce via all exclusive 0 and exclusive 0 let i and j { return i ≺ j }\n}";
+    let source = "main {\n print reduce via sum exclusive 3 with exclusive 3 let i with j { return i + j }\n print reduce via sum exclusive 0 with exclusive 0 let i with j { return i + j }\n print reduce via all exclusive 0 with exclusive 0 let i with j { return i ≺ j }\n}";
     use radix_codegen_shared::Codegen;
     use radix_module::driver::{AnalyzeRequest, Config, Session, analyze_source};
     let session = Session::new(
@@ -1127,7 +1127,7 @@ fn implied_lockstep_reduction_bounds_and_steps_evaluate_once() {
     use radix_hir::{HirExpressionKind as E, HirStatementKind as S};
     use radix_module::driver::{AnalyzeRequest, Config, Session, analyze_source};
 
-    let source = "fn bound() → int { print 7\n return 3 }\nfn stride() → int { print 8\n return 1 }\nmain { let int end ← bound()\n let int step ← stride()\n print reduce via sum exclusive 3 and exclusive 3 let i and j { return i + j } }";
+    let source = "fn bound() → int { print 7\n return 3 }\nfn stride() → int { print 8\n return 1 }\nmain { let int end ← bound()\n let int step ← stride()\n print reduce via sum exclusive 3 with exclusive 3 let i with j { return i + j } }";
     let session = Session::new(
         Config::default()
             .with_dev_locale_root()

@@ -29,6 +29,7 @@ impl KeywordPack for ReductionEnPack {
             "all" => Some("omnia"),
             "from" => Some("ex"),
             "and" => Some("et"),
+            "with" => Some("cum"),
             "let" => Some("sit"),
             "mut" => Some("varia"),
             "per" => Some("pro"),
@@ -54,6 +55,7 @@ impl KeywordPack for ReductionEnPack {
             "omnia" => Some("all"),
             "ex" => Some("from"),
             "et" => Some("and"),
+            "cum" => Some("with"),
             "sit" => Some("let"),
             "varia" => Some("mut"),
             "pro" => Some("per"),
@@ -390,7 +392,7 @@ fn no_reduction_operator_owns_a_fallback_clause() {
 
 #[test]
 fn lockstep_sources_and_binders_parse_in_latin() {
-    let result = parse_ok_la("reducta via summa ex a et b sit x et y { redde x * y }");
+    let result = parse_ok_la("reducta via summa ex a cum b sit x cum y { redde x * y }");
     let ExprKind::Reducta(reduction) = &expression_statement(&result).kind else {
         panic!("expected a Reduction node");
     };
@@ -413,7 +415,7 @@ fn lockstep_sources_and_binders_parse_in_latin() {
 
 #[test]
 fn lockstep_sources_and_binders_parse_in_english() {
-    let result = parse_ok_en("reduce via sum from a and b let x and y { return x * y }");
+    let result = parse_ok_en("reduce via sum from a with b let x with y { return x * y }");
     let ExprKind::Reducta(reduction) = &expression_statement(&result).kind else {
         panic!("expected a Reduction node");
     };
@@ -435,6 +437,17 @@ fn lockstep_sources_and_binders_parse_in_english() {
 
 #[test]
 fn a_logical_and_on_a_reduction_result_stays_a_binary_operator() {
+    let unparenthesized = parse_ok_en("reduce via all from flags and ready");
+    let ExprKind::Binary(and) = &expression_statement(&unparenthesized).kind else {
+        panic!("expected unparenthesized logical AND on the reduction result");
+    };
+    assert_eq!(and.op, radix_syntax::BinOp::And);
+    assert!(matches!(and.rhs.kind, ExprKind::Ident(_)));
+    let ExprKind::Reducta(reduction) = &and.lhs.kind else {
+        panic!("expected a Reduction node on the left of `and`");
+    };
+    assert!(reduction.lockstep.is_empty());
+
     let result = parse_ok_en("(reduce via all from f) and r");
     let ExprKind::Binary(and) = &expression_statement(&result).kind else {
         panic!("expected the logical AND on the reduction result");
@@ -461,10 +474,10 @@ fn a_tight_reduction_source_still_leaves_the_following_operator() {
 }
 
 #[test]
-fn a_for_head_still_owns_the_and_between_its_sources() {
-    // A bare reduce source stays refused by the loop-source rule, but its `and`
+fn a_for_head_still_owns_the_cum_between_its_sources() {
+    // A bare reduce source stays refused by the loop-source rule, but its `cum`
     // must reach the enclosing clause rather than the reduction's lockstep head.
-    let result = parse_program_la("itera ex reducta via summa ex xs et ys sit x et y { tacet }");
+    let result = parse_program_la("itera ex reducta via summa ex xs cum ys sit x cum y { tacet }");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Itera(stmt) = &program.statements[0].kind else {
         panic!("expected itera");
@@ -487,8 +500,8 @@ fn a_for_head_still_owns_the_and_between_its_sources() {
 #[test]
 fn a_for_head_owns_the_join_after_a_range_reduction_source() {
     for source in [
-        "itera ex reducta via summa ante 4 et ys sit x et y { tacet }",
-        "itera ex reducta via summa ex 0 ‥ 4 et ys sit x et y { tacet }",
+        "itera ex reducta via summa ante 4 cum ys sit x cum y { tacet }",
+        "itera ex reducta via summa ex 0 ‥ 4 cum ys sit x cum y { tacet }",
     ] {
         let result = parse_program_la(source);
         let program = result.program.as_ref().expect("program");
@@ -529,23 +542,23 @@ fn a_call_argument_after_a_reduction_source_is_not_a_comma_clause() {
 fn lockstep_refusals_carry_their_named_issue() {
     for (source, issue) in [
         (
-            "reducta via summa ex a et b",
+            "reducta via summa ex a cum b",
             "reducta_lockstep_requires_body",
         ),
         (
-            "reducta via summa ex a et b sit x { redde x }",
+            "reducta via summa ex a cum b sit x { redde x }",
             "reducta_lockstep_binder_arity",
         ),
         (
-            "reducta via summa ex a sit x et y { redde x }",
+            "reducta via summa ex a sit x cum y { redde x }",
             "reducta_lockstep_binder_arity",
         ),
         (
-            "reducta via summa ex a et b pro k sit x et y { redde x }",
+            "reducta via summa ex a cum b pro k sit x cum y { redde x }",
             "reducta_lockstep_group_refused",
         ),
         (
-            "reducta via summa ex a et b filum lane sit x et y { redde x }",
+            "reducta via summa ex a cum b filum lane sit x cum y { redde x }",
             "reducta_lockstep_filum_refused",
         ),
         (
@@ -561,22 +574,22 @@ fn lockstep_refusals_carry_their_named_issue() {
 fn written_ranges_parse_in_lockstep_heads() {
     for (source, latin, first_range) in [
         (
-            "reducta via summa ex 0 ‥ 4 et b sit x et y { redde x }",
+            "reducta via summa ex 0 ‥ 4 cum b sit x cum y { redde x }",
             true,
             true,
         ),
         (
-            "reducta via summa ex a et 0 ‥ 4 sit x et y { redde x }",
+            "reducta via summa ex a cum 0 ‥ 4 sit x cum y { redde x }",
             true,
             false,
         ),
         (
-            "reduce via sum from 0 ‥ 4 and b let x and y { return x }",
+            "reduce via sum from 0 ‥ 4 with b let x with y { return x }",
             false,
             true,
         ),
         (
-            "reduce via sum from a and 0 ‥ 4 let x and y { return x }",
+            "reduce via sum from a with 0 ‥ 4 let x with y { return x }",
             false,
             false,
         ),
@@ -604,7 +617,7 @@ fn written_ranges_parse_in_lockstep_heads() {
 #[test]
 fn binder_arity_names_the_expected_and_actual_counts() {
     assert_parse_error_matches_la(
-        "reducta via summa ex a et b sit x { redde x }",
+        "reducta via summa ex a cum b sit x { redde x }",
         ParseExpectation::Args(&[
             ("issue", "reducta_lockstep_binder_arity"),
             ("expected", "2"),
@@ -612,7 +625,7 @@ fn binder_arity_names_the_expected_and_actual_counts() {
         ]),
     );
     assert_parse_error_matches_la(
-        "reducta via summa ex a sit x et y { redde x }",
+        "reducta via summa ex a sit x cum y { redde x }",
         ParseExpectation::Args(&[
             ("issue", "reducta_lockstep_binder_arity"),
             ("expected", "1"),
@@ -624,7 +637,7 @@ fn binder_arity_names_the_expected_and_actual_counts() {
 #[test]
 fn reduction_binder_conversion_tails_survive_filters_and_compact_bodies() {
     let result = parse_ok_la(
-        "reducta via summa ex xs et ys sit x ↦ f32 via hex ⊥ 0 et y ↦ 0‥10 si x ≻ 0 ∴ x + y",
+        "reducta via summa ex xs cum ys sit x ↦ f32 via hex ⊥ 0 cum y ↦ 0‥10 si x ≻ 0 ∴ x + y",
     );
     let ExprKind::Reducta(reduction) = &expression_statement(&result).kind else {
         panic!("expected Reducta expression");
@@ -751,7 +764,7 @@ fn parses_glyph_heads_and_compact_therefore_bodies() {
         assert!(matches!(body.statements[0].kind, StmtKind::Redde(_)));
     }
 
-    let en = parse_ok_en("∑ from s and t let x and y ∴ x * y");
+    let en = parse_ok_en("∑ from s with t let x with y ∴ x * y");
     let ExprKind::Reducta(lockstep) = &expression_statement(&en).kind else {
         panic!("expected lockstep Reducta");
     };

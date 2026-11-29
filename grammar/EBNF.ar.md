@@ -305,13 +305,13 @@ else_arm ::= (block_stmt | ergo_joint statement) cape_clause?
 # [147] dum_stmt
 dum_stmt ::= 'طالما' expression (block_stmt | ergo_joint statement) cape_clause?
 # [148] itera_stmt
-itera_stmt ::= 'كرر' (itera_clause (',' itera_clause)* | 'عن' expression) apud_clause? filum_clause? ('متغير' itera_binding | 'ليكن'? itera_binding)? ('إذا' expression)* (block_stmt | ergo_joint statement) cape_clause?
+itera_stmt ::= 'كرر' (itera_clause (',' itera_clause)* | 'عن' expression) apud_clause? filum_clause? (('متغير' | 'ليكن') itera_binding)? ('إذا' expression)* (block_stmt | ergo_joint statement) cape_clause?
 # [149] itera_clause
-itera_clause ::= ('من' | 'نطاق') expression ('و' expression)* | implied_range ('و' (implied_range | expression))*
+itera_clause ::= ('من' | 'نطاق') expression ('مع' expression)* | implied_range ('مع' (implied_range | expression))*
 # [150] implied_range
 implied_range ::= ('قبل' | 'حتى') additive_expr ('كل' additive_expr)?
 # [151] itera_binding
-itera_binding ::= array_pattern | object_pattern | name_slot conversio_expr? (('و' name_slot conversio_expr?) | (',' name_slot conversio_expr?))*
+itera_binding ::= array_pattern | object_pattern | name_slot conversio_expr? (('مع' name_slot conversio_expr?) | (',' name_slot conversio_expr?))*
 # [152] apud_clause
 apud_clause ::= 'عند' '[' IDENTIFIER (',' IDENTIFIER)* ']'
 # [153] elige_stmt
@@ -323,13 +323,13 @@ ceterum_clause ::= 'افتراضي' (block_stmt | ergo_joint statement)
 # [156] discerne_stmt
 discerne_stmt ::= 'طابق' 'الكل'? discriminants '{' casu_variant_clause* ceterum_clause? '}'
 # [157] discriminants
-discriminants ::= subject_path ('و' subject_path)*
+discriminants ::= subject_path ('مع' subject_path)*
 # [158] subject_path
 subject_path ::= IDENTIFIER ('.' IDENTIFIER)*
 # [159] casu_variant_clause
 casu_variant_clause ::= 'حالة' patterns (block_stmt | ergo_joint statement)
 # [160] patterns
-patterns ::= pattern ('و' pattern)*
+patterns ::= pattern ('مع' pattern)*
 # [161] pattern
 pattern ::= pattern_atom ('أو' pattern_atom)*
 # [162] pattern_atom
@@ -527,7 +527,7 @@ lege_expr ::= 'اقرأ' 'سطرا'?
 # [258] reducta_head
 reducta_head ::= 'اختزل' 'عبر' reducta_op | '∑' | '∏' | '∀' | '∃'
 # [259] reducta_expr
-reducta_expr ::= reducta_head ('من' reducta_source | implied_range_tight) ('و' reducta_source)* apud_clause? reducta_group? (filum_clause? reducta_body)?
+reducta_expr ::= reducta_head ('من' reducta_source | implied_range_tight) ('مع' reducta_source)* apud_clause? reducta_group? (filum_clause? reducta_body)?
 # [260] reducta_op
 reducta_op ::= 'المجموع' | 'حاصل_الضرب' | 'الأقصى' | 'الأدنى' | 'فهرس_الأكبر' | 'فهرس_الأصغر' | 'الكل' | 'أي' | 'العدّ' | 'الأول'
 # [261] reducta_source
@@ -539,9 +539,9 @@ reducta_group ::= 'حسب' (group_key | '[' expression (',' expression)* ']')
 # [264] group_key
 group_key ::= unary_expr
 # [265] reducta_body
-reducta_body ::= ('ليكن' | 'متغير') IDENTIFIER ('و' IDENTIFIER)* ('إذا' expression)* (block_stmt | '∴' expression)
+reducta_body ::= ('ليكن' | 'متغير') IDENTIFIER ('مع' IDENTIFIER)* ('إذا' expression)* (block_stmt | '∴' expression)
 # [266] carried_reducta_expr
-carried_reducta_expr ::= 'اختزل' (itera_clause (',' itera_clause)* | 'عن' expression) apud_clause? 'مع' expression 'كـ' IDENTIFIER ('متغير' itera_binding | 'ليكن'? itera_binding)? ('إذا' expression)* (block_stmt | '∴' expression)
+carried_reducta_expr ::= 'اختزل' (itera_clause (',' itera_clause)* | 'عن' expression) apud_clause? 'احمل' expression 'كـ' IDENTIFIER (('متغير' | 'ليكن') itera_binding)? ('إذا' expression)* (block_stmt | '∴' expression)
 # [267] scan_expr
 scan_expr ::= 'scan' 'عبر' scan_op ('total' ('inclusive' | 'exclusive'))? 'من' expression apud_clause scan_group? scan_order_clause? filum_clause 'ليكن' IDENTIFIER conversio_tail? block_stmt
 # [268] scan_op
@@ -1042,7 +1042,7 @@ productions. It is not a second keyword authority.
 | Declarations | `عمود` | relational column (experimental; census-types) |
 | Annotation | `contract` | `@ radix` contract-role mark |
 | Type | `نسخة` | copy ownership |
-| Expression | `مع` | carried-reduction initializer introducer (en `with`; contextual) |
+| Expression | `مع` | lockstep pairing and multi-subject match separator (en `with`; contextual) |
 | Control | `احرس` | guard |
 | Type | `عن` | borrow / for-in keys |
 | Expression | `تنازلي` | descending sort direction (en `desc`; contextual) |
@@ -1062,6 +1062,7 @@ productions. It is not a second keyword authority.
 | Expression | `حاصل_الضرب` | product reduction operator (en `product`) |
 | JSON | `false` | JSON false |
 | Boolean | `خطأ` | false |
+| Expression | `احمل` | carried-reduction initializer introducer (en `carry`; contextual) |
 | Async | `غيرمتزامن` | async finite posture |
 | Grammar | `خيط` | keyword literal derived from the production |
 | Objects | `أنشئ` | construct variant |
@@ -1399,11 +1400,12 @@ in `let _ x ← e`, `_ { … }`, `tf32[_]`, and `_ /regex/`; in a
 closure parameter, an array-pattern element, a variant-payload binder, or a loop binder. A name hole binds nothing, cannot be read, may
 repeat in one scope, and raises no unused-binding warning. The explicit
 mutability/access/constant forms do not turn `?` into a name: `mut ?`, `ref ?`,
-and `const ?` are refused by name. A `let` marker may be omitted from any
-`for` head; a mutable (`mut`) loop binder still spells its modifier. The old
-`let _` loop binder, the lone `let int _ ← e` binding and the `_` array-pattern
-element are retired: omit a discarded loop binder, write `let int ? ← e`, and
-write `[?, medius, ?]` for discarded array elements.
+and `const ?` are refused by name. Any written loop or carried-reduction binder
+opens with `let` or `mut` (`ليكن` or `متغير`); the entire binder series may be
+omitted when no values are bound. The old `let _` loop binder, the lone
+`let int _ ← e` binding and the `_` array-pattern element are retired: omit a
+discarded loop binder (or write `let ?`), write `let int ? ← e`, and write
+`[?, medius, ?]` for discarded array elements.
 
 ### Values and acquisitions
 
@@ -2633,7 +2635,7 @@ prefer sugar. Choose per module or file.
 
 
 - `طالما` = while
-- `كرر` heads are comma-separated clauses: each comma opens the next loop inward, outermost first, and binder groups follow the same order. In an `من`/`from` clause, one or more list sources are joined lockstep by `و`/`and`, with one same-clause binder per source joined by `و`/`and`. An `نطاق`/`range` clause is one range; joining ranges with `و` is refused by name. `عند`/`at [..]` coordinates are named clause by clause, outer first, and one coordinate set is shared by all sources in a lockstep clause. `متغير`/`let mut` makes every head binder mutable; the write-once `ليكن`/`let` marker may be omitted in any head. The entire binder series may also be omitted when the body opens immediately after the head; every iterated value is then discarded. An empty typed constructor used as the source at that boundary must be parenthesized, as in `for from (Empty {}) value { … }`. A parenthesized boolean source remains a source expression; an unparenthesized `and`/`و` is the source separator. `عن` remains a unary key loop and cannot occur in a comma head. A bare comma after a source is not a clause. `كل` belongs to a range expression, as in `كرر نطاق 0 ‥ 10 كل 2 ليكن i { اعرض i }`.
+- `كرر` heads are comma-separated clauses: each comma opens the next loop inward, outermost first, and binder groups follow the same order. In an `من`/`from` clause, one or more list sources are joined lockstep by `مع`/`with`, with one same-clause binder per source joined by `مع`/`with`. An `نطاق`/`range` clause is one range; joining ranges with `مع` is refused by name. `عند`/`at [..]` coordinates are named clause by clause, outer first, and one coordinate set is shared by all sources in a lockstep clause. Any written binder series opens with `ليكن`/`let` or `متغير`/`mut` (`let mut` in English makes every head binder mutable). The entire binder series may be omitted when the body or a guard opens immediately after the head; every iterated value is then discarded. An empty typed constructor used as the source at a binderless `{}` boundary must be parenthesized, as in `for from (Empty {}) { … }`. Boolean `و`/`and` remains exclusively logical conjunction in source expressions without extra parentheses. `عن` remains a unary key loop and cannot occur in a comma head. A bare comma after a source is not a clause. `كل` belongs to a range expression, as in `كرر نطاق 0 ‥ 10 كل 2 ليكن i { اعرض i }`.
 - In an `كرر ... خيط` lane body, `أعد خيط` (en `return thread`) ends only the current lane from any depth, including inside nested ordinary loops. Lanes are independent, so plain `أعد` stays forbidden there; `أعد خيط` is forbidden outside a lane and inside a nested closure or reduction body. It takes no value: lanes publish results through their stores. `تابع` (en `continue`) also ends the current lane when used at that lane's top level.
 - A host `كرر ... خيط` lane body follows the kernel rules for effects and escaping errors. A direct host effect written in the lane body (such as `print`) is refused with `unproved_call_effect`, the same refusal the same effect gets inside a called helper. An error (`ارم`/`throw`) that escapes the lane is admitted, and the winner is the lowest failing lane's first throw site in program order, identical at every thread count including 1. Outside `do batch` (`افعل gregatim`, legacy `افعل الكل`) it is delivered at loop completion to the enclosing `التقط`/`catch` or caller; inside `do batch` it is delivered at the next host read or the `do batch` handler. Writes to mutated targets from other lanes on a failing loop are unspecified (partial): only the winning error is deterministic, and backends are not required to roll back lanes after the failing one. Fatal faults are unchanged.
 
@@ -2736,11 +2738,11 @@ and definite return, and the function can be tested on its own.
 Coverage is checked as a pattern matrix. Each scrutinee has a space: the
 variants of an `ترتيب` or `تمايز`, the members of a union, and `bivalens`
 as the closed set `{صواب, خطأ}`. A match over several scrutinees is
-checked over their product, so `طابق a و b` over two `bivalens` values
+checked over their product, so `طابق a مع b` over two `bivalens` values
 needs all four combinations or a `افتراضي`. A missing variant or combination is
 an error that names one uncovered case. The multi-subject form parses today —
-subjects are comma-separated, and an arm's patterns are separated by `,` or
-`و` (`حالة صواب و خطأ`) — and its coverage is checked over the product,
+subjects and an arm's patterns are separated by `مع`
+(`حالة صواب مع خطأ`) — and its coverage is checked over the product,
 but its lowering is **admitted, not shipped** (D22.4, the `dms` unit): the Rust
 emitter lowers it, while the MIR runner, TypeScript, Go and Haskell reject it (for example `unsupported MIR lowering: multi-subject طابق before
 switch MIR lowering`). Open types (`numerus`, `textus`, …)
@@ -3398,9 +3400,9 @@ call arguments. Copy-with-changes uses `Genus { … } من source`, and labelled
 
 `اختزل عبر <op> من source [عند [coords]] [حسب key | حسب [key, …]] ([خيط lane] (ثابت | متغير) x { أعد term })?` is the general reduction form. The source is tight (ruling 2026-11-16): one operand, a parenthesized expression, or a written range with operand bounds. A following operator applies to the reduction's result, as with a big operator in math: `اختزل عبر المجموع من xs + 1` is `(اختزل عبر المجموع من xs) + 1`, and a compound source is parenthesized, `اختزل عبر المجموع من (a ⊙ b)`. A reduction ends with its body, or after its source and clauses when it has none; without a body, the source elements are the terms. There is no `coalesce` (`عوض`) fallback clause on a reduction. A grouped `الأقصى` / `الأدنى` (keyed by coordinates or by data) has per-bucket optional cells, `tensor<T ∪ nihil, [B]>`: a bucket no element reaches is nihil, and `عوض فرادى v` fills exactly those buckets in the same grouped pass (ruling 2026-11-16); a destination whose cells cannot be nihil without that fill is `reducta_group_cells_may_be_empty`. A grouped `فهرس_الأكبر` / `فهرس_الأصغر` over one source axis returns one index per bucket, `tensor<numerus ∪ nihil, [B]>`; ties keep the lowest source index, and empty buckets are nihil unless `عوض فرادى v` fills them in the same pass. Multi-axis grouped arg-extrema remain refused by name. Over a source not proven non-empty an extremum is optional; a following `عوض v` is the ordinary operator on that result, and `v` is used only for an empty source (ruling 2026-11-12): `اختزل عبر الأقصى من xs عوض 0.0`. `عبر` is mandatory and selects exactly one of `المجموع`, `حاصل_الضرب`, `الأقصى`, `الأدنى`, `فهرس_الأكبر`, `فهرس_الأصغر`, `الكل`, `أي`, `العدّ`, or `الأول`. Each operator uses its locale pack's existing method spelling, or its keyword spelling where there is no method row. The operator word is claimed only after `عبر` and remains an ordinary identifier elsewhere. This does not change list folds such as `xs.اختزل(f)` (en `xs.reduce(f)`).
 
-A head may join several sources in lockstep with `and` (la `et`): `reduce عبر sum from a and b let x and y { return x * y }` walks both sources together and binds one name per source, as in a `for` head. `and` joins sources only; every other operator applies to the reduction's result, so a logical AND on a result needs parentheses, `(reduce عبر all from f) and r`. A lockstep head requires a body and exactly one binder per source (`reducta_lockstep_requires_body`, `reducta_lockstep_binder_arity`); the binder count is checked against the source count, so one source with several binders is refused the same way. Written ranges parse in a lockstep reduction head; lockstep with `كل` is refused (`reducta_lockstep_group_refused`) and lockstep with `thread` is refused (`reducta_lockstep_filum_refused`). A comma clause in a reduce head is refused (`reducta_comma_clause`). Lockstep lowering is not implemented yet, so a lockstep head that reaches lowering is refused by name (`reducta_lockstep_unsupported`).
+A head may join several sources in lockstep with `with` (la `cum`): `reduce عبر sum from a with b let x with y { return x * y }` walks both sources together and binds one name per source, as in a `for` head. `with` joins sources; every other operator, including boolean `and` (`و`), applies to the reduction's result, so `reduce عبر all from flags and ready` parses as `(reduce عبر all from flags) and ready`. A lockstep head requires a body and exactly one binder per source (`reducta_lockstep_requires_body`, `reducta_lockstep_binder_arity`); the binder count is checked against the source count, so one source with several binders is refused the same way. Written ranges parse in a lockstep reduction head; lockstep with `كل` is refused (`reducta_lockstep_group_refused`) and lockstep with `thread` is refused (`reducta_lockstep_filum_refused`). A comma clause in a reduce head is refused (`reducta_comma_clause`). Lockstep lowering is not implemented yet, so a lockstep head that reaches lowering is refused by name (`reducta_lockstep_unsupported`).
 
-Carried-state reduction is a separate form: `reduce from xs at [i] with initial as total let item { … }`. It folds each iterated value into the preceding accumulator, starting with `initial`; clause modes, lockstep `and`, nested comma clauses, range modes, and coordinate names follow the `for` head, and binders must mirror the source grouping. `let` may be omitted (all source values are discarded), and `?` discards a single slot. `كل` and `thread` are refused (`reducta_carry_group_refused`, `reducta_carry_filum_refused`); an unparenthesized trailing `coalesce` is also refused, while a parenthesized carried reduction may be coalesced. `stop` (la `siste`) is a statement only at a statement boundary inside the carried body, including an `إذن` body; elsewhere both words remain ordinary names. Carried reductions parse but do not yet lower to HIR (`reducta_carry_not_lowered`).
+Carried-state reduction is a separate form: `reduce from xs at [i] carry initial as total let item { … }` (la `reducta ex xs apud [i] fer initial ut total sit item { … }`). It folds each iterated value into the preceding accumulator, starting with `initial`; clause modes, lockstep `with` (`مع`), nested comma clauses, range modes, and coordinate names follow the `for` head, and binders must mirror the source grouping. Written binders open with `let` or `mut` (`ليكن` or `متغير`); omitting the binder series entirely discards all source values, and `?` discards a single slot. `كل` and `thread` are refused (`reducta_carry_group_refused`, `reducta_carry_filum_refused`); an unparenthesized trailing `coalesce` is also refused, while a parenthesized carried reduction may be coalesced. `stop` (la `siste`) is a statement only at a statement boundary inside the carried body, including an `إذن` body; elsewhere both words remain ordinary names. Carried reductions parse but do not yet lower to HIR (`reducta_carry_not_lowered`).
 
 The source is a shaped tensor, matrix, or written range; lists keep their methods. An optional `عند [coords]` binds one integer coordinate per source axis. A body is claimed only when `(ثابت | متغير) IDENTIFIER '{'` follows, so a declaration such as `ثابت numerus x ← 1` on the next line remains a separate statement. The body must be pure and yield exactly one `أعد` term per element. Without a body, each source element is the term. `خيط lane` requires a body and a kernel context; it retains the existing sum path, while other `خيط` operators fail closed by name until their lowering is implemented. Without `خيط`, the reduction is sequential in row-major order for shaped sources and iteration order for ranges. The numeric store rule still applies: width policies are observed at stores or conversions, never in the middle of a reduction expression.
 

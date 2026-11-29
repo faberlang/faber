@@ -165,6 +165,7 @@ imperia = "các_lệnh"
 # Reduction expression surface (`reducta via Op ex source`).
 reducta = "rút_gọn"
 cum = "cùng"
+fer = "mang"
 siste = "ngừng"
 pro = "theo"
 factum = "tích"
@@ -598,7 +599,7 @@ help = "dùng '{mori}' cho thông điệp panic tùy chọn"
 
 [diagnostics.PARSE001.issues.item_list_missing_separator]
 message = "các mục trong danh sách phải được ngăn cách; thiếu dấu phân cách trước mục này"
-help = "đặt dấu phẩy giữa các mục ('{et}' giữa các mẫu)"
+help = "đặt dấu phẩy giữa các mục ('{cum}' giữa các mẫu)"
 
 [diagnostics.PARSE001.issues.item_list_trailing_comma]
 message = "danh sách không được kết thúc bằng dấu phẩy trước dấu đóng"
@@ -846,7 +847,7 @@ help = "chỉ dùng một từ bổ nghĩa: '{gregatim}' là từ bổ nghĩa th
 
 [diagnostics.PARSE020.issues.discerne_subject_comma_retired]
 message = "dấu phẩy không còn ngăn cách các đối tượng của '{discerne}'"
-help = "ngăn cách các đối tượng bằng '{et}'"
+help = "ngăn cách các đối tượng bằng '{cum}'"
 
 [diagnostics.PARSE020.issues.discerne_subject_not_path]
 message = "đối tượng của '{discerne}' phải là một tên hoặc đường dẫn thành viên"
@@ -882,7 +883,7 @@ help = "dùng '{wildcard}', một literal, hoặc một mẫu {identifier}"
 
 [diagnostics.PARSE023.issues.discerne_pattern_comma_retired]
 message = "dấu phẩy không còn ngăn cách các mẫu của '{casu}'"
-help = "ngăn cách các mẫu bằng '{et}'"
+help = "ngăn cách các mẫu bằng '{cum}'"
 
 [diagnostics.PARSE024]
 message = "cần nhánh '{casu}' hoặc mặc định '{ceterum}'"
@@ -5107,7 +5108,7 @@ help = "Dùng các nguồn tensor có cùng hạng đã biết và độ dài b�
 
 [diagnostics.PARSE001.issues.itera_bare_comma_source]
 message = "Dấu phẩy trong đầu itera phải theo sau bởi mệnh đề {ex} hoặc {ab} mới"
-help = "Dùng {et} giữa các nguồn chạy đồng bộ, hoặc lặp lại {ex} / {ab} sau dấu phẩy"
+help = "Dùng {cum} giữa các nguồn chạy đồng bộ, hoặc lặp lại {ex} / {ab} sau dấu phẩy"
 
 [diagnostics.PARSE001.issues.itera_de_comma_clause]
 message = "Vòng lặp de chỉ nhận một nguồn và không thể có mệnh đề dấu phẩy"

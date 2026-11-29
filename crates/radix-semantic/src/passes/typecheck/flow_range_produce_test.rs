@@ -494,7 +494,7 @@ fn a_list_coordinate_over_an_unnamed_source_has_a_floor_only() {
 fn a_lockstep_coordinate_is_below_the_first_sources_length() {
     let source = int_fn(
         "lista<numerus> xs",
-        "    itera ex xs et xs apud [i] sit a et b { n ← i }",
+        "    itera ex xs cum xs apud [i] sit a cum b { n ← i }",
     );
     let seen = reads(&source, "i");
     assert_eq!(lower_const(&seen[0]), Some(0));

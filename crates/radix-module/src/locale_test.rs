@@ -3376,14 +3376,14 @@ fn assert_every_installed_pack_renders_issue(kind: ParseErrorKind, code: &str, i
 }
 
 /// A comma between `discerne` subjects reports PARSE020
-/// `discerne_subject_comma_retired` and names the pack's own `et`.
+/// `discerne_subject_comma_retired` and names the pack's own `cum`.
 #[test]
 fn every_installed_pack_renders_match_subject_comma_retired() {
     assert_every_installed_pack_renders_issue(
         ParseErrorKind::StatementInvalid,
         "PARSE020",
         "discerne_subject_comma_retired",
-        &["discerne", "et"],
+        &["discerne", "cum"],
     );
 }
 
@@ -3400,14 +3400,14 @@ fn every_installed_pack_renders_match_subject_not_path() {
 }
 
 /// A comma between arm patterns reports PARSE023
-/// `discerne_pattern_comma_retired` and names the pack's own `et`.
+/// `discerne_pattern_comma_retired` and names the pack's own `cum`.
 #[test]
 fn every_installed_pack_renders_match_pattern_comma_retired() {
     assert_every_installed_pack_renders_issue(
         ParseErrorKind::PatternInvalid,
         "PARSE023",
         "discerne_pattern_comma_retired",
-        &["casu", "et"],
+        &["casu", "cum"],
     );
 }
 

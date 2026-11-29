@@ -238,8 +238,11 @@ pub enum KeywordOwner {
     /// Direction word after `ordinata via` (`ascendens` / `descendens`).
     SortDirection,
 
-    /// `cum` clause introducer in a carried reduction expression.
-    CarriedReductionWith,
+    /// Pairing / lockstep separator (`cum`) in `itera`, `reducta`, and `discerne`.
+    PairingSeparator,
+
+    /// `fer` clause introducer in a carried reduction expression.
+    CarriedReductionCarry,
 
     /// Statement-initial `siste` inside a carried reduction body.
     CarriedReductionStop,
@@ -450,7 +453,8 @@ const REDUCTION_SCAN_GROUP: &[KeywordOwner] =
     &[KeywordOwner::ReductionGroup, KeywordOwner::ScanGroup];
 const SORT_HEAD: &[KeywordOwner] = &[KeywordOwner::SortHead];
 const SORT_DIRECTION: &[KeywordOwner] = &[KeywordOwner::SortDirection];
-const CARRIED_REDUCTION_WITH: &[KeywordOwner] = &[KeywordOwner::CarriedReductionWith];
+const PAIRING_SEPARATOR: &[KeywordOwner] = &[KeywordOwner::PairingSeparator];
+const CARRIED_REDUCTION_CARRY: &[KeywordOwner] = &[KeywordOwner::CarriedReductionCarry];
 const CARRIED_REDUCTION_STOP: &[KeywordOwner] = &[KeywordOwner::CarriedReductionStop];
 const SCAN_HEAD: &[KeywordOwner] = &[KeywordOwner::ScanHead];
 const SCAN_TOTAL: &[KeywordOwner] = &[KeywordOwner::ScanTotal];
@@ -1042,7 +1046,13 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
     KeywordSpec {
         text: "cum",
         token_kind: None,
-        scope: KeywordScope::Contextual(CARRIED_REDUCTION_WITH),
+        scope: KeywordScope::Contextual(PAIRING_SEPARATOR),
+        category: KeywordKind::Misc,
+    },
+    KeywordSpec {
+        text: "fer",
+        token_kind: None,
+        scope: KeywordScope::Contextual(CARRIED_REDUCTION_CARRY),
         category: KeywordKind::Misc,
     },
     KeywordSpec {
@@ -1979,7 +1989,8 @@ fn keyword_owner_is_identifier_like(owner: KeywordOwner) -> bool {
         | KeywordOwner::ScanGroup
         | KeywordOwner::SortHead
         | KeywordOwner::SortDirection
-        | KeywordOwner::CarriedReductionWith
+        | KeywordOwner::PairingSeparator
+        | KeywordOwner::CarriedReductionCarry
         | KeywordOwner::CarriedReductionStop
         | KeywordOwner::ScanHead
         | KeywordOwner::ScanTotal

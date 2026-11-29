@@ -5,7 +5,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "loop"
 canonical = true
 summary = "One shared at [i] coordinate on a lockstep list walk."
-syntax = "for from <a> and <b> at [i] let <x> and <y> { }"
+syntax = "for from <a> with <b> at [i] let <x> with <y> { }"
 related = ["apud", "itera", "ex"]
 locale = "en"
 
@@ -31,7 +31,7 @@ main {
     let list<string> labels ← ["a", "b", "c"]
     let list<int> values ← [1, 2, 3]
 
-    for from labels and values at [i] let label and value {
+    for from labels with values at [i] let label with value {
         print i
         print label
     }
@@ -40,7 +40,7 @@ main {
     let list<int> keys ← [1, 2]
     let list<int> payloads ← [10, 20]
 
-    for from bases and keys and payloads at [slot] let base and key and payload {
+    for from bases with keys with payloads at [slot] let base with key with payload {
         let int total ← slot + base + key + payload
         print total
     }

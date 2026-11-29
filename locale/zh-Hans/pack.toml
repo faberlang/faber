@@ -164,7 +164,8 @@ versio = "版本"
 imperia = "命令集"
 # Reduction expression surface (`reducta via Op ex source`).
 reducta = "归约"
-cum = "携带"
+cum = "与"
+fer = "携带"
 siste = "停止"
 pro = "按"
 factum = "求积"
@@ -570,7 +571,7 @@ help = "用 '{mori}' 写出可选 panic 消息"
 
 [diagnostics.PARSE001.issues.item_list_missing_separator]
 message = "列表中的项必须用分隔符隔开；此项之前缺少分隔符"
-help = "在项之间加逗号（模式之间用 '{et}'）"
+help = "在项之间加逗号（模式之间用 '{cum}'）"
 
 [diagnostics.PARSE001.issues.item_list_trailing_comma]
 message = "列表不得在结束定界符之前以逗号结尾"
@@ -858,7 +859,7 @@ help = "只使用一个修饰词：'{gregatim}' 是批量修饰词的规范写�
 
 [diagnostics.PARSE020.issues.discerne_subject_comma_retired]
 message = "逗号不再用于分隔 '{discerne}' 的主体"
-help = "用 '{et}' 分隔主体"
+help = "用 '{cum}' 分隔主体"
 
 [diagnostics.PARSE020.issues.discerne_subject_not_path]
 message = "'{discerne}' 的主体必须是名称或成员路径"
@@ -894,7 +895,7 @@ help = "使用 '{wildcard}'、字面量或 {identifier} 模式"
 
 [diagnostics.PARSE023.issues.discerne_pattern_comma_retired]
 message = "逗号不再用于分隔 '{casu}' 的模式"
-help = "用 '{et}' 分隔模式"
+help = "用 '{cum}' 分隔模式"
 
 [diagnostics.PARSE024]
 message = "需要 '{casu}' 分支或 '{ceterum}' 默认分支"
@@ -5075,7 +5076,7 @@ help = "使用已知秩相同且每个轴的长度均已证明相等的张量源
 
 [diagnostics.PARSE001.issues.itera_bare_comma_source]
 message = "itera 头部中的逗号后必须跟一个新的 {ex} 或 {ab} 子句"
-help = "锁步源之间使用 {et}，或在逗号后重复写入 {ex} / {ab}"
+help = "锁步源之间使用 {cum}，或在逗号后重复写入 {ex} / {ab}"
 
 [diagnostics.PARSE001.issues.itera_de_comma_clause]
 message = "de 迭代头只能有一个源，不能带逗号子句"

@@ -295,7 +295,7 @@ fn locale_pack_type_spellings_skip_edge_policy_rows() {
 #[test]
 fn carried_reduction_lowers_and_checks_cleanly() {
     let issues = lowering_issues(
-        "incipit { sit numerus r ← reducta ex [1, 2] cum 0 ut total sit item { siste } }",
+        "incipit { sit numerus r ← reducta ex [1, 2] fer 0 ut total sit item { siste } }",
     );
     assert!(
         issues.is_empty(),
@@ -307,7 +307,7 @@ fn carried_reduction_lowers_and_checks_cleanly() {
 fn lockstep_reduction_with_equal_shapes_typechecks() {
     // Equal-shaped tensor sources retain their separate binders.
     let issues = lowering_issues(
-        "functio t(tensor<numerus, [4]> a, tensor<numerus, [4]> b) → numerus { redde reducta via summa ex a et b sit x et y { redde x * y } }",
+        "functio t(tensor<numerus, [4]> a, tensor<numerus, [4]> b) → numerus { redde reducta via summa ex a cum b sit x cum y { redde x * y } }",
     );
     assert!(issues.is_empty(), "{issues:?}");
 }

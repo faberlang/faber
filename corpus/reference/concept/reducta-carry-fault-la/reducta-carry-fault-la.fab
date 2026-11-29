@@ -6,7 +6,7 @@ category = "reduction"
 grammar = ["carried_reducta_expr"]
 canonical = false
 summary = "Error intra corpus reductionis cum statu ad `fac`/`cape` externum propagatur sine ullo statu finali."
-syntax = "fac { res ← reducta ex xs cum 0 ut acc sit x { iace \"malum\" } } cape err { ... }"
+syntax = "fac { res ← reducta ex xs fer 0 ut acc sit x { iace \"malum\" } } cape err { ... }"
 related = ["reducta", "iace", "cape"]
 
 +++ faber
@@ -23,7 +23,7 @@ incipit {
     varia textus captum ← "nullum"
 
     fac {
-        fructus ← reducta ex [3, 4, -1, 8] cum 0 ut acc sit x {
+        fructus ← reducta ex [3, 4, -1, 8] fer 0 ut acc sit x {
             sit numerus v ← accipe_positivum(x)
             redde acc + v
         }

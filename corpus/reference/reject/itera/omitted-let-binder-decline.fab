@@ -1,0 +1,21 @@
++++ toml
+term = "itera"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "itera_stmt", "itera_clause", "itera_binding", "expression", "literal", "nota_stmt"]
+category = "loop"
+canonical = false
+summary = "Written loop binders must open with let or mut; bare identifier binders without let are rejected."
+syntax = "for from <source> <name> — rejected; write for from <source> let <name>"
+related = ["ex", "itera", "sit"]
+locale = "en"
+diagnostics = ["PARSE001:itera_binder_introducer_required"]
+
+[case.expect]
+check_only = true
+
++++ faber
+fn omittedLetBinder(list<int> values) → void {
+    for from values value {
+        print value
+    }
+}

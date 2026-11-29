@@ -208,51 +208,51 @@ fn authored_range_lockstep_reaches_qualification() {
     for (latin, source) in [
         (
             true,
-            "incipit { nota reducta via summa usque 0 et 0 … 0 sit x et y { redde x + y } }",
+            "incipit { nota reducta via summa usque 0 cum 0 … 0 sit x cum y { redde x + y } }",
         ),
         (
             true,
-            "incipit { nota reducta via summa ex 0 … 0 et usque 0 sit x et y { redde x + y } }",
+            "incipit { nota reducta via summa ex 0 … 0 cum usque 0 sit x cum y { redde x + y } }",
         ),
         (
             false,
-            "main { print reduce via sum inclusive 0 and 0 … 0 let x and y { return x + y } }",
+            "main { print reduce via sum inclusive 0 with 0 … 0 let x with y { return x + y } }",
         ),
         (
             false,
-            "main { print reduce via sum from 0 … 0 and inclusive 0 let x and y { return x + y } }",
+            "main { print reduce via sum from 0 … 0 with inclusive 0 let x with y { return x + y } }",
         ),
         (
             true,
-            "incipit { nota reducta via summa ante -3 et usque -1 sit x et y { redde x + y } }",
+            "incipit { nota reducta via summa ante -3 cum usque -1 sit x cum y { redde x + y } }",
         ),
         (
             true,
-            "incipit { nota reducta via summa usque -1 et ante 0 sit x et y { redde x + y } }",
+            "incipit { nota reducta via summa usque -1 cum ante 0 sit x cum y { redde x + y } }",
         ),
         (
             false,
-            "main { print reduce via sum exclusive -3 and inclusive -1 let x and y { return x + y } }",
+            "main { print reduce via sum exclusive -3 with inclusive -1 let x with y { return x + y } }",
         ),
         (
             false,
-            "main { print reduce via sum inclusive -1 and exclusive 0 let x and y { return x + y } }",
+            "main { print reduce via sum inclusive -1 with exclusive 0 let x with y { return x + y } }",
         ),
         (
             true,
-            "incipit { nota reducta via summa ante 4 et 0 ‥ 4 sit x et y { redde x + y } }",
+            "incipit { nota reducta via summa ante 4 cum 0 ‥ 4 sit x cum y { redde x + y } }",
         ),
         (
             true,
-            "incipit { nota reducta via summa ex 0 ‥ 4 et ante 4 sit x et y { redde x + y } }",
+            "incipit { nota reducta via summa ex 0 ‥ 4 cum ante 4 sit x cum y { redde x + y } }",
         ),
         (
             false,
-            "main { print reduce via sum exclusive 4 and 0 ‥ 4 let x and y { return x + y } }",
+            "main { print reduce via sum exclusive 4 with 0 ‥ 4 let x with y { return x + y } }",
         ),
         (
             false,
-            "main { print reduce via sum from 0 ‥ 4 and exclusive 4 let x and y { return x + y } }",
+            "main { print reduce via sum from 0 ‥ 4 with exclusive 4 let x with y { return x + y } }",
         ),
     ] {
         for target in COMPILING_TARGETS {
@@ -278,19 +278,19 @@ fn authored_mixed_range_tensor_lockstep_reaches_qualification() {
     for (latin, source) in [
         (
             true,
-            "functio t(tensor<numerus, [4]> a) → numerus { redde reducta via summa ante 4 et a sit x et y { redde x + y } } incipit { }",
+            "functio t(tensor<numerus, [4]> a) → numerus { redde reducta via summa ante 4 cum a sit x cum y { redde x + y } } incipit { }",
         ),
         (
             true,
-            "functio t(tensor<numerus, [4]> a) → numerus { redde reducta via summa ex a et ante 4 sit x et y { redde x + y } } incipit { }",
+            "functio t(tensor<numerus, [4]> a) → numerus { redde reducta via summa ex a cum ante 4 sit x cum y { redde x + y } } incipit { }",
         ),
         (
             false,
-            "fn t(tensor<int, [4]> a) → int { return reduce via sum exclusive 4 and a let x and y { return x + y } } main { }",
+            "fn t(tensor<int, [4]> a) → int { return reduce via sum exclusive 4 with a let x with y { return x + y } } main { }",
         ),
         (
             false,
-            "fn t(tensor<int, [4]> a) → int { return reduce via sum from a and exclusive 4 let x and y { return x + y } } main { }",
+            "fn t(tensor<int, [4]> a) → int { return reduce via sum from a with exclusive 4 let x with y { return x + y } } main { }",
         ),
     ] {
         for target in COMPILING_TARGETS {
@@ -315,37 +315,37 @@ fn authored_range_lockstep_length_diagnostics() {
     for (latin, source, issue, lengths) in [
         (
             false,
-            "main { print reduce via sum exclusive -1 and inclusive 0 let x and y { return x + y } }",
+            "main { print reduce via sum exclusive -1 with inclusive 0 let x with y { return x + y } }",
             "itera_lockstep_length_mismatch",
             Some(("0", "1")),
         ),
         (
             false,
-            "main { print reduce via sum inclusive 0 and exclusive -1 let x and y { return x + y } }",
+            "main { print reduce via sum inclusive 0 with exclusive -1 let x with y { return x + y } }",
             "itera_lockstep_length_mismatch",
             Some(("1", "0")),
         ),
         (
             true,
-            "incipit { nota reducta via summa ante -1 et usque 0 sit x et y { redde x + y } }",
+            "incipit { nota reducta via summa ante -1 cum usque 0 sit x cum y { redde x + y } }",
             "itera_lockstep_length_mismatch",
             Some(("0", "1")),
         ),
         (
             true,
-            "incipit { nota reducta via summa usque 0 et ante -1 sit x et y { redde x + y } }",
+            "incipit { nota reducta via summa usque 0 cum ante -1 sit x cum y { redde x + y } }",
             "itera_lockstep_length_mismatch",
             Some(("1", "0")),
         ),
         (
             false,
-            "fn t(int n) → int { return reduce via sum exclusive n and inclusive -1 let x and y { return x + y } } main { }",
+            "fn t(int n) → int { return reduce via sum exclusive n with inclusive -1 let x with y { return x + y } } main { }",
             "itera_lockstep_length_unproven",
             None,
         ),
         (
             true,
-            "functio t(numerus n) → numerus { redde reducta via summa usque -1 et ante n sit x et y { redde x + y } } incipit { }",
+            "functio t(numerus n) → numerus { redde reducta via summa usque -1 cum ante n sit x cum y { redde x + y } } incipit { }",
             "itera_lockstep_length_unproven",
             None,
         ),
@@ -383,7 +383,7 @@ fn authored_range_lockstep_length_diagnostics() {
 
 #[test]
 fn haskell_range_lockstep_unsupported_clauses_are_refused() {
-    let source = "main { print reduce via sum exclusive 4 and 0 ‥ 4 let x and y { return x + y } }";
+    let source = "main { print reduce via sum exclusive 4 with 0 ‥ 4 let x with y { return x + y } }";
     for clause in [
         "coordinates",
         "walk_coordinates",

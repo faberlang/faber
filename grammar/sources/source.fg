@@ -743,7 +743,8 @@ tree_sitter_missing = []
 # | Expression | `pro` | grouped reduction clause (en `per`; contextual) |
 # | Expression | `quilibet` | any reduction operator (en `any`; contextual) |
 # | Expression | `reducta` | reduction expression head (en `reduce`; contextual) |
-# | Expression | `cum` | carried-reduction initializer introducer (en `with`; contextual) |
+# | Expression | `cum` | lockstep pairing and multi-subject match separator (en `with`; contextual) |
+# | Expression | `fer` | carried-reduction initializer introducer (en `carry`; contextual) |
 # | Statement | `siste` | carried-reduction stop statement (en `stop`; contextual) |
 # | Expression | `summa` | sum reduction operator (en `sum`) |
 # | Expression | `scan` | ordered prefix-scan head (shared source spelling; contextual) |
@@ -1435,18 +1436,19 @@ else_arm    := (block_stmt | ergo_joint statement) cape_clause?
 
 dum_stmt  := 'dum' expression (block_stmt | ergo_joint statement) cape_clause?
 # Each clause is one loop level: a comma opens the next level inward, outermost first.
-# `et` (en `and`) joins same-clause sources; `apud` coordinates and binders
+# `cum` (en `with`) joins same-clause sources; `apud` coordinates and binders
 # follow clause groups. The complete binder series is optional; without it,
-# every iterated value is discarded. `de` remains unary; range-source joins are refused by name.
-itera_stmt  := 'itera' (itera_clause (',' itera_clause)* | 'de' expression) apud_clause? filum_clause? ('varia' itera_binding | 'sit'? itera_binding)? ('si' expression)* (block_stmt | ergo_joint statement) cape_clause?
-itera_clause := ('ex' | 'ab') expression ('et' expression)* | implied_range ('et' (implied_range | expression))*
+# every iterated value is discarded, and any written binder opens with `sit` or
+# `varia`. `de` remains unary; range-source joins are refused by name.
+itera_stmt  := 'itera' (itera_clause (',' itera_clause)* | 'de' expression) apud_clause? filum_clause? (('varia' | 'sit') itera_binding)? ('si' expression)* (block_stmt | ergo_joint statement) cape_clause?
+itera_clause := ('ex' | 'ab') expression ('cum' expression)* | implied_range ('cum' (implied_range | expression))*
 implied_range := ('ante' | 'usque') additive_expr ('per' additive_expr)?
 # Per the 2026-11-26 ruling on #2173: a named loop-head binder may carry a
 # conversion tail by reusing `conversio_expr` (`let j ↦ f32`, meaning a hidden
 # binder plus a leading `↦` local at the top of the body). Pattern and name-hole
 # binders take no tail and are refused by name; `carried_reducta_expr` shares
 # this production and refuses a written tail (`reducta_carry_binder_conversio_refused`).
-itera_binding := array_pattern | object_pattern | name_slot conversio_expr? (('et' name_slot conversio_expr?) | (',' name_slot conversio_expr?))*
+itera_binding := array_pattern | object_pattern | name_slot conversio_expr? (('cum' name_slot conversio_expr?) | (',' name_slot conversio_expr?))*
 # `apud` (C7, D3.1-D3.4): one name binds a `lista` position, a `tabula` key,
 # or (for a composite `tabula<iuncta<K1, …, Kn>, V>`) N names for the parts of
 # the `iuncta` key, in addition to the tensor/matrix axis coordinates above.
@@ -1472,13 +1474,13 @@ casu_elige_clause    := 'casu' expression (block_stmt | ergo_joint statement)
 ceterum_clause  := 'ceterum' (block_stmt | ergo_joint statement)
 
 discerne_stmt := 'discerne' 'omnia'? discriminants '{' casu_variant_clause* ceterum_clause? '}'
-discriminants := subject_path ('et' subject_path)*
+discriminants := subject_path ('cum' subject_path)*
 # A `discerne` subject is a name or member path, not an expression; bind a
 # call or computed value to a name first.
 subject_path := IDENTIFIER ('.' IDENTIFIER)*
 casu_variant_clause  := 'casu' patterns (block_stmt | ergo_joint statement)
-patterns     := pattern ('et' pattern)*
-# `aut` joins alternatives for one subject into one pattern; `et` separates
+patterns     := pattern ('cum' pattern)*
+# `aut` joins alternatives for one subject into one pattern; `cum` separates
 # patterns for multi-subject arms. A comma only separates the field bindings
 # inside one variant pattern, never two patterns.
 pattern      := pattern_atom ('aut' pattern_atom)*
@@ -1786,11 +1788,11 @@ lege_expr      := 'lege' 'lineam'?
 # ('et' IDENTIFIER)* block_stmt`; a comma clause is refused, a range join is
 # refused as in an `itera` head, and lockstep with `pro` or `filum` is refused.
 # A following operator applies to the reduction's result.
-# The body is claimed only by `(fixum | varia) IDENTIFIER ('et' IDENTIFIER)* '{'`,
+# The body is claimed only by `(sit | varia) IDENTIFIER ('cum' IDENTIFIER)* '{'`,
 # so a following declaration remains a separate statement. `reducta` and its
 # operator words stay ordinary identifiers outside their grammar slots.
 reducta_head := 'reducta' 'via' reducta_op | '∑' | '∏' | '∀' | '∃'
-reducta_expr := reducta_head ('ex' reducta_source | implied_range_tight) ('et' reducta_source)* apud_clause? reducta_group? (filum_clause? reducta_body)?
+reducta_expr := reducta_head ('ex' reducta_source | implied_range_tight) ('cum' reducta_source)* apud_clause? reducta_group? (filum_clause? reducta_body)?
 reducta_op := 'summa' | 'factum' | 'maxima' | 'minima' | 'argmaxima' | 'argminima' | 'omnia' | 'quilibet' | 'numeratio' | 'prima'
 reducta_source := vel_rhs | implied_range_tight
 # The reduction form follows `vel_range_tail`: unary bounds keep following operators
@@ -1798,12 +1800,12 @@ reducta_source := vel_rhs | implied_range_tight
 implied_range_tight := ('ante' | 'usque') unary_expr ('per' unary_expr)?
 reducta_group := 'pro' (group_key | '[' expression (',' expression)* ']')
 group_key := unary_expr
-reducta_body := ('sit' | 'varia') IDENTIFIER ('et' IDENTIFIER)* ('si' expression)* (block_stmt | '∴' expression)
+reducta_body := ('sit' | 'varia') IDENTIFIER ('cum' IDENTIFIER)* ('si' expression)* (block_stmt | '∴' expression)
 # A carried reduction folds each term into an explicit accumulator initialized
 # before the walk. `siste` is a contextual statement only inside its block.
 # `carried_reducta_expr` shares `itera_binding`, so a head binder tail parses
 # here and is refused by name, never silently dropped.
-carried_reducta_expr := 'reducta' (itera_clause (',' itera_clause)* | 'de' expression) apud_clause? 'cum' expression 'ut' IDENTIFIER ('varia' itera_binding | 'sit'? itera_binding)? ('si' expression)* (block_stmt | '∴' expression)
+carried_reducta_expr := 'reducta' (itera_clause (',' itera_clause)* | 'de' expression) apud_clause? 'fer' expression 'ut' IDENTIFIER (('varia' | 'sit') itera_binding)? ('si' expression)* (block_stmt | '∴' expression)
 # Ordered prefix scan. `vel` is parsed at the ordinary outer expression level,
 # so a trailing coalesce wraps the complete source-shaped scan result and is
 # never captured as an accumulator seed. The total mode defaults to inclusive;

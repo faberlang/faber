@@ -30,6 +30,7 @@ impl KeywordSurface for EnglishSurface {
         match key {
             "reducta" => "reduce",
             "cum" => "with",
+            "fer" => "carry",
             "siste" => "stop",
             "redde" => "return",
             "si" => "if",
@@ -215,7 +216,7 @@ fn lockstep_and_comma_nest_with_at_and_stop_emit_en_and_la() {
     let en = en_writer.finish();
     assert_eq!(
         en,
-        "reduce from xs and ys, from zs at [i, j] with 0 as ctx let x and ?, z {\n    if z ≺ 0 {\n        stop\n    }\n\n    return ctx\n}"
+        "reduce from xs with ys, from zs at [i, j] carry 0 as ctx let x with ?, z {\n    if z ≺ 0 {\n        stop\n    }\n\n    return ctx\n}"
     );
 
     let mut la_writer = CodeWriter::new();
@@ -223,7 +224,7 @@ fn lockstep_and_comma_nest_with_at_and_stop_emit_en_and_la() {
     let la = la_writer.finish();
     assert_eq!(
         la,
-        "reducta ex xs et ys, ex zs apud [i, j] cum 0 ut ctx sit x et ?, z {\n    si z ≺ 0 {\n        siste\n    }\n\n    redde ctx\n}"
+        "reducta ex xs cum ys, ex zs apud [i, j] fer 0 ut ctx sit x cum ?, z {\n    si z ≺ 0 {\n        siste\n    }\n\n    redde ctx\n}"
     );
 }
 
@@ -327,21 +328,21 @@ fn name_hole_only_binders_are_omitted_and_implied_range_and_ref_preserve_forms()
     codegen.write_expr(&implied_carried, &names, &EnglishSurface, &mut w1);
     assert_eq!(
         w1.finish(),
-        "reduce exclusive 4 step 2 with 0 as acc {\n    return acc\n}"
+        "reduce exclusive 4 step 2 carry 0 as acc {\n    return acc\n}"
     );
 
     let mut w2 = CodeWriter::new();
     codegen.write_expr(&ref_carried, &names, &EnglishSurface, &mut w2);
     assert_eq!(
         w2.finish(),
-        "reduce ref entries with 0 as acc let k {\n    return acc\n}"
+        "reduce ref entries carry 0 as acc let k {\n    return acc\n}"
     );
 
     let mut w3 = CodeWriter::new();
     codegen.write_expr(&ref_carried, &names, &LatinSurface, &mut w3);
     assert_eq!(
         w3.finish(),
-        "reducta de entries cum 0 ut acc sit k {\n    redde acc\n}"
+        "reducta de entries fer 0 ut acc sit k {\n    redde acc\n}"
     );
 }
 
@@ -434,6 +435,63 @@ fn leading_body_destructure_of_non_loop_subject_stays_in_body() {
     codegen.write_expr(&carried, &names, &EnglishSurface, &mut writer);
     assert_eq!(
         writer.finish(),
-        "reduce from xs with 0 as ctx {\n    let [a, b] ← ctx\n    return ctx\n}"
+        "reduce from xs carry 0 as ctx {\n    let [a, b] ← ctx\n    return ctx\n}"
     );
+}
+
+#[test]
+fn lockstep_reduction_emits_localized_cum_sources_and_binders() {
+    let types = TypeTable::new();
+    let mut interner = Interner::new();
+    let xs = interner.intern("xs");
+    let ys = interner.intern("ys");
+    let x = interner.intern("x");
+    let y = interner.intern("y");
+
+    let reduction = HirExpression {
+        id: HirId(300),
+        kind: HirExpressionKind::Reduction {
+            op: radix_hir::HirReductionOp::Sum,
+            source: Box::new(path_expr(301, DefId(1))),
+            lockstep: vec![radix_hir::HirReductionLockstep {
+                source: path_expr(302, DefId(2)),
+                binding: (DefId(4), y),
+            }],
+            coordinates: Vec::new(),
+            walk_coordinates: Vec::new(),
+            group: None,
+            filum: false,
+            binding: Some((DefId(3), x)),
+            filter: None,
+            body: Some(HirBlock::simple(
+                Vec::new(),
+                Some(Box::new(HirExpression {
+                    id: HirId(303),
+                    kind: HirExpressionKind::Binary(
+                        HirBinOp::Mul,
+                        Box::new(path_expr(304, DefId(3))),
+                        Box::new(path_expr(305, DefId(4))),
+                    ),
+                    ty: None,
+                    span: Span::default(),
+                })),
+                Span::default(),
+            )),
+            identity: None,
+            mutable: false,
+        },
+        ty: None,
+        span: Span::default(),
+    };
+    let names =
+        FxHashMap::from_iter([(DefId(1), xs), (DefId(2), ys), (DefId(3), x), (DefId(4), y)]);
+    let codegen = FaberCodegen::new(&types, &interner);
+
+    let mut en_writer = CodeWriter::new();
+    codegen.write_expr(&reduction, &names, &EnglishSurface, &mut en_writer);
+    assert_eq!(en_writer.finish(), "∑ from xs with ys let x with y ∴ x * y");
+
+    let mut la_writer = CodeWriter::new();
+    codegen.write_expr(&reduction, &names, &LatinSurface, &mut la_writer);
+    assert_eq!(la_writer.finish(), "∑ ex xs cum ys sit x cum y ∴ x * y");
 }

@@ -5,7 +5,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "loop"
 canonical = false
 summary = "Lockstep clauses only accept name binders, not destructuring patterns."
-syntax = "for from <a> and <b> let [<x>, <y>] and <z>"
+syntax = "for from <a> with <b> let [<x>, <y>] with <z>"
 related = ["ex", "itera", "apud"]
 locale = "en"
 diagnostics = ["SEM008:itera_lockstep_binder_pattern_unsupported"]
@@ -15,7 +15,7 @@ check_only = true
 
 +++ faber
 fn patterns() → void {
-    for from [[1, 2], [3, 4]] and [[5, 6], [7, 8]] let [a, b] and [c, d] {
+    for from [[1, 2], [3, 4]] with [[5, 6], [7, 8]] let [a, b] with [c, d] {
         print a, c
     }
 }

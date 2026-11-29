@@ -5,7 +5,7 @@ category = "reduction"
 grammar = ["carried_reducta_expr", "siste_stmt"]
 canonical = false
 summary = "A stop statement inside a thread loop cannot end the enclosing carried reduction."
-syntax = "reduce from xs with 0 as acc let x { for from xs at [i] thread lane let y { stop }; return acc + x }"
+syntax = "reduce from xs carry 0 as acc let x { for from xs at [i] thread lane let y { stop }; return acc + x }"
 no_expected = "rejects"
 diagnostics = ["SEM010:reducta_stop_in_filum"]
 locale = "en"
@@ -15,7 +15,7 @@ check_only = true
 
 +++ faber
 fn fold(tensor<int, [4]> xs) → int {
-    return reduce from xs with 0 as acc let x {
+    return reduce from xs carry 0 as acc let x {
         for from xs at [i] thread lane let y {
             stop
         }

@@ -77,7 +77,7 @@ fn carried_reduce_lockstep_sources_lower_through_the_lockstep_node() {
     let fixture = analyze_source_la(
         r"
 functio plica(lista<numerus> xs, lista<numerus> ys) → numerus {
-    redde reducta ex [1, 2, 3] et [10, 20, 30] cum 0 ut acc sit x et y {
+    redde reducta ex [1, 2, 3] cum [10, 20, 30] fer 0 ut acc sit x cum y {
         si x ≡ 3 {
             siste
         }
@@ -128,7 +128,7 @@ fn carried_reduce_lockstep_mismatch_is_refused_at_check_time() {
     assert_code_issue_la(
         r"
 functio plica() → numerus {
-    redde reducta ex [1, 2] et [10, 20, 30] cum 0 ut acc sit x et y {
+    redde reducta ex [1, 2] cum [10, 20, 30] fer 0 ut acc sit x cum y {
         redde acc + x * y
     }
 }
@@ -143,7 +143,7 @@ fn carried_reduce_lockstep_unproven_lengths_are_refused_at_check_time() {
     assert_code_issue_la(
         r"
 functio plica(lista<numerus> xs, lista<numerus> ys) → numerus {
-    redde reducta ex xs et ys cum 0 ut acc sit x et y {
+    redde reducta ex xs cum ys fer 0 ut acc sit x cum y {
         redde acc + x * y
     }
 }
@@ -158,7 +158,7 @@ fn carried_reduce_lockstep_tensor_alias_is_refused_as_storage_unproven() {
     assert_code_issue_la(
         r"
 functio plica(tensor<numerus, [3]> xs) → numerus {
-    redde reducta ex xs et xs cum 0 ut acc sit x et y {
+    redde reducta ex xs cum xs fer 0 ut acc sit x cum y {
         redde acc + x * y
     }
 }
@@ -173,7 +173,7 @@ fn carried_reduce_lockstep_equal_shape_distinct_tensors_are_admitted() {
     assert_ok_la(
         r"
 functio plica(tensor<numerus, [3]> xs, tensor<numerus, [3]> ys) → numerus {
-    redde reducta ex xs et ys cum 0 ut acc sit x et y {
+    redde reducta ex xs cum ys fer 0 ut acc sit x cum y {
         redde acc + x * y
     }
 }
@@ -186,7 +186,7 @@ fn carried_reduce_builds_hir_node_with_levels_state_ty_next_and_stop() {
     let fixture = analyze_source_la(
         r"
 functio plica(lista<lista<numerus>> grid) → numerus {
-    redde reducta ex grid, ex row cum 0 ut totum sit row, cell {
+    redde reducta ex grid, ex row fer 0 ut totum sit row, cell {
         si cell ≡ 0 ergo siste
         redde totum + cell
     }
@@ -242,7 +242,7 @@ fn carried_reduce_admits_destination_nullable_state_and_return_null() {
     assert_ok_en(
         r"
 fn find_or_clear(list<int> xs) → int ∪ none {
-    let int ∪ none result ← reduce from xs with 0 as acc let x {
+    let int ∪ none result ← reduce from xs carry 0 as acc let x {
         if x ≡ 0 {
             return null
         }
@@ -262,7 +262,7 @@ fn carried_reduce_infers_state_from_initializer_when_no_destination() {
     assert_ok_en(
         r"
 fn sum_all(list<int> xs) → int {
-    let _ result ← reduce from xs with 0 as total let x {
+    let _ result ← reduce from xs carry 0 as total let x {
         return total + x
     }
     return result
@@ -276,7 +276,7 @@ fn carried_reduce_allows_nested_closure_return_inner_for_stop_and_break() {
     assert_ok_en(
         r"
 fn nested(list<int> xs) → int {
-    return reduce from xs with 0 as acc let x {
+    return reduce from xs carry 0 as acc let x {
         let (int) → int bump ← lambda int v → int {
             return v + 1
         }
@@ -307,7 +307,7 @@ fn fact(int n) → int {
 }
 
 fn fold_pure(list<int> xs) → int {
-    return reduce from xs with 0 as acc let x {
+    return reduce from xs carry 0 as acc let x {
         mut list<int> local_buf ← [x]
         local_buf.append(fact(x))
         return acc + local_buf.length()
@@ -329,7 +329,7 @@ fn step(int x) → int ⇥ string {
 }
 
 fn fold_failable(list<int> xs) → int ⇥ string {
-    return reduce from xs with 0 as acc let x {
+    return reduce from xs carry 0 as acc let x {
         if x ≡ 99 {
             throw "boom"
         }
@@ -346,7 +346,7 @@ fn step(int x) → int ⇥ string {
 }
 
 fn fold_unhandled(list<int> xs) → int {
-    return reduce from xs with 0 as acc let x {
+    return reduce from xs carry 0 as acc let x {
         let int y ← step(x)
         return acc + y
     }
@@ -362,7 +362,7 @@ fn carried_reduce_refuses_carry_mutation_as_immutable() {
     assert_code_issue_en(
         r"
 fn bad(list<int> xs) → int {
-    return reduce from xs with 0 as acc mut x {
+    return reduce from xs carry 0 as acc mut x {
         acc ← x
         return acc
     }
@@ -378,7 +378,7 @@ fn carried_reduce_refuses_fallthrough() {
     assert_code_issue_en(
         r"
 fn bad(list<int> xs) → int {
-    return reduce from xs with 0 as acc let x {
+    return reduce from xs carry 0 as acc let x {
         if x ≻ 0 {
             return acc + x
         }
@@ -391,7 +391,7 @@ fn bad(list<int> xs) → int {
     assert_code_issue_la(
         r"
 functio mala(lista<numerus> xs) → numerus {
-    redde reducta ex xs cum 0 ut acc sit x {
+    redde reducta ex xs fer 0 ut acc sit x {
         si x ≻ 0 {
             redde acc + x
         }
@@ -408,7 +408,7 @@ fn carried_reduce_refuses_bare_return() {
     assert_code_issue_en(
         r"
 fn bad(list<int> xs) → int {
-    return reduce from xs with 0 as acc let x {
+    return reduce from xs carry 0 as acc let x {
         if x ≡ 0 {
             return
         }
@@ -426,7 +426,7 @@ fn carried_reduce_refuses_wrong_next_state_type() {
     assert_code_issue_en(
         r#"
 fn bad(list<int> xs) → int {
-    return reduce from xs with 0 as acc let x {
+    return reduce from xs carry 0 as acc let x {
         return "wrong"
     }
 }
@@ -441,7 +441,7 @@ fn carried_reduce_refuses_direct_and_transitive_host_effects_and_outer_writes() 
     assert_effect_reason_la(
         r"
 functio mala(lista<numerus> xs) → numerus {
-    redde reducta ex xs cum 0 ut acc sit x {
+    redde reducta ex xs fer 0 ut acc sit x {
         nota x
         redde acc + x
     }
@@ -457,7 +457,7 @@ functio clama(numerus v) → numerus {
 }
 
 functio mala(lista<numerus> xs) → numerus {
-    redde reducta ex xs cum 0 ut acc sit x {
+    redde reducta ex xs fer 0 ut acc sit x {
         redde acc + clama(x)
     }
 }
@@ -468,7 +468,7 @@ functio mala(lista<numerus> xs) → numerus {
         r"
 functio mala(lista<numerus> xs) → numerus {
     varia numerus extra ← 0
-    redde reducta ex xs cum 0 ut acc sit x {
+    redde reducta ex xs fer 0 ut acc sit x {
         extra ← x
         redde acc + x
     }
@@ -480,7 +480,7 @@ functio mala(lista<numerus> xs) → numerus {
         r"
 functio mala(lista<numerus> xs) → numerus {
     varia lista<numerus> extra ← []
-    redde reducta ex xs cum 0 ut acc sit x {
+    redde reducta ex xs fer 0 ut acc sit x {
         extra.appende(x)
         redde acc + x
     }
@@ -505,7 +505,7 @@ functio bis(varia lista<numerus> extra, numerus v) → numerus {
 
 functio mala(lista<numerus> xs) → numerus {
     varia lista<numerus> extra ← []
-    redde reducta ex xs cum 0 ut acc sit x {
+    redde reducta ex xs fer 0 ut acc sit x {
         redde acc + bis(varia extra, x)
     }
 }
@@ -526,7 +526,7 @@ functio permuta(numerus n, varia lista<numerus> a, varia lista<numerus> b, numer
 
 functio mala(lista<numerus> xs) → numerus {
     varia lista<numerus> extra ← []
-    redde reducta ex xs cum 0 ut acc sit x {
+    redde reducta ex xs fer 0 ut acc sit x {
         varia lista<numerus> local ← []
         redde acc + permuta(1, varia extra, varia local, x)
     }
@@ -569,7 +569,7 @@ functio involucrum(varia lista<numerus> extra, numerus v) → numerus {{
 
 functio mala(lista<numerus> xs) → numerus {{
     varia lista<numerus> extra ← []
-    redde reducta ex xs cum 0 ut acc sit x {{
+    redde reducta ex xs fer 0 ut acc sit x {{
         redde acc + involucrum(varia extra, x)
     }}
 }}
@@ -584,7 +584,7 @@ fn carried_reduce_refuses_stop_in_closure_in_filum_and_outside_carried() {
     assert_code_issue_en(
         r"
 fn bad(list<int> xs) → int {
-    return reduce from xs with 0 as acc let x {
+    return reduce from xs carry 0 as acc let x {
         let (int) → int f ← lambda int v → int {
             stop
             return v
@@ -599,7 +599,7 @@ fn bad(list<int> xs) → int {
     assert_code_issue_en(
         r"
 fn bad(tensor<int, [4]> xs) → int {
-    return reduce from xs with 0 as acc let x {
+    return reduce from xs carry 0 as acc let x {
         for from xs at [i] thread lane let y {
             stop
         }
@@ -644,7 +644,7 @@ fn carried_reduce_refuses_break_and_continue_targeting_reduction() {
     assert_code_issue_en(
         r"
 fn bad(list<int> xs) → int {
-    return reduce from xs with 0 as acc let x {
+    return reduce from xs carry 0 as acc let x {
         if x ≡ 0 {
             break
         }
@@ -661,7 +661,7 @@ fn bad(list<int> xs) → int {
 fn bad_nested(list<int> outer, list<int> xs) → int {
     mut int sum ← 0
     for from outer let o {
-        sum ← sum + reduce from xs with o as acc let x {
+        sum ← sum + reduce from xs carry o as acc let x {
             if x ≡ 0 {
                 break
             }
@@ -677,7 +677,7 @@ fn bad_nested(list<int> outer, list<int> xs) → int {
     assert_code_issue_en(
         r"
 fn bad_continue(list<int> xs) → int {
-    return reduce from xs with 0 as acc let x {
+    return reduce from xs carry 0 as acc let x {
         if x ≡ 0 {
             continue
         }

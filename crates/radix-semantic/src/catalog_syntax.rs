@@ -581,7 +581,7 @@ fn invalid_statement_message(args: &[DiagnosticArg]) -> Option<String> {
 fn statement_issue_message(issue: &str) -> Option<String> {
     match issue {
         "discerne_subject_comma_retired" => {
-            Some("a comma no longer separates match subjects; separate them with 'and'".to_owned())
+            Some("a comma no longer separates match subjects; separate them with 'with'".to_owned())
         }
         "discerne_subject_not_path" => {
             Some("a match subject is a name or a member path, not an expression".to_owned())
@@ -607,7 +607,7 @@ fn invalid_statement_help(args: &[DiagnosticArg]) -> Option<String> {
 fn statement_issue_help(issue: &str) -> Option<String> {
     match issue {
         "discerne_subject_comma_retired" => {
-            Some("write 'match a and b { … }'; 'and' is the only subject separator".to_owned())
+            Some("write 'match a with b { … }'; 'with' is the only subject separator".to_owned())
         }
         "discerne_subject_not_path" => {
             Some("bind the value to a name first, then match on that name".to_owned())
@@ -637,7 +637,7 @@ fn invalid_pattern_message(args: &[DiagnosticArg]) -> Option<String> {
 fn pattern_issue_message(issue: &str) -> Option<String> {
     match issue {
         "discerne_pattern_comma_retired" => {
-            Some("a comma no longer separates arm patterns; separate them with 'et'".to_owned())
+            Some("a comma no longer separates arm patterns; separate them with 'cum'".to_owned())
         }
         _ => None,
     }
@@ -661,7 +661,7 @@ fn invalid_pattern_help(args: &[DiagnosticArg]) -> Option<String> {
 fn pattern_issue_help(issue: &str) -> Option<String> {
     match issue {
         "discerne_pattern_comma_retired" => {
-            Some("write 'casu a et b { … }'; 'et' is the only pattern separator".to_owned())
+            Some("write 'casu a cum b { … }'; 'cum' is the only pattern separator".to_owned())
         }
         _ => None,
     }

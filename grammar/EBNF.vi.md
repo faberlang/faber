@@ -305,13 +305,13 @@ else_arm ::= (block_stmt | ergo_joint statement) cape_clause?
 # [147] dum_stmt
 dum_stmt ::= 'trong_khi' expression (block_stmt | ergo_joint statement) cape_clause?
 # [148] itera_stmt
-itera_stmt ::= 'lặp' (itera_clause (',' itera_clause)* | 'ra' expression) apud_clause? filum_clause? ('biến' itera_binding | 'đặt'? itera_binding)? ('nếu' expression)* (block_stmt | ergo_joint statement) cape_clause?
+itera_stmt ::= 'lặp' (itera_clause (',' itera_clause)* | 'ra' expression) apud_clause? filum_clause? (('biến' | 'đặt') itera_binding)? ('nếu' expression)* (block_stmt | ergo_joint statement) cape_clause?
 # [149] itera_clause
-itera_clause ::= ('từ' | 'khoảng') expression ('và' expression)* | implied_range ('và' (implied_range | expression))*
+itera_clause ::= ('từ' | 'khoảng') expression ('cùng' expression)* | implied_range ('cùng' (implied_range | expression))*
 # [150] implied_range
 implied_range ::= ('trước' | 'tới') additive_expr ('qua' additive_expr)?
 # [151] itera_binding
-itera_binding ::= array_pattern | object_pattern | name_slot conversio_expr? (('và' name_slot conversio_expr?) | (',' name_slot conversio_expr?))*
+itera_binding ::= array_pattern | object_pattern | name_slot conversio_expr? (('cùng' name_slot conversio_expr?) | (',' name_slot conversio_expr?))*
 # [152] apud_clause
 apud_clause ::= 'tại' '[' IDENTIFIER (',' IDENTIFIER)* ']'
 # [153] elige_stmt
@@ -323,13 +323,13 @@ ceterum_clause ::= 'mặc_định' (block_stmt | ergo_joint statement)
 # [156] discerne_stmt
 discerne_stmt ::= 'phân_tích' 'tất_cả'? discriminants '{' casu_variant_clause* ceterum_clause? '}'
 # [157] discriminants
-discriminants ::= subject_path ('và' subject_path)*
+discriminants ::= subject_path ('cùng' subject_path)*
 # [158] subject_path
 subject_path ::= IDENTIFIER ('.' IDENTIFIER)*
 # [159] casu_variant_clause
 casu_variant_clause ::= 'trường_hợp' patterns (block_stmt | ergo_joint statement)
 # [160] patterns
-patterns ::= pattern ('và' pattern)*
+patterns ::= pattern ('cùng' pattern)*
 # [161] pattern
 pattern ::= pattern_atom ('hoặc' pattern_atom)*
 # [162] pattern_atom
@@ -527,7 +527,7 @@ lege_expr ::= 'đọc' 'dòng'?
 # [258] reducta_head
 reducta_head ::= 'rút_gọn' 'thông_qua' reducta_op | '∑' | '∏' | '∀' | '∃'
 # [259] reducta_expr
-reducta_expr ::= reducta_head ('từ' reducta_source | implied_range_tight) ('và' reducta_source)* apud_clause? reducta_group? (filum_clause? reducta_body)?
+reducta_expr ::= reducta_head ('từ' reducta_source | implied_range_tight) ('cùng' reducta_source)* apud_clause? reducta_group? (filum_clause? reducta_body)?
 # [260] reducta_op
 reducta_op ::= 'tổng' | 'tích' | 'lớn_nhất' | 'nhỏ_nhất' | 'argmax' | 'argmin' | 'tất_cả' | 'bất_kỳ' | 'đếm' | 'đầu_tiên'
 # [261] reducta_source
@@ -539,9 +539,9 @@ reducta_group ::= 'theo' (group_key | '[' expression (',' expression)* ']')
 # [264] group_key
 group_key ::= unary_expr
 # [265] reducta_body
-reducta_body ::= ('đặt' | 'biến') IDENTIFIER ('và' IDENTIFIER)* ('nếu' expression)* (block_stmt | '∴' expression)
+reducta_body ::= ('đặt' | 'biến') IDENTIFIER ('cùng' IDENTIFIER)* ('nếu' expression)* (block_stmt | '∴' expression)
 # [266] carried_reducta_expr
-carried_reducta_expr ::= 'rút_gọn' (itera_clause (',' itera_clause)* | 'ra' expression) apud_clause? 'cùng' expression 'như' IDENTIFIER ('biến' itera_binding | 'đặt'? itera_binding)? ('nếu' expression)* (block_stmt | '∴' expression)
+carried_reducta_expr ::= 'rút_gọn' (itera_clause (',' itera_clause)* | 'ra' expression) apud_clause? 'mang' expression 'như' IDENTIFIER (('biến' | 'đặt') itera_binding)? ('nếu' expression)* (block_stmt | '∴' expression)
 # [267] scan_expr
 scan_expr ::= 'scan' 'thông_qua' scan_op ('total' ('inclusive' | 'exclusive'))? 'từ' expression apud_clause scan_group? scan_order_clause? filum_clause 'đặt' IDENTIFIER conversio_tail? block_stmt
 # [268] scan_op
@@ -1042,7 +1042,7 @@ productions. It is not a second keyword authority.
 | Declarations | `cột` | relational column (experimental; census-types) |
 | Annotation | `contract` | `@ radix` contract-role mark |
 | Type | `sao_chép` | copy ownership |
-| Expression | `cùng` | carried-reduction initializer introducer (en `with`; contextual) |
+| Expression | `cùng` | lockstep pairing and multi-subject match separator (en `with`; contextual) |
 | Control | `canh_gác` | guard |
 | Type | `ra` | borrow / for-in keys |
 | Expression | `giảm_dần` | descending sort direction (en `desc`; contextual) |
@@ -1062,6 +1062,7 @@ productions. It is not a second keyword authority.
 | Expression | `tích` | product reduction operator (en `product`) |
 | JSON | `false` | JSON false |
 | Boolean | `sai` | false |
+| Expression | `mang` | carried-reduction initializer introducer (en `carry`; contextual) |
 | Async | `async` | async finite posture |
 | Grammar | `sợi` | keyword literal derived from the production |
 | Objects | `tạo` | construct variant |
@@ -1399,11 +1400,12 @@ in `let _ x ← e`, `_ { … }`, `tf32[_]`, and `_ /regex/`; in a
 closure parameter, an array-pattern element, a variant-payload binder, or a loop binder. A name hole binds nothing, cannot be read, may
 repeat in one scope, and raises no unused-binding warning. The explicit
 mutability/access/constant forms do not turn `?` into a name: `mut ?`, `ref ?`,
-and `const ?` are refused by name. A `let` marker may be omitted from any
-`for` head; a mutable (`mut`) loop binder still spells its modifier. The old
-`let _` loop binder, the lone `let int _ ← e` binding and the `_` array-pattern
-element are retired: omit a discarded loop binder, write `let int ? ← e`, and
-write `[?, medius, ?]` for discarded array elements.
+and `const ?` are refused by name. Any written loop or carried-reduction binder
+opens with `let` or `mut` (`đặt` or `biến`); the entire binder series may be
+omitted when no values are bound. The old `let _` loop binder, the lone
+`let int _ ← e` binding and the `_` array-pattern element are retired: omit a
+discarded loop binder (or write `let ?`), write `let int ? ← e`, and write
+`[?, medius, ?]` for discarded array elements.
 
 ### Values and acquisitions
 
@@ -2633,7 +2635,7 @@ prefer sugar. Choose per module or file.
 
 
 - `trong_khi` = while
-- `lặp` heads are comma-separated clauses: each comma opens the next loop inward, outermost first, and binder groups follow the same order. In an `từ`/`from` clause, one or more list sources are joined lockstep by `và`/`and`, with one same-clause binder per source joined by `và`/`and`. An `khoảng`/`range` clause is one range; joining ranges with `và` is refused by name. `tại`/`at [..]` coordinates are named clause by clause, outer first, and one coordinate set is shared by all sources in a lockstep clause. `biến`/`let mut` makes every head binder mutable; the write-once `đặt`/`let` marker may be omitted in any head. The entire binder series may also be omitted when the body opens immediately after the head; every iterated value is then discarded. An empty typed constructor used as the source at that boundary must be parenthesized, as in `for from (Empty {}) value { … }`. A parenthesized boolean source remains a source expression; an unparenthesized `and`/`và` is the source separator. `ra` remains a unary key loop and cannot occur in a comma head. A bare comma after a source is not a clause. `qua` belongs to a range expression, as in `lặp khoảng 0 ‥ 10 qua 2 đặt i { ghi_chú i }`.
+- `lặp` heads are comma-separated clauses: each comma opens the next loop inward, outermost first, and binder groups follow the same order. In an `từ`/`from` clause, one or more list sources are joined lockstep by `cùng`/`with`, with one same-clause binder per source joined by `cùng`/`with`. An `khoảng`/`range` clause is one range; joining ranges with `cùng` is refused by name. `tại`/`at [..]` coordinates are named clause by clause, outer first, and one coordinate set is shared by all sources in a lockstep clause. Any written binder series opens with `đặt`/`let` or `biến`/`mut` (`let mut` in English makes every head binder mutable). The entire binder series may be omitted when the body or a guard opens immediately after the head; every iterated value is then discarded. An empty typed constructor used as the source at a binderless `{}` boundary must be parenthesized, as in `for from (Empty {}) { … }`. Boolean `và`/`and` remains exclusively logical conjunction in source expressions without extra parentheses. `ra` remains a unary key loop and cannot occur in a comma head. A bare comma after a source is not a clause. `qua` belongs to a range expression, as in `lặp khoảng 0 ‥ 10 qua 2 đặt i { ghi_chú i }`.
 - In an `lặp ... sợi` lane body, `trả sợi` (en `return thread`) ends only the current lane from any depth, including inside nested ordinary loops. Lanes are independent, so plain `trả` stays forbidden there; `trả sợi` is forbidden outside a lane and inside a nested closure or reduction body. It takes no value: lanes publish results through their stores. `tiếp` (en `continue`) also ends the current lane when used at that lane's top level.
 - A host `lặp ... sợi` lane body follows the kernel rules for effects and escaping errors. A direct host effect written in the lane body (such as `print`) is refused with `unproved_call_effect`, the same refusal the same effect gets inside a called helper. An error (`ném`/`throw`) that escapes the lane is admitted, and the winner is the lowest failing lane's first throw site in program order, identical at every thread count including 1. Outside `do batch` (`làm gregatim`, legacy `làm tất_cả`) it is delivered at loop completion to the enclosing `bắt`/`catch` or caller; inside `do batch` it is delivered at the next host read or the `do batch` handler. Writes to mutated targets from other lanes on a failing loop are unspecified (partial): only the winning error is deterministic, and backends are not required to roll back lanes after the failing one. Fatal faults are unchanged.
 
@@ -2736,11 +2738,11 @@ and definite return, and the function can be tested on its own.
 Coverage is checked as a pattern matrix. Each scrutinee has a space: the
 variants of an `liệt_kê` or `hợp_nhất`, the members of a union, and `bivalens`
 as the closed set `{đúng, sai}`. A match over several scrutinees is
-checked over their product, so `phân_tích a và b` over two `bivalens` values
+checked over their product, so `phân_tích a cùng b` over two `bivalens` values
 needs all four combinations or a `mặc_định`. A missing variant or combination is
 an error that names one uncovered case. The multi-subject form parses today —
-subjects are comma-separated, and an arm's patterns are separated by `,` or
-`và` (`trường_hợp đúng và sai`) — and its coverage is checked over the product,
+subjects and an arm's patterns are separated by `cùng`
+(`trường_hợp đúng cùng sai`) — and its coverage is checked over the product,
 but its lowering is **admitted, not shipped** (D22.4, the `dms` unit): the Rust
 emitter lowers it, while the MIR runner, TypeScript, Go and Haskell reject it (for example `unsupported MIR lowering: multi-subject phân_tích before
 switch MIR lowering`). Open types (`numerus`, `textus`, …)
@@ -3398,9 +3400,9 @@ call arguments. Copy-with-changes uses `Genus { … } từ source`, and labelled
 
 `rút_gọn thông_qua <op> từ source [tại [coords]] [theo key | theo [key, …]] ([sợi lane] (hằng | biến) x { trả term })?` is the general reduction form. The source is tight (ruling 2026-11-16): one operand, a parenthesized expression, or a written range with operand bounds. A following operator applies to the reduction's result, as with a big operator in math: `rút_gọn thông_qua tổng từ xs + 1` is `(rút_gọn thông_qua tổng từ xs) + 1`, and a compound source is parenthesized, `rút_gọn thông_qua tổng từ (a ⊙ b)`. A reduction ends with its body, or after its source and clauses when it has none; without a body, the source elements are the terms. There is no `coalesce` (`hoặc_nếu_rỗng`) fallback clause on a reduction. A grouped `lớn_nhất` / `nhỏ_nhất` (keyed by coordinates or by data) has per-bucket optional cells, `tensor<T ∪ nihil, [B]>`: a bucket no element reaches is nihil, and `hoặc_nếu_rỗng từng v` fills exactly those buckets in the same grouped pass (ruling 2026-11-16); a destination whose cells cannot be nihil without that fill is `reducta_group_cells_may_be_empty`. A grouped `argmax` / `argmin` over one source axis returns one index per bucket, `tensor<numerus ∪ nihil, [B]>`; ties keep the lowest source index, and empty buckets are nihil unless `hoặc_nếu_rỗng từng v` fills them in the same pass. Multi-axis grouped arg-extrema remain refused by name. Over a source not proven non-empty an extremum is optional; a following `hoặc_nếu_rỗng v` is the ordinary operator on that result, and `v` is used only for an empty source (ruling 2026-11-12): `rút_gọn thông_qua lớn_nhất từ xs hoặc_nếu_rỗng 0.0`. `thông_qua` is mandatory and selects exactly one of `tổng`, `tích`, `lớn_nhất`, `nhỏ_nhất`, `argmax`, `argmin`, `tất_cả`, `bất_kỳ`, `đếm`, or `đầu_tiên`. Each operator uses its locale pack's existing method spelling, or its keyword spelling where there is no method row. The operator word is claimed only after `thông_qua` and remains an ordinary identifier elsewhere. This does not change list folds such as `xs.rút_gọn(f)` (en `xs.reduce(f)`).
 
-A head may join several sources in lockstep with `and` (la `et`): `reduce thông_qua sum from a and b let x and y { return x * y }` walks both sources together and binds one name per source, as in a `for` head. `and` joins sources only; every other operator applies to the reduction's result, so a logical AND on a result needs parentheses, `(reduce thông_qua all from f) and r`. A lockstep head requires a body and exactly one binder per source (`reducta_lockstep_requires_body`, `reducta_lockstep_binder_arity`); the binder count is checked against the source count, so one source with several binders is refused the same way. Written ranges parse in a lockstep reduction head; lockstep with `qua` is refused (`reducta_lockstep_group_refused`) and lockstep with `thread` is refused (`reducta_lockstep_filum_refused`). A comma clause in a reduce head is refused (`reducta_comma_clause`). Lockstep lowering is not implemented yet, so a lockstep head that reaches lowering is refused by name (`reducta_lockstep_unsupported`).
+A head may join several sources in lockstep with `with` (la `cum`): `reduce thông_qua sum from a with b let x with y { return x * y }` walks both sources together and binds one name per source, as in a `for` head. `with` joins sources; every other operator, including boolean `and` (`và`), applies to the reduction's result, so `reduce thông_qua all from flags and ready` parses as `(reduce thông_qua all from flags) and ready`. A lockstep head requires a body and exactly one binder per source (`reducta_lockstep_requires_body`, `reducta_lockstep_binder_arity`); the binder count is checked against the source count, so one source with several binders is refused the same way. Written ranges parse in a lockstep reduction head; lockstep with `qua` is refused (`reducta_lockstep_group_refused`) and lockstep with `thread` is refused (`reducta_lockstep_filum_refused`). A comma clause in a reduce head is refused (`reducta_comma_clause`). Lockstep lowering is not implemented yet, so a lockstep head that reaches lowering is refused by name (`reducta_lockstep_unsupported`).
 
-Carried-state reduction is a separate form: `reduce from xs at [i] with initial as total let item { … }`. It folds each iterated value into the preceding accumulator, starting with `initial`; clause modes, lockstep `and`, nested comma clauses, range modes, and coordinate names follow the `for` head, and binders must mirror the source grouping. `let` may be omitted (all source values are discarded), and `?` discards a single slot. `qua` and `thread` are refused (`reducta_carry_group_refused`, `reducta_carry_filum_refused`); an unparenthesized trailing `coalesce` is also refused, while a parenthesized carried reduction may be coalesced. `stop` (la `siste`) is a statement only at a statement boundary inside the carried body, including an `do_đó` body; elsewhere both words remain ordinary names. Carried reductions parse but do not yet lower to HIR (`reducta_carry_not_lowered`).
+Carried-state reduction is a separate form: `reduce from xs at [i] carry initial as total let item { … }` (la `reducta ex xs apud [i] fer initial ut total sit item { … }`). It folds each iterated value into the preceding accumulator, starting with `initial`; clause modes, lockstep `with` (`cùng`), nested comma clauses, range modes, and coordinate names follow the `for` head, and binders must mirror the source grouping. Written binders open with `let` or `mut` (`đặt` or `biến`); omitting the binder series entirely discards all source values, and `?` discards a single slot. `qua` and `thread` are refused (`reducta_carry_group_refused`, `reducta_carry_filum_refused`); an unparenthesized trailing `coalesce` is also refused, while a parenthesized carried reduction may be coalesced. `stop` (la `siste`) is a statement only at a statement boundary inside the carried body, including an `do_đó` body; elsewhere both words remain ordinary names. Carried reductions parse but do not yet lower to HIR (`reducta_carry_not_lowered`).
 
 The source is a shaped tensor, matrix, or written range; lists keep their methods. An optional `tại [coords]` binds one integer coordinate per source axis. A body is claimed only when `(hằng | biến) IDENTIFIER '{'` follows, so a declaration such as `hằng numerus x ← 1` on the next line remains a separate statement. The body must be pure and yield exactly one `trả` term per element. Without a body, each source element is the term. `sợi lane` requires a body and a kernel context; it retains the existing sum path, while other `sợi` operators fail closed by name until their lowering is implemented. Without `sợi`, the reduction is sequential in row-major order for shaped sources and iteration order for ranges. The numeric store rule still applies: width policies are observed at stores or conversions, never in the middle of a reduction expression.
 

@@ -118,15 +118,15 @@ fn head_tail_float_to_integer_requires_rounding_like_the_body_form() {
 #[test]
 fn series_sites_refuse_head_tails_by_name() {
     assert_rejects_with_issue_la(
-        "incipit {\n    sit _ xs ← [1, 2]\n    sit _ ys ← [3, 4]\n    itera ex xs et ys sit x ↦ f32 et y {\n        tacet\n    }\n}",
+        "incipit {\n    sit _ xs ← [1, 2]\n    sit _ ys ← [3, 4]\n    itera ex xs cum ys sit x ↦ f32 cum y {\n        tacet\n    }\n}",
         "itera_binder_conversio_series_pending",
     );
     assert_rejects_with_issue_la(
-        "incipit {\n    itera ante 4 sit i ↦ f32 et j {\n        tacet\n    }\n}",
+        "incipit {\n    itera ante 4 sit i ↦ f32 cum j {\n        tacet\n    }\n}",
         "itera_binder_conversio_series_pending",
     );
     assert_rejects_with_issue_la(
-        "incipit {\n    sit _ xs ← [1, 2]\n    sit _ ys ← [3, 4]\n    sit _ vs ← [5, 6]\n    itera ex xs et ys, ex vs sit a et b ↦ f32, c {\n        tacet\n    }\n}",
+        "incipit {\n    sit _ xs ← [1, 2]\n    sit _ ys ← [3, 4]\n    sit _ vs ← [5, 6]\n    itera ex xs cum ys, ex vs sit a cum b ↦ f32, c {\n        tacet\n    }\n}",
         "itera_binder_conversio_series_pending",
     );
 }
@@ -144,7 +144,7 @@ fn tail_default_cannot_name_its_own_binder() {
 #[test]
 fn lockstep_sources_resolve_before_shadowing_binders() {
     let unit = analyze_ok_la(
-        "incipit {\n    sit _ xs ← [1, 2]\n    sit _ ys ← [3, 4]\n    itera ex xs et ys sit xs et ys { nota xs, ys }\n}",
+        "incipit {\n    sit _ xs ← [1, 2]\n    sit _ ys ← [3, 4]\n    itera ex xs cum ys sit xs cum ys { nota xs, ys }\n}",
     );
     let entry = unit.hir.as_ref().unwrap().entry.as_ref().unwrap();
     let HirStatementKind::Local(xs) = &entry.statements[0].kind else {
@@ -188,7 +188,7 @@ fn lockstep_sources_resolve_before_shadowing_binders() {
 #[test]
 fn lockstep_coordinate_does_not_shadow_source() {
     let unit = analyze_ok_la(
-        "incipit {\n    sit _ xs ← [1, 2]\n    sit _ i ← [3, 4]\n    itera ex xs et i apud [i] sit a et b { nota i, a, b }\n}",
+        "incipit {\n    sit _ xs ← [1, 2]\n    sit _ i ← [3, 4]\n    itera ex xs cum i apud [i] sit a cum b { nota i, a, b }\n}",
     );
     let entry = unit.hir.as_ref().unwrap().entry.as_ref().unwrap();
     let HirStatementKind::Local(i) = &entry.statements[1].kind else {
@@ -212,7 +212,7 @@ fn lockstep_coordinate_does_not_shadow_source() {
 #[test]
 fn nested_lockstep_sources_see_outer_range_binder_before_shadowing() {
     let unit = analyze_ok_la(
-        "incipit {\n    itera ante 2, ex [i, i] et [i, i] sit i, i et j { nota i, j }\n}",
+        "incipit {\n    itera ante 2, ex [i, i] cum [i, i] sit i, i cum j { nota i, j }\n}",
     );
     let outer = entry_itera(&unit);
     let HirExpressionKind::Itera { binding, body, .. } = &outer.kind else {

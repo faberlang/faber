@@ -305,13 +305,13 @@ else_arm ::= (block_stmt | ergo_joint statement) cape_clause?
 # [147] dum_stmt
 dum_stmt ::= '當' expression (block_stmt | ergo_joint statement) cape_clause?
 # [148] itera_stmt
-itera_stmt ::= '遍歷' (itera_clause (',' itera_clause)* | '從' expression) apud_clause? filum_clause? ('變值' itera_binding | '設為'? itera_binding)? ('若' expression)* (block_stmt | ergo_joint statement) cape_clause?
+itera_stmt ::= '遍歷' (itera_clause (',' itera_clause)* | '從' expression) apud_clause? filum_clause? (('變值' | '設為') itera_binding)? ('若' expression)* (block_stmt | ergo_joint statement) cape_clause?
 # [149] itera_clause
-itera_clause ::= ('取自' | '範圍') expression ('且' expression)* | implied_range ('且' (implied_range | expression))*
+itera_clause ::= ('取自' | '範圍') expression ('與' expression)* | implied_range ('與' (implied_range | expression))*
 # [150] implied_range
 implied_range ::= ('之前' | '直到') additive_expr ('每' additive_expr)?
 # [151] itera_binding
-itera_binding ::= array_pattern | object_pattern | name_slot conversio_expr? (('且' name_slot conversio_expr?) | (',' name_slot conversio_expr?))*
+itera_binding ::= array_pattern | object_pattern | name_slot conversio_expr? (('與' name_slot conversio_expr?) | (',' name_slot conversio_expr?))*
 # [152] apud_clause
 apud_clause ::= '在' '[' IDENTIFIER (',' IDENTIFIER)* ']'
 # [153] elige_stmt
@@ -323,13 +323,13 @@ ceterum_clause ::= '預設' (block_stmt | ergo_joint statement)
 # [156] discerne_stmt
 discerne_stmt ::= '比對' '全部'? discriminants '{' casu_variant_clause* ceterum_clause? '}'
 # [157] discriminants
-discriminants ::= subject_path ('且' subject_path)*
+discriminants ::= subject_path ('與' subject_path)*
 # [158] subject_path
 subject_path ::= IDENTIFIER ('.' IDENTIFIER)*
 # [159] casu_variant_clause
 casu_variant_clause ::= '分支' patterns (block_stmt | ergo_joint statement)
 # [160] patterns
-patterns ::= pattern ('且' pattern)*
+patterns ::= pattern ('與' pattern)*
 # [161] pattern
 pattern ::= pattern_atom ('或' pattern_atom)*
 # [162] pattern_atom
@@ -527,7 +527,7 @@ lege_expr ::= '讀取' '行'?
 # [258] reducta_head
 reducta_head ::= '歸約' '經由' reducta_op | '∑' | '∏' | '∀' | '∃'
 # [259] reducta_expr
-reducta_expr ::= reducta_head ('取自' reducta_source | implied_range_tight) ('且' reducta_source)* apud_clause? reducta_group? (filum_clause? reducta_body)?
+reducta_expr ::= reducta_head ('取自' reducta_source | implied_range_tight) ('與' reducta_source)* apud_clause? reducta_group? (filum_clause? reducta_body)?
 # [260] reducta_op
 reducta_op ::= '求和' | '求積' | '最大' | '最小' | '最大值索引' | '最小值索引' | '全部' | '任一' | '計數' | '第一個'
 # [261] reducta_source
@@ -539,9 +539,9 @@ reducta_group ::= '按' (group_key | '[' expression (',' expression)* ']')
 # [264] group_key
 group_key ::= unary_expr
 # [265] reducta_body
-reducta_body ::= ('設為' | '變值') IDENTIFIER ('且' IDENTIFIER)* ('若' expression)* (block_stmt | '∴' expression)
+reducta_body ::= ('設為' | '變值') IDENTIFIER ('與' IDENTIFIER)* ('若' expression)* (block_stmt | '∴' expression)
 # [266] carried_reducta_expr
-carried_reducta_expr ::= '歸約' (itera_clause (',' itera_clause)* | '從' expression) apud_clause? '攜帶' expression '作為' IDENTIFIER ('變值' itera_binding | '設為'? itera_binding)? ('若' expression)* (block_stmt | '∴' expression)
+carried_reducta_expr ::= '歸約' (itera_clause (',' itera_clause)* | '從' expression) apud_clause? '攜帶' expression '作為' IDENTIFIER (('變值' | '設為') itera_binding)? ('若' expression)* (block_stmt | '∴' expression)
 # [267] scan_expr
 scan_expr ::= 'scan' '經由' scan_op ('total' ('inclusive' | 'exclusive'))? '取自' expression apud_clause scan_group? scan_order_clause? filum_clause '設為' IDENTIFIER conversio_tail? block_stmt
 # [268] scan_op
@@ -1042,7 +1042,7 @@ productions. It is not a second keyword authority.
 | Declarations | `欄位` | relational column (experimental; census-types) |
 | Annotation | `contract` | `@ radix` contract-role mark |
 | Type | `拷貝` | copy ownership |
-| Expression | `攜帶` | carried-reduction initializer introducer (en `with`; contextual) |
+| Expression | `與` | lockstep pairing and multi-subject match separator (en `with`; contextual) |
 | Control | `守衛` | guard |
 | Type | `從` | borrow / for-in keys |
 | Expression | `降序` | descending sort direction (en `desc`; contextual) |
@@ -1062,6 +1062,7 @@ productions. It is not a second keyword authority.
 | Expression | `求積` | product reduction operator (en `product`) |
 | JSON | `false` | JSON false |
 | Boolean | `假` | false |
+| Expression | `攜帶` | carried-reduction initializer introducer (en `carry`; contextual) |
 | Async | `異步` | async finite posture |
 | Grammar | `執行緒` | keyword literal derived from the production |
 | Objects | `虛構` | construct variant |
@@ -1399,11 +1400,12 @@ in `let _ x ← e`, `_ { … }`, `tf32[_]`, and `_ /regex/`; in a
 closure parameter, an array-pattern element, a variant-payload binder, or a loop binder. A name hole binds nothing, cannot be read, may
 repeat in one scope, and raises no unused-binding warning. The explicit
 mutability/access/constant forms do not turn `?` into a name: `mut ?`, `ref ?`,
-and `const ?` are refused by name. A `let` marker may be omitted from any
-`for` head; a mutable (`mut`) loop binder still spells its modifier. The old
-`let _` loop binder, the lone `let int _ ← e` binding and the `_` array-pattern
-element are retired: omit a discarded loop binder, write `let int ? ← e`, and
-write `[?, medius, ?]` for discarded array elements.
+and `const ?` are refused by name. Any written loop or carried-reduction binder
+opens with `let` or `mut` (`設為` or `變值`); the entire binder series may be
+omitted when no values are bound. The old `let _` loop binder, the lone
+`let int _ ← e` binding and the `_` array-pattern element are retired: omit a
+discarded loop binder (or write `let ?`), write `let int ? ← e`, and write
+`[?, medius, ?]` for discarded array elements.
 
 ### Values and acquisitions
 
@@ -2633,7 +2635,7 @@ prefer sugar. Choose per module or file.
 
 
 - `當` = while
-- `遍歷` heads are comma-separated clauses: each comma opens the next loop inward, outermost first, and binder groups follow the same order. In an `取自`/`from` clause, one or more list sources are joined lockstep by `且`/`and`, with one same-clause binder per source joined by `且`/`and`. An `範圍`/`range` clause is one range; joining ranges with `且` is refused by name. `在`/`at [..]` coordinates are named clause by clause, outer first, and one coordinate set is shared by all sources in a lockstep clause. `變值`/`let mut` makes every head binder mutable; the write-once `設為`/`let` marker may be omitted in any head. The entire binder series may also be omitted when the body opens immediately after the head; every iterated value is then discarded. An empty typed constructor used as the source at that boundary must be parenthesized, as in `for from (Empty {}) value { … }`. A parenthesized boolean source remains a source expression; an unparenthesized `and`/`且` is the source separator. `從` remains a unary key loop and cannot occur in a comma head. A bare comma after a source is not a clause. `每` belongs to a range expression, as in `遍歷 範圍 0 ‥ 10 每 2 設為 i { 註記 i }`.
+- `遍歷` heads are comma-separated clauses: each comma opens the next loop inward, outermost first, and binder groups follow the same order. In an `取自`/`from` clause, one or more list sources are joined lockstep by `與`/`with`, with one same-clause binder per source joined by `與`/`with`. An `範圍`/`range` clause is one range; joining ranges with `與` is refused by name. `在`/`at [..]` coordinates are named clause by clause, outer first, and one coordinate set is shared by all sources in a lockstep clause. Any written binder series opens with `設為`/`let` or `變值`/`mut` (`let mut` in English makes every head binder mutable). The entire binder series may be omitted when the body or a guard opens immediately after the head; every iterated value is then discarded. An empty typed constructor used as the source at a binderless `{}` boundary must be parenthesized, as in `for from (Empty {}) { … }`. Boolean `且`/`and` remains exclusively logical conjunction in source expressions without extra parentheses. `從` remains a unary key loop and cannot occur in a comma head. A bare comma after a source is not a clause. `每` belongs to a range expression, as in `遍歷 範圍 0 ‥ 10 每 2 設為 i { 註記 i }`.
 - In an `遍歷 ... 執行緒` lane body, `傳回 執行緒` (en `return thread`) ends only the current lane from any depth, including inside nested ordinary loops. Lanes are independent, so plain `傳回` stays forbidden there; `傳回 執行緒` is forbidden outside a lane and inside a nested closure or reduction body. It takes no value: lanes publish results through their stores. `繼續` (en `continue`) also ends the current lane when used at that lane's top level.
 - A host `遍歷 ... 執行緒` lane body follows the kernel rules for effects and escaping errors. A direct host effect written in the lane body (such as `print`) is refused with `unproved_call_effect`, the same refusal the same effect gets inside a called helper. An error (`拋出`/`throw`) that escapes the lane is admitted, and the winner is the lowest failing lane's first throw site in program order, identical at every thread count including 1. Outside `do batch` (`執行 gregatim`, legacy `執行 全部`) it is delivered at loop completion to the enclosing `捕捉`/`catch` or caller; inside `do batch` it is delivered at the next host read or the `do batch` handler. Writes to mutated targets from other lanes on a failing loop are unspecified (partial): only the winning error is deterministic, and backends are not required to roll back lanes after the failing one. Fatal faults are unchanged.
 
@@ -2736,11 +2738,11 @@ and definite return, and the function can be tested on its own.
 Coverage is checked as a pattern matrix. Each scrutinee has a space: the
 variants of an `列舉` or `分支聯集`, the members of a union, and `bivalens`
 as the closed set `{真, 假}`. A match over several scrutinees is
-checked over their product, so `比對 a 且 b` over two `bivalens` values
+checked over their product, so `比對 a 與 b` over two `bivalens` values
 needs all four combinations or a `預設`. A missing variant or combination is
 an error that names one uncovered case. The multi-subject form parses today —
-subjects are comma-separated, and an arm's patterns are separated by `,` or
-`且` (`分支 真 且 假`) — and its coverage is checked over the product,
+subjects and an arm's patterns are separated by `與`
+(`分支 真 與 假`) — and its coverage is checked over the product,
 but its lowering is **admitted, not shipped** (D22.4, the `dms` unit): the Rust
 emitter lowers it, while the MIR runner, TypeScript, Go and Haskell reject it (for example `unsupported MIR lowering: multi-subject 比對 before
 switch MIR lowering`). Open types (`numerus`, `textus`, …)
@@ -3398,9 +3400,9 @@ call arguments. Copy-with-changes uses `Genus { … } 取自 source`, and labell
 
 `歸約 經由 <op> 取自 source [在 [coords]] [按 key | 按 [key, …]] ([執行緒 lane] (定值 | 變值) x { 傳回 term })?` is the general reduction form. The source is tight (ruling 2026-11-16): one operand, a parenthesized expression, or a written range with operand bounds. A following operator applies to the reduction's result, as with a big operator in math: `歸約 經由 求和 取自 xs + 1` is `(歸約 經由 求和 取自 xs) + 1`, and a compound source is parenthesized, `歸約 經由 求和 取自 (a ⊙ b)`. A reduction ends with its body, or after its source and clauses when it has none; without a body, the source elements are the terms. There is no `coalesce` (`或取`) fallback clause on a reduction. A grouped `最大` / `最小` (keyed by coordinates or by data) has per-bucket optional cells, `tensor<T ∪ nihil, [B]>`: a bucket no element reaches is nihil, and `或取 逐項 v` fills exactly those buckets in the same grouped pass (ruling 2026-11-16); a destination whose cells cannot be nihil without that fill is `reducta_group_cells_may_be_empty`. A grouped `最大值索引` / `最小值索引` over one source axis returns one index per bucket, `tensor<numerus ∪ nihil, [B]>`; ties keep the lowest source index, and empty buckets are nihil unless `或取 逐項 v` fills them in the same pass. Multi-axis grouped arg-extrema remain refused by name. Over a source not proven non-empty an extremum is optional; a following `或取 v` is the ordinary operator on that result, and `v` is used only for an empty source (ruling 2026-11-12): `歸約 經由 最大 取自 xs 或取 0.0`. `經由` is mandatory and selects exactly one of `求和`, `求積`, `最大`, `最小`, `最大值索引`, `最小值索引`, `全部`, `任一`, `計數`, or `第一個`. Each operator uses its locale pack's existing method spelling, or its keyword spelling where there is no method row. The operator word is claimed only after `經由` and remains an ordinary identifier elsewhere. This does not change list folds such as `xs.歸約(f)` (en `xs.reduce(f)`).
 
-A head may join several sources in lockstep with `and` (la `et`): `reduce 經由 sum from a and b let x and y { return x * y }` walks both sources together and binds one name per source, as in a `for` head. `and` joins sources only; every other operator applies to the reduction's result, so a logical AND on a result needs parentheses, `(reduce 經由 all from f) and r`. A lockstep head requires a body and exactly one binder per source (`reducta_lockstep_requires_body`, `reducta_lockstep_binder_arity`); the binder count is checked against the source count, so one source with several binders is refused the same way. Written ranges parse in a lockstep reduction head; lockstep with `每` is refused (`reducta_lockstep_group_refused`) and lockstep with `thread` is refused (`reducta_lockstep_filum_refused`). A comma clause in a reduce head is refused (`reducta_comma_clause`). Lockstep lowering is not implemented yet, so a lockstep head that reaches lowering is refused by name (`reducta_lockstep_unsupported`).
+A head may join several sources in lockstep with `with` (la `cum`): `reduce 經由 sum from a with b let x with y { return x * y }` walks both sources together and binds one name per source, as in a `for` head. `with` joins sources; every other operator, including boolean `and` (`且`), applies to the reduction's result, so `reduce 經由 all from flags and ready` parses as `(reduce 經由 all from flags) and ready`. A lockstep head requires a body and exactly one binder per source (`reducta_lockstep_requires_body`, `reducta_lockstep_binder_arity`); the binder count is checked against the source count, so one source with several binders is refused the same way. Written ranges parse in a lockstep reduction head; lockstep with `每` is refused (`reducta_lockstep_group_refused`) and lockstep with `thread` is refused (`reducta_lockstep_filum_refused`). A comma clause in a reduce head is refused (`reducta_comma_clause`). Lockstep lowering is not implemented yet, so a lockstep head that reaches lowering is refused by name (`reducta_lockstep_unsupported`).
 
-Carried-state reduction is a separate form: `reduce from xs at [i] with initial as total let item { … }`. It folds each iterated value into the preceding accumulator, starting with `initial`; clause modes, lockstep `and`, nested comma clauses, range modes, and coordinate names follow the `for` head, and binders must mirror the source grouping. `let` may be omitted (all source values are discarded), and `?` discards a single slot. `每` and `thread` are refused (`reducta_carry_group_refused`, `reducta_carry_filum_refused`); an unparenthesized trailing `coalesce` is also refused, while a parenthesized carried reduction may be coalesced. `stop` (la `siste`) is a statement only at a statement boundary inside the carried body, including an `則` body; elsewhere both words remain ordinary names. Carried reductions parse but do not yet lower to HIR (`reducta_carry_not_lowered`).
+Carried-state reduction is a separate form: `reduce from xs at [i] carry initial as total let item { … }` (la `reducta ex xs apud [i] fer initial ut total sit item { … }`). It folds each iterated value into the preceding accumulator, starting with `initial`; clause modes, lockstep `with` (`與`), nested comma clauses, range modes, and coordinate names follow the `for` head, and binders must mirror the source grouping. Written binders open with `let` or `mut` (`設為` or `變值`); omitting the binder series entirely discards all source values, and `?` discards a single slot. `每` and `thread` are refused (`reducta_carry_group_refused`, `reducta_carry_filum_refused`); an unparenthesized trailing `coalesce` is also refused, while a parenthesized carried reduction may be coalesced. `stop` (la `siste`) is a statement only at a statement boundary inside the carried body, including an `則` body; elsewhere both words remain ordinary names. Carried reductions parse but do not yet lower to HIR (`reducta_carry_not_lowered`).
 
 The source is a shaped tensor, matrix, or written range; lists keep their methods. An optional `在 [coords]` binds one integer coordinate per source axis. A body is claimed only when `(定值 | 變值) IDENTIFIER '{'` follows, so a declaration such as `定值 numerus x ← 1` on the next line remains a separate statement. The body must be pure and yield exactly one `傳回` term per element. Without a body, each source element is the term. `執行緒 lane` requires a body and a kernel context; it retains the existing sum path, while other `執行緒` operators fail closed by name until their lowering is implemented. Without `執行緒`, the reduction is sequential in row-major order for shaped sources and iteration order for ranges. The numeric store rule still applies: width policies are observed at stores or conversions, never in the middle of a reduction expression.
 

@@ -5,7 +5,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "loop"
 canonical = true
 summary = "Lockstep walk of two lists with two binders."
-syntax = "for from <lista> and <lista> let <left> and <right> { }"
+syntax = "for from <lista> with <lista> let <left> with <right> { }"
 related = ["ex", "de", "apud"]
 locale = "en"
 
@@ -35,7 +35,7 @@ main {
     let list<string> labels ← ["one", "two", "three"]
     let list<int> values ← [1, 2, 3]
 
-    for from labels and values let label and value {
+    for from labels with values let label with value {
         print label
         print value
     }
@@ -43,7 +43,7 @@ main {
     let list<int> left ← [10, 20, 30]
     let list<int> right ← [1, 2, 3]
 
-    for from left and right let a and b {
+    for from left with right let a with b {
         print a - b
     }
 }

@@ -1140,7 +1140,7 @@ functio check(valor v) → bivalens {
     );
 }
 
-/// `match a and b { case X and Y ... default ... }` lowers to a chain of tag
+/// `match a with b { case X with Y ... default ... }` lowers to a chain of tag
 /// probes over the subject tuple: one equality branch per variant column, a
 /// miss falling to the next arm, and the default arm reached after the last.
 #[test]
@@ -1156,8 +1156,8 @@ union Forma {
 }
 
 fn pair(Forma a, Forma b) → string {
-    match a and b {
-        case Circulus and Quadratum {
+    match a with b {
+        case Circulus with Quadratum {
             return "circle-square"
         }
         default {

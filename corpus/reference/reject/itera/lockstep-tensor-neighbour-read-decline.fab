@@ -5,7 +5,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "loop"
 canonical = false
 summary = "A lockstep source the body writes may be read only at the head's own coordinate: a neighbour read of written storage is refused."
-syntax = "for from <xs> and <ys> at [i] let <x> and <y>"
+syntax = "for from <xs> with <ys> at [i] let <x> with <y>"
 related = ["ex", "itera", "apud"]
 locale = "en"
 diagnostics = ["SEM010:filum_independence_unproven"]
@@ -15,7 +15,7 @@ check_only = true
 
 +++ faber
 fn neighbour(mut tensor<int, [4]> xs, tensor<int, [4]> ys) → void {
-    for from xs and ys at [i] let x and y {
+    for from xs with ys at [i] let x with y {
         xs[i] ← x
         let int n ← xs[i - 1] + y
         print n

@@ -5,7 +5,7 @@ category = "reduction"
 grammar = ["carried_reducta_expr"]
 canonical = false
 summary = "A carried reduction head refuses lockstep sources whose literal lengths differ instead of truncating."
-syntax = "reduce from <list> and <list> with <init> as <carry> let <x> and <y> { return <term> }"
+syntax = "reduce from <list> with <list> carry <init> as <carry> let <x> with <y> { return <term> }"
 related = ["reduce", "and", "for"]
 locale = "en"
 diagnostics = ["SEM010:itera_lockstep_length_mismatch"]
@@ -16,7 +16,7 @@ check_only = true
 +++ faber
 
 fn fold() → int {
-    return reduce from [1, 2] and [10, 20, 30] with 0 as acc let x and y {
+    return reduce from [1, 2] with [10, 20, 30] carry 0 as acc let x with y {
         return acc + x * y
     }
 }

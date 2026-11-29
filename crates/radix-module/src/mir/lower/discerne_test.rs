@@ -592,7 +592,7 @@ fn lowers_lockstep_itera_to_one_aligned_index_walk() {
   sit lista<numerus> ks ← [1, 2, 3]
   sit lista<numerus> vs ← [10, 20, 30]
   varia numerus total ← 0
-  itera ex ks et vs sit k et v {
+  itera ex ks cum vs sit k cum v {
     total ← total + k + v
   }
   redde total
@@ -617,7 +617,7 @@ fn lowers_lockstep_itera_to_one_aligned_index_walk() {
 fn lockstep_itera_unequal_literal_lengths_are_rejected_at_analysis() {
     // The checker refuses known unequal literal lengths before MIR lowering.
     let source = r"incipit {
-  itera ex [1, 2, 3] et [10, 20] sit k et v {
+  itera ex [1, 2, 3] cum [10, 20] sit k cum v {
     nota k + v
   }
 }";

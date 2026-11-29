@@ -205,7 +205,7 @@ fn a_binder_takes_no_type_slot() {
         "itera ab 0‥3 varia i { tacet }",
         "ex punctum sit x, y",
         "sit [a, b] ← pair",
-        "discerne x {\n    casu Circulus sit r et Quadratum sit a, b { tacet }\n}",
+        "discerne x {\n    casu Circulus sit r cum Quadratum sit a, b { tacet }\n}",
         "sit lista<numerus> ys ← ordinata via ascendens ex xs sit p { redde [p] }",
         "sit _ n ← reducta via summa ex xs apud [i] sit s { redde s }",
     ] {
@@ -363,8 +363,8 @@ fn a_ref_binder_is_refused() {
 }
 
 #[test]
-fn a_let_binder_pattern_list_keeps_the_et_separator_law() {
-    let source = "discerne x {\n    casu Circulus sit r et Quadratum sit a, b { tacet }\n}";
+fn a_let_binder_pattern_list_keeps_the_cum_separator_law() {
+    let source = "discerne x {\n    casu Circulus sit r cum Quadratum sit a, b { tacet }\n}";
     let result = parse_program_la(&binder_body_la(source));
     assert!(result.success(), "{:?}", result.errors);
     let comma = "discerne x {\n    casu Circulus sit r, Quadratum sit a { tacet }\n}";

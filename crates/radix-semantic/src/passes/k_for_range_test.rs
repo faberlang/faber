@@ -427,7 +427,7 @@ fn lockstep_loop_still_declined() {
     sit lista<f32> xs ← [1.0, 2.0]
     sit lista<f32> ys ← [3.0, 4.0]
     itera ex rows apud [i] filum lane sit e {
-        itera ex xs et ys sit a et b {
+        itera ex xs cum ys sit a cum b {
             out[[i]] ← a + b
         }
     }

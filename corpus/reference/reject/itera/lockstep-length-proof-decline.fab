@@ -5,7 +5,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "loop"
 canonical = false
 summary = "Lists without equal-length evidence and tensors without an admissible common shape are refused."
-syntax = "for from <xs> and <ys> let <x> and <y>"
+syntax = "for from <xs> with <ys> let <x> with <y>"
 related = ["ex", "itera", "apud"]
 locale = "en"
 diagnostics = ["SEM010:itera_lockstep_length_unproven", "SEM010:itera_lockstep_source_requires_lista", "SEM010:itera_lockstep_length_mismatch", "SEM010:itera_lockstep_tensor_shape_unproven"]
@@ -15,9 +15,9 @@ check_only = true
 
 +++ faber
 fn unknown_lengths(list<int> xs, list<int> ys) → void {
-    for from xs and ys let x and y { print x, y }
+    for from xs with ys let x with y { print x, y }
 }
 
 fn tensor_shapes(tensor<int, [2]> xs, tensor<int, [3]> ys) → void {
-    for from xs and ys let x and y { print x, y }
+    for from xs with ys let x with y { print x, y }
 }

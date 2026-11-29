@@ -5,7 +5,7 @@ use crate::codegen::Target;
 
 const CARRIED_REDUCE_SOURCE: &str = "\
 functio summa(lista<numerus> xs) → numerus {
-    redde reducta ex xs cum 0 ut acc sit x {
+    redde reducta ex xs fer 0 ut acc sit x {
         si x ≺ 0 {
             siste
         }
@@ -49,7 +49,7 @@ fn hir_faber_emits_carried_reduce_in_la_and_en() {
         panic!("expected HirFaber output, got: {:?}", first.diagnostics);
     };
     let first_code = first_output.code;
-    assert!(first_code.contains("reducta ex xs cum 0 ut acc sit x {"), "{first_code}");
+    assert!(first_code.contains("reducta ex xs fer 0 ut acc sit x {"), "{first_code}");
     assert!(first_code.contains("siste"), "{first_code}");
     assert!(first_code.contains("redde acc + x"), "{first_code}");
 
@@ -73,7 +73,7 @@ fn hir_faber_emits_carried_reduce_in_la_and_en() {
         .unwrap_or_else(|| panic!("expected English reemit, got: {:?}", en_reemitted.diagnostics))
         .code
         .clone();
-    assert!(en_code.contains("reduce from xs with 0 as acc let x {"), "{en_code}");
+    assert!(en_code.contains("reduce from xs carry 0 as acc let x {"), "{en_code}");
     assert!(en_code.contains("stop"), "{en_code}");
     assert!(en_code.contains("return acc + x"), "{en_code}");
 

@@ -86,7 +86,7 @@ fn locale_pack_completeness_reduction_words_are_identity_in_la() {
     let pack = owned_installed_pack("la");
     for &key in OP_KEYS
         .iter()
-        .chain(["reducta", "pro", "cum", "siste"].iter())
+        .chain(["reducta", "pro", "cum", "fer", "siste"].iter())
     {
         assert_eq!(keyword(&pack, "la", key), key, "la `{key}` must be its own spelling");
     }
@@ -95,18 +95,19 @@ fn locale_pack_completeness_reduction_words_are_identity_in_la() {
 #[test]
 fn locale_pack_completeness_carried_reduction_words_match_the_reviewed_surfaces() {
     let surfaces = [
-        ("ar", "مع", "توقف"),
-        ("en", "with", "stop"),
-        ("hi", "साथ", "रुकें"),
-        ("la", "cum", "siste"),
-        ("th-TH", "พร้อม", "ยุติ"),
-        ("vi", "cùng", "ngừng"),
-        ("zh-Hans", "携带", "停止"),
-        ("zh-Hant", "攜帶", "停止"),
+        ("ar", "مع", "احمل", "توقف"),
+        ("en", "with", "carry", "stop"),
+        ("hi", "साथ", "वहन", "रुकें"),
+        ("la", "cum", "fer", "siste"),
+        ("th-TH", "พร้อม", "พก", "ยุติ"),
+        ("vi", "cùng", "mang", "ngừng"),
+        ("zh-Hans", "与", "携带", "停止"),
+        ("zh-Hant", "與", "攜帶", "停止"),
     ];
-    for (locale, with_word, stop_word) in surfaces {
+    for (locale, with_word, carry_word, stop_word) in surfaces {
         let pack = owned_installed_pack(locale);
         assert_eq!(keyword(&pack, locale, "cum"), with_word, "{locale} cum");
+        assert_eq!(keyword(&pack, locale, "fer"), carry_word, "{locale} fer");
         assert_eq!(keyword(&pack, locale, "siste"), stop_word, "{locale} siste");
     }
 }
@@ -115,7 +116,7 @@ fn locale_pack_completeness_carried_reduction_words_match_the_reviewed_surfaces(
 fn locale_pack_completeness_reduction_head_and_group_rows_exist_in_every_pack() {
     for &locale in INSTALLED_LOCALES {
         let pack = owned_installed_pack(locale);
-        for key in ["reducta", "pro", "cum", "siste"] {
+        for key in ["reducta", "pro", "cum", "fer", "siste"] {
             keyword(&pack, locale, key);
         }
     }

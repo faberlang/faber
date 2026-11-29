@@ -2863,7 +2863,7 @@ fn arm_not_member_misspelled_discretio_variant_lists_members_and_suggests() {
 #[test]
 fn arm_not_member_is_checked_in_each_multi_subject_position() {
     let first = format!(
-        "{ARM_FORMA}\nfunctio f(Forma a, Forma b) → vacuum {{\n    discerne a et b {{\n        casu Punctm et Punctum {{ nota 1 }}\n        ceterum {{ nota 2 }}\n    }}\n}}"
+        "{ARM_FORMA}\nfunctio f(Forma a, Forma b) → vacuum {{\n    discerne a cum b {{\n        casu Punctm cum Punctum {{ nota 1 }}\n        ceterum {{ nota 2 }}\n    }}\n}}"
     );
     let args = arm_not_member_args(&first);
     assert_eq!(arm_arg(&args, "name"), Some("Punctm"));
@@ -2874,7 +2874,7 @@ fn arm_not_member_is_checked_in_each_multi_subject_position() {
     assert_eq!(arm_arg(&args, "suggestion"), Some("Punctum"));
 
     let second = format!(
-        "{ARM_FORMA}\nfunctio f(Forma a, Forma b) → vacuum {{\n    discerne a et b {{\n        casu Punctum et Punctum {{ nota 1 }}\n        casu Punctum et Punctm {{ nota 2 }}\n        ceterum {{ nota 3 }}\n    }}\n}}"
+        "{ARM_FORMA}\nfunctio f(Forma a, Forma b) → vacuum {{\n    discerne a cum b {{\n        casu Punctum cum Punctum {{ nota 1 }}\n        casu Punctum cum Punctm {{ nota 2 }}\n        ceterum {{ nota 3 }}\n    }}\n}}"
     );
     let args = arm_not_member_args(&second);
     assert_eq!(arm_arg(&args, "name"), Some("Punctm"));

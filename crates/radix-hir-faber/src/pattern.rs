@@ -185,7 +185,7 @@ impl super::FaberCodegen<'_> {
             .unwrap_or_else(|| self.name_for_def_imported(def_id, names))
     }
 
-    /// Append arm-head patterns in subject order, separated by localized `et`.
+    /// Append arm-head patterns in subject order, separated by localized `cum`.
     /// Empty input writes nothing; matching subject arity is the caller's responsibility.
     fn write_arm_patterns(
         &self,
@@ -197,7 +197,7 @@ impl super::FaberCodegen<'_> {
         for (idx, pattern) in patterns.iter().enumerate() {
             if idx > 0 {
                 writer.write(" ");
-                writer.write(surface.contextual_keyword("et"));
+                writer.write(surface.contextual_keyword("cum"));
                 writer.write(" ");
             }
             self.write_pattern(pattern, names, surface, writer);

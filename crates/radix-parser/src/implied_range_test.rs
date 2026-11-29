@@ -32,6 +32,7 @@ impl KeywordPack for EnglishRangePack {
             "let" => Some("sit"),
             "print" => Some("nota"),
             "and" => Some("et"),
+            "with" => Some("cum"),
             "step" => Some("per"),
             _ => None,
         }
@@ -142,8 +143,8 @@ fn bodyless_reduction_implied_ranges_keep_the_zero_start_marker() {
 #[test]
 fn lockstep_sources_accept_implied_ranges_and_explicit_expressions() {
     for source in [
-        "for exclusive n and inclusive m let i and j { print i, j }",
-        "for exclusive n and values let i and value { print i, value }",
+        "for exclusive n with inclusive m let i with j { print i, j }",
+        "for exclusive n with values let i with value { print i, value }",
     ] {
         let result = parse_en(source);
         assert!(result.success(), "{source}: {:?}", result.errors);

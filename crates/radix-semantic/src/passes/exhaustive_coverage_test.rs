@@ -94,11 +94,11 @@ fn bool_match_covering_both_values_definitely_returns() {
 fn two_bool_scrutinees_with_all_four_combinations_definitely_return() {
     assert_clean(
         "functio g(bivalens a, bivalens b) → numerus {
-            discerne a et b {
-                casu verum et verum { redde 3 }
-                casu verum et falsum { redde 2 }
-                casu falsum et verum { redde 1 }
-                casu falsum et falsum { redde 0 }
+            discerne a cum b {
+                casu verum cum verum { redde 3 }
+                casu verum cum falsum { redde 2 }
+                casu falsum cum verum { redde 1 }
+                casu falsum cum falsum { redde 0 }
             }
         }",
     );
@@ -108,10 +108,10 @@ fn two_bool_scrutinees_with_all_four_combinations_definitely_return() {
 fn two_bool_scrutinees_with_wildcard_rows_definitely_return() {
     assert_clean(
         "functio g(bivalens a, bivalens b) → numerus {
-            discerne a et b {
-                casu verum et _ { redde 1 }
-                casu _ et verum { redde 2 }
-                casu falsum et falsum { redde 0 }
+            discerne a cum b {
+                casu verum cum _ { redde 1 }
+                casu _ cum verum { redde 2 }
+                casu falsum cum falsum { redde 0 }
             }
         }",
     );
@@ -137,10 +137,10 @@ fn statement_bool_match_missing_false_is_rejected() {
 fn two_bool_scrutinees_missing_one_combination_names_it() {
     assert_missing(
         "functio g(bivalens a, bivalens b) → numerus {
-            discerne a et b {
-                casu verum et verum { redde 3 }
-                casu verum et falsum { redde 2 }
-                casu falsum et verum { redde 1 }
+            discerne a cum b {
+                casu verum cum verum { redde 3 }
+                casu verum cum falsum { redde 2 }
+                casu falsum cum verum { redde 1 }
             }
             redde 0
         }",
@@ -154,9 +154,9 @@ fn enum_by_bool_product_missing_combination_names_it() {
     assert_missing(
         "discretio Lumen { Rubeum, Viride }
         functio h(Lumen l, bivalens b) → numerus {
-            discerne l et b {
-                casu Rubeum et _ { redde 1 }
-                casu Viride et verum { redde 2 }
+            discerne l cum b {
+                casu Rubeum cum _ { redde 1 }
+                casu Viride cum verum { redde 2 }
             }
             redde 0
         }",
@@ -170,10 +170,10 @@ fn enum_by_bool_product_fully_covered_definitely_returns() {
     assert_clean(
         "discretio Lumen { Rubeum, Viride }
         functio h(Lumen l, bivalens b) → numerus {
-            discerne l et b {
-                casu Rubeum et _ { redde 1 }
-                casu Viride et verum { redde 2 }
-                casu Viride et falsum { redde 3 }
+            discerne l cum b {
+                casu Rubeum cum _ { redde 1 }
+                casu Viride cum verum { redde 2 }
+                casu Viride cum falsum { redde 3 }
             }
         }",
     );
@@ -185,10 +185,10 @@ fn two_enum_subjects_with_every_cell_covered_definitely_return() {
         "discretio Lumen { Rubeum, Viride }
         discretio Forma { Circulus, Quadratum }
         functio h(Lumen l, Forma f) → numerus {
-            discerne l et f {
-                casu Rubeum et Circulus { redde 1 }
-                casu Rubeum et Quadratum { redde 2 }
-                casu Viride et _ { redde 3 }
+            discerne l cum f {
+                casu Rubeum cum Circulus { redde 1 }
+                casu Rubeum cum Quadratum { redde 2 }
+                casu Viride cum _ { redde 3 }
             }
         }",
     );
@@ -200,10 +200,10 @@ fn two_enum_subjects_missing_one_cell_names_it() {
         "discretio Lumen { Rubeum, Viride }
         discretio Forma { Circulus, Quadratum }
         functio h(Lumen l, Forma f) → numerus {
-            discerne l et f {
-                casu Rubeum et Circulus { redde 1 }
-                casu Rubeum et Quadratum { redde 2 }
-                casu Viride et Circulus { redde 3 }
+            discerne l cum f {
+                casu Rubeum cum Circulus { redde 1 }
+                casu Rubeum cum Quadratum { redde 2 }
+                casu Viride cum Circulus { redde 3 }
             }
             redde 0
         }",
@@ -245,8 +245,8 @@ fn literal_match_over_open_domain_without_catchall_is_rejected() {
 fn multi_scrutinee_literal_rows_with_else_definitely_return() {
     assert_clean(
         "functio k(bivalens a, bivalens b) → numerus {
-            discerne a et b {
-                casu verum et verum { redde 10 }
+            discerne a cum b {
+                casu verum cum verum { redde 10 }
                 ceterum { redde 0 }
             }
         }",
@@ -260,9 +260,9 @@ fn multi_scrutinee_missing_row_is_no_longer_silent() {
         "incipit {
             sit bivalens a ← verum
             sit bivalens b ← verum
-            discerne a et b {
-                casu verum et verum { nota \"unum\" }
-                casu _ et falsum { nota \"falsum\" }
+            discerne a cum b {
+                casu verum cum verum { nota \"unum\" }
+                casu _ cum falsum { nota \"falsum\" }
             }
         }",
         "missing_cases",

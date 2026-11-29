@@ -58,7 +58,7 @@ fn iteration_lockstep_carries_binder_mutability() {
         assert_flag(
             &format!(
                 "functio f() → vacuum {{ \
-                 itera ex [1, 2] et [3, 4] {modifier} x et y {{ nota x }} }}"
+                 itera ex [1, 2] cum [3, 4] {modifier} x cum y {{ nota x }} }}"
             ),
             "IteraLockstep",
             mutable,

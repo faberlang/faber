@@ -165,6 +165,7 @@ imperia = "أوامر"
 # Reduction expression surface (`reducta via Op ex source`).
 reducta = "اختزل"
 cum = "مع"
+fer = "احمل"
 siste = "توقف"
 pro = "حسب"
 factum = "حاصل_الضرب"
@@ -570,7 +571,7 @@ help = "استخدم '{mori}' لرسالة الذعر الاختيارية"
 
 [diagnostics.PARSE001.issues.item_list_missing_separator]
 message = "يجب فصل عناصر القائمة؛ الفاصل مفقود قبل هذا العنصر"
-help = "ضع فاصلة بين العناصر ('{et}' بين الأنماط)"
+help = "ضع فاصلة بين العناصر ('{cum}' بين الأنماط)"
 
 [diagnostics.PARSE001.issues.item_list_trailing_comma]
 message = "لا يجوز أن تنتهي القائمة بفاصلة قبل الفاصل الختامي"
@@ -814,7 +815,7 @@ help = "استخدم مُعدِّلًا واحدًا فقط: '{gregatim}' هو �
 
 [diagnostics.PARSE020.issues.discerne_subject_comma_retired]
 message = "لم تعد الفاصلة تفصل بين موضوعات '{discerne}'"
-help = "افصل بين الموضوعات بـ '{et}'"
+help = "افصل بين الموضوعات بـ '{cum}'"
 
 [diagnostics.PARSE020.issues.discerne_subject_not_path]
 message = "يجب أن يكون موضوع '{discerne}' اسمًا أو مسار عضو"
@@ -850,7 +851,7 @@ help = "استخدم '{wildcard}' أو حرفية أو نمط {identifier}"
 
 [diagnostics.PARSE023.issues.discerne_pattern_comma_retired]
 message = "لم تعد الفاصلة تفصل بين أنماط '{casu}'"
-help = "افصل بين الأنماط بـ '{et}'"
+help = "افصل بين الأنماط بـ '{cum}'"
 
 [diagnostics.PARSE024]
 message = "مطلوب فرع '{casu}' أو default '{ceterum}'"
@@ -5111,7 +5112,7 @@ help = "استخدم مصادر موترات ذات رتبة معلومة واح
 
 [diagnostics.PARSE001.issues.itera_bare_comma_source]
 message = "يجب أن تتبع الفاصلة في رأس itera عبارة {ex} أو {ab} جديدة"
-help = "استخدم {et} بين المصادر المتزامنة، أو كرر {ex} أو {ab} بعد الفاصلة"
+help = "استخدم {cum} بين المصادر المتزامنة، أو كرر {ex} أو {ab} بعد الفاصلة"
 
 [diagnostics.PARSE001.issues.itera_de_comma_clause]
 message = "تكرار de يقبل مصدرًا واحدًا ولا يقبل عبارة بفاصلة"

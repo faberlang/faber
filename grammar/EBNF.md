@@ -305,13 +305,13 @@ else_arm ::= (block_stmt | ergo_joint statement) cape_clause?
 # [147] dum_stmt
 dum_stmt ::= 'dum' expression (block_stmt | ergo_joint statement) cape_clause?
 # [148] itera_stmt
-itera_stmt ::= 'itera' (itera_clause (',' itera_clause)* | 'de' expression) apud_clause? filum_clause? ('varia' itera_binding | 'sit'? itera_binding)? ('si' expression)* (block_stmt | ergo_joint statement) cape_clause?
+itera_stmt ::= 'itera' (itera_clause (',' itera_clause)* | 'de' expression) apud_clause? filum_clause? (('varia' | 'sit') itera_binding)? ('si' expression)* (block_stmt | ergo_joint statement) cape_clause?
 # [149] itera_clause
-itera_clause ::= ('ex' | 'ab') expression ('et' expression)* | implied_range ('et' (implied_range | expression))*
+itera_clause ::= ('ex' | 'ab') expression ('cum' expression)* | implied_range ('cum' (implied_range | expression))*
 # [150] implied_range
 implied_range ::= ('ante' | 'usque') additive_expr ('per' additive_expr)?
 # [151] itera_binding
-itera_binding ::= array_pattern | object_pattern | name_slot conversio_expr? (('et' name_slot conversio_expr?) | (',' name_slot conversio_expr?))*
+itera_binding ::= array_pattern | object_pattern | name_slot conversio_expr? (('cum' name_slot conversio_expr?) | (',' name_slot conversio_expr?))*
 # [152] apud_clause
 apud_clause ::= 'apud' '[' IDENTIFIER (',' IDENTIFIER)* ']'
 # [153] elige_stmt
@@ -323,13 +323,13 @@ ceterum_clause ::= 'ceterum' (block_stmt | ergo_joint statement)
 # [156] discerne_stmt
 discerne_stmt ::= 'discerne' 'omnia'? discriminants '{' casu_variant_clause* ceterum_clause? '}'
 # [157] discriminants
-discriminants ::= subject_path ('et' subject_path)*
+discriminants ::= subject_path ('cum' subject_path)*
 # [158] subject_path
 subject_path ::= IDENTIFIER ('.' IDENTIFIER)*
 # [159] casu_variant_clause
 casu_variant_clause ::= 'casu' patterns (block_stmt | ergo_joint statement)
 # [160] patterns
-patterns ::= pattern ('et' pattern)*
+patterns ::= pattern ('cum' pattern)*
 # [161] pattern
 pattern ::= pattern_atom ('aut' pattern_atom)*
 # [162] pattern_atom
@@ -527,7 +527,7 @@ lege_expr ::= 'lege' 'lineam'?
 # [258] reducta_head
 reducta_head ::= 'reducta' 'via' reducta_op | '∑' | '∏' | '∀' | '∃'
 # [259] reducta_expr
-reducta_expr ::= reducta_head ('ex' reducta_source | implied_range_tight) ('et' reducta_source)* apud_clause? reducta_group? (filum_clause? reducta_body)?
+reducta_expr ::= reducta_head ('ex' reducta_source | implied_range_tight) ('cum' reducta_source)* apud_clause? reducta_group? (filum_clause? reducta_body)?
 # [260] reducta_op
 reducta_op ::= 'summa' | 'factum' | 'maxima' | 'minima' | 'argmaxima' | 'argminima' | 'omnia' | 'quilibet' | 'numeratio' | 'prima'
 # [261] reducta_source
@@ -539,9 +539,9 @@ reducta_group ::= 'pro' (group_key | '[' expression (',' expression)* ']')
 # [264] group_key
 group_key ::= unary_expr
 # [265] reducta_body
-reducta_body ::= ('sit' | 'varia') IDENTIFIER ('et' IDENTIFIER)* ('si' expression)* (block_stmt | '∴' expression)
+reducta_body ::= ('sit' | 'varia') IDENTIFIER ('cum' IDENTIFIER)* ('si' expression)* (block_stmt | '∴' expression)
 # [266] carried_reducta_expr
-carried_reducta_expr ::= 'reducta' (itera_clause (',' itera_clause)* | 'de' expression) apud_clause? 'cum' expression 'ut' IDENTIFIER ('varia' itera_binding | 'sit'? itera_binding)? ('si' expression)* (block_stmt | '∴' expression)
+carried_reducta_expr ::= 'reducta' (itera_clause (',' itera_clause)* | 'de' expression) apud_clause? 'fer' expression 'ut' IDENTIFIER (('varia' | 'sit') itera_binding)? ('si' expression)* (block_stmt | '∴' expression)
 # [267] scan_expr
 scan_expr ::= 'scan' 'via' scan_op ('scan_total' ('scan_inclusive' | 'scan_exclusive'))? 'ex' expression apud_clause scan_group? scan_order_clause? filum_clause 'sit' IDENTIFIER conversio_tail? block_stmt
 # [268] scan_op
@@ -1042,7 +1042,7 @@ productions. It is not a second keyword authority.
 | Declarations | `columna` | relational column (experimental; census-types) |
 | Annotation | `contract` | `@ radix` contract-role mark |
 | Type | `copy` | copy ownership |
-| Expression | `cum` | carried-reduction initializer introducer (en `with`; contextual) |
+| Expression | `cum` | lockstep pairing and multi-subject match separator (en `with`; contextual) |
 | Control | `custodi` | guard |
 | Type | `de` | borrow / for-in keys |
 | Expression | `descendens` | descending sort direction (en `desc`; contextual) |
@@ -1062,6 +1062,7 @@ productions. It is not a second keyword authority.
 | Expression | `factum` | product reduction operator (en `product`) |
 | JSON | `false` | JSON false |
 | Boolean | `falsum` | false |
+| Expression | `fer` | carried-reduction initializer introducer (en `carry`; contextual) |
 | Async | `fiet` | async finite posture |
 | Grammar | `filum` | keyword literal derived from the production |
 | Objects | `finge` | construct variant |
@@ -1399,11 +1400,12 @@ in `let _ x ← e`, `_ { … }`, `tf32[_]`, and `_ /regex/`; in a
 closure parameter, an array-pattern element, a variant-payload binder, or a loop binder. A name hole binds nothing, cannot be read, may
 repeat in one scope, and raises no unused-binding warning. The explicit
 mutability/access/constant forms do not turn `?` into a name: `mut ?`, `ref ?`,
-and `const ?` are refused by name. A `let` marker may be omitted from any
-`for` head; a mutable (`mut`) loop binder still spells its modifier. The old
-`let _` loop binder, the lone `let int _ ← e` binding and the `_` array-pattern
-element are retired: omit a discarded loop binder, write `let int ? ← e`, and
-write `[?, medius, ?]` for discarded array elements.
+and `const ?` are refused by name. Any written loop or carried-reduction binder
+opens with `let` or `mut` (`sit` or `varia`); the entire binder series may be
+omitted when no values are bound. The old `let _` loop binder, the lone
+`let int _ ← e` binding and the `_` array-pattern element are retired: omit a
+discarded loop binder (or write `let ?`), write `let int ? ← e`, and write
+`[?, medius, ?]` for discarded array elements.
 
 ### Values and acquisitions
 
@@ -2633,7 +2635,7 @@ prefer sugar. Choose per module or file.
 
 
 - `dum` = while
-- `itera` heads are comma-separated clauses: each comma opens the next loop inward, outermost first, and binder groups follow the same order. In an `ex`/`from` clause, one or more list sources are joined lockstep by `et`/`and`, with one same-clause binder per source joined by `et`/`and`. An `ab`/`range` clause is one range; joining ranges with `et` is refused by name. `apud`/`at [..]` coordinates are named clause by clause, outer first, and one coordinate set is shared by all sources in a lockstep clause. `varia`/`let mut` makes every head binder mutable; the write-once `sit`/`let` marker may be omitted in any head. The entire binder series may also be omitted when the body opens immediately after the head; every iterated value is then discarded. An empty typed constructor used as the source at that boundary must be parenthesized, as in `for from (Empty {}) value { … }`. A parenthesized boolean source remains a source expression; an unparenthesized `and`/`et` is the source separator. `de` remains a unary key loop and cannot occur in a comma head. A bare comma after a source is not a clause. `per` belongs to a range expression, as in `itera ab 0 ‥ 10 per 2 sit i { nota i }`.
+- `itera` heads are comma-separated clauses: each comma opens the next loop inward, outermost first, and binder groups follow the same order. In an `ex`/`from` clause, one or more list sources are joined lockstep by `cum`/`with`, with one same-clause binder per source joined by `cum`/`with`. An `ab`/`range` clause is one range; joining ranges with `cum` is refused by name. `apud`/`at [..]` coordinates are named clause by clause, outer first, and one coordinate set is shared by all sources in a lockstep clause. Any written binder series opens with `sit`/`let` or `varia`/`mut` (`let mut` in English makes every head binder mutable). The entire binder series may be omitted when the body or a guard opens immediately after the head; every iterated value is then discarded. An empty typed constructor used as the source at a binderless `{}` boundary must be parenthesized, as in `for from (Empty {}) { … }`. Boolean `et`/`and` remains exclusively logical conjunction in source expressions without extra parentheses. `de` remains a unary key loop and cannot occur in a comma head. A bare comma after a source is not a clause. `per` belongs to a range expression, as in `itera ab 0 ‥ 10 per 2 sit i { nota i }`.
 - In an `itera ... filum` lane body, `redde filum` (en `return thread`) ends only the current lane from any depth, including inside nested ordinary loops. Lanes are independent, so plain `redde` stays forbidden there; `redde filum` is forbidden outside a lane and inside a nested closure or reduction body. It takes no value: lanes publish results through their stores. `perge` (en `continue`) also ends the current lane when used at that lane's top level.
 - A host `itera ... filum` lane body follows the kernel rules for effects and escaping errors. A direct host effect written in the lane body (such as `print`) is refused with `unproved_call_effect`, the same refusal the same effect gets inside a called helper. An error (`iace`/`throw`) that escapes the lane is admitted, and the winner is the lowest failing lane's first throw site in program order, identical at every thread count including 1. Outside `do batch` (`fac gregatim`, legacy `fac omnia`) it is delivered at loop completion to the enclosing `cape`/`catch` or caller; inside `do batch` it is delivered at the next host read or the `do batch` handler. Writes to mutated targets from other lanes on a failing loop are unspecified (partial): only the winning error is deterministic, and backends are not required to roll back lanes after the failing one. Fatal faults are unchanged.
 
@@ -2736,11 +2738,11 @@ and definite return, and the function can be tested on its own.
 Coverage is checked as a pattern matrix. Each scrutinee has a space: the
 variants of an `ordo` or `discretio`, the members of a union, and `bivalens`
 as the closed set `{verum, falsum}`. A match over several scrutinees is
-checked over their product, so `discerne a et b` over two `bivalens` values
+checked over their product, so `discerne a cum b` over two `bivalens` values
 needs all four combinations or a `ceterum`. A missing variant or combination is
 an error that names one uncovered case. The multi-subject form parses today —
-subjects are comma-separated, and an arm's patterns are separated by `,` or
-`et` (`casu verum et falsum`) — and its coverage is checked over the product,
+subjects and an arm's patterns are separated by `cum`
+(`casu verum cum falsum`) — and its coverage is checked over the product,
 but its lowering is **admitted, not shipped** (D22.4, the `dms` unit): the Rust
 emitter lowers it, while the MIR runner, TypeScript, Go and Haskell reject it (for example `unsupported MIR lowering: multi-subject discerne before
 switch MIR lowering`). Open types (`numerus`, `textus`, …)
@@ -3398,9 +3400,9 @@ call arguments. Copy-with-changes uses `Genus { … } ex source`, and labelled r
 
 `reducta via <op> ex source [apud [coords]] [pro key | pro [key, …]] ([filum lane] (fixum | varia) x { redde term })?` is the general reduction form. The source is tight (ruling 2026-11-16): one operand, a parenthesized expression, or a written range with operand bounds. A following operator applies to the reduction's result, as with a big operator in math: `reducta via summa ex xs + 1` is `(reducta via summa ex xs) + 1`, and a compound source is parenthesized, `reducta via summa ex (a ⊙ b)`. A reduction ends with its body, or after its source and clauses when it has none; without a body, the source elements are the terms. There is no `coalesce` (`vel`) fallback clause on a reduction. A grouped `maxima` / `minima` (keyed by coordinates or by data) has per-bucket optional cells, `tensor<T ∪ nihil, [B]>`: a bucket no element reaches is nihil, and `vel singula v` fills exactly those buckets in the same grouped pass (ruling 2026-11-16); a destination whose cells cannot be nihil without that fill is `reducta_group_cells_may_be_empty`. A grouped `argmaxima` / `argminima` over one source axis returns one index per bucket, `tensor<numerus ∪ nihil, [B]>`; ties keep the lowest source index, and empty buckets are nihil unless `vel singula v` fills them in the same pass. Multi-axis grouped arg-extrema remain refused by name. Over a source not proven non-empty an extremum is optional; a following `vel v` is the ordinary operator on that result, and `v` is used only for an empty source (ruling 2026-11-12): `reducta via maxima ex xs vel 0.0`. `via` is mandatory and selects exactly one of `summa`, `factum`, `maxima`, `minima`, `argmaxima`, `argminima`, `omnia`, `quilibet`, `numeratio`, or `prima`. Each operator uses its locale pack's existing method spelling, or its keyword spelling where there is no method row. The operator word is claimed only after `via` and remains an ordinary identifier elsewhere. This does not change list folds such as `xs.reducta(f)` (en `xs.reduce(f)`).
 
-A head may join several sources in lockstep with `and` (la `et`): `reduce via sum from a and b let x and y { return x * y }` walks both sources together and binds one name per source, as in a `for` head. `and` joins sources only; every other operator applies to the reduction's result, so a logical AND on a result needs parentheses, `(reduce via all from f) and r`. A lockstep head requires a body and exactly one binder per source (`reducta_lockstep_requires_body`, `reducta_lockstep_binder_arity`); the binder count is checked against the source count, so one source with several binders is refused the same way. Written ranges parse in a lockstep reduction head; lockstep with `per` is refused (`reducta_lockstep_group_refused`) and lockstep with `thread` is refused (`reducta_lockstep_filum_refused`). A comma clause in a reduce head is refused (`reducta_comma_clause`). Lockstep lowering is not implemented yet, so a lockstep head that reaches lowering is refused by name (`reducta_lockstep_unsupported`).
+A head may join several sources in lockstep with `with` (la `cum`): `reduce via sum from a with b let x with y { return x * y }` walks both sources together and binds one name per source, as in a `for` head. `with` joins sources; every other operator, including boolean `and` (`et`), applies to the reduction's result, so `reduce via all from flags and ready` parses as `(reduce via all from flags) and ready`. A lockstep head requires a body and exactly one binder per source (`reducta_lockstep_requires_body`, `reducta_lockstep_binder_arity`); the binder count is checked against the source count, so one source with several binders is refused the same way. Written ranges parse in a lockstep reduction head; lockstep with `per` is refused (`reducta_lockstep_group_refused`) and lockstep with `thread` is refused (`reducta_lockstep_filum_refused`). A comma clause in a reduce head is refused (`reducta_comma_clause`). Lockstep lowering is not implemented yet, so a lockstep head that reaches lowering is refused by name (`reducta_lockstep_unsupported`).
 
-Carried-state reduction is a separate form: `reduce from xs at [i] with initial as total let item { … }`. It folds each iterated value into the preceding accumulator, starting with `initial`; clause modes, lockstep `and`, nested comma clauses, range modes, and coordinate names follow the `for` head, and binders must mirror the source grouping. `let` may be omitted (all source values are discarded), and `?` discards a single slot. `per` and `thread` are refused (`reducta_carry_group_refused`, `reducta_carry_filum_refused`); an unparenthesized trailing `coalesce` is also refused, while a parenthesized carried reduction may be coalesced. `stop` (la `siste`) is a statement only at a statement boundary inside the carried body, including an `ergo` body; elsewhere both words remain ordinary names. Carried reductions parse but do not yet lower to HIR (`reducta_carry_not_lowered`).
+Carried-state reduction is a separate form: `reduce from xs at [i] carry initial as total let item { … }` (la `reducta ex xs apud [i] fer initial ut total sit item { … }`). It folds each iterated value into the preceding accumulator, starting with `initial`; clause modes, lockstep `with` (`cum`), nested comma clauses, range modes, and coordinate names follow the `for` head, and binders must mirror the source grouping. Written binders open with `let` or `mut` (`sit` or `varia`); omitting the binder series entirely discards all source values, and `?` discards a single slot. `per` and `thread` are refused (`reducta_carry_group_refused`, `reducta_carry_filum_refused`); an unparenthesized trailing `coalesce` is also refused, while a parenthesized carried reduction may be coalesced. `stop` (la `siste`) is a statement only at a statement boundary inside the carried body, including an `ergo` body; elsewhere both words remain ordinary names. Carried reductions parse but do not yet lower to HIR (`reducta_carry_not_lowered`).
 
 The source is a shaped tensor, matrix, or written range; lists keep their methods. An optional `apud [coords]` binds one integer coordinate per source axis. A body is claimed only when `(fixum | varia) IDENTIFIER '{'` follows, so a declaration such as `fixum numerus x ← 1` on the next line remains a separate statement. The body must be pure and yield exactly one `redde` term per element. Without a body, each source element is the term. `filum lane` requires a body and a kernel context; it retains the existing sum path, while other `filum` operators fail closed by name until their lowering is implemented. Without `filum`, the reduction is sequential in row-major order for shaped sources and iteration order for ranges. The numeric store rule still applies: width policies are observed at stores or conversions, never in the middle of a reduction expression.
 

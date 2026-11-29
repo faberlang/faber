@@ -349,7 +349,7 @@ impl Parser {
                     self.parse_itera_source()?
                 };
                 let mut sources = vec![first_source];
-                while self.eat_keyword_ident(TokenKind::Et) {
+                while self.eat_identifier_text("cum") {
                     let source = if self.check_keyword_ident(TokenKind::Ante)
                         || self.check_keyword_ident(TokenKind::Usque)
                     {
@@ -410,7 +410,10 @@ impl Parser {
             || self.check_keyword_ident(TokenKind::Varia)
             || self.check_keyword_ident(TokenKind::Fixum)
             || self.check_keyword_ident(TokenKind::De));
-        let no_binder = self.check(&TokenKind::LBrace) || self.check_keyword_ident(TokenKind::Ergo);
+        let no_binder = self.check(&TokenKind::LBrace)
+            || self.check_keyword_ident(TokenKind::Ergo)
+            || self.check(&TokenKind::Therefore)
+            || self.check_keyword_ident(TokenKind::Si);
         let (mutability, bindings, conversions) = if no_binder {
             let bindings: Vec<Vec<BindingPattern>> = clauses
                 .iter()
@@ -428,11 +431,13 @@ impl Parser {
                 .collect();
             (AstMutability::Immutable, bindings, conversions)
         } else {
-            let mutability = if has_mutability_word {
-                self.parse_binder_mutability()?
-            } else {
-                AstMutability::Immutable
-            };
+            if !has_mutability_word {
+                return Err(
+                    ParseError::structured(ParseErrorKind::Expected, mutability_span)
+                        .with_arg("issue", "itera_binder_introducer_required"),
+                );
+            }
+            let mutability = self.parse_binder_mutability()?;
             let mutability = if matches!(mutability, AstMutability::Immutable)
                 && self.keyword_surface("sit") != "sit"
                 && self.eat_keyword_ident(TokenKind::Varia)
@@ -476,7 +481,7 @@ impl Parser {
                     };
                     tails.push(tail);
                     group.push(binding);
-                    if !self.eat_keyword_ident(TokenKind::Et) {
+                    if !self.eat_identifier_text("cum") {
                         break;
                     }
                 }
@@ -518,16 +523,14 @@ impl Parser {
         self.parse_binding_pattern()
     }
 
-    /// Parse one source with `and` held for the enclosing clause. Parentheses
-    /// enter a deeper expression context, where it remains logical conjunction.
+    /// Parse one source while holding sort/reduction bodies, lockstep joins, and
+    /// empty-brace loop bodies for the enclosing clause. Parentheses enter a
+    /// deeper expression context where those forms remain unrestricted.
     fn parse_itera_source(&mut self) -> Result<Expr, ParseError> {
-        let previous_and_bar = self.itera_source_and_barred_at;
         let previous_sort_bar = self.sort_body_barred_at;
         let barrier = self.expression_contexts.saturating_add(1);
-        self.itera_source_and_barred_at = Some(barrier);
         self.sort_body_barred_at = Some(barrier);
         let result = self.parse_expression();
-        self.itera_source_and_barred_at = previous_and_bar;
         self.sort_body_barred_at = previous_sort_bar;
         result
     }
@@ -610,15 +613,15 @@ impl Parser {
     /// Grammar (canonical spellings):
     ///
     /// ```text
-    /// discerne-stmt := `discerne` [omnia-marker] subject-path (`et` subject-path)*
+    /// discerne-stmt := `discerne` [omnia-marker] subject-path (`cum` subject-path)*
     ///                  '{' arm* [ceterum-default] '}'
     /// subject-path := ident ('.' ident)*
-    /// arm := `casu` pattern (`et` pattern)* if-body
+    /// arm := `casu` pattern (`cum` pattern)* if-body
     /// ceterum-default := `ceterum` if-body
     /// ```
     ///
     /// `omnia` is the exhaustive marker only where a subject path follows it
-    /// (`discerne omnia a et b`); before `{`, `.` or the separator it is the
+    /// (`discerne omnia a cum b`); before `{`, `.` or the separator it is the
     /// first subject, because keywords are contextual and a binding may be
     /// named like one. `omnia` is only recorded here; later phases own the
     /// exhaustive-coverage check because they know the subject types and
@@ -675,24 +678,39 @@ impl Parser {
         if !self.check_keyword_ident(TokenKind::Omnia) {
             return false;
         }
-        let subject_follows = matches!(self.peek_at(1).kind, TokenKind::Ident(_) | TokenKind::Tag)
-            && self.keyword_ident_at(1) != Some(TokenKind::Et);
+        let next_is_subject_word =
+            matches!(self.peek_at(1).kind, TokenKind::Ident(_) | TokenKind::Tag);
+        let subject_follows = if !next_is_subject_word {
+            false
+        } else if self.is_keyword_key_at(1, "cum") {
+            // `discerne omnia cum other` matches subjects `omnia` and `other`, whereas
+            // `discerne omnia cum { ... }`, `discerne omnia cum.x { ... }`,
+            // `discerne omnia cum, b { ... }`, and `discerne omnia cum cum other { ... }`
+            // use `omnia` as the exhaustive marker and `cum` as the first subject name.
+            matches!(
+                self.peek_at(2).kind,
+                TokenKind::LBrace | TokenKind::Dot | TokenKind::Comma
+            ) || (self.is_keyword_key_at(2, "cum")
+                && matches!(self.peek_at(3).kind, TokenKind::Ident(_) | TokenKind::Tag))
+        } else {
+            true
+        };
         if subject_follows {
             self.advance();
         }
         subject_follows
     }
 
-    /// Parse the `et`-separated subject list of a `discerne` header.
+    /// Parse the `cum`-separated subject list of a `discerne` header.
     ///
     /// A comma is the retired separator: it is reported once for the header
-    /// and read as `et`, so the rest of the header parses without a cascade.
+    /// and read as `cum`, so the rest of the header parses without a cascade.
     fn parse_discerne_subjects(&mut self) -> Result<Vec<Expr>, ParseError> {
         let mut subjects = Vec::new();
         let mut comma_reported = false;
         loop {
             subjects.push(self.parse_discerne_subject()?);
-            if self.eat_keyword_ident(TokenKind::Et) {
+            if self.eat_identifier_text("cum") {
                 continue;
             }
             if self.eat(&TokenKind::Comma) {
@@ -726,7 +744,7 @@ impl Parser {
             let path = self.parse_subject_path()?;
             if self.check(&TokenKind::LBrace)
                 || self.check(&TokenKind::Comma)
-                || self.check_keyword_ident(TokenKind::Et)
+                || self.is_keyword_key("cum")
             {
                 return Ok(path);
             }

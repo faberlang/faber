@@ -5,7 +5,7 @@ category = "reduction"
 grammar = ["carried_reducta_expr", "siste_stmt"]
 canonical = false
 summary = "Sententia siste intra clausuram interiorem reductionem translatam claudere non potest."
-syntax = "reducta ex xs cum 0 ut acc sit x { sit (numerus) → numerus f ← clausura numerus v → numerus { siste; redde v }; redde f(acc) }"
+syntax = "reducta ex xs fer 0 ut acc sit x { sit (numerus) → numerus f ← clausura numerus v → numerus { siste; redde v }; redde f(acc) }"
 no_expected = "rejects"
 diagnostics = ["SEM010:reducta_stop_in_closure"]
 locale = "la"
@@ -15,7 +15,7 @@ check_only = true
 
 +++ faber
 functio plica(lista<numerus> xs) → numerus {
-    redde reducta ex xs cum 0 ut acc sit x {
+    redde reducta ex xs fer 0 ut acc sit x {
         sit (numerus) → numerus f ← clausura numerus v → numerus {
             siste
             redde v

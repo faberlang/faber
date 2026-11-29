@@ -57,8 +57,8 @@ fn multi_subject_match_over_a_numeric_subject_is_rejected_by_name() {
         r"discretio Forma { Circulus, Quadratum }
 
 functio probe(Forma a, numerus n) → vacuum {
-    discerne a et n {
-        casu _ et _ { tacet }
+    discerne a cum n {
+        casu _ cum _ { tacet }
     }
 }",
     );

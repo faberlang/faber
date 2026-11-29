@@ -6,7 +6,7 @@ category = "reduction"
 grammar = ["carried_reducta_expr"]
 canonical = false
 summary = "Carried-state reduction folds successive states, preserves unchanged state, stops with the last accepted value, discards unreturned replacements, yields the initializer on empty sources, and accepts scalar accumulators."
-syntax = "reduce from <source> with <init> as <carry> let <item> { return <next> }"
+syntax = "reduce from <source> carry <init> as <carry> let <item> { return <next> }"
 related = ["reduce", "for"]
 
 +++ faber
@@ -14,13 +14,13 @@ main {
     let list<int> nums ← [1, 2, 3, 4]
 
     # Successive accepted states with `with 0 as total`
-    let int summed ← reduce from nums with 0 as total let x {
+    let int summed ← reduce from nums carry 0 as total let x {
         return total + x
     }
     print summed
 
     # Unchanged state (`return acc`) skips odd elements
-    let int even_sum ← reduce from nums with 0 as acc let x {
+    let int even_sum ← reduce from nums carry 0 as acc let x {
         if x % 2 ≢ 0 {
             return acc
         }
@@ -30,7 +30,7 @@ main {
     print even_sum
 
     # Stop after accepted steps preserves the last accepted state
-    let int stopped ← reduce from [10, 20, -1, 40] with 0 as acc let x {
+    let int stopped ← reduce from [10, 20, -1, 40] carry 0 as acc let x {
         if x ≺ 0 {
             stop
         }
@@ -40,7 +40,7 @@ main {
     print stopped
 
     # Stop after computing a replacement that was never returned discards the replacement
-    let int unreturned ← reduce from [5, 6, 7] with 1 as acc let x {
+    let int unreturned ← reduce from [5, 6, 7] carry 1 as acc let x {
         let int candidate ← acc + x * 10
 
         if x ≡ 6 {
@@ -53,7 +53,7 @@ main {
 
     # Empty source yields the initializer without running the body
     let list<int> empty ← []
-    let int untouched ← reduce from empty with 42 as acc let x {
+    let int untouched ← reduce from empty carry 42 as acc let x {
         return acc + x
     }
     print untouched

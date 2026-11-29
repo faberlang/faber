@@ -4,7 +4,7 @@ kind = "reject"
 grammar = ["reducta_expr", "reducta_op", "reducta_source", "reducta_body"]
 category = "reduction"
 summary = "A parenthesized range lockstep reduction is refused at target qualification by name."
-syntax = "reducta via <op> ex (<range>) et (<range>) sit x et y { redde term }"
+syntax = "reducta via <op> ex (<range>) cum (<range>) sit x cum y { redde term }"
 related = ["reducta", "et", "sit"]
 locale = "la"
 diagnostics = ["SEM008:reducta_lockstep_unsupported"]
@@ -15,6 +15,6 @@ target = "clif"
 +++ faber
 
 functio total() → numerus {
-    redde reducta via summa ex (0 ‥ 4) et (0 ‥ 4) sit x et y { redde x + y }
+    redde reducta via summa ex (0 ‥ 4) cum (0 ‥ 4) sit x cum y { redde x + y }
 }
 incipit { nota total() }

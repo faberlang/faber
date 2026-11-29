@@ -12,5 +12,5 @@ check_only = true
 
 +++ faber
 fn total(tensor<int, [4]> a, tensor<int, [4]> b) → int {
-    return reduce via sum from a and b let x and y { return x * y }
+    return reduce via sum from a with b let x with y { return x * y }
 }

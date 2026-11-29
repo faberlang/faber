@@ -16,7 +16,7 @@ check_only = true
 +++ faber
 @ public
 fn single_from_at(list<int> xs) → int {
-    return reduce from xs at [i] with 0 as total let x {
+    return reduce from xs at [i] carry 0 as total let x {
         if x ≺ 0 {
             stop
         }
@@ -29,10 +29,10 @@ fn single_from_at(list<int> xs) → int {
 
 @ public
 fn lockstep_heads(tensor<int, [3]> xs, tensor<int, [3]> ys) → int {
-    let int paired ← reduce from xs and ys with 0 as acc let x and y {
+    let int paired ← reduce from xs with ys carry 0 as acc let x with y {
         return acc + x * y
     }
-    return reduce from xs and ys at [i] with paired as acc let x and ? {
+    return reduce from xs with ys at [i] carry paired as acc let x with ? {
         if i ≻ 3 {
             stop
         }
@@ -43,39 +43,39 @@ fn lockstep_heads(tensor<int, [3]> xs, tensor<int, [3]> ys) → int {
 
 @ public
 fn nested_comma_heads(tensor<int, [3]> xs, tensor<int, [3]> ys, list<int> zs) → int {
-    let int grid ← reduce from xs, from zs at [i, j] with 0 as acc let x, z {
+    let int grid ← reduce from xs, from zs at [i, j] carry 0 as acc let x, z {
         return acc + x + z + i + j
     }
-    let int mixed ← reduce from xs and ys, from zs at [i, j] with grid as acc let x and y, z {
+    let int mixed ← reduce from xs with ys, from zs at [i, j] carry grid as acc let x with y, z {
         return acc + x + y + z + i + j
     }
-    return reduce from xs, from zs with mixed as acc let ?, z {
+    return reduce from xs, from zs carry mixed as acc let ?, z {
         return acc + z
     }
 }
 
 @ public
 fn range_and_implied_heads() → int {
-    let int a ← reduce range 0 ‥ 4 with 0 as acc let i {
+    let int a ← reduce range 0 ‥ 4 carry 0 as acc let i {
         return acc + i
     }
-    let int b ← reduce range 0 … 4 with a as acc let i {
+    let int b ← reduce range 0 … 4 carry a as acc let i {
         return acc + i
     }
-    let int c ← reduce exclusive 4 with b as acc let i {
+    let int c ← reduce exclusive 4 carry b as acc let i {
         return acc + i
     }
-    let int d ← reduce inclusive 4 with c as acc let i {
+    let int d ← reduce inclusive 4 carry c as acc let i {
         return acc + i
     }
-    return reduce exclusive 8 step 2 with d as acc let i {
+    return reduce exclusive 8 step 2 carry d as acc let i {
         return acc + i
     }
 }
 
 @ public
 fn ref_head(map<string, int> entries) → int {
-    return reduce ref entries with 0 as count let key {
+    return reduce ref entries carry 0 as count let key {
         if key ≡ "halt" {
             stop
         }
@@ -86,20 +86,20 @@ fn ref_head(map<string, int> entries) → int {
 
 @ public
 fn hole_and_omitted_binders(list<int> xs) → int {
-    let int a ← reduce from xs with 0 as total let ? {
+    let int a ← reduce from xs carry 0 as total let ? {
         return total + 1
     }
-    let int b ← reduce from xs with a as total {
+    let int b ← reduce from xs carry a as total {
         return total + 1
     }
-    let int c ← reduce from xs with b as total x {
+    let int c ← reduce from xs carry b as total let x {
         return total + x
     }
-    let int d ← reduce from xs with c as total let mut x {
+    let int d ← reduce from xs carry c as total let mut x {
         x ← x + 1
         return total + x
     }
-    return reduce from xs with d as total let x if x ≻ 0 {
+    return reduce from xs carry d as total let x if x ≻ 0 {
         return total + x
     }
 }

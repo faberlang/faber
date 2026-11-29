@@ -286,7 +286,7 @@ fn lockstep_field_walk_is_refused_by_name() {
     let result = test_support::analyze_source_la(
         r#"
 functio f(ratio<left: numerus> a, ratio<right: numerus> b) → vacuum {
-    itera ex a et b sit x et y {
+    itera ex a cum b sit x cum y {
         tacet
     }
 }

@@ -764,7 +764,7 @@ impl super::FaberCodegen<'_> {
                 for (idx, scrutinee) in scrutinees.iter().enumerate() {
                     if idx > 0 {
                         writer.write(" ");
-                        writer.write(surface.contextual_keyword("et"));
+                        writer.write(surface.contextual_keyword("cum"));
                         writer.write(" ");
                     }
                     self.write_expr(scrutinee, names, surface, writer);
@@ -936,7 +936,7 @@ impl super::FaberCodegen<'_> {
                 mutable,
                 ..
             } => {
-                // Lockstep series use `et` for both sources and their binders.
+                // Lockstep series use `cum` for both sources and their binders.
                 writer.write(surface.keyword(TokenKind::Itera));
                 writer.write(" ");
                 writer.write(surface.keyword(TokenKind::Ex));
@@ -944,7 +944,7 @@ impl super::FaberCodegen<'_> {
                 for (index, source) in sources.iter().enumerate() {
                     if index > 0 {
                         writer.write(" ");
-                        writer.write(surface.keyword(TokenKind::Et));
+                        writer.write(surface.contextual_keyword("cum"));
                         writer.write(" ");
                     }
                     self.write_expr(source, names, surface, writer);
@@ -966,7 +966,7 @@ impl super::FaberCodegen<'_> {
                     for (index, (_, binding_name)) in bindings.iter().enumerate() {
                         if index > 0 {
                             writer.write(" ");
-                            writer.write(surface.keyword(TokenKind::Et));
+                            writer.write(surface.contextual_keyword("cum"));
                             writer.write(" ");
                         }
                         if self.is_synthetic_itera_binder(*binding_name) {
@@ -1596,6 +1596,7 @@ impl super::FaberCodegen<'_> {
             HirExpressionKind::Reduction {
                 op,
                 source,
+                lockstep,
                 coordinates,
                 group,
                 filum: thread_clause,
@@ -1656,6 +1657,34 @@ impl super::FaberCodegen<'_> {
                     writer.write(" ");
                     self.write_expr_prec(source, 12, names, surface, writer);
                 }
+                for extra in lockstep {
+                    writer.write(" ");
+                    writer.write(surface.contextual_keyword("cum"));
+                    writer.write(" ");
+                    if let HirExpressionKind::Intervallum {
+                        implied_start: true,
+                        kind,
+                        end,
+                        step,
+                        ..
+                    } = &extra.source.kind
+                    {
+                        writer.write(surface.contextual_keyword(match kind {
+                            radix_hir::HirRangeKind::Exclusive => "ante",
+                            radix_hir::HirRangeKind::Inclusive => "usque",
+                        }));
+                        writer.write(" ");
+                        self.write_expr_prec(end, 12, names, surface, writer);
+                        if let Some(step) = step {
+                            writer.write(" ");
+                            writer.write(surface.contextual_keyword("per"));
+                            writer.write(" ");
+                            self.write_expr_prec(step, 12, names, surface, writer);
+                        }
+                    } else {
+                        self.write_expr_prec(&extra.source, 12, names, surface, writer);
+                    }
+                }
                 self.write_apud_coordinates(coordinates, surface, writer);
                 if let Some(group) = group {
                     writer.write(" ");
@@ -1664,8 +1693,11 @@ impl super::FaberCodegen<'_> {
                     self.write_expr_prec(group, 12, names, surface, writer);
                 }
                 self.write_thread_clause(*thread_clause, surface, writer);
+                let extra_binders: Vec<(DefId, Symbol)> =
+                    lockstep.iter().map(|item| item.binding).collect();
                 self.write_binder_body_clause(
                     *binding,
+                    &extra_binders,
                     filter.as_deref(),
                     body.as_ref(),
                     *mutable,
@@ -1803,6 +1835,7 @@ impl super::FaberCodegen<'_> {
                 self.write_expr_prec(source, 12, names, surface, writer);
                 self.write_binder_body_clause(
                     *binding,
+                    &[],
                     None,
                     body.as_ref(),
                     *mutable,
@@ -2118,6 +2151,7 @@ impl super::FaberCodegen<'_> {
     fn write_binder_body_clause(
         &self,
         binding: Option<(DefId, Symbol)>,
+        extra_binders: &[(DefId, Symbol)],
         filter: Option<&HirExpression>,
         body: Option<&HirBlock>,
         mutable: bool,
@@ -2131,6 +2165,12 @@ impl super::FaberCodegen<'_> {
             writer.write(loop_binder_keyword(mutable, surface));
             writer.write(" ");
             writer.write(&self.symbol_to_string(binder));
+            for &(_, extra) in extra_binders {
+                writer.write(" ");
+                writer.write(surface.contextual_keyword("cum"));
+                writer.write(" ");
+                writer.write(&self.symbol_to_string(extra));
+            }
             if let Some(filter) = filter {
                 writer.write(" ");
                 writer.write(surface.keyword(TokenKind::Si));
@@ -2281,7 +2321,7 @@ impl super::FaberCodegen<'_> {
         None
     }
 
-    /// Re-emit `reduce <clauses> [at [...]] with <init> as <carry> [let <binders>] { <body> }`.
+    /// Re-emit `reduce <clauses> [at [...]] carry <init> as <carry> [let <binders>] { <body> }`.
     #[allow(clippy::too_many_arguments)]
     fn write_carried_reduce_expr(
         &self,
@@ -2317,7 +2357,7 @@ impl super::FaberCodegen<'_> {
         self.write_apud_coordinates(&coordinates, surface, writer);
 
         writer.write(" ");
-        writer.write(surface.contextual_keyword("cum"));
+        writer.write(surface.contextual_keyword("fer"));
         writer.write(" ");
         self.write_expr(init, names, surface, writer);
         writer.write(" ");
@@ -2375,7 +2415,7 @@ impl super::FaberCodegen<'_> {
                 for (index, item) in sources.iter().enumerate() {
                     if index > 0 {
                         writer.write(" ");
-                        writer.write(surface.keyword(TokenKind::Et));
+                        writer.write(surface.contextual_keyword("cum"));
                         writer.write(" ");
                     }
                     self.write_expr(item, names, surface, writer);
@@ -2416,7 +2456,7 @@ impl super::FaberCodegen<'_> {
                 for (index, (_, binding_name)) in bindings.iter().enumerate() {
                     if index > 0 {
                         writer.write(" ");
-                        writer.write(surface.keyword(TokenKind::Et));
+                        writer.write(surface.contextual_keyword("cum"));
                         writer.write(" ");
                     }
                     if self.is_synthetic_itera_binder(*binding_name) {

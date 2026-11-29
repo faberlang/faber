@@ -185,8 +185,8 @@ fn match_alias_and_multi_subject_roundtrip_through_faber_codegen() {
 }
 
 functio compare(Res left, Res right) → vacuum {
-  discerne left et right {
-    casu Click ut l et Quit ut r {
+  discerne left cum right {
+    casu Click ut l cum Quit ut r {
       nota l
       nota r
     }
@@ -196,8 +196,8 @@ functio compare(Res left, Res right) → vacuum {
   }
 }"#;
     let output = super::faber_roundtrip(source);
-    assert!(output.contains("discerne left et right"));
-    assert!(output.contains("casu Click ut l et Quit ut r"));
+    assert!(output.contains("discerne left cum right"));
+    assert!(output.contains("casu Click ut l cum Quit ut r"));
 }
 
 #[test]

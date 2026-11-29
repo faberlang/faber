@@ -179,6 +179,7 @@ minima = "minima"
 # Reduction expression surface (`reducta via Op ex source`).
 reducta = "reducta"
 cum = "cum"
+fer = "fer"
 siste = "siste"
 pro = "pro"
 factum = "factum"
@@ -504,7 +505,11 @@ help = "choose one iteration mode before the iterable expression"
 
 [diagnostics.PARSE001.issues.itera_bare_comma_source]
 message = "post comma in itera caput novum {ex} aut {ab} membrum exspectatur"
-help = "inter fontes iunctos usa `et`; post comma `{ex}` vel `{ab}` repete"
+help = "inter fontes iunctos usa `{cum}`; post comma `{ex}` vel `{ab}` repete"
+
+[diagnostics.PARSE001.issues.itera_binder_introducer_required]
+message = "ligamen `{itera}` vel `{reducta}` a `{sit}` aut `{varia}` incipere debet"
+help = "Scribe `{sit} nomen` aut `{varia} nomen`, vel ligamen omnino omitte ut valores praetermittas."
 
 [diagnostics.PARSE001.issues.itera_de_comma_clause]
 message = "itera per de unum fontem tantum accipit; membrum comma adiungi non potest"
@@ -636,7 +641,7 @@ help = "scribe `← <valorem>` ad depositionem temporis currentis vel `= <litter
 
 [diagnostics.PARSE001.issues.item_list_missing_separator]
 message = "items in a list must be separated; a separator is missing before this item"
-help = "put a comma between items (`et` between patterns)"
+help = "put a comma between items (`cum` between patterns)"
 
 [diagnostics.PARSE001.issues.item_list_trailing_comma]
 message = "a list may not end with a comma before its closing delimiter"
@@ -1041,7 +1046,7 @@ help = "unum modificatorem tantum retine: '{gregatim}' est modificator gregatim 
 
 [diagnostics.PARSE020.issues.discerne_subject_comma_retired]
 message = "comma iam non separat subiecta '{discerne}'"
-help = "separa subiecta per '{et}'"
+help = "separa subiecta per '{cum}'"
 
 [diagnostics.PARSE020.issues.discerne_subject_not_path]
 message = "subiectum '{discerne}' nomen vel via membri esse debet"
@@ -1085,7 +1090,7 @@ help = "use '{wildcard}', a literal, or an {identifier} pattern"
 
 [diagnostics.PARSE023.issues.discerne_pattern_comma_retired]
 message = "comma iam non separat exempla '{casu}'"
-help = "separa exempla per '{et}'"
+help = "separa exempla per '{cum}'"
 
 [diagnostics.PARSE024]
 message = "expected '{casu}' arm or '{ceterum}' default"
@@ -5705,7 +5710,7 @@ help = "`{siste}` extra ciclum `{filum}` in corpus reductionis translatae move"
 
 [diagnostics.SEM010.issues.reducta_stop_outside_carried]
 message = "`{siste}` tantum intra corpus `{reducta}` translatae valet"
-help = "`{siste}` tantum intra corpus `{reducta} ... {cum} ...` utere"
+help = "`{siste}` tantum intra corpus `{reducta} ... {fer} ...` utere"
 
 [diagnostics.SEM010.issues.reducta_carry_break_refused]
 message = "`{rumpe}` reductionem translatam petere non potest"
@@ -5908,8 +5913,8 @@ message = "expected a reduction source after the reduction operator"
 help = "Post operatorium reductionis scribe `{ex} source`."
 
 [diagnostics.PARSE001.issues.reducta_requires_via]
-message = "caput reductionis `{via}` aut clausulam status translati `{cum}` requirit"
-help = "Scribe `{reducta} {via} operatorium ...` aut post caput reductionis translatae adde `{cum} initialisatio {ut} nomen`."
+message = "caput reductionis `{via}` aut clausulam status translati `{fer}` requirit"
+help = "Scribe `{reducta} {via} operatorium ...` aut post caput reductionis translatae adde `{fer} initialisatio {ut} nomen`."
 
 [diagnostics.PARSE001.issues.reducta_carry_group_refused]
 message = "reductio translata clausulam gregis `{pro}` non accipit"
@@ -5921,11 +5926,11 @@ help = "Clausulam `{filum}` e capite reductionis translatae tolle."
 
 [diagnostics.PARSE001.issues.reducta_carry_requires_as]
 message = "reductio translata `{ut}` et nomen accumulantis requirit"
-help = "Post `{cum} initialisatio` scribe `{ut} nomen` ante nomina et corpus."
+help = "Post `{fer} initialisatio` scribe `{ut} nomen` ante nomina et corpus."
 
 [diagnostics.PARSE001.issues.reducta_carry_binder_arity]
 message = "nomina reductionis translatae formam fontium imitari debent"
-help = "Pro fonte quoque intra clausulam unum nomen scribe, iuncturas `{et}` et commata capitis servans."
+help = "Pro fonte quoque intra clausulam unum nomen scribe, iuncturas `{cum}` et commata capitis servans."
 
 [diagnostics.PARSE001.issues.reducta_carry_binder_conversio_refused]
 message = "reductio translata caudam conversionis ligaminis non accipit"
@@ -5936,24 +5941,24 @@ message = "reductio translata conflationem finalem non parenthesizatam accipere 
 help = "Reductionem translata uncis claude ante `{vel}` ut eam coniungas, aut conflationem tolle."
 
 [diagnostics.PARSE001.issues.reducta_carry_via_exclusive]
-message = "reductio `{via}` clausula status translati `{cum}` simul uti non potest"
-help = "Elige `{via}` cum operatorio aut `{cum}` cum initialisatione, non utrumque."
+message = "reductio `{via}` clausula status translati `{fer}` simul uti non potest"
+help = "Elige `{via}` cum operatorio aut `{fer}` cum initialisatione, non utrumque."
 
 [diagnostics.PARSE001.issues.reducta_lockstep_requires_body]
 message = "reductio lockstep corpore eget"
-help = "Post fontes iunctos nomen pro fonte quoque et corpus adde, ut `{reducta} {via} {summa} {ex} a {et} b {sit} x {et} y` deinde corpus."
+help = "Post fontes iunctos nomen pro fonte quoque et corpus adde, ut `{reducta} {via} {summa} {ex} a {cum} b {sit} x {cum} y` deinde corpus."
 
 [diagnostics.PARSE001.issues.reducta_lockstep_binder_arity]
 message = "corpus reductionis unum nomen pro fonte quoque postulat"
-help = "{expected} nomen vel nomina exspectabantur, {actual} inventa sunt. Unum nomen `{sit}` pro fonte quoque scribe, `{et}` iuncta."
+help = "{expected} nomen vel nomina exspectabantur, {actual} inventa sunt. Unum nomen `{sit}` pro fonte quoque scribe, `{cum}` iuncta."
 
 [diagnostics.PARSE001.issues.reducta_lockstep_group_refused]
 message = "reductio lockstep clausula `{pro}` non utitur"
-help = "Clausulam `{pro}` e reductione tolle quae fontes `{et}` iungit."
+help = "Clausulam `{pro}` e reductione tolle quae fontes `{cum}` iungit."
 
 [diagnostics.PARSE001.issues.reducta_lockstep_filum_refused]
 message = "reductio lockstep clausula `{filum}` non utitur"
-help = "Clausulam `{filum}` e reductione tolle quae fontes `{et}` iungit."
+help = "Clausulam `{filum}` e reductione tolle quae fontes `{cum}` iungit."
 
 [diagnostics.PARSE001.issues.thread_mode_unknown]
 message = "`{word}` praeceptum `{filum}` non est"
@@ -5965,7 +5970,7 @@ help = "Scribe `{filum} lane`; verbum post `{filum}` praeceptum nominat, non nom
 
 [diagnostics.PARSE001.issues.reducta_comma_clause]
 message = "caput reductionis clausulam comma non accipit"
-help = "Clausula comma ad caput `{itera}` pertinet; fontes reductionis `{et}` iunge."
+help = "Clausula comma ad caput `{itera}` pertinet; fontes reductionis `{cum}` iunge."
 
 [diagnostics.PARSE001.issues.reducta_lockstep_range_source]
 message = "fons reductionis lockstep intervallum scriptum esse non potest"

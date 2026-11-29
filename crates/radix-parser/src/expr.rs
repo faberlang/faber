@@ -325,12 +325,6 @@ impl Parser {
             return self.parse_check_ballot_tail(cond, start, first_inner_id);
         }
         if self.check(&TokenKind::Question) {
-            // In an `itera` source at the outer head depth, a bare `?` starts
-            // the optional-marker-free loop binder. Nested expressions retain
-            // the legacy conditional migration diagnostic.
-            if self.itera_source_and_barred_at == Some(self.expression_contexts) {
-                return Ok(cond);
-            }
             return Err(self.invalid_expression_error("conditional_question_colon_removed"));
         }
         if self.at_retired_sic_conditional() {
@@ -423,9 +417,7 @@ impl Parser {
         let start = self.current_span();
         let mut left = self.parse_equality()?;
 
-        while self.check_keyword_ident(TokenKind::Et)
-            && self.itera_source_and_barred_at != Some(self.expression_contexts)
-        {
+        while self.check_keyword_ident(TokenKind::Et) {
             self.advance();
             let right = self.parse_equality()?;
             left = self.binary_expr(start, left, BinOp::And, right)?;
@@ -2320,11 +2312,16 @@ impl Parser {
     }
 
     /// Return whether the current token claims a registry keyword identity.
-    fn is_keyword_key(&self, key: &str) -> bool {
-        matches!(self.peek().kind, TokenKind::Ident(sym) if self.keyword_claim_key(sym) == Some(key))
+    pub(super) fn is_keyword_key(&self, key: &str) -> bool {
+        self.is_keyword_key_at(0, key)
     }
 
-    /// Parse `reducta ex … cum init ut carry …` without lowering its carried state.
+    /// Return whether the token at `offset` claims a registry keyword identity.
+    pub(super) fn is_keyword_key_at(&self, offset: usize, key: &str) -> bool {
+        matches!(self.peek_at(offset).kind, TokenKind::Ident(sym) if self.keyword_claim_key(sym) == Some(key))
+    }
+
+    /// Parse `reducta ex … fer init ut carry …` without lowering its carried state.
     fn parse_carried_reducta_expr(&mut self) -> Result<Expr, ParseError> {
         let start = self.current_span();
         self.advance();
@@ -2339,7 +2336,7 @@ impl Parser {
         if self.is_keyword_key("filum") {
             return Err(self.reducta_named_error("reducta_carry_filum_refused"));
         }
-        if !self.is_keyword_key("cum") {
+        if !self.is_keyword_key("fer") {
             return Err(self.reducta_operator_error("reducta_requires_via"));
         }
         self.advance();
@@ -2437,18 +2434,18 @@ impl Parser {
         // a written range with operand bounds. A following operator, including `vel`, applies to
         // the reduction's result, so `reducta via summa ex xs + 1` is `(… ex xs) + 1`.
         let source = self.parse_reducta_source(true)?;
-        if self.is_keyword_key("cum") {
-            return Err(self.reducta_named_error("reducta_carry_via_exclusive"));
-        }
-        // `et` joins lockstep sources, except at a loop-head depth where the
+        // `cum` joins lockstep sources, except at a loop-head depth where the
         // enclosing clause owns it.
-        let joins_allowed = self.itera_source_and_barred_at != Some(self.expression_contexts);
+        let joins_allowed = !body_barred;
         let mut lockstep = Vec::new();
         if joins_allowed {
-            while self.eat_keyword_ident(TokenKind::Et) {
+            while self.eat_identifier_text("cum") {
                 let extra = self.parse_reducta_source(false)?;
                 lockstep.push(extra);
             }
+        }
+        if self.is_keyword_key("fer") {
+            return Err(self.reducta_named_error("reducta_carry_via_exclusive"));
         }
         // A comma clause (`, ex …`) belongs to a loop head, never a reduction head.
         if self.check(&TokenKind::Comma)
@@ -2513,7 +2510,7 @@ impl Parser {
                     None
                 };
                 conversions.push(conversion);
-                if !self.eat_keyword_ident(TokenKind::Et) {
+                if !self.eat_identifier_text("cum") {
                     break;
                 }
             }
@@ -2895,7 +2892,7 @@ impl Parser {
     }
 
     /// Whether a binder-mutability word, one or more `IDENTIFIER` binders joined
-    /// by `et`, and `{` or `∴` start at the cursor.
+    /// by `cum`, and `{` or `∴` start at the cursor.
     ///
     /// A lockstep reduction body binds one name per source; the caller keeps
     /// the loop-body bar and checks the binder/source arity by name.
@@ -2924,7 +2921,7 @@ impl Parser {
                         {
                             return true;
                         }
-                        if self.keyword_ident_at(offset) == Some(TokenKind::Et)
+                        if self.is_keyword_key_at(offset, "cum")
                             && matches!(self.peek_at(offset + 1).kind, TokenKind::Ident(_))
                         {
                             offset += 2;
@@ -2955,7 +2952,7 @@ impl Parser {
                 }
                 continue;
             }
-            if self.keyword_ident_at(offset) != Some(TokenKind::Et)
+            if !self.is_keyword_key_at(offset, "cum")
                 || !matches!(self.peek_at(offset + 1).kind, TokenKind::Ident(_))
             {
                 return false;
@@ -4821,7 +4818,7 @@ impl Parser {
     /// Empty braces after an iteration source introduce its body, not an empty
     /// typed constructor. Parentheses preserve an empty constructor in that slot.
     fn empty_brace_starts_loop_body(&self) -> bool {
-        self.itera_source_and_barred_at == Some(self.expression_contexts)
+        self.sort_body_barred_at == Some(self.expression_contexts)
             && self.check(&TokenKind::LBrace)
             && self.peek_at(1).kind == TokenKind::RBrace
     }

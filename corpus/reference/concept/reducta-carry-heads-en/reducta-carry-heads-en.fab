@@ -6,7 +6,7 @@ category = "reduction"
 grammar = ["carried_reducta_expr"]
 canonical = false
 summary = "Carried-state reduction supports lockstep `and` heads, nested comma heads, combined lockstep-and-comma heads, and `stop` exiting all nested layers."
-syntax = "reduce from xs and ys, from zs with 0 as acc let x and y, z { return acc + x * y + z }"
+syntax = "reduce from xs with ys, from zs carry 0 as acc let x with y, z { return acc + x * y + z }"
 related = ["reduce", "for"]
 
 +++ faber
@@ -16,13 +16,13 @@ main {
     let list<int> zs ← [1, 2]
 
     # Lockstep head: 1*10 + 2*20 + 3*30 = 140
-    let int dot ← reduce from xs and ys with 0 as acc let x and y {
+    let int dot ← reduce from xs with ys carry 0 as acc let x with y {
         return acc + x * y
     }
     print dot
 
     # Nested comma head: (1+1)+(1+2)+(2+1)+(2+2)+(3+1)+(3+2) = 21
-    let int grid ← reduce from [1, 2, 3], from zs with 0 as acc let a, b {
+    let int grid ← reduce from [1, 2, 3], from zs carry 0 as acc let a, b {
         return acc + a + b
     }
     print grid
@@ -30,7 +30,7 @@ main {
     # Nested lockstep + comma head with coordinates and early stop:
     # i=0: (1*10 + 1) + (1*10 + 2) = 23
     # i=1: z=1 -> (2*20 + 1) = 41 -> acc=64; z=2 -> stop!
-    let int mixed ← reduce from xs and ys, from zs at [i, j] with 0 as acc let x and y, z {
+    let int mixed ← reduce from xs with ys, from zs at [i, j] carry 0 as acc let x with y, z {
         if i ≡ 1 and j ≡ 1 {
             stop
         }

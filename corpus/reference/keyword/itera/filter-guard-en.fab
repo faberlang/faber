@@ -31,7 +31,7 @@ main {
     let list<int> ys ← [10, 20, 30, 40, 50]
     mut int pair_sum ← 0
 
-    for from xs and ys let a and b if a ≻ 0 if b ≺ 45 {
+    for from xs with ys let a with b if a ≻ 0 if b ≺ 45 {
         pair_sum ← pair_sum + a + b
     }
 

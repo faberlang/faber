@@ -5,7 +5,7 @@ category = "reduction"
 grammar = ["carried_reducta_expr"]
 canonical = false
 summary = "Every path through a carried reduction body must end in return <value> or stop."
-syntax = "reduce from xs with 0 as acc let x { if x > 0 { return acc + x } }"
+syntax = "reduce from xs carry 0 as acc let x { if x > 0 { return acc + x } }"
 no_expected = "rejects"
 diagnostics = ["SEM033:reducta_carry_fallthrough"]
 locale = "en"
@@ -15,7 +15,7 @@ check_only = true
 
 +++ faber
 fn fold(list<int> xs) → int {
-    return reduce from xs with 0 as acc let x {
+    return reduce from xs carry 0 as acc let x {
         if x ≻ 0 {
             return acc + x
         }

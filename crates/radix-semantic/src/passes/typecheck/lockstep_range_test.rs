@@ -140,7 +140,7 @@ fn mixed_range_and_list_keeps_length_diagnostic() {
 fn interval_valued_collection_lockstep_remains_refused() {
     crate::test_support::assert_rejects_with_issue_la(
         "incipit { sit intervallum<numerus> r ← 0 ‥ 3
- itera ex r et r sit a et b { } }",
+ itera ex r cum r sit a cum b { } }",
         "itera_source_not_iterable",
     );
 }

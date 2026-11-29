@@ -865,7 +865,7 @@ fn let_lockstep_binder_store_is_rejected() {
     crate::test_support::assert_rejects_with_issue_la(
         r"
 functio f(lista<numerus> xs, lista<numerus> ys) {
-    itera ex xs et ys sit a et b { a ← 1 }
+    itera ex xs cum ys sit a cum b { a ← 1 }
 }
 ",
         "immutable_second_assignment",

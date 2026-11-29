@@ -26,14 +26,14 @@ use radix_syntax::{ExField, Ident, Literal, PathPattern, Pattern, PatternBind};
 impl Parser {
     /// Parse a nonempty arm-head pattern vector after the caller has consumed `casu`.
     ///
-    /// The shape is `pattern (et pattern)*`, where each `pattern` can be an `aut`-separated
+    /// The shape is `pattern (cum pattern)*`, where each `pattern` can be an `aut`-separated
     /// alternative group. Entries preserve subject order, but this parser does not compare
     /// their count with the `discerne` subject count. Reader maps determine keyword spellings.
     /// Success leaves `{` or `ergo` for the caller's body parser.
     ///
     /// A retired comma separator appends `discerne_pattern_comma_retired` once per invocation
-    /// and continues as if it were `et`. A comma immediately before a body marker is consumed
-    /// with that same diagnostic; an `et` there still requires another pattern.
+    /// and continues as if it were `cum`. A comma immediately before a body marker is consumed
+    /// with that same diagnostic; a `cum` there still requires another pattern.
     ///
     /// # Errors
     ///
@@ -62,7 +62,7 @@ impl Parser {
                 }
                 continue;
             }
-            if self.eat_keyword_ident(TokenKind::Et) {
+            if self.eat_identifier_text("cum") {
                 continue;
             }
             if self.check(&TokenKind::LBrace) || self.check_keyword_ident(TokenKind::Ergo) {
@@ -73,7 +73,7 @@ impl Parser {
                     .with_arg("issue", "item_list_missing_separator")
                     .with_arg("family", "item_list")
                     .with_arg("position", "pattern_list")
-                    .with_arg("expected", "et between patterns"),
+                    .with_arg("expected", "cum between patterns"),
             );
         }
 
@@ -83,7 +83,7 @@ impl Parser {
     /// Parse one subject's atom or flat `aut` alternative group.
     ///
     /// One atom is returned unchanged; `Pattern::Or` is constructed only for two or more atoms
-    /// in authored order. `aut` binds more tightly than the outer `et` subject separator.
+    /// in authored order. `aut` binds more tightly than the outer `cum` subject separator.
     /// Binding agreement and alternative compatibility are semantic obligations. Each consumed
     /// `aut` must be followed by an atom; atom errors propagate without rolling the cursor back.
     fn parse_pattern(&mut self) -> Result<Pattern, ParseError> {
@@ -212,7 +212,7 @@ impl Parser {
     /// Parse a nonempty comma-separated list of `name` or `name ut alias` payload selections.
     ///
     /// Returns `ExField` entries in authored order, with `alias: None` when no rename was
-    /// written. It leaves `{`, `ergo`, `et`, and `aut` unconsumed for their enclosing grammar.
+    /// written. It leaves `{`, `ergo`, `cum`, and `aut` unconsumed for their enclosing grammar.
     /// A comma followed by a name and binder head also remains unconsumed so `parse_patterns`
     /// can report it as the retired subject-pattern separator. Other commas belong to this
     /// binding list, even when the following name could look like a variant.
@@ -220,7 +220,7 @@ impl Parser {
     /// # Errors
     ///
     /// Required names and aliases must parse as identifiers. A consumed comma before `{`,
-    /// `ergo`, or `et` reports `item_list_trailing_comma`; a non-boundary without a comma reports
+    /// `ergo`, or `cum` reports `item_list_trailing_comma`; a non-boundary without a comma reports
     /// `item_list_missing_separator`. Commas before other invalid heads reach name parsing.
     /// No nested binding shape or constructor-payload arity is checked here.
     fn parse_pattern_bind_list(&mut self) -> Result<Vec<ExField>, ParseError> {
@@ -259,7 +259,7 @@ impl Parser {
                 let comma_span = self.previous_span();
                 if self.check(&TokenKind::LBrace)
                     || self.check_keyword_ident(TokenKind::Ergo)
-                    || self.check_keyword_ident(TokenKind::Et)
+                    || self.is_keyword_key("cum")
                 {
                     return Err(ParseError::structured(ParseErrorKind::Expected, comma_span)
                         .with_arg("issue", "item_list_trailing_comma")
@@ -270,7 +270,7 @@ impl Parser {
             }
             if self.check(&TokenKind::LBrace)
                 || self.check_keyword_ident(TokenKind::Ergo)
-                || self.check_keyword_ident(TokenKind::Et)
+                || self.is_keyword_key("cum")
                 || self.check_keyword_ident(TokenKind::Aut)
             {
                 break;

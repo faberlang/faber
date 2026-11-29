@@ -389,7 +389,8 @@ fn lockstep_inclusive_limit_does_not_overflow() {
 
 #[test]
 fn lockstep_lists_still_walk_and_keep_coordinate() {
-    let source = "main {\n for from [10, 20] and [30, 40] at [p] let i and j { print p, i, j }\n}";
+    let source =
+        "main {\n for from [10, 20] with [30, 40] at [p] let i with j { print p, i, j }\n}";
     assert_eq!(run_c(source), "0 10 30\n1 20 40\n");
 }
 

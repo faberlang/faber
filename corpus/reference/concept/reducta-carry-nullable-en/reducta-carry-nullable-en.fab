@@ -6,14 +6,14 @@ category = "reduction"
 grammar = ["carried_reducta_expr"]
 canonical = false
 summary = "Returning `null` advances a nullable carried state to `none` and continues iterating, distinct from `stop`."
-syntax = "let int ∪ none res ← reduce from xs with 1 as acc let x { return null }"
+syntax = "let int ∪ none res ← reduce from xs carry 1 as acc let x { return null }"
 related = ["reduce", "none"]
 
 +++ faber
 main {
     # `return null` sets state to `none` and continues to later elements:
     # x=1 -> 11; x=0 -> null; x=5 -> (acc is null) -> 500
-    let int ∪ none resumed ← reduce from [1, 0, 5] with 10 as acc let x {
+    let int ∪ none resumed ← reduce from [1, 0, 5] carry 10 as acc let x {
         if x ≡ 0 {
             return null
         }
@@ -27,7 +27,7 @@ main {
     print resumed
 
     # `return null` on the last element yields `none`
-    let int ∪ none ends_null ← reduce from [1, 0] with 10 as acc let x {
+    let int ∪ none ends_null ← reduce from [1, 0] carry 10 as acc let x {
         if x ≡ 0 {
             return null
         }
@@ -37,7 +37,7 @@ main {
     print ends_null
 
     # `stop` after `return null` preserves `none` as the last accepted state
-    let int ∪ none stop_after_null ← reduce from [1, 0, -1, 9] with 10 as acc let x {
+    let int ∪ none stop_after_null ← reduce from [1, 0, -1, 9] carry 10 as acc let x {
         if x ≺ 0 {
             stop
         }

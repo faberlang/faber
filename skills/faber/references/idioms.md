@@ -405,10 +405,11 @@ Before writing any loop, check whether a dedicated construct states the intent:
 - Append a whole list in place → `xs.extend(ys)`: the receiver must be an unbounded `mut list<T>` (bounded and ranged receivers are refused), order is kept, and `xs.extend(xs)` appends the originals once.
 - Element walk with coordinates → `for from x at [i]` (la `itera … apud`).
   Never hand-index with a counter loop when `at [...]` exists.
-- Lockstep walk of N aligned lists → `for from a and b let x and y`
-  (la `itera ex a et b sit x et y`). N sources carry N positional name slots;
-  use `?` for any element you do not need, and `let` may be omitted from the
-  `for` head. An optional shared `at [i]` names the common index and never
+- Lockstep walk of N aligned lists → `for from a with b let x with y`
+  (la `itera ex a cum b sit x cum y`). N sources carry N positional name slots;
+  use `let ?` for any element you do not need, or omit the binder series
+  completely (`for from a with b { … }`) to discard all values; written binders
+  open with `let` or `mut`. An optional shared `at [i]` names the common index and never
   grows with N. An equal-length proof may be an exact static length, a common
   immutable source binding, a dominating `require a.length() ≡ b.length()` or
   `reject a.length() ≢ b.length()` on immutable bindings, or the adjacent
@@ -422,19 +423,19 @@ Before writing any loop, check whether a dedicated construct states the intent:
   `lockstep-proven-length.fab`; declines in `lockstep-decline.fab`. Never keep
   aligned lists together with a hand-written counter — the lockstep series
   exists exactly for that index-free shape.
-- Lockstep reduction over N aligned sources → `reduce via sum from a and b let x and y { return x * y }`
-  (la `reducta via summa ex a et b sit x et y { redde x * y }`). Same joining rule as a lockstep
-  `for` head: every source is tight, `and` joins another source to the head, and every other
-  operator after the last source applies to the result (`reduce via sum from xs + 1` is
-  `(reduce via sum from xs) + 1`), so a logical AND on the result needs parentheses
-  (`(reduce via all from flags) and ready`). A body is required and binds exactly one name per
+- Lockstep reduction over N aligned sources → `reduce via sum from a with b let x with y { return x * y }`
+  (la `reducta via summa ex a cum b sit x cum y { redde x * y }`). Same joining rule as a lockstep
+  `for` head: every source is tight, `with` joins another source to the head, and every other
+  operator after the last source — including boolean `and` (`reduce via all from flags and ready`) —
+  applies to the result (`reduce via sum from xs + 1` is `(reduce via sum from xs) + 1`).
+  A body is required and binds exactly one name per
   source; sources need provably equal extents — the same equal-length proof as a lockstep
   `for` head, with a known mismatch refused at check and an unproven one refused too (never
   truncated). The optional shared `at [i]` names the one coordinate every source walks
   (`corpus/reference/keyword/itera/lockstep-at-index.fab`). A comma clause, `per`, `thread`
   and a joined written range are refused by name. Authority:
   `corpus/reference/concept/reducta-lockstep-en/`, `reducta-lockstep-la/`.
-- **Nested range walk** — `for range a ‥ b, range c ‥ d let i, j` opens a loop inward at each comma; `i` is outermost and `j` innermost. The same comma rule applies when a range and a `from` clause are mixed. A range clause has one range source; joining ranges with `and` is refused. Aligned lists instead use lockstep `for from a and b let x and y`. Range walks visit the same product coordinates as the nested loops they spell, but the AST is clause-grouped. Reductions stay explicit (`reduce via sum` and its sibling operators) — the lockstep reduce head is the one carve-out: `and` joins another source to the head instead of opening a clause. Authority: `corpus/reference/keyword/itera/range-product-n2.fab`, `range-product-n3.fab`.
+- **Nested range walk** — `for range a ‥ b, range c ‥ d let i, j` opens a loop inward at each comma; `i` is outermost and `j` innermost. The same comma rule applies when a range and a `from` clause are mixed. A range clause has one range source; joining ranges with `with` is refused. Aligned lists instead use lockstep `for from a with b let x with y`. Range walks visit the same product coordinates as the nested loops they spell, but the AST is clause-grouped. Reductions stay explicit (`reduce via sum` and its sibling operators) — the lockstep reduce head is the one carve-out: `with` joins another source to the head instead of opening a clause. Authority: `corpus/reference/keyword/itera/range-product-n2.fab`, `range-product-n3.fab`.
 - Sum/reduce over an axis → `reduce via sum from` (la `reducta via summa ex`).
   A body returns one term per element:
   `reduce via sum from a at [i] let s { return s }`
@@ -447,8 +448,8 @@ Before writing any loop, check whether a dedicated construct states the intent:
   body (`∑ from xs let x ∴ 2 * x`), and repeatable `if` guards after the binders
   let a false element contribute the operator identity
   (`corpus/reference/concept/reducta-glyph-en/`).
-- Sequential state fold with early stop → carried-state `reduce <head> with <init> as <carry> [let <bindings>] { … }`
-  (la `reducta <head> cum <init> ut <carry> [sit <bindings>] { … }`). Prefer it
+- Sequential state fold with early stop → carried-state `reduce <head> carry <init> as <carry> [let <bindings>] { … }`
+  (la `reducta <head> fer <init> ut <carry> [sit <bindings>] { … }`). Prefer it
   over a `mut` accumulator plus `for` loop whenever a pure fold carries state
   across elements, lockstep sources, or comma-nested heads and may stop early:
   `return next` accepts the next state, `return carry` keeps the incoming state
@@ -665,7 +666,7 @@ sequence with no container being walked. LLM training priors push toward the
 range-plus-index form because most languages lack this container iteration; in
 Faber, the container walk **is** the default. When several index-aligned lists
 walk together, the same rule reaches the lockstep series
-(`for from a and b let x and y`) instead of a shared counter.
+(`for from a with b let x with y`) instead of a shared counter.
 
 Mechanical enforcement is partial: a literal
 index past a static bound is `SEM011 index_provably_out_of_bounds` at check

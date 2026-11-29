@@ -5,7 +5,7 @@ category = "reduction"
 grammar = ["carried_reducta_expr"]
 canonical = false
 summary = "A carried reduction body forbids writes to bindings outside its own locals."
-syntax = "reduce from xs with 0 as acc let x { outer ← x; return acc + x }"
+syntax = "reduce from xs carry 0 as acc let x { outer ← x; return acc + x }"
 no_expected = "rejects"
 diagnostics = ["SEM010:reducta_body_effect"]
 locale = "en"
@@ -16,7 +16,7 @@ check_only = true
 +++ faber
 fn fold(list<int> xs) → int {
     mut int outer ← 0
-    return reduce from xs with 0 as acc let x {
+    return reduce from xs carry 0 as acc let x {
         outer ← x
         return acc + x
     }

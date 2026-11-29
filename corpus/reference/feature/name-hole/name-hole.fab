@@ -5,7 +5,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "binding"
 canonical = true
 summary = "Discards positional name slots with ? while preserving and evaluating their initializers exactly once; _ remains for type holes."
-syntax = "let T ? ← e | fn(T ?) | let [?, name, ?] ← e | for from e ?"
+syntax = "let T ? ← e | fn(T ?) | let [?, name, ?] ← e | for from e let ?"
 related = ["let", "for", "ex"]
 locale = "en"
 
@@ -31,7 +31,7 @@ main {
     let [?, middle, ?] ← [1, 2, 3]
     mut int count ← 0
 
-    for from [4, 5] ? {
+    for from [4, 5] let ? {
         count ← count + 1
     }
 

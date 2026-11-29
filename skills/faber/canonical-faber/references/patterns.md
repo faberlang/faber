@@ -897,13 +897,13 @@ The mirror direction is equally binding: when the left side carries the type, th
 
 Scope: bindings whose other side is explicit. Public signatures — parameters, returns, fields — state their types; `?` can replace a parameter name but never supplies or infers its type.
 
-**The holes name different slots.** `_` remains a type/shape hole (`let _ x ← expr`, `_ { … }`, `tf32[_]`, `_ /pattern/`) and the match catch-all (`case _`). `?` occupies a positional name slot and creates no binding: `let int ? ← expr`, `fn f(int ?) { … }`, `let [head, ?] ← pair`, `case Rect let ?, h`, or `for exclusive n ? { … }`. It cannot be read, may repeat in one scope, and raises no unused warning. `_` never names a binding: any name slot that receives it — a loop binder, a parameter, a `catch` binding — is `PARSE001 underscore_name_refused`, and the loop binder is simply omitted instead; `_` as an array-pattern element is `PARSE010 underscore_name_slot_retired` (write `?`) (`let` may be omitted from any `for` head).
+**The holes name different slots.** `_` remains a type/shape hole (`let _ x ← expr`, `_ { … }`, `tf32[_]`, `_ /pattern/`) and the match catch-all (`case _`). `?` occupies a positional name slot and creates no binding: `let int ? ← expr`, `fn f(int ?) { … }`, `let [head, ?] ← pair`, `case Rect let ?, h`, or `for exclusive n let ? { … }`. It cannot be read, may repeat in one scope, and raises no unused warning. `_` never names a binding: any name slot that receives it — a loop binder, a parameter, a `catch` binding — is `PARSE001 underscore_name_refused`, and the loop binder is simply omitted instead; `_` as an array-pattern element is `PARSE010 underscore_name_slot_retired` (write `?`). Written loop binders open with `let` or `mut`.
 
 ```text
 let int ? ← value
 fn f(int ?) { … }
 let [head, ?] ← pair
-for exclusive n ? { … }
+for exclusive n let ? { … }
 ```
 
 ## labeled-tuple-elements

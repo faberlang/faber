@@ -5,7 +5,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "loop"
 canonical = false
 summary = "A dominating length guard and adjacent-pair windows prove lockstep list lengths."
-syntax = "require a.length() ≡ b.length() throw error; for from a and b let x and y"
+syntax = "require a.length() ≡ b.length() throw error; for from a with b let x with y"
 related = ["ex", "itera", "requirit", "reice"]
 locale = "en"
 
@@ -18,7 +18,7 @@ fn kept(list<f64> xs, list<bool> keep) → int ⇥ string {
 
     mut int n ← 0
 
-    for from xs and keep let x and k {
+    for from xs with keep let x with k {
         if k {
             n ← n + 1
         }
@@ -32,7 +32,7 @@ fn guarded_by_reject(list<int> xs, list<int> ys) → int ⇥ string {
 
     mut int total ← 0
 
-    for from xs and ys let x and y {
+    for from xs with ys let x with y {
         total ← total + x - y
     }
 
@@ -43,7 +43,7 @@ fn adjacent_pairs(list<int> xs) → int {
     let int n ← xs.length()
     mut int total ← 0
 
-    for from xs[0 ‥ n - 1] and xs[1 ‥ n] let left and right {
+    for from xs[0 ‥ n - 1] with xs[1 ‥ n] let left with right {
         total ← total + left + right
     }
 

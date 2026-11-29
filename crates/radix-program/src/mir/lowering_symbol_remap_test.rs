@@ -12,7 +12,7 @@ fn dot() → int {
     let list<int> a ← [1, 2]
     let list<int> b ← [3, 4]
     mut int sum ← 0
-    for from a and b let x and y {
+    for from a with b let x with y {
         sum ← sum + x * y
     }
     return sum

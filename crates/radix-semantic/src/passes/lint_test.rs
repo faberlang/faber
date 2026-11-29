@@ -61,7 +61,7 @@ fn expect_structured_error<'a>(
 #[test]
 fn positional_name_holes_are_not_bindings_or_unused_warnings() {
     let result = analyze_source_la(
-        "functio ignore(numerus ?) → numerus { redde 1 }\nfunctio main() → vacuum {\nsit numerus ? ← 3\nsit magnitudo ? ← 6\nsit _ closure ← numerus ? ∴ 2\nsit [?, middle, ?] ← [1, 2, 3]\nitera ex [4, 5] ? { nota 0 }\nnota ignore(9), closure(1), middle\n}\n",
+        "functio ignore(numerus ?) → numerus { redde 1 }\nfunctio main() → vacuum {\nsit numerus ? ← 3\nsit magnitudo ? ← 6\nsit _ closure ← numerus ? ∴ 2\nsit [?, middle, ?] ← [1, 2, 3]\nitera ex [4, 5] sit ? { nota 0 }\nnota ignore(9), closure(1), middle\n}\n",
     );
     assert!(
         result.success(),

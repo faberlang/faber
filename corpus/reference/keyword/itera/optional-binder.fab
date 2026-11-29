@@ -4,20 +4,21 @@ kind = "keyword"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "base_type", "qualified_type", "type_arguments", "type_argument", "array_literal", "json_literal", "json_member", "typed_constructor", "itera_stmt", "itera_clause", "itera_binding", "range_expr", "range_tail", "expression", "literal", "nota_stmt"]
 category = "loop"
 canonical = true
-summary = "Discard loop values or bind them without the optional let word across every loop-head shape."
+summary = "Discard loop values by omitting the binder series, or bind them explicitly with let across every loop-head shape."
 syntax = "for from <source> [let <binder>] { ... }"
 related = ["ex", "de", "apud"]
 locale = "en"
 
 +++ faber
 # =============================================================================
-# optional loop binder — `let` and the entire binder series are optional.
+# optional loop binder — the entire binder series may be omitted to discard
+# every iterated value; any written binder series opens with `let` or `mut`.
 # =============================================================================
 #
 # What this teaches:
 #   • a loop may discard every source value by opening its body immediately
-#   • when names are needed, `let` may be omitted for ordinary, range,
-#     lockstep, and comma-nested heads alike
+#   • when names are needed, `let` introduces ordinary, range, lockstep, and
+#     comma-nested binders alike
 #   • a comma-nested head still provides its complete binder groups at once
 #
 # See also: ex, de, apud
@@ -35,7 +36,7 @@ main {
         total ← total + 1
     }
 
-    for from values and values {
+    for from values with values {
         total ← total + 1
     }
 
@@ -49,19 +50,19 @@ main {
         total ← total + 1
     }
 
-    for from values value {
+    for from values let value {
         total ← total + value
     }
 
-    for exclusive 3 index {
+    for exclusive 3 let index {
         total ← total + index
     }
 
-    for from values and values left and right {
+    for from values with values let left with right {
         total ← total + left + right
     }
 
-    for from values, exclusive 2 value, index {
+    for from values, exclusive 2 let value, index {
         total ← total + value + index
     }
 

@@ -197,16 +197,13 @@ pub struct Parser {
     conversion_postfix_enabled: bool,
     /// Nesting depth of a carried-reduction body, where statement-final `siste` is contextual.
     carried_body_depth: u32,
-    /// Expression-context depth at which loop-head `and` is a source separator.
-    /// Parenthesized expressions enter a deeper context and keep logical `and`.
-    itera_source_and_barred_at: Option<u32>,
-    /// Expression-context depth at which a sort expression may not claim a
-    /// `sit`/`varia` key binder followed by a body.
+    /// Expression-context depth at which a sort or reduction expression may not
+    /// claim a `sit`/`varia` binder, lockstep join, or empty-brace constructor.
     ///
-    /// Set while an `itera` source parses: the loop's own binder has the same
-    /// shape as a sort key body, so the binder belongs to the loop. A
-    /// parenthesized source opens a deeper context and may carry a body.
-    /// `None` leaves sort-body recognition unrestricted by this context guard.
+    /// Set while an `itera` source parses: the enclosing loop owns lockstep `cum`
+    /// joins, the loop's own `sit`/`varia` binder, and an empty `{}` body. A
+    /// parenthesized source opens a deeper context and stays unrestricted.
+    /// `None` leaves recognition unrestricted by this context guard.
     sort_body_barred_at: Option<u32>,
     /// Set while the annotated top-level `functio` or genus method that follows
     /// a `@ nondum` annotation is about to parse, so its signature may omit the
@@ -482,7 +479,6 @@ impl Parser {
             expression_contexts: 0,
             carried_body_depth: 0,
             conversion_postfix_enabled: true,
-            itera_source_and_barred_at: None,
             sort_body_barred_at: None,
             nondum_function_pending: false,
             head_under_authored_annotations: false,

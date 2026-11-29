@@ -5,7 +5,7 @@ category = "reduction"
 grammar = ["carried_reducta_expr"]
 canonical = false
 summary = "A bare return without a value is refused inside a carried reduction body."
-syntax = "reduce from xs with 0 as acc let x { return }"
+syntax = "reduce from xs carry 0 as acc let x { return }"
 no_expected = "rejects"
 diagnostics = ["SEM010:reducta_carry_bare_return"]
 locale = "en"
@@ -15,7 +15,7 @@ check_only = true
 
 +++ faber
 fn fold(list<int> xs) → int {
-    return reduce from xs with 0 as acc let x {
+    return reduce from xs carry 0 as acc let x {
         if x ≡ 0 {
             return
         }

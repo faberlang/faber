@@ -16,7 +16,7 @@ check_only = true
 +++ faber
 @ publica
 functio simplex_ex_apud(lista<numerus> xs) → numerus {
-    redde reducta ex xs apud [i] cum 0 ut summa sit x {
+    redde reducta ex xs apud [i] fer 0 ut summa sit x {
         si x ≺ 0 {
             siste
         }
@@ -29,10 +29,10 @@ functio simplex_ex_apud(lista<numerus> xs) → numerus {
 
 @ publica
 functio capita_simul(tensor<numerus, [3]> xs, tensor<numerus, [3]> ys) → numerus {
-    sit numerus paria ← reducta ex xs et ys cum 0 ut acc sit x et y {
+    sit numerus paria ← reducta ex xs cum ys fer 0 ut acc sit x cum y {
         redde acc + x * y
     }
-    redde reducta ex xs et ys apud [i] cum paria ut acc sit x et ? {
+    redde reducta ex xs cum ys apud [i] fer paria ut acc sit x cum ? {
         si i ≻ 3 {
             siste
         }
@@ -43,39 +43,39 @@ functio capita_simul(tensor<numerus, [3]> xs, tensor<numerus, [3]> ys) → numer
 
 @ publica
 functio capita_comma(tensor<numerus, [3]> xs, tensor<numerus, [3]> ys, lista<numerus> zs) → numerus {
-    sit numerus cratis ← reducta ex xs, ex zs apud [i, j] cum 0 ut acc sit x, z {
+    sit numerus cratis ← reducta ex xs, ex zs apud [i, j] fer 0 ut acc sit x, z {
         redde acc + x + z + i + j
     }
-    sit numerus mixta ← reducta ex xs et ys, ex zs apud [i, j] cum cratis ut acc sit x et y, z {
+    sit numerus mixta ← reducta ex xs cum ys, ex zs apud [i, j] fer cratis ut acc sit x cum y, z {
         redde acc + x + y + z + i + j
     }
-    redde reducta ex xs, ex zs cum mixta ut acc sit ?, z {
+    redde reducta ex xs, ex zs fer mixta ut acc sit ?, z {
         redde acc + z
     }
 }
 
 @ publica
 functio capita_intervallorum() → numerus {
-    sit numerus a ← reducta ab 0 ‥ 4 cum 0 ut acc sit i {
+    sit numerus a ← reducta ab 0 ‥ 4 fer 0 ut acc sit i {
         redde acc + i
     }
-    sit numerus b ← reducta ab 0 … 4 cum a ut acc sit i {
+    sit numerus b ← reducta ab 0 … 4 fer a ut acc sit i {
         redde acc + i
     }
-    sit numerus c ← reducta ante 4 cum b ut acc sit i {
+    sit numerus c ← reducta ante 4 fer b ut acc sit i {
         redde acc + i
     }
-    sit numerus d ← reducta usque 4 cum c ut acc sit i {
+    sit numerus d ← reducta usque 4 fer c ut acc sit i {
         redde acc + i
     }
-    redde reducta ante 8 per 2 cum d ut acc sit i {
+    redde reducta ante 8 per 2 fer d ut acc sit i {
         redde acc + i
     }
 }
 
 @ publica
 functio caput_de(tabula<textus, numerus> tab) → numerus {
-    redde reducta de tab cum 0 ut num sit clavis {
+    redde reducta de tab fer 0 ut num sit clavis {
         si clavis ≡ "siste" {
             siste
         }
@@ -86,20 +86,20 @@ functio caput_de(tabula<textus, numerus> tab) → numerus {
 
 @ publica
 functio foramina_et_omissa(lista<numerus> xs) → numerus {
-    sit numerus a ← reducta ex xs cum 0 ut summa sit ? {
+    sit numerus a ← reducta ex xs fer 0 ut summa sit ? {
         redde summa + 1
     }
-    sit numerus b ← reducta ex xs cum a ut summa {
+    sit numerus b ← reducta ex xs fer a ut summa {
         redde summa + 1
     }
-    sit numerus c ← reducta ex xs cum b ut summa x {
+    sit numerus c ← reducta ex xs fer b ut summa x {
         redde summa + x
     }
-    sit numerus d ← reducta ex xs cum c ut summa varia x {
+    sit numerus d ← reducta ex xs fer c ut summa varia x {
         x ← x + 1
         redde summa + x
     }
-    redde reducta ex xs cum d ut summa sit x si x ≻ 0 {
+    redde reducta ex xs fer d ut summa sit x si x ≻ 0 {
         redde summa + x
     }
 }

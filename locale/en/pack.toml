@@ -191,6 +191,7 @@ minima = "min"
 # Reduction expression surface (`reducta via Op ex source`).
 reducta = "reduce"
 cum = "with"
+fer = "carry"
 siste = "stop"
 pro = "per"
 factum = "product"
@@ -833,7 +834,11 @@ help = "choose `{ex}`, `{de}`, or `{ab}` before the iterable expression"
 
 [diagnostics.PARSE001.issues.itera_bare_comma_source]
 message = "a comma in a `{itera}` head must be followed by a new {ex} or {ab} clause"
-help = "use `{et}` between lockstep sources, or repeat `{ex}` / `{ab}` after the comma"
+help = "use `{cum}` between lockstep sources, or repeat `{ex}` / `{ab}` after the comma"
+
+[diagnostics.PARSE001.issues.itera_binder_introducer_required]
+message = "a `{itera}` or carried `{reducta}` binder must start with `{sit}` or `{varia}`"
+help = "Write `{sit} name` or `{varia} name`, or omit the binder completely to discard values."
 
 [diagnostics.PARSE001.issues.itera_de_comma_clause]
 message = "de iteration is a single-source head and cannot take a comma clause"
@@ -965,7 +970,7 @@ help = "write `← <value>` for a runtime lift or `= <natural-number literal>` f
 
 [diagnostics.PARSE001.issues.item_list_missing_separator]
 message = "items in a list must be separated; a separator is missing before this item"
-help = "add a comma between items (or `{et}` between patterns)"
+help = "add a comma between items (or `{cum}` between patterns)"
 
 [diagnostics.PARSE001.issues.item_list_trailing_comma]
 message = "a list may not end with a comma before its closing delimiter"
@@ -1370,7 +1375,7 @@ help = "use one modifier only: '{gregatim}' is the canonical batch modifier, and
 
 [diagnostics.PARSE020.issues.discerne_subject_comma_retired]
 message = "a comma no longer separates '{discerne}' subjects"
-help = "separate the subjects with '{et}'"
+help = "separate the subjects with '{cum}'"
 
 [diagnostics.PARSE020.issues.discerne_subject_not_path]
 message = "a '{discerne}' subject must be a name or member path"
@@ -1414,7 +1419,7 @@ help = "use '{wildcard}', a literal, or an {identifier} pattern"
 
 [diagnostics.PARSE023.issues.discerne_pattern_comma_retired]
 message = "a comma no longer separates '{casu}' patterns"
-help = "separate the patterns with '{et}'"
+help = "separate the patterns with '{cum}'"
 
 [diagnostics.PARSE024]
 message = "expected '{casu}' arm or '{ceterum}' default"
@@ -2222,7 +2227,7 @@ help = "fix the AST construct for lowering"
 
 [diagnostics.SEM008.issues.discerne_pattern_count]
 message = "match pattern count must match subject count"
-help = "give each `{casu}` arm exactly one pattern per matched value; join multiple patterns with `{et}`"
+help = "give each `{casu}` arm exactly one pattern per matched value; join multiple patterns with `{cum}`"
 
 [diagnostics.SEM008.issues.discerne_subject_required]
 message = "match requires at least one subject"
@@ -6238,7 +6243,7 @@ help = "move `{siste}` outside the `{filum}` loop into the sequential carried re
 
 [diagnostics.SEM010.issues.reducta_stop_outside_carried]
 message = "`{siste}` is valid only inside a carried-state `{reducta}` body"
-help = "use `{siste}` only inside a carried-state `{reducta} ... {cum} ...` body"
+help = "use `{siste}` only inside a carried-state `{reducta} ... {fer} ...` body"
 
 [diagnostics.SEM010.issues.reducta_carry_break_refused]
 message = "`{rumpe}` cannot target a carried-state reduction"
@@ -6625,8 +6630,8 @@ message = "expected a reduction source after the reduction operator"
 help = "Write `{ex} source` after the reduction operator."
 
 [diagnostics.PARSE001.issues.reducta_requires_via]
-message = "a reduction requires either `via` or a carried-state `with` clause"
-help = "Use `{reducta} {via} operator ...`, or add `{cum} initializer {ut} carry` after a carried-reduction head."
+message = "a reduction requires either `{via}` or a carried-state `{fer}` clause"
+help = "Use `{reducta} {via} operator ...`, or add `{fer} initializer {ut} carry` after a carried-reduction head."
 
 [diagnostics.PARSE001.issues.reducta_carry_group_refused]
 message = "a carried reduction does not accept a `per` grouping clause"
@@ -6638,11 +6643,11 @@ help = "Remove `{filum}` from the carried-reduction head."
 
 [diagnostics.PARSE001.issues.reducta_carry_requires_as]
 message = "a carried reduction requires `as` and an accumulator name"
-help = "After `{cum} initializer`, write `{ut} carry` before the binders and body."
+help = "After `{fer} initializer`, write `{ut} carry` before the binders and body."
 
 [diagnostics.PARSE001.issues.reducta_carry_binder_arity]
 message = "carried-reduction binders must mirror the source layout"
-help = "Write one binder for each source in its clause, preserving the head's `and` and comma groups."
+help = "Write one binder for each source in its clause, preserving the head's `{cum}` and comma groups."
 
 [diagnostics.PARSE001.issues.reducta_carry_binder_conversio_refused]
 message = "a carried reduction does not accept a binder conversion tail"
@@ -6653,24 +6658,24 @@ message = "a carried reduction cannot have an unparenthesized trailing coalesce"
 help = "Put the carried reduction in parentheses before applying `{vel}`, or remove the coalesce."
 
 [diagnostics.PARSE001.issues.reducta_carry_via_exclusive]
-message = "a `via` reduction cannot also use the carried-state `with` clause"
-help = "Choose either `{via}` with an operator or `{cum}` with an initializer, not both."
+message = "a `{via}` reduction cannot also use the carried-state `{fer}` clause"
+help = "Choose either `{via}` with an operator or `{fer}` with an initializer, not both."
 
 [diagnostics.PARSE001.issues.reducta_lockstep_requires_body]
 message = "a lockstep reduction needs a body"
-help = "Add a binder for each source and a block after the joined sources, as in `{reducta} {via} {summa} {ex} a {et} b {sit} x {et} y` followed by a block."
+help = "Add a binder for each source and a block after the joined sources, as in `{reducta} {via} {summa} {ex} a {cum} b {sit} x {cum} y` followed by a block."
 
 [diagnostics.PARSE001.issues.reducta_lockstep_binder_arity]
 message = "a reduction body needs one binder per source"
-help = "Expected {expected} binder(s) for the sources, found {actual}. Write one `{sit}` name per source, joined by `{et}`."
+help = "Expected {expected} binder(s) for the sources, found {actual}. Write one `{sit}` name per source, joined by `{cum}`."
 
 [diagnostics.PARSE001.issues.reducta_lockstep_group_refused]
 message = "a lockstep reduction takes no grouping clause"
-help = "Remove `{pro}` from a reduction that joins sources with `{et}`."
+help = "Remove `{pro}` from a reduction that joins sources with `{cum}`."
 
 [diagnostics.PARSE001.issues.reducta_lockstep_filum_refused]
 message = "a lockstep reduction takes no thread clause"
-help = "Remove `{filum}` from a reduction that joins sources with `{et}`."
+help = "Remove `{filum}` from a reduction that joins sources with `{cum}`."
 
 [diagnostics.PARSE001.issues.thread_mode_unknown]
 message = "`{word}` is not a thread directive"
@@ -6682,7 +6687,7 @@ help = "Write `{filum} lane`; the word after `{filum}` names the directive, not 
 
 [diagnostics.PARSE001.issues.reducta_comma_clause]
 message = "a reduction head takes no comma clause"
-help = "A comma clause belongs to a `{itera}` head; join reduction sources with `{et}` instead."
+help = "A comma clause belongs to a `{itera}` head; join reduction sources with `{cum}` instead."
 
 [diagnostics.PARSE001.issues.reducta_lockstep_range_source]
 message = "a lockstep reduction source cannot be a written range"

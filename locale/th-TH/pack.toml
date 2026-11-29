@@ -165,6 +165,7 @@ imperia = "ชุดคำสั่ง"
 # Reduction expression surface (`reducta via Op ex source`).
 reducta = "ลดรูป"
 cum = "พร้อม"
+fer = "พก"
 siste = "ยุติ"
 pro = "ตาม"
 factum = "ผลคูณ"
@@ -570,7 +571,7 @@ help = "ใช้ '{mori}' สำหรับข้อความ panic ที�
 
 [diagnostics.PARSE001.issues.item_list_missing_separator]
 message = "รายการในลิสต์ต้องถูกคั่นด้วยตัวคั่น; ตัวคั่นก่อนรายการนี้หายไป"
-help = "ใส่เครื่องหมายจุลภาคระหว่างรายการ ('{et}' ระหว่างแพตเทิร์น)"
+help = "ใส่เครื่องหมายจุลภาคระหว่างรายการ ('{cum}' ระหว่างแพตเทิร์น)"
 
 [diagnostics.PARSE001.issues.item_list_trailing_comma]
 message = "ลิสต์ต้องไม่ลงท้ายด้วยเครื่องหมายจุลภาคก่อนตัวปิด"
@@ -814,7 +815,7 @@ help = "ใช้คำปรับเพียงคำเดียว: '{grega
 
 [diagnostics.PARSE020.issues.discerne_subject_comma_retired]
 message = "เครื่องหมายจุลภาคไม่ใช้คั่นหัวข้อของ '{discerne}' อีกต่อไป"
-help = "คั่นหัวข้อด้วย '{et}'"
+help = "คั่นหัวข้อด้วย '{cum}'"
 
 [diagnostics.PARSE020.issues.discerne_subject_not_path]
 message = "หัวข้อของ '{discerne}' ต้องเป็นชื่อหรือเส้นทางสมาชิก"
@@ -850,7 +851,7 @@ help = "ใช้ '{wildcard}', ลิเทอรัล หรือแพต�
 
 [diagnostics.PARSE023.issues.discerne_pattern_comma_retired]
 message = "เครื่องหมายจุลภาคไม่ใช้คั่นแพตเทิร์นของ '{casu}' อีกต่อไป"
-help = "คั่นแพตเทิร์นด้วย '{et}'"
+help = "คั่นแพตเทิร์นด้วย '{cum}'"
 
 [diagnostics.PARSE024]
 message = "ต้องมีแขนง '{casu}' หรือค่าเริ่มต้น '{ceterum}'"
@@ -5086,7 +5087,7 @@ help = "ใช้แหล่งเทนเซอร์ที่มีอัน
 
 [diagnostics.PARSE001.issues.itera_bare_comma_source]
 message = "เครื่องหมายจุลภาคในส่วนหัว itera ต้องตามด้วยอนุประโยค {ex} หรือ {ab} ใหม่"
-help = "ใช้ {et} คั่นแหล่งข้อมูลที่เดินพร้อมกัน หรือเขียน {ex} / {ab} ซ้ำหลังจุลภาค"
+help = "ใช้ {cum} คั่นแหล่งข้อมูลที่เดินพร้อมกัน หรือเขียน {ex} / {ab} ซ้ำหลังจุลภาค"
 
 [diagnostics.PARSE001.issues.itera_de_comma_clause]
 message = "การวนซ้ำ de รับแหล่งข้อมูลเดียวและไม่รับอนุประโยคที่คั่นด้วยจุลภาค"
