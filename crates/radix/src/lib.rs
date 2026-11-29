@@ -131,10 +131,6 @@ pub mod program {
     /// Host C compilation and linking remain the product's responsibility.
     #[cfg(feature = "hir-c")]
     pub use radix_program::c;
-    /// LLVM package module and link-manifest assembly in `radix_program::llvm`.
-    /// This compiler-side assembly does not invoke the external linker.
-    #[cfg(feature = "mir-llvm")]
-    pub use radix_program::llvm;
     /// Package MIR linking, arena remapping, validation, image, and runner APIs in
     /// `radix_program::mir`. Individual consumers remain gated by their own features and
     /// capabilities; exposing this namespace alone is not permission to execute an image.

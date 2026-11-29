@@ -32,7 +32,6 @@ CORPUS = ROOT / "corpus" / "reference"
 
 HIR_TARGETS = ["rust", "go", "ts", "faber"]
 MIR_TARGETS = [
-    "llvm-text",
     "wasm-text",
     "wasm",
     "metal-text",

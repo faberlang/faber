@@ -180,7 +180,6 @@ fn test_executed_lane_target(
         config.target,
         Target::MirStepper
             | Target::MirWasm
-            | Target::MirLlvm
             | Target::MirClif
             | Target::MirMetal
             | Target::MirWgsl

@@ -8,8 +8,6 @@
 //! `backend_smoke` module's smoke helpers; these tests assert structural
 //! properties of the emitted output that do not require external tools.
 
-#[cfg(feature = "mir-llvm")]
-use radix_module::LlvmTextOutput;
 #[cfg(feature = "mir-sexp")]
 use radix_module::SexpOutput;
 #[cfg(feature = "mir-wasm")]
@@ -17,7 +15,6 @@ use radix_module::WasmTextOutput;
 #[cfg(feature = "mir-wgsl")]
 use radix_module::WgslTextOutput;
 #[cfg(any(
-    feature = "mir-llvm",
     feature = "mir-metal",
     feature = "mir-wasm",
     feature = "mir-wgsl",
@@ -25,7 +22,6 @@ use radix_module::WgslTextOutput;
 ))]
 use radix_module::driver::{Config, ModuleCompileRequest, Session, compile};
 #[cfg(any(
-    feature = "mir-llvm",
     feature = "mir-metal",
     feature = "mir-wasm",
     feature = "mir-wgsl",
@@ -34,18 +30,10 @@ use radix_module::driver::{Config, ModuleCompileRequest, Session, compile};
 use radix_module::{Output, Target};
 
 /// Simple Faber program: a function that adds two integers.
-#[cfg(any(feature = "mir-llvm", feature = "mir-wasm", feature = "mir-sexp"))]
+#[cfg(any(feature = "mir-wasm", feature = "mir-sexp"))]
 const ADD_SOURCE: &str = r"
 functio adde(numerus a, numerus b) → numerus {
     redde a + b
-}
-";
-
-/// A minimal Faber program with an incipit block (entry point).
-#[cfg(feature = "mir-llvm")]
-const INCIPIT_SOURCE: &str = r"
-incipit {
-    nota 42
 }
 ";
 
@@ -59,67 +47,6 @@ functio add_one(f32 x) → f32 {
     redde x + 1.0
 }
 ";
-
-// ── LLVM backend (lane: mir-llvm) ───────────────────────────────────────
-
-#[cfg(feature = "mir-llvm")]
-#[test]
-fn llvm_text_emits_nonempty_output() {
-    let session = Session::new(
-        Config::default()
-            .with_target(Target::MirLlvm)
-            .with_latin_locale(),
-    );
-    let result = compile(&session, "smoke.fab", ADD_SOURCE, ModuleCompileRequest::default());
-    assert!(result.success(), "compile failed: {:?}", result.diagnostics);
-
-    let Output::LlvmText(LlvmTextOutput { code }) = result.output.expect("LLVM output missing") else {
-        panic!("expected LlvmText output");
-    };
-    assert!(!code.is_empty(), "LLVM text output is empty");
-}
-
-#[cfg(feature = "mir-llvm")]
-#[test]
-fn llvm_text_contains_function_definition() {
-    let session = Session::new(
-        Config::default()
-            .with_target(Target::MirLlvm)
-            .with_latin_locale(),
-    );
-    let result = compile(&session, "smoke.fab", ADD_SOURCE, ModuleCompileRequest::default());
-    assert!(result.success(), "compile failed: {:?}", result.diagnostics);
-
-    let Output::LlvmText(LlvmTextOutput { code }) = result.output.expect("LLVM output missing") else {
-        panic!("expected LlvmText output");
-    };
-    assert!(
-        code.contains("define"),
-        "LLVM output should contain a function definition:\n{code}"
-    );
-    assert!(code.contains("add"), "LLVM output should contain an add instruction:\n{code}");
-}
-
-#[cfg(feature = "mir-llvm")]
-#[test]
-fn llvm_text_emits_nonempty_for_main() {
-    let session = Session::new(
-        Config::default()
-            .with_target(Target::MirLlvm)
-            .with_latin_locale(),
-    );
-    let result = compile(&session, "smoke.fab", INCIPIT_SOURCE, ModuleCompileRequest::default());
-    assert!(result.success(), "compile failed: {:?}", result.diagnostics);
-
-    let Output::LlvmText(LlvmTextOutput { code }) = result.output.expect("LLVM output missing") else {
-        panic!("expected LlvmText output");
-    };
-    assert!(!code.is_empty(), "LLVM text output is empty for incipit program");
-    assert!(
-        code.contains("define"),
-        "LLVM output should contain a function definition:\n{code}"
-    );
-}
 
 // ── WGSL backend (lane: mir-wgsl) ────────────────────────────────────────
 

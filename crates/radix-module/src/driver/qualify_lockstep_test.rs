@@ -178,7 +178,7 @@ fn joined_range_after_tensor_is_refused_by_compiling_targets() {
     }
 }
 
-const COMPILING_TARGETS: [Target; 23] = [
+const COMPILING_TARGETS: [Target; 22] = [
     Target::HirOdin,
     Target::HirRust,
     Target::HirTypeScript,
@@ -191,7 +191,6 @@ const COMPILING_TARGETS: [Target; 23] = [
     Target::HirFortran,
     Target::HirC,
     Target::MirClif,
-    Target::MirLlvm,
     Target::MirWasm,
     Target::MirSexp,
     Target::MirBasic,

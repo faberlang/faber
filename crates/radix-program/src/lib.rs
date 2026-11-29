@@ -43,7 +43,7 @@
 
 use std::path::PathBuf;
 
-#[cfg(any(feature = "mir-llvm", feature = "package-mir"))]
+#[cfg(feature = "package-mir")]
 /// Shared post-lowering canonicalization of direct package MIR callees.
 mod mir_canonicalize;
 
@@ -70,14 +70,11 @@ pub mod file_interface;
 pub mod frontmatter;
 /// Local/library import routing, local cycle detection, and CLI mount plans.
 pub mod import_graph;
-#[cfg(any(feature = "mir-wasm", feature = "mir-llvm"))]
+#[cfg(feature = "mir-wasm")]
 /// Shared native-effect target gate for package builders that bypass module emission dispatch.
 pub(crate) mod leaf_gate;
 /// Explicit library resolution, dependency expansion, and analyzed interface caches.
 pub mod library;
-#[cfg(feature = "mir-llvm")]
-/// Independent LLVM module emission and link-manifest construction, without invoking a linker.
-pub mod llvm;
 /// Compiler consumption and validation of installed dependency paths in `faber.lock`.
 pub mod lockfile;
 /// Compiler-relevant projection, parsing, and validation of `faber.toml`.

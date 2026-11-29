@@ -80,7 +80,7 @@ fn family_universe_is_complete_and_named() {
 #[test]
 fn target_universe_is_full_hir_and_mir_lanes() {
     // HIR lane: rust (Phase 1) + ts/go/faber (Phase 2 Stage 4). MIR lane:
-    // llvm-text/wasm-text/wasm/wgsl-text/sexp-struct/sexp (Stage 3).
+    // wasm-text/wasm/wgsl-text/sexp-struct/sexp (Stage 3).
     // metal-text (frozen probe) and scena (hidden legacy) stay out.
     assert_eq!(
         ConversioCoverageTarget::ALL,
@@ -89,7 +89,6 @@ fn target_universe_is_full_hir_and_mir_lanes() {
             ConversioCoverageTarget::TypeScript,
             ConversioCoverageTarget::Go,
             ConversioCoverageTarget::Faber,
-            ConversioCoverageTarget::LlvmText,
             ConversioCoverageTarget::WasmText,
             ConversioCoverageTarget::Wasm,
             ConversioCoverageTarget::WgslText,
@@ -101,7 +100,6 @@ fn target_universe_is_full_hir_and_mir_lanes() {
     assert_eq!(ConversioCoverageTarget::TypeScript.name(), "ts");
     assert_eq!(ConversioCoverageTarget::Go.name(), "go");
     assert_eq!(ConversioCoverageTarget::Faber.name(), "faber");
-    assert_eq!(ConversioCoverageTarget::LlvmText.name(), "llvm-text");
     assert_eq!(ConversioCoverageTarget::WasmText.name(), "wasm-text");
     assert_eq!(ConversioCoverageTarget::Wasm.name(), "wasm");
     assert_eq!(ConversioCoverageTarget::WgslText.name(), "wgsl-text");

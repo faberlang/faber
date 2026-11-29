@@ -278,7 +278,6 @@ fn cli_parses_emit_external_target_names() {
         ("haskell", FaberCliTarget::HirHaskell),
         ("wasm-text", FaberCliTarget::MirWasm),
         ("wasm", FaberCliTarget::MirWasm),
-        ("llvm-text", FaberCliTarget::MirLlvm),
         ("metal-text", FaberCliTarget::MirMetal),
         ("wgsl-text", FaberCliTarget::MirWgsl),
         ("sexp", FaberCliTarget::MirSexp),
@@ -300,6 +299,16 @@ fn cli_parses_emit_external_target_names() {
             panic!("expected emit subcommand for target {name}");
         };
         assert_eq!(args.target, expected, "target {name}");
+    }
+}
+
+#[test]
+fn cli_emit_rejects_removed_llvm_text_spellings() {
+    for spelling in ["llvm-text", "llvm-ir", "llvm"] {
+        assert!(
+            Cli::try_parse_from(["faber", "emit", "--target", spelling, "main.fab"]).is_err(),
+            "expected faber emit --target {spelling} to be rejected"
+        );
     }
 }
 
@@ -1543,14 +1552,14 @@ fn cli_parses_library_check_subcommand() {
 
 #[test]
 fn emit_installs_the_embedded_library_fallback_for_every_target() {
-    // The single-file emit lanes (go, ts, python, c, llvm-text, clif) resolve
+    // The single-file emit lanes (go, ts, python, c, clif) resolve
     // imports through the standalone module resolver; on a released or
     // relocated binary that resolver has no in-tree `lib/` to fall back to, so
     // dispatch must install the embedded Norma home for Emit exactly as it
     // already does for Format. A missing gate refused `norma:*` single-file
     // emits with PKG001 `unknown_library_module` while the package-routed
     // targets (rust, fmir, …) and `faber check` passed.
-    for target in ["go", "ts", "python", "c", "llvm-text", "clif"] {
+    for target in ["go", "ts", "python", "c", "clif"] {
         let cli = Cli::try_parse_from(["faber", "emit", "--target", target, "main.fab"])
             .unwrap_or_else(|err| panic!("parse emit --target {target}: {err}"));
         let command = cli.command.expect("emit subcommand");
@@ -1597,12 +1606,12 @@ fn test_and_verify_install_the_embedded_library_fallback() {
 fn build_installs_the_embedded_library_fallback_on_its_single_file_lanes() {
     // `faber build` routes a lone `.fab` file through the package loader for
     // the package targets but through the standalone single-file path for
-    // `go`, `ts`, `python`, `c` and `llvm-text` (package/cmd.rs
+    // `go`, `ts`, `python` and `c` (package/cmd.rs
     // `use_package_compiler`); those lanes refuse `norma:*` imports with
     // PKG001 `unknown_library_module` on a released or relocated binary
     // unless dispatch installs the embedded home. A manifest-named target
     // routes the same way as an explicit `--target`.
-    for target in ["go", "ts", "python", "c", "llvm-text"] {
+    for target in ["go", "ts", "python", "c"] {
         let cli = Cli::try_parse_from(["faber", "build", "--target", target, "main.fab"])
             .unwrap_or_else(|err| panic!("parse build --target {target}: {err}"));
         let command = cli.command.expect("build subcommand");

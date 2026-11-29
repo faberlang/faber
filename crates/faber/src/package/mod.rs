@@ -310,7 +310,6 @@ fn is_mir_backed_target(target: Target) -> bool {
         target,
         Target::MirStepper
             | Target::MirWasm
-            | Target::MirLlvm
             | Target::MirClif
             | Target::MirMetal
             | Target::MirWgsl

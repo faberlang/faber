@@ -41,7 +41,6 @@ CONVERSIO_OVERRIDES = ROOT / "scripta" / "conversio-matrix-overrides.toml"
 
 HIR_TARGETS = ["rust", "go", "ts", "faber"]
 MIR_TARGETS = [
-    "llvm-text",
     "wasm-text",
     "wasm",
     "metal-text",
@@ -52,7 +51,7 @@ MIR_TARGETS = [
 ]
 
 CONV_HIR_TARGETS = ["rust", "ts", "go", "faber"]
-CONV_MIR_TARGETS = ["llvm-text", "wasm-text", "wasm", "wgsl-text", "sexp-struct", "sexp"]
+CONV_MIR_TARGETS = ["wasm-text", "wasm", "wgsl-text", "sexp-struct", "sexp"]
 CONV_DECIMAL_TARGETS = CONV_HIR_TARGETS + CONV_MIR_TARGETS
 
 # Family universe in stable matrix order (matches ConversioTypeFamily::ALL).

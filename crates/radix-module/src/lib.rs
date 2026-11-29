@@ -202,10 +202,6 @@ pub enum Output {
     #[cfg(feature = "mir-wasm")]
     WasmText(WasmTextOutput),
 
-    /// Experimental LLVM text output emitted from validated MIR.
-    #[cfg(feature = "mir-llvm")]
-    LlvmText(LlvmTextOutput),
-
     /// Native object file emitted from validated MIR by the Cranelift backend.
     #[cfg(feature = "mir-clif")]
     ClifObject(ClifObjectOutput),
@@ -324,13 +320,6 @@ pub struct FaberOutput {
 #[cfg(feature = "mir-wasm")]
 pub struct WasmTextOutput {
     /// Complete generated WAT source.
-    pub code: String,
-}
-
-/// Experimental LLVM text output.
-#[cfg(feature = "mir-llvm")]
-pub struct LlvmTextOutput {
-    /// Complete generated LLVM text source.
     pub code: String,
 }
 

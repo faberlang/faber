@@ -143,7 +143,6 @@ pub fn fail_compilation(diagnostics: &[radix::module::Diagnostic]) -> ! {
 /// when the caller accepted an alias. Rendering and the unavailable exit class belong to the gate.
 #[cfg(any(
     not(feature = "hir-fhir"),
-    not(feature = "mir-llvm"),
     not(feature = "mir-wasm"),
     not(feature = "mir-metal"),
     not(feature = "hir-go"),

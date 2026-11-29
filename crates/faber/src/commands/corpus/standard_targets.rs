@@ -39,14 +39,12 @@ pub(super) const STANDARD_TARGETS: &[&str] = &[
     "ts",
     "python",
     "wasm",
-    "llvm",
     "clif",
     "sexp",
     "c",
     "swift",
     "roundtrip",
     "mir",
-    "gpu",
 ];
 
 /// Whether `target` is a standard target the harness can serve by default.
@@ -118,11 +116,9 @@ pub(super) fn default_recipe_in(
                     .to_owned(),
             ),
         },
-        "llvm" => Ok(Some(llvm_recipe())),
         "sexp" => Ok(Some(sexp_recipe())),
         "roundtrip" => Ok(Some(shell(None).with_mode("roundtrip"))),
         "mir" => Ok(Some(shell(None).with_mode("mir"))),
-        "gpu" => Ok(Some(shell(None).with_mode("gpu"))),
         _ => Ok(None),
     }
 }
@@ -373,19 +369,6 @@ fn wasm_recipe(runtime: PathBuf) -> SuiteTarget {
     // which interns the module's declared literal table and implements the v1
     // rows the corpus cases import.
     recipe.run = args(&["node", "{runtime}/host.mjs", "{artifact}"]);
-    recipe
-}
-
-/// LLVM: emit `llvm-text` and assemble it with `llvm-as`. The host runtime that
-/// executed these modules is retired, so the lane stops after verifying the
-/// emitted IR and never claims a run.
-fn llvm_recipe() -> SuiteTarget {
-    let mut recipe = shell(None);
-    recipe.runtime_tool = Some("llvm-as".to_owned());
-    recipe.mode = Some("build".to_owned());
-    recipe.emit = Some("llvm-text".to_owned());
-    recipe.extension = Some("ll".to_owned());
-    recipe.build = args(&["llvm-as", "{source}", "-o", "{artifact}"]);
     recipe
 }
 

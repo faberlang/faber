@@ -26,6 +26,6 @@ This crate has no binary. The **`faber`** CLI (`../faber`, Cargo package
 - Frontend stages: lexing -> parsing -> semantic passes (in `radix-semantic`).
 - Semantic passes: collect -> resolve -> lower -> typecheck -> borrow -> exhaustive -> lint.
 - HIR is the stable, resolved AST used for codegen across targets.
-- MIR is the validated middle IR used by `faber mir` and systems-lane emitters such as `wasm-text` and `llvm-text`.
+- MIR is the validated middle IR used by `faber mir` and systems-lane emitters such as `wasm-text` and `clif`.
 - Types are interned in a `TypeTable` and referenced by `TypeId`.
 - Name resolution uses a scoped symbol table keyed by `DefId`.

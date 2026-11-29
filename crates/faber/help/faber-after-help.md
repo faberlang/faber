@@ -88,7 +88,7 @@ Common flows:
     fall back; failures carry stable codes (E_DEVICE_UNAVAILABLE: no runtime
     for that device on this machine; E_DEVICE_NONE_ADMITTED: no usable device
     or no kernel lowers; E_NO_DEVICE_PROGRAM).
-    See `faber targets` (metal-text/llvm-text rows).
+    See `faber targets` (metal-text row).
 
   Test selection (test cases run on the runner, not a Cargo harness):
     faber test .
@@ -154,7 +154,6 @@ Common flows:
     faber debug parse corpus/reference/keyword/incipit/salve-munde.fab
 
   MIR probe emit on single `.fab` files (systems lane; package MIR image targets use `build`):
-    faber emit -t llvm-text corpus/reference/keyword/incipit/salve-munde.fab
     faber emit -t wgsl-text corpus/reference/kernel/vector/kernel.fab
     faber emit --reflection -t wgsl-text corpus/reference/kernel/vector/kernel.fab
 

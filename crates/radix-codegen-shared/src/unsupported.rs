@@ -25,7 +25,6 @@ fn target_name(target: Target) -> &'static str {
         "ts" => "TypeScript",
         "go" => "Go",
         "swift" => "Swift",
-        "llvm-text" => "LLVM",
         "wasm-text" => "WebAssembly",
         "haskell" => "Haskell",
         "cobol" => "COBOL",
@@ -94,7 +93,6 @@ pub fn reject_genus_collection_keys(
         "ts" => "ts_genus_collection_key_unsupported",
         "python" => "python_genus_collection_key_unsupported",
         "swift" => "swift_genus_collection_key_unsupported",
-        "llvm-text" => "llvm_genus_collection_key_unsupported",
         "wasm-text" => "wasm_genus_collection_key_unsupported",
         _ => return Ok(()),
     };

@@ -26,7 +26,6 @@ fn other_targets_keep_the_structured_ledger_refusal() {
         Target::HirGo,
         Target::HirTypeScript,
         Target::HirSwift,
-        Target::MirLlvm,
     ] {
         let error = reject_ledger_type(&types, target).expect_err("target lacks a ledger carrier");
         assert!(

@@ -80,7 +80,6 @@ pub fn target_compiled_in(target: Target) -> bool {
         | Target::HirFaber
         | Target::HirFhir
         | Target::MirWasm
-        | Target::MirLlvm
         | Target::MirAmd
         | Target::MirMetal
         | Target::MirWgsl
@@ -115,7 +114,6 @@ fn feature_compiled(feature: &str) -> bool {
         "mir-evm" => cfg!(feature = "mir-evm"),
         "mir-metal" => cfg!(feature = "mir-metal"),
         "mir-wgsl" => cfg!(feature = "mir-wgsl"),
-        "mir-llvm" => cfg!(feature = "mir-llvm"),
         "mir-wasm" => cfg!(feature = "mir-wasm"),
         _ => false,
     }

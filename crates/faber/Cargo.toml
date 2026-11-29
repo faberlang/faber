@@ -53,7 +53,6 @@ radix-mir-fmir = { path = "../radix-mir-fmir" }
 # surface. Build-time only — never a runtime dependency.
 # DDPP1-U2 (C2 feature isolation): gated `optional`, pulled only by `mir-metal`.
 radix-mir-clif = { path = "../radix-mir-clif", optional = true }
-# DDPP1-U2 (C2 feature isolation): gated `optional`, pulled only by `mir-llvm`.
 # The KIR printer for NVIDIA PTX: no LLVM at build or run time; pulled only by `kir-ptx`.
 # The KIR printer for LLVM IR (AMDGCN, NVPTX); pulled only by `kir-amdgcn`.
 radix-mir-interpreter = { path = "../radix-mir-interpreter", optional = true }

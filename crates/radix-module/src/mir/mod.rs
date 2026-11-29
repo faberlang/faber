@@ -41,8 +41,6 @@ pub(crate) use lower::expand_deferred_vector_ops;
 mod basic_text;
 #[cfg(feature = "mir-coverage")]
 mod coverage;
-#[cfg(feature = "mir-llvm")]
-mod llvm_text;
 #[cfg(feature = "interpreter")]
 mod runner;
 #[cfg(feature = "mir-sexp")]
@@ -121,7 +119,6 @@ mod kernel_throw_test;
     feature = "mir-sexp",
     feature = "mir-wasm",
     feature = "mir-metal",
-    feature = "mir-llvm",
     feature = "mir-wgsl"
 ))]
 #[path = "device_block_erase_test.rs"]
@@ -162,15 +159,6 @@ pub use radix_mir::{
 /// Structural target-coverage classification; a row is not an execution proof.
 #[cfg(feature = "mir-coverage")]
 pub use coverage::{MIR_COVERAGE_TARGETS, MirCoverageTarget, classify_mir_coverage};
-#[cfg(feature = "mir-llvm")]
-// Mixed host/device input needs an explicit host-partition request for CPU output.
-// A role-bearing ordinary request instead selects device emission; do not infer the route
-// merely from the presence of a device-role map.
-/// LLVM text requests, refusal facts, and CLI/artifact planning, forwarded by `llvm_text`.
-pub use llvm_text::{
-    CliAdapterField, CliAdapterPlan, CliRecordFunction, LlvmEmitRequest, MirLlvmTextProbeError, classify_lowerability,
-    emit_llvm_text_probe, fmir_artifact_packet_facts,
-};
 /// Pre-intern common synthesized format/provider spellings in the caller's mutable interner.
 ///
 /// Forwarded from `radix-mir-lower`: existing symbol IDs are preserved and repeated calls are
@@ -379,9 +367,6 @@ mod cli_record_fields_tests;
 #[cfg(test)]
 #[path = "constant_fold_agreement_test.rs"]
 mod constant_fold_agreement_tests;
-#[cfg(test)]
-#[path = "copy_duplicate_test.rs"]
-mod copy_duplicate_tests;
 #[cfg(test)]
 #[path = "decimal_projection_compare_test.rs"]
 mod decimal_projection_compare_tests;

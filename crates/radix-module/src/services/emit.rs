@@ -72,8 +72,6 @@ pub fn output_code(output: crate::Output) -> String {
         crate::Output::Faber(out) => out.code,
         #[cfg(feature = "mir-wasm")]
         crate::Output::WasmText(out) => out.code,
-        #[cfg(feature = "mir-llvm")]
-        crate::Output::LlvmText(out) => out.code,
         #[cfg(feature = "mir-clif")]
         crate::Output::ClifObject(_) | crate::Output::ClifJit(_) => String::new(),
         #[cfg(feature = "mir-metal")]

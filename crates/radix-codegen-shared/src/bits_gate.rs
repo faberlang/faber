@@ -38,7 +38,6 @@ fn target_admits_bits(target: Target) -> bool {
             | Target::HirPython
             | Target::MirSexp
             | Target::MirWasm
-            | Target::MirLlvm
             | Target::MirClif
             | Target::MirMetal
     )

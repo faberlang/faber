@@ -21,7 +21,6 @@ fn universe_spelling(target: Target) -> &'static str {
         Target::HirFaber => "faber",
         Target::HirFhir => "fhir",
         Target::MirWasm => "wasm-text",
-        Target::MirLlvm => "llvm-text",
         Target::MirClif => "clif",
         Target::MirAmd => "amd",
         Target::MirMetal => "metal-text",
@@ -58,7 +57,6 @@ fn all_is_exactly_the_variant_set() {
         "faber",
         "fhir",
         "wasm-text",
-        "llvm-text",
         "clif",
         "amd",
         "metal-text",
@@ -274,7 +272,6 @@ fn list_window_support_matches_the_declared_target_routes() {
             Target::HirC,
             Target::HirFaber,
             Target::MirWasm,
-            Target::MirLlvm,
             Target::MirClif,
             Target::MirSexp,
         ]
@@ -381,7 +378,7 @@ fn witness_ranged_integer_store_checks_match_admitted_execution_targets() {
     ] {
         assert!(target.lowers_witness_ranged_int(), "{target:?}");
     }
-    for target in [Target::MirLlvm, Target::MirMetal, Target::MirWasm] {
+    for target in [Target::MirMetal, Target::MirWasm] {
         assert!(!target.lowers_witness_ranged_int(), "{target:?}");
     }
 }
@@ -394,7 +391,6 @@ fn ranged_float_lowering_admits_faber_rust_and_clif_and_refuses_interpreter() {
     for target in [
         Target::MirStepper,
         Target::MirMetal,
-        Target::MirLlvm,
         Target::MirWasm,
         Target::HirTypeScript,
         Target::HirGo,

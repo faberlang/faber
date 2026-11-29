@@ -310,8 +310,6 @@ pub enum ConversioCoverageTarget {
     Go,
     /// Faber source re-emission prediction: every non-rejected pair is dedicated.
     Faber,
-    /// LLVM-text prediction: both families must be in the modeled value set.
-    LlvmText,
     /// Wasm-text prediction: only the modeled text/scalar parse/render subset.
     WasmText,
     /// Binary Wasm prediction, sharing the Wasm-text rule without checking encoding.
@@ -333,7 +331,6 @@ impl ConversioCoverageTarget {
             Self::TypeScript => "ts",
             Self::Go => "go",
             Self::Faber => "faber",
-            Self::LlvmText => "llvm-text",
             Self::WasmText => "wasm-text",
             Self::Wasm => "wasm",
             Self::WgslText => "wgsl-text",
@@ -348,7 +345,6 @@ impl ConversioCoverageTarget {
         Self::TypeScript,
         Self::Go,
         Self::Faber,
-        Self::LlvmText,
         Self::WasmText,
         Self::Wasm,
         Self::WgslText,
@@ -411,13 +407,6 @@ pub fn classify_conversio_coverage(
             // Printing the conversion syntax requires no target coercion arm;
             // all pairs surviving this module's rejection model use that path.
             ConversioCoverage::Dedicated
-        }
-        ConversioCoverageTarget::LlvmText => {
-            if mir_llvm_text_lowers_conversio(src, tgt) {
-                ConversioCoverage::Dedicated
-            } else {
-                ConversioCoverage::NotEmitted
-            }
         }
         // Text and binary Wasm share the same family prediction; encoding
         // constraints are not represented by a conversion cell.
@@ -858,40 +847,6 @@ fn go_family_unrepresentable(family: ConversioTypeFamily) -> bool {
 // representation is present (Dedicated) or absent (NotEmitted). This table does
 // not lower HIR to MIR, validate MIR, or invoke the selected emitter.
 // ===========================================================================
-
-/// LLVM-text value-family allow-list used by the coarse pair prediction.
-/// This only models representations; it does not inspect a concrete conversion
-/// intrinsic or establish that every pair of admitted families has a runtime call.
-fn mir_llvm_text_representable(family: ConversioTypeFamily) -> bool {
-    use ConversioTypeFamily::{
-        Ascii, Bivalens, Copia, Fractus, Instans, Intervallum, Lista, Numerus, Octeti, Regex, Sparsa, Tabula, Tensor,
-        Textus, Valor,
-    };
-    matches!(
-        family,
-        Numerus
-            | Fractus
-            | Bivalens
-            | Textus
-            | Ascii
-            | Octeti
-            | Regex
-            | Instans
-            | Valor
-            | Lista
-            | Tabula
-            | Copia
-            | Intervallum
-            | Tensor
-            | Sparsa
-    )
-}
-
-/// Predict dedicated when both LLVM-text families have modeled representations.
-/// The semantic rejection filter must run before this intentionally coarse test.
-fn mir_llvm_text_lowers_conversio(src: ConversioTypeFamily, tgt: ConversioTypeFamily) -> bool {
-    mir_llvm_text_representable(src) && mir_llvm_text_representable(tgt)
-}
 
 /// Conservative Wasm text/scalar subset, shared by text and binary columns.
 /// Only text-to-integer/float and integer/float/boolean-to-text are modeled.

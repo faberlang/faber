@@ -596,7 +596,6 @@ pub fn generate_from_analyzed_with_host(
         Target::HirFhir => Err(hir_fhir_requires_emit_workflow()),
         Target::MirStepper
         | Target::MirWasm
-        | Target::MirLlvm
         | Target::MirClif
         | Target::MirAmd
         | Target::MirMetal

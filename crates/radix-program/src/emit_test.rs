@@ -558,7 +558,6 @@ entry = "main.fab"
         Target::HirHaskell,
         Target::HirC,
         Target::HirSwift,
-        Target::MirLlvm,
         Target::MirSexp,
         Target::MirWgsl,
     ];

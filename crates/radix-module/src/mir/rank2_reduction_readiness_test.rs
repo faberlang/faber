@@ -8,9 +8,8 @@
 use super::*;
 use crate::codegen::Target;
 use crate::mir::{
-    InferenceBlockerKind, InferenceBlockerStatus, TensorOperationFloorStatus, TensorOperationFloorTarget,
-    TensorPlacementFacet, TensorPlacementStatus, TensorSystemsTarget, TensorSystemsTargetStatus,
-    inference_blocker_rows, tensor_operation_floor_rows, tensor_placement_policy_rows, tensor_systems_target_rows,
+    InferenceBlockerKind, InferenceBlockerStatus, TensorPlacementFacet, TensorPlacementStatus, TensorSystemsTarget,
+    TensorSystemsTargetStatus, inference_blocker_rows, tensor_placement_policy_rows, tensor_systems_target_rows,
 };
 use crate::services::{TargetCommandSurface, target_capabilities_for_surface};
 
@@ -56,30 +55,6 @@ fn wgsl_rows_match_native_systems_checked_debt() {
     }
 
     let capabilities = target_capabilities_for_surface(TargetCommandSurface::Radix, Target::MirWgsl);
-    assert!(capabilities.build);
-    assert!(!capabilities.run);
-    assert!(!capabilities.package);
-}
-
-#[cfg(feature = "mir-llvm")]
-#[test]
-fn llvm_rows_match_import_probe_only_operation_floor() {
-    for family in [
-        TensorOperationFloorFamily::Rank2MatMul,
-        TensorOperationFloorFamily::Reductions,
-    ] {
-        let row = row_for(family, Rank2ReductionReadinessPath::LlvmText);
-        assert_eq!(row.status, Rank2ReductionReadinessStatus::RuntimeImportOnly);
-
-        assert!(tensor_operation_floor_rows().iter().any(|floor_row| {
-            floor_row.family == family
-                && floor_row.target == TensorOperationFloorTarget::LlvmText
-                && floor_row.status == TensorOperationFloorStatus::ImportProbeOnly
-        }));
-        assert!(row.gap.contains("import/probe"));
-    }
-
-    let capabilities = target_capabilities_for_surface(TargetCommandSurface::Radix, Target::MirLlvm);
     assert!(capabilities.build);
     assert!(!capabilities.run);
     assert!(!capabilities.package);

@@ -164,15 +164,6 @@ fn sexp_integer_power_traps_through_the_panic_intrinsic() {
     );
 }
 
-#[cfg(feature = "mir-llvm")]
-#[test]
-fn llvm_integer_power_carries_the_trap_message() {
-    let crate::Output::LlvmText(out) = compile(Target::MirLlvm, INTEGER_POW) else {
-        panic!("expected LLVM output");
-    };
-    assert!(out.code.contains("integer power failed: negative exponent"), "{}", out.code);
-}
-
 #[cfg(feature = "mir-wasm")]
 #[test]
 fn wasm_integer_power_carries_the_trap_message() {

@@ -804,7 +804,6 @@ impl From<codegen::CodegenError> for SpannedCodegenError {
 // Keep the unavailable-target helper when an independently gated dispatch arm
 // can need it; enabling other text emitters does not enable every target row.
 #[cfg(any(
-    not(feature = "mir-llvm"),
     not(feature = "mir-metal"),
     not(feature = "mir-sexp"),
     not(feature = "mir-basic"),
@@ -943,7 +942,6 @@ fn compile_codegen_error(
 /// package-image, scene, and FHIR targets return route-specific refusals.
 /// MIR routes can extend analysis arenas before lowering; HIR routes borrow
 /// the coherent codegen view. Nothing is written to disk here.
-#[cfg_attr(not(feature = "mir-llvm"), allow(unused_variables))]
 fn generate_output(
     target: Target,
     analysis: &mut AnalyzedModule,
@@ -1000,15 +998,6 @@ fn generate_output(
         }
         #[cfg(not(feature = "mir-wasm"))]
         Target::MirWasm => Err(unavailable_target_spanned(Target::MirWasm)),
-        #[cfg(feature = "mir-llvm")]
-        Target::MirLlvm => {
-            // The LLVM text target lowers the modular-word family
-            // (modulus<u8|u16|u32|u64>) as unsigned integral scalars. All
-            // other unsupported targets keep the gate.
-            generate_llvm_text_output(analysis, no_fuse, device_mode)
-        }
-        #[cfg(not(feature = "mir-llvm"))]
-        Target::MirLlvm => Err(unavailable_target_spanned(Target::MirLlvm)),
         #[cfg(feature = "mir-clif")]
         Target::MirClif => generate_clif_output(analysis, no_fuse, device_mode, clif_engine),
         #[cfg(not(feature = "mir-clif"))]
@@ -1282,50 +1271,6 @@ fn merged_target_entry_roles(
 #[cfg(feature = "mir-core")]
 fn imported_entry_error_spanned(error: &radix_mir::device::MirImportedEntryError) -> SpannedCodegenError {
     SpannedCodegenError { message: error.message(), args: vec![DiagnosticArg::new("issue", error.issue())], span: None }
-}
-
-/// Lower validated MIR and select host or host-partition LLVM text emission.
-///
-/// Imported entry roles join local roles before selection. Host partitions retain
-/// the complete visibility metadata required for launch admission.
-#[cfg(feature = "mir-llvm")]
-fn generate_llvm_text_output(
-    analysis: &mut AnalyzedModule,
-    no_fuse: bool,
-    device_mode: DeviceMode,
-) -> Result<crate::Output, SpannedCodegenError> {
-    prepare_mir_lowering_interner(analysis);
-    let local_device_roles = crate::mir::device_entry_roles_from_hir(&analysis.hir, &analysis.interner);
-    let mir = lower_mir_with_context_for_target(analysis, no_fuse, device_mode)?;
-    // KPC-EMIT target-role handoff: the merged map (local entries plus
-    // concrete imported registrations) is what the text paths consume, so
-    // an import-only device package no longer reports the zero-entry red.
-    let device_roles =
-        merged_target_entry_roles(local_device_roles, &mir).map_err(|error| imported_entry_error_spanned(&error))?;
-    // Default LLVM emission is a CPU module. With device roles it must emit
-    // a host partition, not device bodies masquerading as CPU functions.
-    let code = if device_roles.is_empty() {
-        crate::mir::emit_llvm_text_probe(crate::mir::LlvmEmitRequest {
-            ..crate::mir::LlvmEmitRequest::new(&mir.validated, &mir.interner)
-        })
-        .map_err(llvm_text_codegen_error)?
-    } else {
-        // This route supplies no additional effect-crossing legality facts;
-        // the gate can only reject from the MIR and metadata it receives.
-        // The partition constructor admits named entries from explicit
-        // visibility metadata, not the HIR role map. Dropping source rows
-        // would leave their host calls without a prepared region. Private
-        // helpers remain excluded by the constructor's entry-role gate.
-        crate::mir::emit_llvm_text_probe(crate::mir::LlvmEmitRequest {
-            device_roles: Some(device_roles),
-            device_function_metadata: Some(mir.device_function_metadata.clone()),
-            host_partition: true,
-            host_partition_legality: crate::mir::device_semantics::DeviceLegalityFacts::default(),
-            ..crate::mir::LlvmEmitRequest::new(&mir.validated, &mir.interner)
-        })
-        .map_err(llvm_text_codegen_error)?
-    };
-    Ok(crate::Output::LlvmText(crate::LlvmTextOutput { code }))
 }
 
 /// Resolve contract metadata before lowering, then return deployment and runtime bytes.
@@ -1936,20 +1881,6 @@ fn wasm_text_codegen_error(error: crate::mir::MirWasmTextProbeError) -> codegen:
         args: vec![
             DiagnosticArg::new("issue", error.issue),
             DiagnosticArg::new("shape", error.shape),
-        ],
-    }
-}
-
-/// Preserve the LLVM emitter's category, shape, and detail in the codegen envelope.
-#[cfg(feature = "mir-llvm")]
-#[cfg(feature = "mir-core")]
-fn llvm_text_codegen_error(error: crate::mir::MirLlvmTextProbeError) -> codegen::CodegenError {
-    codegen::CodegenError {
-        message: error.message,
-        args: vec![
-            DiagnosticArg::new("category", error.category),
-            DiagnosticArg::new("shape", error.shape),
-            DiagnosticArg::new("detail", error.detail),
         ],
     }
 }
@@ -3334,7 +3265,6 @@ fn collect_target_policy_diagnostics(target: Target, program: &Program, name: &s
         | Target::MirStepper
         | Target::MirFmirBinary
         | Target::MirFmir
-        | Target::MirLlvm
         | Target::MirClif
         | Target::MirAmd
         | Target::MirMetal

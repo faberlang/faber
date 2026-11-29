@@ -10,7 +10,6 @@ fn use_package_compiler_keeps_rust_and_metal_fab_on_package_path() {
     assert!(use_package_compiler(Target::HirFhir, fab, false));
     assert!(use_package_compiler(Target::MirMetal, fab, false));
     assert!(!use_package_compiler(Target::MirWgsl, fab, false));
-    assert!(!use_package_compiler(Target::MirLlvm, fab, false));
     assert!(!use_package_compiler(Target::HirTypeScript, fab, false));
     // A plain lone file (here: no such file on disk, so no import to declare)
     // keeps the single-file `clif` and `c` routes; only an import-declaring

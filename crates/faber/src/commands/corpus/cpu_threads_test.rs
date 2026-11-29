@@ -34,7 +34,7 @@ fn interpreter_cpu_pin_is_inherited_by_external_target_sweeps() {
 #[test]
 fn inherited_cpu_thread_pins_fall_back_on_targets_without_sweeps() {
     let manifest = format!("{CASE}\n[targets.interpreter]\nengine = 'cpu'\nthreads = [2]\n");
-    for target in ["rust", "canonical", "gpu", "roundtrip", "mir"] {
+    for target in ["rust", "canonical", "roundtrip", "mir"] {
         let case = parse_with_target(&manifest, target)
             .unwrap_or_else(|error| panic!("inherited CPU pin should not block {target}: {error}"));
         assert_eq!(case.target.engine, None, "target {target}");
@@ -44,7 +44,7 @@ fn inherited_cpu_thread_pins_fall_back_on_targets_without_sweeps() {
 
 #[test]
 fn explicit_cpu_thread_pins_are_rejected_on_targets_without_sweeps() {
-    for target in ["rust", "canonical", "gpu", "roundtrip", "mir"] {
+    for target in ["rust", "canonical", "roundtrip", "mir"] {
         let manifest = format!("{CASE}\n[targets.{target}]\nengine = 'cpu'\nthreads = [2]\n");
         let error = match parse_with_target(&manifest, target) {
             Ok(_) => panic!("unsupported target must reject an explicit CPU sweep"),

@@ -30,8 +30,6 @@ mod external;
 #[path = "corpus/file_oracle_test.rs"]
 mod file_oracle_test;
 mod fixture;
-#[cfg(feature = "mir-llvm")]
-mod gpu;
 #[cfg(test)]
 #[path = "corpus_runner_test.rs"]
 mod runner_test;
@@ -55,7 +53,7 @@ use crate::cli::CorpusArgs;
 use faber_cli::exit_status;
 use faber_cli::package;
 use fixture::{Fixture, Golden, InputSections, read_input_sections, stdin_stream};
-#[cfg(any(not(feature = "hir-rust"), not(feature = "mir-llvm")))]
+#[cfg(not(feature = "hir-rust"))]
 use radix::module::codegen::Target;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -177,9 +175,9 @@ struct SuiteTarget {
     /// Named executable providing the target runtime, checked on PATH before cases run.
     runtime_tool: Option<String>,
     /// Execution shape the `external` lane takes: `external` (the default),
-    /// `build`, `emit`, `roundtrip`, `mir` or `none`. The `gpu` lane instead
-    /// requires `mode = "gpu"`. The lane validates the rest of the recipe
-    /// against the mode (for example `external` needs `extension` and `run`).
+    /// `build`, `emit`, `roundtrip`, `mir` or `none`. The lane validates the
+    /// rest of the recipe against the mode (for example `external` needs
+    /// `extension` and `run`).
     mode: Option<String>,
     /// Emitter name handed to `faber emit -t <emit>` to produce the case source.
     emit: Option<String>,
@@ -735,21 +733,6 @@ pub(super) fn cmd_corpus(args: &CorpusArgs) {
             return;
         }
     }
-    if args.target == "gpu" {
-        #[cfg(not(feature = "mir-llvm"))]
-        package::target_gate::exit_target_not_in_this_build(Target::MirLlvm);
-        #[cfg(feature = "mir-llvm")]
-        {
-            gpu::execute(
-                &suite.cases,
-                &input,
-                library_home.as_deref(),
-                discover_ms,
-                started,
-            );
-            return;
-        }
-    }
     if args.target == "clif-jit" {
         #[cfg(not(feature = "mir-clif"))]
         fail_unavailable("clif-jit corpus target requires a faber build with feature `mir-clif`");
@@ -1236,13 +1219,6 @@ fn load_suite(root: &Path, target: &str) -> Result<LoadedSuite, SuiteError> {
         if let Some(runtime_tool) = recipe.runtime_tool.as_deref() {
             standard_targets::require_runtime_tool(runtime_tool)
                 .map_err(|message| SuiteError::with_status(exit_status::UNAVAILABLE, message))?;
-        }
-        // The gpu lane is not recipe-driven in the external sense; its mode
-        // exists to pin that the suite really means the GPU executor.
-        if target == "gpu" && recipe.mode.as_deref() != Some("gpu") {
-            return Err("gpu target requires [targets.gpu] mode = \"gpu\""
-                .to_owned()
-                .into());
         }
         // An embedded_only suite runs the Rust lanes against the runtime
         // compiled into this binary (a self-contained checkout): it must not
@@ -1736,7 +1712,7 @@ fn resolve_case(
     }
     if !matches!(
         target,
-        "interpreter" | "clif-jit" | "rust" | "canonical" | "gpu" | "roundtrip" | "mir"
+        "interpreter" | "clif-jit" | "rust" | "canonical" | "roundtrip" | "mir"
     ) && let Some(mut interpreter_pin) = interpreter_pin
         && interpreter_pin.engine.as_deref() == Some("cpu")
     {
@@ -1810,7 +1786,7 @@ fn resolve_case(
     if expectation.threads.is_some()
         && matches!(
             target,
-            "clif-jit" | "rust" | "canonical" | "gpu" | "roundtrip" | "mir"
+            "clif-jit" | "rust" | "canonical" | "roundtrip" | "mir"
         )
     {
         return Err(format!(
@@ -1832,7 +1808,7 @@ fn resolve_case(
         check_only: base_values.check_only.unwrap_or(false),
     });
     if !single_file
-        && !matches!(target, "roundtrip" | "mir" | "gpu")
+        && !matches!(target, "roundtrip" | "mir")
         && !expectation.rejects
         && expect.as_ref().is_some_and(|item| {
             item.stdout.is_none()

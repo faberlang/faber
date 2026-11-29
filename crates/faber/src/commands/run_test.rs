@@ -1821,7 +1821,7 @@ fn amd_is_a_device_choice_on_the_command_line() {
     };
     assert_eq!(args.device, Some(DeviceChoice::Amd));
     assert_eq!(DeviceChoice::Amd.spelling(), "amd");
-    assert_eq!(DeviceChoice::Amd.run_target_spelling(), Some("llvm-text"));
+    assert_eq!(DeviceChoice::Amd.run_target_spelling(), None);
     assert_eq!(
         DeviceChoice::from_spelling(DeviceChoice::Amd.spelling()),
         Some(DeviceChoice::Amd)

@@ -24,7 +24,6 @@ fn small_build_compiles_no_device_runtime_surface() {
     // The gated dependency classes are all off in the small build.
     assert!(!cfg!(feature = "device-runtime"));
     assert!(!cfg!(feature = "mir-metal"));
-    assert!(!cfg!(feature = "mir-llvm"));
     assert!(!cfg!(feature = "kir-amdgcn"));
 }
 

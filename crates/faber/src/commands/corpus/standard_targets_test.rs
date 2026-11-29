@@ -66,7 +66,7 @@ fn a_non_standard_target_has_no_default_recipe() {
 
 #[test]
 fn standard_mode_targets_carry_only_their_mode() {
-    for (target, mode) in [("roundtrip", "roundtrip"), ("mir", "mir"), ("gpu", "gpu")] {
+    for (target, mode) in [("roundtrip", "roundtrip"), ("mir", "mir")] {
         let recipe = default_recipe_in(target, None, None)
             .expect("no error")
             .unwrap_or_else(|| panic!("{target} default"));
@@ -89,22 +89,6 @@ fn wasm_default_recipe_assembles_then_runs_on_the_repository_node_host() {
     assert!(
         recipe.mode.is_none(),
         "wasm cases must execute, not stop at build"
-    );
-}
-
-#[test]
-fn llvm_default_recipe_assembles_the_emitted_module_without_running_it() {
-    let recipe = default_recipe_in("llvm", None, None)
-        .expect("no error")
-        .expect("llvm default");
-    assert_eq!(recipe.runtime_tool.as_deref(), Some("llvm-as"));
-    assert_eq!(recipe.mode.as_deref(), Some("build"));
-    assert_eq!(recipe.emit.as_deref(), Some("llvm-text"));
-    assert_eq!(recipe.extension.as_deref(), Some("ll"));
-    assert_eq!(recipe.build, ["llvm-as", "{source}", "-o", "{artifact}"]);
-    assert!(
-        recipe.run.is_empty(),
-        "the retired host runtime leaves no execution step"
     );
 }
 

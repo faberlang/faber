@@ -1075,7 +1075,6 @@ pub fn analyze_with_cli(
             config.target,
             Target::MirStepper
                 | Target::MirWasm
-                | Target::MirLlvm
                 | Target::MirClif
                 | Target::MirEvm
                 | Target::MirAmd

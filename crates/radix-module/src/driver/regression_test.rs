@@ -2057,49 +2057,6 @@ fn hir_smoke_regression_guard_typescript_rejects_mangled_emit() {
 // ── tensor-returning calls in itera loops (SEM010 gate) ──
 
 /// SEM010 regression pin: a `functio` returning `tensor<f32, [2,2]>` may be
-/// called inside an `itera` body. The training exempla used to inline the
-/// forward pass because calling a tensor-returning function inside a loop was
-/// rejected by the then-current compiler (`SEM010`). The restriction no longer
-/// exists; this test pins the positive behavior so the gate stays open and a
-/// factored `forward` call remains legal inside a training loop.
-#[cfg(feature = "mir-llvm")]
-#[test]
-fn tensor_returning_function_call_in_for_loop_compiles() {
-    let source = r"
-functio forward(
-    tensor<f32, [2,2]> input,
-    tensor<f32, [2,2]> weight,
-    tensor<f32, [2,2]> bias
-) → tensor<f32, [2,2]> {
-    sit tensor<f32, [2,2]> prediction ← input.matmul(weight)
-    redde prediction + bias
-}
-
-incipit {
-    sit lista<f32> flat ← [1.0, 2.0, 3.0, 4.0]
-    sit tensor<f32, [2,2]> x ← flat ↦ tensor<f32, [2,2]>
-    sit tensor<f32, [2,2]> w ← flat ↦ tensor<f32, [2,2]>
-    sit tensor<f32, [2,2]> b ← flat ↦ tensor<f32, [2,2]>
-    sit numerus steps ← 2
-    itera ab 0‥steps sit step {
-        sit tensor<f32, [2,2]> pred ← forward(x, w, b)
-        nota pred
-    }
-}
-";
-    let result = compile(
-        &test_session_la(Target::MirLlvm),
-        "loop_call.fab",
-        source,
-        ModuleCompileRequest::default(),
-    );
-    assert!(
-        result.success(),
-        "tensor-returning function call inside itera body should compile; diagnostics: {:?}",
-        result.diagnostics
-    );
-}
-
 #[test]
 fn recovered_parse_co_reports_parse_and_semantic_errors() {
     // em-u3 continuation at the driver entry: a module whose parse recovers

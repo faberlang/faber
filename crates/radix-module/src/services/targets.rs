@@ -20,7 +20,7 @@
 /// interpreter is not a source-emission row. The service test
 /// `discoverable_targets_equal_universe_minus_hidden` pins those three exclusions against the
 /// target universe so a new variant cannot silently disappear from discovery.
-const DISCOVERABLE_TARGET_ROWS: [crate::codegen::Target; 23] = [
+const DISCOVERABLE_TARGET_ROWS: [crate::codegen::Target; 22] = [
     crate::codegen::Target::HirRust,
     crate::codegen::Target::MirFmir,
     crate::codegen::Target::MirFmirBinary,
@@ -36,7 +36,6 @@ const DISCOVERABLE_TARGET_ROWS: [crate::codegen::Target; 23] = [
     crate::codegen::Target::HirOdin,
     crate::codegen::Target::HirC,
     crate::codegen::Target::MirWasm,
-    crate::codegen::Target::MirLlvm,
     crate::codegen::Target::MirClif,
     crate::codegen::Target::MirMetal,
     crate::codegen::Target::MirWgsl,
@@ -112,7 +111,7 @@ pub fn target_extension(target: crate::codegen::Target) -> &'static str {
         crate::codegen::Target::HirOdin => "odin",
         crate::codegen::Target::HirC => "c",
         crate::codegen::Target::MirWasm => "wat",
-        crate::codegen::Target::MirLlvm | crate::codegen::Target::MirAmd => "ll",
+        crate::codegen::Target::MirAmd => "ll",
         crate::codegen::Target::MirClif => "o",
         crate::codegen::Target::MirMetal => "metal",
         crate::codegen::Target::MirWgsl => "wgsl",
@@ -273,13 +272,6 @@ fn radix_target_capabilities(target: crate::codegen::Target) -> TargetCapabiliti
             package: false,
             note: "supported MIR-backed WAT emit (fail-closed subset); binary conversion via external wat2wasm/wasm-tools; external host + faber_* imports; not faber run/package",
         },
-        crate::codegen::Target::MirLlvm => TargetCapabilities {
-            check: true,
-            build: true,
-            run: false,
-            package: false,
-            note: "supported MIR-backed LLVM IR staging (fail-closed subset); external toolchain verify/link; not native codegen or package runtime",
-        },
         crate::codegen::Target::MirClif => TargetCapabilities {
             check: true,
             build: true,
@@ -424,20 +416,13 @@ fn faber_target_capabilities(target: crate::codegen::Target) -> TargetCapabiliti
         // target-specific text emitters. These rows describe the runtime
         // surface: `faber run --device <metal|cuda>` on the package source
         // (the FMIR image runner refuses an explicit device);
-        // `-t metal-text` / `-t llvm-text` remain emit-only.
+        // `-t metal-text` remains emit-only.
         crate::codegen::Target::MirMetal => TargetCapabilities {
             check: true,
             build: true,
             run: false,
             package: true,
             note: "Metal device execution via `faber run --device metal` (in process, Apple GPUs); `-t metal-text` remains emit-only",
-        },
-        crate::codegen::Target::MirLlvm => TargetCapabilities {
-            check: true,
-            build: true,
-            run: false,
-            package: true,
-            note: "CUDA device execution via `faber run --device cuda` (in process through the NVIDIA driver; PTX printed from KIR by the KIR PTX printer and JIT-compiled at run time); `-t llvm-text` remains emit-only",
         },
         crate::codegen::Target::HirRust => capabilities,
         _ => {

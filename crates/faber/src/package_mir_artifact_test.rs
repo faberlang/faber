@@ -1159,59 +1159,6 @@ main {
     assert!(reached);
 }
 
-#[cfg(feature = "mir-llvm")]
-#[test]
-#[ignore = "assembles the emitted package IR with an external llvm-as; manual verifier proof"]
-fn package_mir_json_corpus_emits_verifier_valid_llvm() {
-    assert_package_corpus_llvm_smoke("reference/type/json/json.fab", "package-json-corpus");
-}
-
-#[cfg(feature = "mir-llvm")]
-#[test]
-#[ignore = "assembles the emitted package IR with an external llvm-as; manual verifier proof"]
-fn package_mir_stage4b_instans_emits_verifier_valid_llvm() {
-    assert_package_corpus_llvm_smoke(
-        "reference/keyword/instans/instans.fab",
-        "package-stage4b-instans",
-    );
-}
-
-#[cfg(feature = "mir-llvm")]
-fn assert_package_corpus_llvm_smoke(relative: &str, label: &str) {
-    let entry = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../corpus")
-        .join(relative);
-    let emitted = with_lowered_package_mir(&Config::default(), &entry, |lowered| {
-        let interner = lowered
-            .validated
-            .validation()
-            .interner
-            .as_interner()
-            .expect("package MIR carries interner");
-        radix::module::mir::emit_llvm_text_probe(radix::module::mir::LlvmEmitRequest::new(
-            &lowered.validated,
-            interner,
-        ))
-    })
-    .expect("corpus package lowers to MIR")
-    .expect("corpus package emits LLVM");
-
-    let dir = test_temp_dir(label);
-    let llvm_path = dir.join("module.ll");
-    fs::write(&llvm_path, emitted).expect("write package corpus LLVM");
-    let output = Command::new("llvm-as")
-        .arg(&llvm_path)
-        .arg("-o")
-        .arg(llvm_path.with_extension("bc"))
-        .output()
-        .expect("run llvm-as");
-    assert!(
-        output.status.success(),
-        "llvm-as rejected package corpus {relative}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-}
-
 #[test]
 fn package_mir_cli_root_text_operand_preserves_literal_backslashes() {
     let dir = test_temp_dir("package-mir-cli-operand-escape");

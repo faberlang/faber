@@ -68,10 +68,6 @@ pub enum FaberCliTarget {
     #[value(name = "wasm-text", alias = "wat", alias = "wasm")]
     MirWasm,
 
-    /// Experimental MIR-backed LLVM text target.
-    #[value(name = "llvm-text", alias = "llvm-ir", alias = "llvm")]
-    MirLlvm,
-
     /// Experimental MIR-backed Metal Shading Language source probe.
     #[value(name = "metal-text", alias = "metal")]
     MirMetal,
@@ -166,7 +162,6 @@ impl FaberCliTarget {
             FaberCliTarget::HirOdin => Target::HirOdin,
             FaberCliTarget::HirC => Target::HirC,
             FaberCliTarget::MirWasm => Target::MirWasm,
-            FaberCliTarget::MirLlvm => Target::MirLlvm,
             FaberCliTarget::MirMetal => Target::MirMetal,
             FaberCliTarget::MirWgsl => Target::MirWgsl,
             FaberCliTarget::MirSexp => Target::MirSexp,
@@ -312,9 +307,6 @@ pub fn compiled_features() -> BTreeSet<&'static str> {
     }
     if cfg!(feature = "mir-wasm") {
         compiled.insert("mir-wasm");
-    }
-    if cfg!(feature = "mir-llvm") {
-        compiled.insert("mir-llvm");
     }
     if cfg!(feature = "mir-evm") {
         compiled.insert("mir-evm");

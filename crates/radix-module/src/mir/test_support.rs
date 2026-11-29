@@ -129,16 +129,6 @@ pub fn compile_wgsl_text(source: &str) -> Result<String, String> {
     compile_wgsl_text_output(source).map(|output| output.code)
 }
 
-/// Compile as `llvm.fab` in a Latin-reader session and require LLVM text output.
-///
-/// # Panics
-/// Panics if `compile_target_text` cannot extract LLVM text; includes diagnostic facts.
-#[cfg(feature = "mir-llvm")]
-#[must_use]
-pub fn compile_llvm_text(source: &str) -> String {
-    compile_target_text_or_panic(Target::MirLlvm, "llvm.fab", source)
-}
-
 /// Compile as `wasm.fab` in a Latin-reader session and require WAT output, without encoding it.
 ///
 /// # Panics
@@ -182,8 +172,6 @@ fn target_code(target: Target, output: Option<Output>) -> Option<String> {
         (Target::MirWgsl, Output::WgslText(output)) => Some(output.code),
         #[cfg(feature = "mir-wasm")]
         (Target::MirWasm, Output::WasmText(output)) => Some(output.code),
-        #[cfg(feature = "mir-llvm")]
-        (Target::MirLlvm, Output::LlvmText(output)) => Some(output.code),
         _ => None,
     }
 }

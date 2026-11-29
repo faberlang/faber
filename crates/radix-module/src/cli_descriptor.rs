@@ -1,9 +1,8 @@
 //! Encode normalized CLI metadata as a versioned, target-neutral `FCLI` descriptor.
 //!
 //! The input is an admitted `CliProgram`, not syntax or HIR. The encoder owns byte
-//! layout; the consuming host runtime owns argv parsing and decoding. With `mir-llvm`,
-//! this file also builds ordered argument-record metadata for emitted adapter code.
-//! Neither path performs semantic analysis, evaluates defaults, or parses argv.
+//! layout; the consuming host runtime owns argv parsing and decoding.
+//! It does not perform semantic analysis, evaluate defaults, or parse argv.
 //
 // Narrow wire prefixes are part of the existing layout, not checked conversions.
 // Callers must bound values before encoding; CLI extraction does not enforce these
@@ -54,8 +53,6 @@
 //! writes presence followed by a zero-length string. Empty vectors write zero counts.
 
 use crate::cli::{CliCommand, CliDefault, CliExit, CliMode, CliOperand, CliOption, CliProgram, CliType};
-#[cfg(feature = "mir-llvm")]
-use radix_mir_llvm::{CliAdapterField, CliAdapterPlan, CliRecordFunction};
 
 /// Current static CLI descriptor version.
 ///
@@ -258,99 +255,6 @@ fn cli_type_tag(ty: &CliType) -> u8 {
         CliType::ListaTextus => tags::LISTA_TEXTUS,
         CliType::ListaNumerus => tags::LISTA_NUMERUS,
     }
-}
-
-/// Build the static CLI adapter plan for the LLVM emitter: the serialized
-/// descriptor plus the per-function record surfaces (entry first, then
-/// commands in descriptor order) the emitted adapter seeds from the runtime
-/// typed value table.
-///
-/// The plan crosses into the `mir-llvm` leaf, which embeds the descriptor
-/// bytes as a constant and generates the adapter that fills each record
-/// from the runtime's parsed argv values. Only commands with an
-/// `argumenta` binding carry a record surface; dispatch-only commands stay
-/// out of the record plan. The entry record is always present, even with no fields;
-/// its `function: None` denotes the entry, not a missing analysis result. All commands
-/// remain in the dispatch-symbol vector in descriptor order, including those omitted
-/// from record initialization.
-///
-/// Function and binding symbols are copied without re-interning; they must match
-/// the consuming MIR metadata's interner. Fields are global-then-local options,
-/// followed by global-then-local operands, matching argument-record construction in
-/// semantic lowering. This pure builder validates neither symbols nor field types
-/// and inherits `serialize_cli_descriptor`'s admission and wire-size preconditions.
-#[cfg(feature = "mir-llvm")]
-#[must_use]
-pub fn build_cli_adapter_plan(program: &CliProgram) -> CliAdapterPlan {
-    let mut record_functions = Vec::with_capacity(program.commands.len() + 1);
-    // Entry record surface: global + root-local options then operands, in the
-    // same order `incipit_args_type` builds the entry record type.
-    record_functions.push(CliRecordFunction {
-        function: None,
-        fields: cli_record_fields(
-            program.global_options.iter().chain(program.options.iter()),
-            program
-                .global_operands
-                .iter()
-                .chain(program.operands.iter()),
-        ),
-    });
-    for command in &program.commands {
-        // Only commands with an `argumenta` binding carry a record surface;
-        // dispatch-only commands stay out of the record plan.
-        if command.args_binding.is_some() {
-            record_functions.push(CliRecordFunction {
-                function: Some(command.function_symbol),
-                fields: cli_record_fields(
-                    program.global_options.iter().chain(command.options.iter()),
-                    program
-                        .global_operands
-                        .iter()
-                        .chain(command.operands.iter()),
-                ),
-            });
-        }
-    }
-    CliAdapterPlan {
-        descriptor: serialize_cli_descriptor(program),
-        subcommand: program.mode == CliMode::Subcommand,
-        commands: program
-            .commands
-            .iter()
-            .map(|command| command.function_symbol)
-            .collect(),
-        record_functions,
-    }
-}
-
-/// Match semantic argument-record field order rather than descriptor list order.
-/// Options without defaults that are not flags use an optional carrier; their
-/// `list` bit is always false here. Operands are never marked optional, and their
-/// `list` bit is set for a rest capture or either explicitly listed CLI list type.
-/// These are adapter conventions, not a fresh derivation from semantic field types.
-#[cfg(feature = "mir-llvm")]
-fn cli_record_fields<'a>(
-    options: impl Iterator<Item = &'a CliOption> + 'a,
-    operands: impl Iterator<Item = &'a CliOperand> + 'a,
-) -> Vec<CliAdapterField> {
-    let mut fields = Vec::new();
-    for option in options {
-        fields.push(CliAdapterField {
-            name: option.binding_symbol,
-            ty: cli_type_tag(&option.ty),
-            optional: option.default.is_none() && !option.flag,
-            list: false,
-        });
-    }
-    for operand in operands {
-        fields.push(CliAdapterField {
-            name: operand.binding_symbol,
-            ty: cli_type_tag(&operand.ty),
-            optional: false,
-            list: operand.rest || matches!(operand.ty, CliType::ListaTextus | CliType::ListaNumerus),
-        });
-    }
-    fields
 }
 
 /// Byte-append encoder for the descriptor; every method writes exactly one

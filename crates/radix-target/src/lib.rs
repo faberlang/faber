@@ -92,10 +92,6 @@ pub enum Target {
     /// The artifact is WAT, not a Wasm binary; binary conversion needs a separate tool step.
     MirWasm,
 
-    /// LLVM IR text from lowered MIR (`llvm-text`), for a supported subset.
-    /// Emission alone neither links nor executes the program.
-    MirLlvm,
-
     /// Cranelift host-native output (`clif`), including object and JIT driver paths.
     /// Object output is relocatable; the product links it against the `runtime/clif` archive.
     MirClif,
@@ -203,7 +199,6 @@ impl Target {
             Target::HirFaber => "faber",
             Target::HirFhir => "fhir",
             Target::MirWasm => "wasm-text",
-            Target::MirLlvm => "llvm-text",
             Target::MirClif => "clif",
             Target::MirAmd => "amd",
             Target::MirMetal => "metal-text",
@@ -332,8 +327,7 @@ impl Target {
     /// Semantic checks compare annotation words exactly against this slice, without locale,
     /// case, or feature conversion. Source targets also expose these aliases to native imports.
     /// This table is not the canonical parser or a universal CLI alias list; order need not put
-    /// the canonical word first. The LLVM text and host targets intentionally share all LLVM
-    /// aliases so the same annotation applies to both routes.
+    /// the canonical word first.
     #[must_use]
     pub fn availability_spellings(self) -> &'static [&'static str] {
         match self {
@@ -352,7 +346,6 @@ impl Target {
             Target::HirC => &["c"],
             Target::HirFhir => &["fhir"],
             Target::MirWasm => &["wasm", "wasm-text", "wat"],
-            Target::MirLlvm => &["llvm", "llvm-text"],
             Target::MirClif => &["clif", "cranelift"],
             Target::MirMetal => &["metal", "metal-text"],
             Target::MirAmd => &["amd"],
@@ -389,7 +382,6 @@ impl Target {
         Target::HirFaber,
         Target::HirFhir,
         Target::MirWasm,
-        Target::MirLlvm,
         Target::MirClif,
         Target::MirAmd,
         Target::MirMetal,
@@ -539,11 +531,11 @@ impl Target {
 
     /// Return this crate's Cargo marker feature for a gated target.
     ///
-    /// `Some(name)` names the required marker whether or not it is enabled. LLVM text and host
-    /// share `mir-llvm`. `None` means ungated here: the interpreter, the AMD row (its emitter
-    /// leaf is deleted, so no feature names it), and the runner-artifact identities. It does not
-    /// mean no product feature is required; package artifacts can still require `runner` in the
-    /// product. This method does not test features or load a backend.
+    /// `Some(name)` names the required marker whether or not it is enabled. `None` means ungated
+    /// here: the interpreter, the AMD row (its emitter leaf is deleted, so no feature names it),
+    /// and the runner-artifact identities. It does not mean no product feature is required;
+    /// package artifacts can still require `runner` in the product. This method does not test
+    /// features or load a backend.
     #[must_use]
     pub fn required_feature(self) -> Option<&'static str> {
         match self {
@@ -566,7 +558,6 @@ impl Target {
             Target::MirEvm => Some("mir-evm"),
             Target::MirWasm => Some("mir-wasm"),
             Target::MirWgsl => Some("mir-wgsl"),
-            Target::MirLlvm => Some("mir-llvm"),
             Target::MirClif => Some("mir-clif"),
             // Ungated variants, named (no `_`) so a future variant without
             // arms here is a compile error, never a silent `None`. No feature
@@ -617,7 +608,6 @@ impl Target {
             }
             Target::MirWasm => cfg!(feature = "mir-wasm"),
             Target::MirWgsl => cfg!(feature = "mir-wgsl"),
-            Target::MirLlvm => cfg!(feature = "mir-llvm"),
             Target::MirClif => cfg!(feature = "mir-clif"),
             // Ungated variants, named (no `_`) so a future variant without
             // arms here is a compile error, never a silent `true`.
@@ -651,7 +641,6 @@ impl Target {
             | Target::HirOdin
             | Target::HirFaber
             | Target::HirFhir
-            | Target::MirLlvm
             | Target::MirAmd
             | Target::MirMetal
             | Target::MirWgsl
@@ -671,11 +660,7 @@ impl Target {
     /// can be emitted.
     #[must_use]
     pub fn supports_list_windows(self) -> bool {
-        self.lowers_cli_entry()
-            || matches!(
-                self,
-                Target::HirFaber | Target::MirStepper | Target::MirLlvm
-            )
+        self.lowers_cli_entry() || matches!(self, Target::HirFaber | Target::MirStepper)
     }
 
     /// Return whole native effect families declared for target admission.
@@ -735,7 +720,6 @@ impl Target {
             | Target::HirFortran
             | Target::HirOdin
             | Target::HirC
-            | Target::MirLlvm
             | Target::MirAmd
             | Target::MirMetal
             | Target::MirWgsl

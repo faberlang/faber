@@ -550,34 +550,6 @@ functio loss() → numerus {
     );
 }
 
-#[cfg(feature = "mir-llvm")]
-#[test]
-fn sqrt_lane_mir_reaches_mir_backed_target_policy() {
-    let source = r#"
-@ radix lane "mir"
-functio sum(numerus a, numerus b) → numerus {
-    redde a + b
-}
-"#;
-
-    let result = compile(
-        &test_session_la(Target::MirLlvm),
-        "lane.fab",
-        source,
-        ModuleCompileRequest::default(),
-    );
-
-    assert!(
-        result.success(),
-        "MIR lane should succeed for MIR-backed target: {:?}",
-        result.diagnostics
-    );
-    let Some(crate::Output::LlvmText(output)) = result.output else {
-        panic!("expected llvm-text output");
-    };
-    assert!(output.code.contains("define"), "expected LLVM IR output, got:\n{}", output.code);
-}
-
 // -- target policy / modular word CLI gate --
 
 #[cfg(feature = "hir-go")]
@@ -734,70 +706,6 @@ fn typescript_output_preserves_diagnostic_severity() {
         "expected WARN001 about unused binding: {:?}",
         result.diagnostics
     );
-}
-
-// -- backward integration --
-
-#[cfg(feature = "mir-llvm")]
-#[test]
-fn air_lane_backward_generation_merges_companion_into_mir_program() {
-    let source = r#"
-@ radix lane "air"
-@ radix backward "combine_backward"
-functio combine(tf32[2, 2] x, tf32[2, 2] y) → tf32[2, 2] {
-    redde x ⊙ y
-}
-"#;
-
-    let result = compile(
-        &test_session_la(Target::MirLlvm),
-        "backward.fab",
-        source,
-        ModuleCompileRequest::default(),
-    );
-
-    assert!(
-        result.success(),
-        "backward generation should succeed for annotated same-shape elementwise AIR function:\n{:?}",
-        result.diagnostics
-    );
-
-    let Some(crate::Output::LlvmText(output)) = result.output else {
-        panic!(
-            "expected llvm-text output with backward companion, got: {:?}",
-            result.output.as_ref().map(|_| "non-llvm-text output"),
-        );
-    };
-
-    let backward_name = "combine_backward";
-    assert!(
-        output.code.contains(backward_name),
-        "expected backward companion '{backward_name}' in llvm-text output:\n{}",
-        output.code,
-    );
-
-    assert!(
-        output.code.contains("combine"),
-        "expected primal function 'combine' in llvm-text output:\n{}",
-        output.code,
-    );
-}
-
-// -- MIR / codegen diagnostics --
-
-#[cfg(feature = "mir-llvm")]
-#[test]
-fn mir_lowering_error_carries_source_span() {
-    let session = test_session_la(Target::MirLlvm);
-    let source = "functio id<T>(T a) → T { redde a }\nincipit { nota id }";
-    let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());
-    let diag = result
-        .diagnostics
-        .iter()
-        .find(|d| d.code == Some("CODEGEN001"))
-        .unwrap();
-    assert!(diag.span.is_some(), "MIR lowering error must carry a span");
-    assert_eq!(diag.file, "test.fab", "MIR lowering error must carry the file name");
 }
 
 #[test]

@@ -222,6 +222,7 @@ fn build_target_maps_supported_spellings() {
         Target::MirFmirBinary
     );
     assert!(manifest_build_target(Some("llvm-host"), Path::new("faber.toml")).is_err());
+    assert!(manifest_build_target(Some("llvm-text"), Path::new("faber.toml")).is_err());
 }
 
 #[test]
@@ -271,7 +272,6 @@ fn build_target_accepts_the_cli_vocabulary() {
         ("haskell", Target::HirHaskell),
         ("faber", Target::HirFaber),
         ("wasm-text", Target::MirWasm),
-        ("llvm-text", Target::MirLlvm),
         ("metal-text", Target::MirMetal),
         ("wgsl-text", Target::MirWgsl),
         ("sexp", Target::MirSexp),

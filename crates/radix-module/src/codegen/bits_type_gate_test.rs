@@ -72,12 +72,6 @@ fn swift_emitter_keeps_bits() {
     assert_eq!(diagnostics(Target::HirSwift), Vec::<(String, String)>::new());
 }
 
-#[cfg(feature = "mir-llvm")]
-#[test]
-fn llvm_emitter_keeps_bits() {
-    assert_eq!(diagnostics(Target::MirLlvm), Vec::<(String, String)>::new());
-}
-
 #[cfg(feature = "mir-wasm")]
 #[test]
 fn wasm_keeps_bits() {

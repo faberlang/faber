@@ -127,16 +127,9 @@ fn targets_run_column_claims_only_the_device_routes_faber_run_launches() {
         .filter_map(|line| line.split_whitespace().next())
         .collect();
     assert!(
-        runnable.iter().all(|name| [
-            "metal-text",
-            "llvm-text",
-            "ts",
-            "go",
-            "python",
-            "c",
-            "swift",
-        ]
-        .contains(name)),
+        runnable
+            .iter()
+            .all(|name| ["metal-text", "ts", "go", "python", "c", "swift",].contains(name)),
         "only routes with a `faber run` executor may report run=yes, got {runnable:?}:\n{stdout}"
     );
 

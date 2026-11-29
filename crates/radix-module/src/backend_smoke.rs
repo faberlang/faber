@@ -762,6 +762,6 @@ pub fn assert_mir_llvm_smoke(ll: &str, label: &str) {
 }
 
 #[cfg(test)]
-#[cfg(feature = "mir-llvm")]
+#[cfg(feature = "hir-rust")]
 #[path = "backend_smoke_test.rs"]
 mod tests;

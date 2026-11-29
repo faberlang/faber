@@ -176,22 +176,6 @@ fn cmd_targets_mir_backed_targets_use_supported_wording() {
         sexp.note
     );
 
-    let llvm = target_capabilities(crate::codegen::Target::MirLlvm);
-    assert!(!llvm.package);
-    assert!(!llvm.run);
-    assert!(
-        llvm.note.contains("supported MIR-backed LLVM IR staging"),
-        "unexpected llvm-text note: {}",
-        llvm.note
-    );
-    assert!(
-        !llvm.note.contains("experimental") && !llvm.note.contains("probe"),
-        "llvm-text note must not use experimental/probe wording: {}",
-        llvm.note
-    );
-    assert_eq!(target_name(crate::codegen::Target::MirLlvm), "llvm-text");
-    assert_eq!(target_extension(crate::codegen::Target::MirLlvm), "ll");
-
     let metal = target_capabilities(crate::codegen::Target::MirMetal);
     assert!(!metal.package);
     assert!(!metal.run);
@@ -242,24 +226,23 @@ fn faber_surface_fhir_row_is_package_capable_and_not_run() {
     );
 }
 
-#[cfg(feature = "mir-llvm")]
 #[test]
-fn cmd_targets_llvm_text_is_emit_only_and_llvm_host_is_not_a_target() {
-    let text_radix = target_capabilities(crate::codegen::Target::MirLlvm);
-    assert!(text_radix.check);
-    assert!(text_radix.build);
-    assert!(!text_radix.run);
-    assert!(!text_radix.package);
-
+fn llvm_text_and_llvm_host_are_neither_discoverable_nor_parseable() {
     let names = discoverable_targets()
         .iter()
         .copied()
         .map(target_name)
         .collect::<Vec<_>>();
-    assert!(
-        !names.contains(&"llvm-host"),
-        "llvm-host is removed and must not be discoverable: {names:?}"
-    );
+    for removed in ["llvm-text", "llvm-host", "llvm", "llvm-ir"] {
+        assert!(
+            !names.contains(&removed),
+            "{removed} is removed and must not be discoverable: {names:?}"
+        );
+        assert!(
+            crate::codegen::Target::from_spelling(removed).is_none(),
+            "{removed} is removed and must not parse as a Target"
+        );
+    }
 }
 
 #[test]
