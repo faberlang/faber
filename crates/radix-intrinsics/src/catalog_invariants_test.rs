@@ -308,10 +308,14 @@ fn byte_slice_view_classification_is_not_a_copy_or_atomic_operation() {
     assert!(!mir_is_higher_order_lista(&view));
     assert_eq!(mir_collection_op(slice), Some(MirCollectionOp::Slice));
     assert!(slice.failable);
+    assert!(slice.valid_via_words.is_empty());
+    assert!(slice.admits_via_word("arbitrary"));
     // The view is a distinct, generically sized row, not the two-argument copy.
     let view =
         lookup_method_generic(IntrinsicReceiver::Lista, "sectio", 1, 1).expect("byte slice view");
     assert_eq!(view.mir_kind, IntrinsicMirKind::ByteSliceView);
+    assert!(view.valid_via_words.is_empty());
+    assert!(view.admits_via_word("arbitrary"));
     assert!(view.failable);
     assert_eq!(view.generic[0].sort, GenericParamSort::Magnitudo);
     assert_eq!(view.missing_generic_issue, Some("slice_view_size_required"));
