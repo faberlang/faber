@@ -335,6 +335,38 @@
         return result;                                                                \
     }
 
+#define FABER_TENSOR_MATH(NAME, ELEM, OP, EXPR)                                      \
+    FABER_TENSOR_INLINE faber_tensor_##NAME faber_tensor_##NAME##_math_##OP(         \
+        faber_tensor_##NAME tensor, unsigned release) {                              \
+        faber_tensor_##NAME result = faber_tensor_##NAME##_empty_shape(              \
+            (int64_t)tensor.storage->rank, tensor.storage->shape);                   \
+        size_t at;                                                                   \
+        for (at = 0; at < tensor.storage->length; at++) {                            \
+            ELEM a = tensor.storage->data[at];                                       \
+            result.storage->data[at] = (EXPR);                                       \
+        }                                                                            \
+        if ((release & 1u) != 0) {                                                   \
+            faber_tensor_##NAME##_release(&tensor);                                  \
+        }                                                                            \
+        return result;                                                               \
+    }
+
+#define FABER_TENSOR_ABS_INT(IN, OUT, ELEM, EXPR)                                    \
+    FABER_TENSOR_INLINE faber_tensor_##OUT faber_tensor_##IN##_math_abs_int(         \
+        faber_tensor_##IN tensor, unsigned release) {                                \
+        faber_tensor_##OUT result = faber_tensor_##OUT##_empty_shape(                \
+            (int64_t)tensor.storage->rank, tensor.storage->shape);                   \
+        size_t at;                                                                   \
+        for (at = 0; at < tensor.storage->length; at++) {                            \
+            ELEM a = tensor.storage->data[at];                                       \
+            result.storage->data[at] = (EXPR);                                       \
+        }                                                                            \
+        if ((release & 1u) != 0) {                                                   \
+            faber_tensor_##IN##_release(&tensor);                                    \
+        }                                                                            \
+        return result;                                                               \
+    }
+
 #define FABER_TENSOR_ARITH(NAME, ELEM)                                                \
     FABER_TENSOR_ZIP(NAME, ELEM, add, a + b)                                          \
     FABER_TENSOR_ZIP(NAME, ELEM, sub, a - b)                                          \

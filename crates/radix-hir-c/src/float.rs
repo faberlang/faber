@@ -71,6 +71,33 @@ pub(crate) fn c_float(value: f32) -> String {
     }
 }
 
+pub(crate) fn libm_name(function: MirMathFunction) -> &'static str {
+    match function {
+        MirMathFunction::Abs => "fabs",
+        MirMathFunction::Sqrt => "sqrt",
+        MirMathFunction::Cbrt => "cbrt",
+        MirMathFunction::Exp => "exp",
+        MirMathFunction::Ln => "log",
+        MirMathFunction::Log10 => "log10",
+        MirMathFunction::Sin => "sin",
+        MirMathFunction::Cos => "cos",
+        MirMathFunction::Tan => "tan",
+        MirMathFunction::Asin => "asin",
+        MirMathFunction::Acos => "acos",
+        MirMathFunction::Atan => "atan",
+        MirMathFunction::Sinh => "sinh",
+        MirMathFunction::Cosh => "cosh",
+        MirMathFunction::Tanh => "tanh",
+        MirMathFunction::Asinh => "asinh",
+        MirMathFunction::Acosh => "acosh",
+        MirMathFunction::Atanh => "atanh",
+        MirMathFunction::Exp2 => "exp2",
+        MirMathFunction::Log2 => "log2",
+        MirMathFunction::Expm1 => "expm1",
+        MirMathFunction::Log1p => "log1p",
+    }
+}
+
 impl Emitter<'_> {
     /// Emit a binary64 literal and request float runtime support.
     /// The operand has no integer fold, store proof, or sequencing effect.
@@ -329,30 +356,7 @@ impl Emitter<'_> {
         float_value: Value,
     ) -> Operand {
         self.support.need(Helper::Float);
-        let base = match function {
-            MirMathFunction::Abs => "fabs",
-            MirMathFunction::Sqrt => "sqrt",
-            MirMathFunction::Cbrt => "cbrt",
-            MirMathFunction::Exp => "exp",
-            MirMathFunction::Ln => "log",
-            MirMathFunction::Log10 => "log10",
-            MirMathFunction::Sin => "sin",
-            MirMathFunction::Cos => "cos",
-            MirMathFunction::Tan => "tan",
-            MirMathFunction::Asin => "asin",
-            MirMathFunction::Acos => "acos",
-            MirMathFunction::Atan => "atan",
-            MirMathFunction::Sinh => "sinh",
-            MirMathFunction::Cosh => "cosh",
-            MirMathFunction::Tanh => "tanh",
-            MirMathFunction::Asinh => "asinh",
-            MirMathFunction::Acosh => "acosh",
-            MirMathFunction::Atanh => "atanh",
-            MirMathFunction::Exp2 => "exp2",
-            MirMathFunction::Log2 => "log2",
-            MirMathFunction::Expm1 => "expm1",
-            MirMathFunction::Log1p => "log1p",
-        };
+        let base = libm_name(function);
         let call = if is32 {
             format!("{base}f({})", receiver.text)
         } else {

@@ -1207,3 +1207,62 @@ fn list_to_tensor_recovery_and_handler_do_not_trap() {
     );
     assert_eq!(run_c_code(&code), "4\ncaught\n");
 }
+
+#[test]
+fn tensor_math_float_lifts_and_fresh_receiver() {
+    let body = "main {\n    let tensor<f32, [2]> t ← [1.0, -1.0] ↦ tensor<f32, [2]>\n    print t.sqrt().flatten()\n    print t.abs().exp().flatten()\n    print t.cos().cos().flatten()\n}";
+    assert_eq!(
+        crate::test_support::run_c(body),
+        "[1.0, NaN]\n[2.7182817, 2.7182817]\n[0.85755324, 0.85755324]\n"
+    );
+}
+
+#[test]
+fn tensor_math_binary64_and_release_flag() {
+    let body = "main {\n    let tensor<f64, [2]> t ← [0.0, 1.0] ↦ tensor<f64, [2]>\n    print t.sin().flatten()\n    print t.abs().sqrt().flatten()\n}";
+    let code = crate::test_support::program("tensor_math.fab", &crate::test_support::inline(body));
+    assert!(
+        code.contains("math_sqrt(faber_tensor_f64_math_fabs("),
+        "{code}"
+    );
+    assert!(
+        code.contains(", 0u), 1u)"),
+        "fresh math receiver must be released: {code}"
+    );
+    assert_eq!(run_c_code(&code), "[0.0, 0.8414709848078965]\n[0.0, 1.0]\n");
+}
+
+#[test]
+fn tensor_math_integer_abs_unsigned_result_and_minimum() {
+    let body = "main {\n    let tensor<i32, [3]> t ← [-2147483648, 0, 5] ↦ tensor<i32, [3]>\n    print t.abs().flatten()\n    print t.abs().shape()\n    let tensor<u32, [2]> u ← [0, 4294967295] ↦ tensor<u32, [2]>\n    print u.abs().flatten()\n}";
+    assert_eq!(
+        crate::test_support::run_c(body),
+        "[2147483648, 0, 5]\n[3]\n[0, 4294967295]\n"
+    );
+}
+
+#[test]
+fn tensor_math_discarded_results_release_float_and_integer_carriers() {
+    let body = "main {\n    let tensor<f64, [2]> t ← [0.0, 1.0] ↦ tensor<f64, [2]>\n    t.sin()\n    t.cos().sin()\n    let tensor<i32, [2]> i ← [-3, 5] ↦ tensor<i32, [2]>\n    i.abs()\n    print t.flatten()\n    print i.flatten()\n}";
+    let code = crate::test_support::program(
+        "tensor_math_discard.fab",
+        &crate::test_support::inline(body),
+    );
+    assert_eq!(
+        code.matches("faber_tensor_f64_release(&faber_discarded_math)")
+            .count(),
+        2,
+        "{code}"
+    );
+    assert_eq!(
+        code.matches("faber_tensor_u32_release(&faber_discarded_math)")
+            .count(),
+        1,
+        "{code}"
+    );
+    assert!(
+        code.contains("math_sin(faber_tensor_f64_math_cos(") && code.contains(", 0u), 1u)"),
+        "{code}"
+    );
+    assert_eq!(run_c_code(&code), "[0.0, 1.0]\n[-3, 5]\n");
+}

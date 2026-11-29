@@ -4,7 +4,7 @@
 //! rank and shape queries, full-coordinate reads and writes, checked `accipe`/`ponde`,
 //! `reple`, flatten, iteration, whole-tensor binary64 `sum`, float-family elementwise
 //! arithmetic and rank-two matmul, integer-element arithmetic under the store-time range
-//! rule, elementwise extrema, and materialized rank-two transpose use that carrier;
+//! rule, unary float math and integer absolute value, elementwise extrema, and materialized rank-two transpose use that carrier;
 //! `norm`, `forma`, slices, axis reductions, and other tensor methods remain named
 //! refusals.
 
@@ -1043,7 +1043,7 @@ impl Emitter<'_> {
     }
 
     /// Lower the catalogued count, shape, `accipe`, `ponde`, `reple`, flatten, and rank-two transpose methods.
-    /// All other tensor methods retain the explicit C-carrier refusal.
+    /// Elementwise float math and integer absolute value are supported; other methods retain refusals.
     pub(crate) fn tensor_method(
         &mut self,
         receiver: &HirExpression,
@@ -1051,6 +1051,7 @@ impl Emitter<'_> {
         args: &[HirCallArg],
         elem: TensorElem,
         result_dropped: bool,
+        result_ty: Option<TypeId>,
     ) -> Result<Operand, CodegenError> {
         let Some(receiver_ty) = receiver.ty else {
             return Err(unsupported(
@@ -1164,6 +1165,58 @@ impl Emitter<'_> {
                 Ok(Operand::new(
                     format!(
                         "faber_tensor_{}_transpose({}, {release}u)",
+                        elem.marker(),
+                        tensor.text
+                    ),
+                    Value::Tensor(elem),
+                )
+                .with_effect(tensor.effect))
+            }
+            IntrinsicMirKind::Collection(MirCollectionOp::TensorMath(function))
+                if args.is_empty() =>
+            {
+                if !matches!(elem, TensorElem::Float | TensorElem::Float32) {
+                    if function != radix_types::MirMathFunction::Abs {
+                        return Err(not_yet("tensor math on non-float elements"));
+                    }
+                    let output = match elem {
+                        TensorElem::Int => TensorElem::Sized(IntWidth::U64),
+                        TensorElem::Sized(IntWidth::I8) => TensorElem::Sized(IntWidth::U8),
+                        TensorElem::Sized(IntWidth::I16) => TensorElem::Sized(IntWidth::U16),
+                        TensorElem::Sized(IntWidth::I32) => TensorElem::Sized(IntWidth::U32),
+                        TensorElem::Sized(
+                            IntWidth::U8 | IntWidth::U16 | IntWidth::U32 | IntWidth::U64,
+                        ) => elem,
+                        _ => return Err(not_yet("tensor integer abs element family")),
+                    };
+                    if !result_ty
+                        .and_then(|ty| classify(self.types, ty).ok())
+                        .is_some_and(|ty| ty == Ty::Tensor(output))
+                    {
+                        return Err(not_yet(
+                            "tensor integer abs result type outside unsigned carrier",
+                        ));
+                    }
+                    self.support.need(Helper::Tensor(output.family()));
+                    self.support
+                        .need(Helper::TensorAbsInt(elem.family(), output.family()));
+                    let release = u8::from(is_fresh_tensor(receiver, self.names, self.types));
+                    return Ok(Operand::new(
+                        format!(
+                            "faber_tensor_{}_math_abs_int({}, {release}u)",
+                            elem.marker(),
+                            tensor.text
+                        ),
+                        Value::Tensor(output),
+                    )
+                    .with_effect(tensor.effect));
+                }
+                let name = crate::float::libm_name(function);
+                self.support.need(Helper::TensorMath(elem.family(), name));
+                let release = u8::from(is_fresh_tensor(receiver, self.names, self.types));
+                Ok(Operand::new(
+                    format!(
+                        "faber_tensor_{}_math_{name}({}, {release}u)",
                         elem.marker(),
                         tensor.text
                     ),
@@ -2690,7 +2743,9 @@ pub(crate) fn is_fresh_tensor(
                 .is_some_and(|entry| {
                     if matches!(
                         entry.mir_kind,
-                        IntrinsicMirKind::Collection(MirCollectionOp::TensorTranspose)
+                        IntrinsicMirKind::Collection(
+                            MirCollectionOp::TensorTranspose | MirCollectionOp::TensorMath(_)
+                        )
                     ) {
                         return true;
                     }

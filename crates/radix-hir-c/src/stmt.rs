@@ -509,6 +509,32 @@ impl Emitter<'_> {
         out: &mut String,
         expr: &HirExpression,
     ) -> Result<(), CodegenError> {
+        if let HirExpressionKind::MethodCall(receiver, method, _, args, _) = &expr.kind
+            && let Some(receiver_ty) = receiver.ty
+            && matches!(classify(self.type_view(), receiver_ty), Ok(Ty::Tensor(_)))
+            && radix_intrinsics::lookup_method_for_type_id(
+                receiver_ty,
+                self.types,
+                self.names.resolve_symbol(*method),
+                args.len(),
+            )
+            .is_some_and(|entry| {
+                matches!(
+                    entry.mir_kind,
+                    radix_intrinsics::IntrinsicMirKind::Collection(
+                        radix_types::MirCollectionOp::TensorMath(_)
+                    )
+                )
+            })
+        {
+            let value = self.expr(expr)?;
+            if let Value::Tensor(elem) = value.value {
+                let marker = elem.marker();
+                self.line(out, &format!("{{ faber_tensor_{marker} faber_discarded_math = {}; faber_tensor_{marker}_release(&faber_discarded_math); }}", value.text));
+                return Ok(());
+            }
+            return Err(unsupported("tensor math result is not a tensor"));
+        }
         if self.discard_binding_exprs.contains(&expr.id) {
             let value = self.expr(expr)?;
             let line = if value.value == Value::Void {
@@ -527,7 +553,7 @@ impl Emitter<'_> {
             && let Some(receiver_ty) = receiver.ty
             && let Ty::Tensor(elem) = classify(self.type_view(), receiver_ty)?
         {
-            let value = self.tensor_method(receiver, *method, args, elem, true)?;
+            let value = self.tensor_method(receiver, *method, args, elem, true, expr.ty)?;
             self.line(out, &format!("{};", value.text));
             return Ok(());
         }

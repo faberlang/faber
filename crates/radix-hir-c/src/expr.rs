@@ -971,7 +971,7 @@ impl Emitter<'_> {
             {
                 return self.tensor_extremum(expr, receiver, method, args, elem);
             }
-            return self.tensor_method(receiver, method, args, elem, false);
+            return self.tensor_method(receiver, method, args, elem, false, expr.ty);
         }
         if let Some(Ty::Vector(elem, width)) = class {
             return self.vector_method(expr, receiver, method, args, elem, width);

@@ -57,6 +57,10 @@ pub(crate) enum Helper {
     Tensor(TensorElem),
     /// Elementwise, scalar-lift and matrix-product arithmetic over a float tensor family.
     TensorArith(TensorElem),
+    /// A unary libm lift over a float tensor family.
+    TensorMath(TensorElem, &'static str),
+    /// Exact integer magnitude into the unsigned result family.
+    TensorAbsInt(TensorElem, TensorElem),
     /// The exact whole-tensor sum over a float tensor family.
     TensorSum(TensorElem),
     /// The opt-in copy-into move over a tensor family: writes into the target's existing storage.
@@ -211,6 +215,8 @@ impl Helper {
             | Helper::Float
             | Helper::Tensor(_)
             | Helper::TensorArith(_)
+            | Helper::TensorMath(_, _)
+            | Helper::TensorAbsInt(_, _)
             | Helper::TensorSum(_)
             | Helper::TensorCopy(_)
             | Helper::TensorTranspose(_)
@@ -369,6 +375,44 @@ impl Support {
                     elem.marker(),
                     elem.c_type()
                 )),
+                Helper::TensorMath(elem, name) => {
+                    let suffix = if *elem == TensorElem::Float32 {
+                        "f"
+                    } else {
+                        ""
+                    };
+                    out.push_str(&format!(
+                        "FABER_TENSOR_MATH({}, {}, {}, {}{}(a))\n",
+                        elem.marker(),
+                        elem.c_type(),
+                        name,
+                        name,
+                        suffix
+                    ));
+                }
+                Helper::TensorAbsInt(input, output) => {
+                    let signed = matches!(
+                        input,
+                        TensorElem::Int
+                            | TensorElem::Sized(
+                                crate::ty::IntWidth::I8
+                                    | crate::ty::IntWidth::I16
+                                    | crate::ty::IntWidth::I32
+                            )
+                    );
+                    let expr = if signed {
+                        "a < 0 ? (uint64_t)(-(a + 1)) + 1 : (uint64_t)a"
+                    } else {
+                        "a"
+                    };
+                    out.push_str(&format!(
+                        "FABER_TENSOR_ABS_INT({}, {}, {}, {})\n",
+                        input.marker(),
+                        output.marker(),
+                        input.c_type(),
+                        expr
+                    ));
+                }
                 Helper::TensorSum(elem) => {
                     out.push_str(&format!("FABER_TENSOR_SUM({})\n", elem.marker()));
                 }
