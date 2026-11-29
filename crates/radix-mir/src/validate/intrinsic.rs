@@ -3224,19 +3224,19 @@ impl Validator<'_, '_> {
                     .get(1)
                     .and_then(|arg| self.validate_operand(scope, arg, span))
                 {
-                    // IDs must be tensor storage with u32 elements, not an integer list.
+                    // IDs are signed or unsigned 32-bit tensor storage, not an integer list.
                     // A dynamic extent can still have a known rank; compare rank whenever
                     // the shape representation supplies it.
-                    let is_u32_ids = matches!(
+                    let is_integer_ids = matches!(
                         self.type_kind(ids_ty),
                         Type::Tensor(element, _)
                             if matches!(
                                 self.context.types.get(*element),
-                                Type::SizedNumeric(Primitive::Numerus, NumericWidth::U32)
+                                Type::SizedNumeric(Primitive::Numerus, NumericWidth::U32 | NumericWidth::I32)
                             )
                     );
-                    if !is_u32_ids {
-                        self.error(span, "tensor gather ids is not a tensor<u32, [n]>");
+                    if !is_integer_ids {
+                        self.error(span, "tensor gather ids is not a tensor<i32 | u32, [n]>");
                     } else if self
                         .static_tensor_rank(ids_ty)
                         .is_some_and(|rank| rank != 1)

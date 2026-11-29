@@ -792,22 +792,20 @@ fn gather_rejects_a_list_ids_operand() {
     assert!(
         errors
             .iter()
-            .any(|e| e.contains("gather ids is not a tensor<u32, [n]>")),
+            .any(|e| e.contains("gather ids is not a tensor<i32 | u32, [n]>")),
         "expected the gather ids tensor error, got: {errors:?}"
     );
 }
 
 #[test]
-fn gather_rejects_non_u32_or_non_rank_one_ids() {
+fn gather_accepts_signed_ids_and_rejects_non_rank_one_ids() {
     let mut types = TypeTable::new();
     let signed = gather_ids_mty(&mut types, radix_types::NumericWidth::I32, &[2]);
     let program = gather_program_with_ids(&mut types, signed);
     let errors = validate(&program, &types);
     assert!(
-        errors
-            .iter()
-            .any(|e| e.contains("gather ids is not a tensor<u32, [n]>")),
-        "expected the gather ids element error, got: {errors:?}"
+        errors.is_empty(),
+        "expected signed ids to validate, got: {errors:?}"
     );
 
     let mut types = TypeTable::new();

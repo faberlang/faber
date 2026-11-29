@@ -186,7 +186,7 @@ fn require_indexed_element_compatibility(
     }
 }
 
-/// Recognize a direct `u32` tensor parameter used as the second operand of `TensorGather`.
+/// Recognize a direct `i32` or `u32` tensor parameter used as the second operand of `TensorGather`.
 ///
 /// Gather IDs select table rows rather than flow elementwise into the result, so these parameters
 /// bypass the output-element compatibility check. This predicate checks the direct tensor element
@@ -197,15 +197,15 @@ fn is_gather_ids_param(
     param: &MirParam,
     validation: &MirValidationContext<'_>,
 ) -> bool {
-    let is_u32_tensor = matches!(
+    let is_integer_tensor = matches!(
         validation.types.get(param.ty.semantic_id()),
         Type::Tensor(element, _)
             if matches!(
                 validation.types.get(*element),
-                Type::SizedNumeric(Primitive::Numerus, NumericWidth::U32)
+                Type::SizedNumeric(Primitive::Numerus, NumericWidth::U32 | NumericWidth::I32)
             )
     );
-    if !is_u32_tensor {
+    if !is_integer_tensor {
         return false;
     }
     function
