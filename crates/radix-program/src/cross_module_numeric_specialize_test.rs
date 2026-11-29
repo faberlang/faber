@@ -1040,3 +1040,31 @@ fn package_cross_module_numeric_corpus_helper_lowers() {
         assert!(code.contains(name), "missing {name} in Rust output");
     }
 }
+
+#[test]
+fn package_cross_module_numeric_kernel_corpus_lowers() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/behavior/monomorphization/cross-module-numeric-kernel-helper");
+    with_interpreted_lowered_package_mir(
+        &Config::default().with_target(Target::MirClif),
+        &dir.join("main.fab"),
+        &test_mir_seams(),
+        |lowered| {
+            let names: Vec<String> = lowered
+                .validated
+                .program()
+                .functions
+                .iter()
+                .filter_map(|f| f.name.map(|name| lowered.interner.resolve(name).to_owned()))
+                .collect();
+            for name in ["axpy", "uadd", "bit_mask"] {
+                assert_eq!(
+                    names.iter().filter(|candidate| *candidate == name).count(),
+                    2,
+                    "expected two concrete {name} instances, got {names:?}"
+                );
+            }
+        },
+    )
+    .expect("cross-module numeric kernel corpus lowering succeeds");
+}
