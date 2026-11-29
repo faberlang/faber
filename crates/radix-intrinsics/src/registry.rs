@@ -725,6 +725,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         receiver: IntrinsicReceiver::Lista,
         faber_name: "sectio",
         generic: &[CatalogGenericParam::magnitudo("N")],
+        valid_via_words: &[],
         arg_count: 1,
         params: &[IntrinsicParamKind::NumerusIndex],
         return_kind: IntrinsicReturnKind::SameAsReceiver,
