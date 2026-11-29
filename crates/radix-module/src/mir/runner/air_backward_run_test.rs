@@ -97,3 +97,30 @@ fn mixed_primal_companion_call_forwards_the_scalar_param() {
         "the companion call must forward the scalar param between the tensor param and the residual bundle"
     );
 }
+
+/// The original source is rejected before backward bundle preparation: its
+/// product glyph has since been retired. Keep the exact source to distinguish
+/// this parse failure from a type-table failure in a current reproducer.
+#[test]
+fn monolithic_decoder_backward_original_glyph_diagnostic() {
+    let source = include_str!("monolithic_decoder_backward.fab");
+    let session = Session::new(Config::default().with_target(Target::MirStepper));
+    let diagnostics = match analyze_source(&session, "mini-layer.fab", source, AnalyzeRequest::default()) {
+        Ok(_) => panic!("the original product glyph should be rejected"),
+        Err(diagnostics) => diagnostics,
+    };
+    let retired = diagnostics
+        .iter()
+        .filter(|d| {
+            d.code.as_deref() == Some("PARSE030")
+                && d.args
+                    .iter()
+                    .any(|a| a.name == "issue" && a.value == "dot_glyph_retired")
+                && d.args.iter().any(|a| a.name == "glyph" && a.value == "·")
+                && d.args
+                    .iter()
+                    .any(|a| a.name == "replacement" && a.value == "⋅")
+        })
+        .count();
+    assert_eq!(retired, 15);
+}
