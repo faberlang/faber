@@ -135,6 +135,42 @@ pub fn host_lane_plan(
     }
 }
 
+/// A structurally planned copy. Storage disjointness and destination bounds are not proved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HostLaneCopyPlan {
+    /// The source and destination roots of the copy.
+    pub copy: HostLaneCopy,
+    /// Minimum lane count recommended by the host planner.
+    pub min_parallel_lanes: u64,
+}
+
+/// Combine the broad host planner with the narrow non-trapping body proof.
+///
+/// This is not launch authorization: callers must still prove disjoint storage
+/// and guard the destination length before dispatch.
+#[must_use]
+pub fn host_lane_copy_plan(
+    loop_expr: &HirExpression,
+    types: &TypeTable,
+    interner: &Interner,
+) -> Option<HostLaneCopyPlan> {
+    let HostLanePlan::Parallel {
+        written_root,
+        min_parallel_lanes,
+    } = host_lane_plan(loop_expr, types, interner)
+    else {
+        return None;
+    };
+    let copy = host_lane_copy_candidate(loop_expr, types)?;
+    if copy.destination != written_root {
+        return None;
+    }
+    Some(HostLaneCopyPlan {
+        copy,
+        min_parallel_lanes,
+    })
+}
+
 /// Structural candidate for a list-copy host lane lowering.
 ///
 /// This does not establish disjointness, destination bounds, or authorize a launch.

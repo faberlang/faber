@@ -515,17 +515,90 @@ fn host_lane_copy_candidate_requires_a_single_binder_store() {
 }
 
 #[test]
+fn host_lane_copy_plan_requires_both_planner_and_nontrapping_body() {
+    let f = Fixture::new();
+    let body = || {
+        empty_block(
+            vec![f.store(OUTPUT, f.coordinate(), f.path(42, ELEMENT, f.scalar))],
+            None,
+        )
+    };
+    let mut copy = f.lane_loop(body());
+    let result = super::host_lane_copy_plan(&copy, &f.types, &f.interner).unwrap();
+    assert_eq!(
+        result.copy,
+        super::HostLaneCopy {
+            source: INPUT,
+            destination: OUTPUT
+        }
+    );
+    assert!(
+        matches!(plan(&f, &copy), HostLanePlan::Parallel { min_parallel_lanes, .. } if min_parallel_lanes == result.min_parallel_lanes)
+    );
+
+    // A sequential loop has the same copy body but must not become a host launch.
+    let HirExpressionKind::Itera { filum, .. } = &mut copy.kind else {
+        unreachable!()
+    };
+    *filum = None;
+    assert_eq!(
+        super::host_lane_copy_plan(&copy, &f.types, &f.interner),
+        None
+    );
+
+    // An indexed third input is structurally admitted by the broad planner,
+    // but can trap before a lane store.
+    let trapping = f.lane_loop(empty_block(
+        vec![f.store(
+            OUTPUT,
+            f.coordinate(),
+            f.index(31, DefId(15), f.coordinate()),
+        )],
+        None,
+    ));
+    assert!(matches!(plan(&f, &trapping), HostLanePlan::Parallel { .. }));
+    assert_eq!(
+        super::host_lane_copy_plan(&trapping, &f.types, &f.interner),
+        None
+    );
+
+    // A mutable binder changes per-lane semantics and is not the proven copy.
+    let mut mutable = f.lane_loop(body());
+    let HirExpressionKind::Itera {
+        mutable: binder_mutable,
+        ..
+    } = &mut mutable.kind
+    else {
+        unreachable!()
+    };
+    *binder_mutable = true;
+    assert_eq!(
+        super::host_lane_copy_plan(&mutable, &f.types, &f.interner),
+        None
+    );
+}
+
+#[test]
 fn host_lane_copy_candidate_does_not_claim_disjointness() {
     let f = Fixture::new();
     let body = empty_block(
         vec![f.store(INPUT, f.coordinate(), f.path(42, ELEMENT, f.scalar))],
         None,
     );
+    let loop_expr = f.lane_loop(body);
     assert_eq!(
-        super::host_lane_copy_candidate(&f.lane_loop(body), &f.types),
+        super::host_lane_copy_candidate(&loop_expr, &f.types),
         Some(super::HostLaneCopy {
             source: INPUT,
             destination: INPUT
         })
+    );
+    // The combined structural plan likewise does not claim storage disjointness.
+    assert_eq!(
+        super::host_lane_copy_plan(&loop_expr, &f.types, &f.interner)
+            .unwrap()
+            .copy
+            .source,
+        INPUT
     );
 }
