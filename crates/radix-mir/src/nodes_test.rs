@@ -156,3 +156,51 @@ fn host_lane_capture_modes_require_matching_parameter_and_storage() {
         }
     }
 }
+
+#[test]
+fn host_lane_capture_list_checks_order_arity_and_storage() {
+    use crate::{
+        MirHostLaneCaptureMode as Mode, MirHostLaneLaunch, MirLocalId, MirOperand, MirParam,
+        MirParamMode, MirPlace,
+    };
+
+    let types = TypeTable::new();
+    let ty = MirType::semantic(types.primitive(Primitive::Numerus));
+    let param = |mode| MirParam {
+        local: MirLocalId(0),
+        name: None,
+        ty,
+        mode,
+        span: Span::default(),
+    };
+    let launch = MirHostLaneLaunch {
+        body: MirFunctionId(1),
+        captures: vec![Mode::Owned, Mode::Ref, Mode::MutRef],
+        min_parallel_lanes: 2,
+    };
+    let params = [
+        param(MirParamMode::Owned),
+        param(MirParamMode::Ref),
+        param(MirParamMode::MutRef),
+    ];
+    let place = MirOperand::Place(MirPlace::local(MirLocalId(0)));
+    let args = [
+        MirOperand::Constant(MirConstant::Int(1)),
+        place.clone(),
+        place.clone(),
+    ];
+    assert!(launch.accepts_captures(&params, &args));
+    assert!(!launch.accepts_captures(&params[..2], &args));
+    assert!(!launch.accepts_captures(&params, &args[..2]));
+    assert!(!launch.accepts_captures(
+        &[params[0].clone(), params[2].clone(), params[1].clone()],
+        &args
+    ));
+    assert!(!launch.accepts_captures(&params, &[args[0].clone(), args[0].clone(), place]));
+    let empty = MirHostLaneLaunch {
+        captures: vec![],
+        ..launch
+    };
+    assert!(empty.accepts_captures(&[], &[]));
+    assert!(!empty.accepts_captures(&[], &args));
+}

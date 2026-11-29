@@ -1315,6 +1315,24 @@ pub struct MirHostLaneLaunch {
     pub min_parallel_lanes: u64,
 }
 
+impl MirHostLaneLaunch {
+    /// Check capture arity, parameter modes, and operand storage forms in order.
+    /// The caller must separately validate operand and parameter types and the lane parameter.
+    #[must_use]
+    pub fn accepts_captures(&self, params: &[MirParam], operands: &[MirOperand]) -> bool {
+        self.captures.len() == params.len()
+            && self.captures.len() == operands.len()
+            && self
+                .captures
+                .iter()
+                .zip(params)
+                .zip(operands)
+                .all(|((&mode, param), operand)| {
+                    param.mode == mode.parameter_mode() && mode.accepts_operand(operand)
+                })
+    }
+}
+
 /// Runtime extent equality checked at a typed tensor boundary.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MirShapeRelation {
