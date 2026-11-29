@@ -1,3 +1,5 @@
+//! Subprocess coverage for `faber library verify`: a fixture WGSL library package must verify through dot, relative, and bare manifest paths.
+
 use std::fs;
 use std::process::Command;
 
