@@ -33,7 +33,7 @@ use faber_cli::exit_status;
 use radix::module::codegen::Target;
 #[cfg(feature = "hir-faber")]
 use radix::module::driver::FrontmatterError;
-use radix::module::driver::{Config, Session, peel_raw_source, split_frontmatter};
+use radix::module::driver::{Session, peel_raw_source, split_frontmatter};
 use std::fs;
 use std::io::Read;
 use std::num::NonZeroU32;
@@ -42,7 +42,7 @@ use std::path::{Path, PathBuf};
 /// One file's format outcome (operator ruling 2026-11-04: a refused program does
 /// not refuse the file).
 #[derive(Debug)]
-pub(super) enum FormatDoc {
+pub(crate) enum FormatDoc {
     /// Complete re-emission of the document at its source locale, ready for compare/write.
     Full(String),
     /// The program section was refused (analysis-rejected reject programs, import-context
@@ -69,6 +69,10 @@ impl FormatDoc {
 pub struct FormatCommand {
     /// Select compact or expanded compiler diagnostics; does not change the source reader locale.
     pub diagnostic_mode: radix::services::DiagnosticMode,
+    /// Explicit diagnostic message locale, independent of code reader locale.
+    pub diagnostics_locale: Option<String>,
+    /// Warning-promotion policy (`--deny-warnings` / `--deny`).
+    pub warn_policy: radix::module::driver::WarnPolicy,
     /// Files/directories to format; empty uses the current directory unless `stdin` is selected.
     pub paths: Vec<PathBuf>,
     /// Explicit `--library-home` override; `Some` wins over per-file manifest
@@ -124,6 +128,32 @@ pub(super) fn effective_width(
 /// followed by drift (report mode, exit 1) or write failure (`CANT_CREATE`). Stdin/stdout success
 /// prints only the document, without a summary. Invalid input is reported rather than returned as
 /// a `Result`; this command can terminate the process through the exit-status helpers.
+/// Load an optional diagnostic-message locale pack for format/convert error rendering.
+pub(super) fn load_diagnostics_locale_pack_for_path(
+    path: &Path,
+    diagnostics_locale: Option<&str>,
+    diagnostic_mode: radix::services::DiagnosticMode,
+) -> Option<radix::module::locale::LocalePack> {
+    let locale = diagnostics_locale?;
+    let input_path = if path == Path::new("<stdin>") {
+        Path::new(".")
+    } else {
+        path
+    };
+    match faber_cli::package::load_locale_pack_for_input(input_path, Some(locale)) {
+        Ok(pack) => pack,
+        Err(diagnostic) => {
+            let diagnostic = *diagnostic;
+            faber_cli::postprocess::print_diagnostics(
+                std::slice::from_ref(&diagnostic),
+                diagnostic_mode,
+                None,
+            );
+            exit_status::exit_for_diagnostic(&diagnostic);
+        }
+    }
+}
+
 pub fn cmd_format(command: &FormatCommand) {
     // Stdin bypasses filesystem discovery and manifest width. The CLI rules out paths and other
     // modes here, so the output is one document rather than a concatenated report.
@@ -138,12 +168,19 @@ pub fn cmd_format(command: &FormatCommand) {
         }
         super::configure_embedded_library_fallback_if_needed(true);
         let path = Path::new("<stdin>");
+        let diagnostics_pack = load_diagnostics_locale_pack_for_path(
+            path,
+            command.diagnostics_locale.as_deref(),
+            command.diagnostic_mode,
+        );
         // No package context on stdin: only the flag applies.
-        match format_single_doc(
+        match format_single_doc_with_pack(
             path,
             &source,
             command.width,
             command.diagnostic_mode,
+            diagnostics_pack.as_ref(),
+            &command.warn_policy,
             command.normalize_kernel_heads,
         ) {
             Ok(FormatDoc::Full(formatted)) => {
@@ -211,11 +248,18 @@ pub fn cmd_format(command: &FormatCommand) {
                 continue;
             }
         };
-        let formatted = match format_single_doc(
+        let diagnostics_pack = load_diagnostics_locale_pack_for_path(
+            path,
+            command.diagnostics_locale.as_deref(),
+            command.diagnostic_mode,
+        );
+        let formatted = match format_single_doc_with_pack(
             path,
             &source,
             width,
             command.diagnostic_mode,
+            diagnostics_pack.as_ref(),
+            &command.warn_policy,
             command.normalize_kernel_heads,
         ) {
             Ok(FormatDoc::Full(formatted)) => formatted,
@@ -491,6 +535,29 @@ pub(super) fn convert_single_doc(
     diagnostic_mode: radix::services::DiagnosticMode,
     normalize_kernel_heads: bool,
 ) -> Result<String, i32> {
+    convert_single_doc_with_pack(
+        path,
+        to,
+        from,
+        source,
+        diagnostic_mode,
+        None,
+        &radix::module::driver::WarnPolicy::default(),
+        normalize_kernel_heads,
+    )
+}
+
+#[cfg(feature = "hir-faber")]
+pub(super) fn convert_single_doc_with_pack(
+    path: &Path,
+    to: &str,
+    from: Option<&str>,
+    source: &str,
+    diagnostic_mode: radix::services::DiagnosticMode,
+    diagnostics_pack: Option<&radix::module::locale::LocalePack>,
+    warn_policy: &radix::module::driver::WarnPolicy,
+    normalize_kernel_heads: bool,
+) -> Result<String, i32> {
     let name = path.display().to_string();
     let mut session = match format_session(path, from, source) {
         Ok(session) => session,
@@ -498,7 +565,7 @@ pub(super) fn convert_single_doc(
             faber_cli::postprocess::print_diagnostics(
                 &[(*diagnostic).clone()],
                 diagnostic_mode,
-                None,
+                diagnostics_pack,
             );
             return Err(exit_status::status_for_diagnostic(&diagnostic));
         }
@@ -522,6 +589,7 @@ pub(super) fn convert_single_doc(
     if normalize_kernel_heads {
         session.config.normalize_kernel_heads = true;
     }
+    session.config = session.config.with_warn_policy(warn_policy.clone());
     let emit_pack = match faber_cli::package::embedded_conversion_locale_pack(to) {
         Ok(pack) => pack,
         Err(diagnostic) => {
@@ -533,7 +601,8 @@ pub(super) fn convert_single_doc(
             return Err(exit_status::status_for_diagnostic(&diagnostic));
         }
     };
-    let result = radix::module::driver::reemit_faber(&session, &emit_pack, &name, source);
+    let mut result = radix::module::driver::reemit_faber(&session, &emit_pack, &name, source);
+    radix::module::apply_warn_policy(&mut result.diagnostics, warn_policy);
     let had_error = result
         .diagnostics
         .iter()
@@ -541,7 +610,7 @@ pub(super) fn convert_single_doc(
     faber_cli::postprocess::print_diagnostics(
         &result.diagnostics,
         diagnostic_mode,
-        session.config.locale_pack.as_ref(),
+        diagnostics_pack.or(session.config.locale_pack.as_ref()),
     );
     if had_error {
         eprintln!(
@@ -550,6 +619,7 @@ pub(super) fn convert_single_doc(
             source_locale_id(&session),
             emit_pack.metadata.id,
         );
+        return Err(exit_status::status_for_diagnostics(&result.diagnostics));
     }
     let Some(output) = result.output else {
         if !had_error {
@@ -571,6 +641,35 @@ pub(super) fn convert_single_doc(
 /// # Errors
 ///
 /// Always prints the missing-feature message and returns `UNAVAILABLE`; performs no source I/O.
+#[cfg(not(feature = "hir-faber"))]
+pub(super) fn format_single_doc_with_pack(
+    _path: &Path,
+    _source: &str,
+    _width: Option<NonZeroU32>,
+    _diagnostic_mode: radix::services::DiagnosticMode,
+    _diagnostics_pack: Option<&radix::module::locale::LocalePack>,
+    _warn_policy: &radix::module::driver::WarnPolicy,
+    _normalize_kernel_heads: bool,
+) -> Result<FormatDoc, i32> {
+    eprintln!("error: `faber format` is not compiled into this binary");
+    Err(exit_status::UNAVAILABLE)
+}
+
+#[cfg(not(feature = "hir-faber"))]
+pub(super) fn convert_single_doc_with_pack(
+    _path: &Path,
+    _to: &str,
+    _from: Option<&str>,
+    _source: &str,
+    _diagnostic_mode: radix::services::DiagnosticMode,
+    _diagnostics_pack: Option<&radix::module::locale::LocalePack>,
+    _warn_policy: &radix::module::driver::WarnPolicy,
+    _normalize_kernel_heads: bool,
+) -> Result<String, i32> {
+    eprintln!("error: `faber convert` is not compiled into this binary");
+    Err(exit_status::UNAVAILABLE)
+}
+
 #[cfg(not(feature = "hir-faber"))]
 pub(super) fn format_single_doc(
     _path: &Path,
@@ -630,6 +729,27 @@ pub(super) fn format_single_doc(
     diagnostic_mode: radix::services::DiagnosticMode,
     normalize_kernel_heads: bool,
 ) -> Result<FormatDoc, i32> {
+    format_single_doc_with_pack(
+        path,
+        source,
+        width,
+        diagnostic_mode,
+        None,
+        &radix::module::driver::WarnPolicy::default(),
+        normalize_kernel_heads,
+    )
+}
+
+#[cfg(feature = "hir-faber")]
+pub(crate) fn format_single_doc_with_pack(
+    path: &Path,
+    source: &str,
+    width: Option<NonZeroU32>,
+    diagnostic_mode: radix::services::DiagnosticMode,
+    diagnostics_pack: Option<&radix::module::locale::LocalePack>,
+    warn_policy: &radix::module::driver::WarnPolicy,
+    normalize_kernel_heads: bool,
+) -> Result<FormatDoc, i32> {
     let name = path.display().to_string();
     if let Err(error) = split_frontmatter(source) {
         if matches!(
@@ -640,32 +760,52 @@ pub(super) fn format_single_doc(
                 | FrontmatterError::DuplicateSection { .. }
         ) {
             let (document, unknown) = super::format_sections::canonicalize_sections(source);
-            if let FrontmatterError::UnknownFormat { line, format } = &error {
-                eprintln!(
-                    "warning: {name}: unknown section format `{format}` on line {line}; opaque sections were retained"
-                );
+            let mut warnings = Vec::new();
+            let primary_message = if let FrontmatterError::UnknownFormat { line, format } = &error {
+                format!(
+                    "{name}: unknown section format `{format}` on line {line}; opaque sections were retained"
+                )
             } else if let FrontmatterError::UnknownName {
                 format,
                 name: section,
                 line,
             } = &error
             {
-                eprintln!(
-                    "warning: {name}: unknown section name `{section}` for format `{format}` on line {line}; opaque sections were retained"
-                );
+                format!(
+                    "{name}: unknown section name `{section}` for format `{format}` on line {line}; opaque sections were retained"
+                )
             } else if let FrontmatterError::EmptyTest { .. } = &error {
-                eprintln!(
-                    "warning: {name}: empty test marker prevents code formatting; section layout was normalized without changing payloads"
-                );
+                format!(
+                    "{name}: empty test marker prevents code formatting; section layout was normalized without changing payloads"
+                )
             } else {
-                eprintln!(
-                    "warning: {name}: duplicate section prevents code formatting; section layout was normalized without changing payloads"
+                format!(
+                    "{name}: duplicate section prevents code formatting; section layout was normalized without changing payloads"
+                )
+            };
+            warnings.push(
+                radix::module::diagnostics::Diagnostic::warning(primary_message)
+                    .with_phase(radix::module::diagnostics::DiagnosticPhase::Parse)
+                    .with_code("PARSE052")
+                    .with_file(name.clone()),
+            );
+            for marker in unknown {
+                warnings.push(
+                    radix::module::diagnostics::Diagnostic::warning(format!(
+                        "{name}: formatter does not know section kind `{marker}`; leaving it in place"
+                    ))
+                    .with_phase(radix::module::diagnostics::DiagnosticPhase::Parse)
+                    .with_code("PARSE052")
+                    .with_file(name.clone()),
                 );
             }
-            for marker in unknown {
-                eprintln!(
-                    "warning: {name}: formatter does not know section kind `{marker}`; leaving it in place"
-                );
+            radix::module::apply_warn_policy(&mut warnings, warn_policy);
+            faber_cli::postprocess::print_diagnostics(&warnings, diagnostic_mode, diagnostics_pack);
+            if warnings
+                .iter()
+                .any(radix::module::diagnostics::Diagnostic::is_error)
+            {
+                return Err(exit_status::status_for_diagnostics(&warnings));
             }
             return Ok(FormatDoc::Full(document));
         }
@@ -700,6 +840,7 @@ pub(super) fn format_single_doc(
     if normalize_kernel_heads {
         session.config.normalize_kernel_heads = true;
     }
+    session.config = session.config.with_warn_policy(warn_policy.clone());
     // A file inside a package formats with that package's import-template
     // names: `§name/…` imports validate against the manifest [paths] table
     // exactly as the package check route resolves them. Without this, the
@@ -728,24 +869,39 @@ pub(super) fn format_single_doc(
         );
         return Err(exit_status::SOFTWARE);
     };
-    let result = radix::module::driver::reemit_faber(&session, emit_pack, &context_name, source);
-
-    let had_error = result
+    let mut result =
+        radix::module::driver::reemit_faber(&session, emit_pack, &context_name, source);
+    let pre_policy_error_count = result
         .diagnostics
         .iter()
-        .any(radix::module::diagnostics::Diagnostic::is_error);
+        .filter(|diagnostic| diagnostic.is_error())
+        .count();
+    radix::module::apply_warn_policy(&mut result.diagnostics, warn_policy);
+
+    let post_policy_error_count = result
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.is_error())
+        .count();
+    let had_error = post_policy_error_count > 0;
+    let promoted_warning = post_policy_error_count > pre_policy_error_count;
     faber_cli::postprocess::print_diagnostics(
         &result.diagnostics,
         diagnostic_mode,
-        Some(emit_pack),
+        diagnostics_pack.or(Some(emit_pack)),
     );
-
+    if promoted_warning {
+        return Err(exit_status::status_for_diagnostics(&result.diagnostics));
+    }
     let Some(output) = result.output else {
         if !had_error {
             eprintln!("error: {}: format failed", path.display());
         }
         return header_only_outcome(path, source, &result.diagnostics);
     };
+    if had_error {
+        return Err(exit_status::status_for_diagnostics(&result.diagnostics));
+    }
 
     // Wrapping runs after the driver's preservation checks and can change token adjacency.
     // Re-emit changed text against the unwrapped canonical body before allowing it to escape.

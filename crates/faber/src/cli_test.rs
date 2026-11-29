@@ -384,7 +384,7 @@ fn cli_run_defaults_to_current_directory() {
     };
     assert_eq!(args.path, std::path::PathBuf::from("."));
     assert!(args.threads.is_none());
-    assert!(!args.deny_warnings);
+    assert!(!args.diagnostics.deny_warnings);
     assert!(!args.stats);
     assert!(args.stats_file.is_none());
     assert!(args.args.is_empty());
@@ -595,7 +595,7 @@ fn cli_parses_locale_on_check() {
         panic!("expected check subcommand");
     };
     assert_eq!(args.source.locale.as_deref(), Some("zh-Hans"));
-    assert_eq!(args.source.diagnostics_locale.as_deref(), None);
+    assert_eq!(args.diagnostics.diagnostics_locale.as_deref(), None);
 }
 
 #[test]
@@ -614,7 +614,10 @@ fn cli_parses_diagnostics_locale_on_check() {
         panic!("expected check subcommand");
     };
     assert_eq!(args.source.locale.as_deref(), Some("zh-Hans"));
-    assert_eq!(args.source.diagnostics_locale.as_deref(), Some("th-TH"));
+    assert_eq!(
+        args.diagnostics.diagnostics_locale.as_deref(),
+        Some("th-TH")
+    );
 }
 
 #[test]
@@ -648,16 +651,16 @@ fn cli_parses_diagnostics_locale_on_build_run_test_emit() {
         let parsed = Cli::try_parse_from(argv).unwrap_or_else(|e| panic!("parse {cmd}: {e}"));
         match (cmd, parsed.command) {
             ("build", Some(crate::cli::Command::Build(args))) => {
-                assert_eq!(args.source.diagnostics_locale.as_deref(), Some("en"));
+                assert_eq!(args.diagnostics.diagnostics_locale.as_deref(), Some("en"));
             }
             ("run", Some(crate::cli::Command::Run(args))) => {
-                assert_eq!(args.source.diagnostics_locale.as_deref(), Some("en"));
+                assert_eq!(args.diagnostics.diagnostics_locale.as_deref(), Some("en"));
             }
             ("test", Some(crate::cli::Command::Test(args))) => {
-                assert_eq!(args.source.diagnostics_locale.as_deref(), Some("en"));
+                assert_eq!(args.diagnostics.diagnostics_locale.as_deref(), Some("en"));
             }
             ("emit", Some(crate::cli::Command::Emit(args))) => {
-                assert_eq!(args.source.diagnostics_locale.as_deref(), Some("en"));
+                assert_eq!(args.diagnostics.diagnostics_locale.as_deref(), Some("en"));
             }
             other => panic!("unexpected parse for {cmd}: {other:?}"),
         }
@@ -804,7 +807,7 @@ fn cli_parses_check_flags_and_multiple_inputs() {
     let Some(crate::cli::Command::Check(args)) = check.command else {
         panic!("expected check subcommand");
     };
-    assert!(args.no_diagnostics);
+    assert!(args.diagnostics.no_diagnostics);
     assert!(args.permissive);
     assert!(args.package);
     assert_eq!(args.input, vec!["main.fab", "other.fab"]);

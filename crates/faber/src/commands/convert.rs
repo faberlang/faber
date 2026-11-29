@@ -37,6 +37,10 @@ pub struct ConvertCommand {
     /// How diagnostics render (compact vs message and help), from
     /// `--no-diagnostics`.
     pub diagnostic_mode: radix::services::DiagnosticMode,
+    /// Explicit diagnostic message locale, independent of code reader locale.
+    pub diagnostics_locale: Option<String>,
+    /// Warning-promotion policy (`--deny-warnings` / `--deny`).
+    pub warn_policy: radix::module::driver::WarnPolicy,
     /// Files or directories to convert; empty uses the current directory except in stdin mode.
     /// Discovery recursively collects lowercase `.fab` paths, skips nested `target`, `.git`, and
     /// `node_modules` directories, and sorts/deduplicates path spellings, not filesystem identity.
@@ -92,12 +96,19 @@ pub fn cmd_convert(command: &ConvertCommand) {
         }
         super::configure_embedded_library_fallback_if_needed(true);
         let path = Path::new("<stdin>");
-        match super::format::convert_single_doc(
+        let diagnostics_pack = super::format::load_diagnostics_locale_pack_for_path(
+            path,
+            command.diagnostics_locale.as_deref(),
+            command.diagnostic_mode,
+        );
+        match super::format::convert_single_doc_with_pack(
             path,
             &command.to,
             command.from.as_deref(),
             &source,
             command.diagnostic_mode,
+            diagnostics_pack.as_ref(),
+            &command.warn_policy,
             command.normalize_kernel_heads,
         ) {
             Ok(converted) => {
@@ -152,12 +163,19 @@ pub fn cmd_convert(command: &ConvertCommand) {
             true,
         );
 
-        let converted = match super::format::convert_single_doc(
+        let diagnostics_pack = super::format::load_diagnostics_locale_pack_for_path(
+            path,
+            command.diagnostics_locale.as_deref(),
+            command.diagnostic_mode,
+        );
+        let converted = match super::format::convert_single_doc_with_pack(
             path,
             &command.to,
             command.from.as_deref(),
             &source,
             command.diagnostic_mode,
+            diagnostics_pack.as_ref(),
+            &command.warn_policy,
             command.normalize_kernel_heads,
         ) {
             Ok(converted) => converted,

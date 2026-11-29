@@ -2031,6 +2031,7 @@ pub fn cmd_emit_package(
     threads: Option<u32>,
     format: bool,
     linter: bool,
+    warn_policy: &radix::module::driver::WarnPolicy,
 ) {
     if command.target == Target::MirEvm {
         eprintln!(
@@ -2061,6 +2062,7 @@ pub fn cmd_emit_package(
                     fail_with_diagnostic(&diag)
                 }
             };
+            let config = config.with_warn_policy(warn_policy.clone());
             let code = match compile_package_metal_text(&config, &path) {
                 Ok(code) => code,
                 Err(diagnostics) => report_diagnostics_and_exit(
@@ -2093,6 +2095,7 @@ pub fn cmd_emit_package(
         threads
             .and_then(std::num::NonZeroU32::new)
             .map(radix::module::driver::HostWorkerCount::Fixed),
+        warn_policy,
     );
 
     crate::postprocess::print_diagnostics(
@@ -2465,6 +2468,7 @@ pub fn compile_package_input(
     locale: Option<&str>,
     diagnostics_locale: Option<&str>,
     host_worker_count: Option<radix::module::driver::HostWorkerCount>,
+    warn_policy: &radix::module::driver::WarnPolicy,
 ) -> (CompileResult, Option<radix::module::locale::LocalePack>) {
     if input.is_empty() || input[0] == "-" {
         eprintln!("error: package compilation requires a path input");
@@ -2490,6 +2494,7 @@ pub fn compile_package_input(
         Some(count) => config.with_host_worker_count(count),
         None => config,
     };
+    let config = config.with_warn_policy(warn_policy.clone());
     // The package emitter owns target routing, including the `clif` object and
     // `sexp` merged-program lanes that have no plan-driven package assembly.
     (package_compile_result(&config, &path, target), locale_pack)

@@ -154,7 +154,9 @@ pub(crate) fn host_target_triple(arch: &str, os: &str) -> Option<String> {
 }
 
 /// Binding loading and verification owned by the public `binding` module.
-pub use binding::{load_target_bindings, verify_library_bindings};
+pub use binding::{
+    load_target_bindings, verify_library_bindings, verify_library_bindings_with_warn_policy,
+};
 #[cfg(feature = "hir-rust")]
 /// Rust runtime selection and package diagnostics owned by `cargo`.
 pub(crate) use cargo::{

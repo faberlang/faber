@@ -81,7 +81,12 @@ pub(crate) fn reset_package_analysis_entries() {
 /// Dispatch must supply a Faber target already checked for availability; this function does not
 /// validate the target identity. Package mode exits with `USAGE`. Otherwise its effects and exit
 /// behavior are those of `cmd_emit_with_locale`, including optional output files and tools.
-pub fn cmd_emit_faber(command: EmitCommand, format: bool, linter: bool) {
+pub fn cmd_emit_faber(
+    command: EmitCommand,
+    format: bool,
+    linter: bool,
+    warn_policy: &radix::module::driver::WarnPolicy,
+) {
     if command.package {
         eprintln!("error: package Faber emit is not supported; use single-file input");
         faber_cli::exit_status::exit_usage();
@@ -89,7 +94,7 @@ pub fn cmd_emit_faber(command: EmitCommand, format: bool, linter: bool) {
 
     // The `faber` re-emission target is not an emitted host target, so dispatch
     // has already refused `--threads` for it.
-    cmd_emit_with_locale(command, None, format, linter);
+    cmd_emit_with_locale(command, None, format, linter, warn_policy);
 }
 
 /// Emit a single-unit postcard FHIR artifact without entering package emission.
@@ -98,7 +103,7 @@ pub fn cmd_emit_faber(command: EmitCommand, format: bool, linter: bool) {
 /// preserves the compiler's single-unit source identity and uses the product locale loader so
 /// source frontmatter remains available in installed builds.
 #[cfg(feature = "hir-fhir")]
-pub fn cmd_emit_fhir(command: EmitCommand) {
+pub fn cmd_emit_fhir(command: EmitCommand, warn_policy: &radix::module::driver::WarnPolicy) {
     use std::path::PathBuf;
 
     let input_path = if command.input.is_empty() || command.input[0] == "-" {
@@ -129,6 +134,18 @@ pub fn cmd_emit_fhir(command: EmitCommand) {
         Ok(pack) => pack,
         Err(diagnostic) => report_locale_diagnostic(&diagnostic),
     };
+    let diagnostic_pack = match command.diagnostics_locale.as_deref() {
+        Some(locale) => {
+            match faber_cli::package::locale_pack_for_emit_with_diagnostic(
+                &command.input,
+                Some(locale),
+            ) {
+                Ok(pack) => pack,
+                Err(diagnostic) => report_locale_diagnostic(&diagnostic),
+            }
+        }
+        None => code_pack.clone(),
+    };
     let content_hash = {
         let mut hasher = handroll::Sha256::new();
         hasher.update(source.as_bytes());
@@ -142,7 +159,9 @@ pub fn cmd_emit_fhir(command: EmitCommand) {
     let output_path = command
         .output
         .unwrap_or_else(|| input_path.with_extension("fhir"));
-    let locale_base = emit_locale_base().with_target(radix::Target::HirFhir);
+    let locale_base = emit_locale_base()
+        .with_target(radix::Target::HirFhir)
+        .with_warn_policy(warn_policy.clone());
     let config = match code_pack {
         Some(pack) if command.locale.is_some() => locale_base.with_resolved_locale_pack(pack),
         Some(pack) => locale_base.with_locale_pack(pack),
@@ -151,13 +170,22 @@ pub fn cmd_emit_fhir(command: EmitCommand) {
     let session = radix::Session::new(config);
     let analyzed =
         match radix::program::analyze_prepared_program_path(&session, &input_path, &source) {
-            Ok(unit) => unit,
-            Err(diagnostics) => {
-                for diagnostic in &diagnostics {
-                    if diagnostic.is_error() {
-                        eprintln!("{}", radix::module::diagnostics::render_plain(diagnostic));
-                    }
+            Ok(unit) => {
+                if !unit.diagnostics.is_empty() {
+                    faber_cli::postprocess::print_diagnostics(
+                        &unit.diagnostics,
+                        command.diagnostic_mode,
+                        diagnostic_pack.as_ref(),
+                    );
                 }
+                unit
+            }
+            Err(diagnostics) => {
+                faber_cli::postprocess::print_diagnostics(
+                    &diagnostics,
+                    command.diagnostic_mode,
+                    diagnostic_pack.as_ref(),
+                );
                 eprintln!("error: analysis failed for '{}'", input_path.display());
                 faber_cli::exit_status::exit_data_error();
             }
@@ -173,7 +201,7 @@ pub fn cmd_emit_fhir(command: EmitCommand) {
 }
 
 #[cfg(not(feature = "hir-fhir"))]
-pub fn cmd_emit_fhir(_command: EmitCommand) {
+pub fn cmd_emit_fhir(_command: EmitCommand, _warn_policy: &radix::module::driver::WarnPolicy) {
     faber_cli::package::target_gate::exit_target_not_in_this_build(Target::HirFhir);
 }
 
@@ -404,6 +432,7 @@ pub fn cmd_emit_with_locale(
     threads: Option<u32>,
     format: bool,
     linter: bool,
+    warn_policy: &radix::module::driver::WarnPolicy,
 ) {
     if command.target == radix::Target::MirEvm && (format || linter) {
         eprintln!("error: evm emits binary bytecode; format and linter options are unsupported");
@@ -420,7 +449,7 @@ pub fn cmd_emit_with_locale(
     // config hands the compile lane the product's pack sources — the embedded
     // reader packs serve a declared frontmatter locale on an installed binary
     // with no workspace `locale/` tree.
-    let locale_base = emit_locale_base();
+    let locale_base = emit_locale_base().with_warn_policy(warn_policy.clone());
     let code_pack = match faber_cli::package::locale_pack_for_emit_with_diagnostic(
         &command.input,
         command.locale.as_deref(),
@@ -442,7 +471,12 @@ pub fn cmd_emit_with_locale(
     };
 
     if command.target == radix::module::codegen::Target::HirFhir {
-        emit_fhir_single_file(&command, code_pack.as_ref());
+        emit_fhir_single_file(
+            &command,
+            code_pack.as_ref(),
+            diagnostic_pack.as_ref(),
+            &locale_base,
+        );
         return;
     }
 
@@ -553,6 +587,8 @@ pub(super) fn typescript_test_only_source_diagnostic(
 fn emit_fhir_single_file(
     command: &EmitCommand,
     code_pack: Option<&radix::module::locale::LocalePack>,
+    diagnostic_pack: Option<&radix::module::locale::LocalePack>,
+    locale_base: &radix::module::driver::Config,
 ) {
     use std::path::PathBuf;
 
@@ -586,7 +622,8 @@ fn emit_fhir_single_file(
         .clone()
         .unwrap_or_else(|| input_path.with_extension("fhir"));
 
-    let mut config = faber_cli::package::product_locale_base()
+    let mut config = locale_base
+        .clone()
         .with_target(radix::module::codegen::Target::HirFhir);
     if let Some(pack) = code_pack {
         config = if command.locale.is_some() {
@@ -598,13 +635,22 @@ fn emit_fhir_single_file(
     let session = radix::Session::new(config);
     let analyzed =
         match radix::program::analyze_prepared_program_path(&session, &input_path, &source) {
-            Ok(analyzed) => analyzed,
-            Err(diagnostics) => {
-                for diagnostic in &diagnostics {
-                    if diagnostic.is_error() {
-                        eprintln!("{}", radix::module::diagnostics::render_plain(diagnostic));
-                    }
+            Ok(analyzed) => {
+                if !analyzed.diagnostics.is_empty() {
+                    faber_cli::postprocess::print_diagnostics(
+                        &analyzed.diagnostics,
+                        command.diagnostic_mode,
+                        diagnostic_pack,
+                    );
                 }
+                analyzed
+            }
+            Err(diagnostics) => {
+                faber_cli::postprocess::print_diagnostics(
+                    &diagnostics,
+                    command.diagnostic_mode,
+                    diagnostic_pack,
+                );
                 eprintln!("error: analysis failed for '{}'", input_path.display());
                 faber_cli::exit_status::exit_data_error();
             }
@@ -641,6 +687,8 @@ fn emit_fhir_single_file(
 fn emit_fhir_single_file(
     _command: &EmitCommand,
     _code_pack: Option<&radix::module::locale::LocalePack>,
+    _diagnostic_pack: Option<&radix::module::locale::LocalePack>,
+    _locale_base: &radix::module::driver::Config,
 ) {
     super::package::target_gate::exit_target_not_in_this_build(
         radix::module::codegen::Target::HirFhir,

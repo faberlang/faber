@@ -174,7 +174,7 @@ ValidatedMir and stops before emit. Default output includes C0 sites.
 visible. `--json` emits the same records as a versioned machine contract.
 ";
 
-/// Shared reader-locale and diagnostic-locale overrides for source-consuming commands.
+/// Shared reader-locale override for source-consuming commands.
 ///
 /// `None` preserves each command's existing source/package defaults; the reader locale and
 /// diagnostic message locale remain independent policies.
@@ -183,10 +183,45 @@ pub struct SourcePolicyArgs {
     /// Code locale used to read source and select a package-local locale pack.
     #[arg(long = "locale", value_name = "LOCALE")]
     pub locale: Option<String>,
+}
+
+/// Shared diagnostic presentation, message-locale, and warning-promotion policy.
+#[derive(clap::Args, Debug, Default, Clone)]
+pub struct DiagnosticsArgs {
+    /// Use compact diagnostics instead of the default message and help
+    #[arg(long)]
+    pub no_diagnostics: bool,
 
     /// Message language for diagnostics (independent of code locale).
     #[arg(long = "diagnostics-locale", value_name = "LOCALE")]
     pub diagnostics_locale: Option<String>,
+
+    /// Promote all warning diagnostics to errors
+    #[arg(long)]
+    pub deny_warnings: bool,
+
+    /// Promote diagnostics matching this catalog code to errors (repeatable)
+    #[arg(long = "deny", value_name = "CODE")]
+    pub deny: Vec<String>,
+}
+
+impl DiagnosticsArgs {
+    /// Convert `--no-diagnostics` into the compiler diagnostic rendering mode.
+    pub fn diagnostic_mode(&self) -> radix::services::DiagnosticMode {
+        if self.no_diagnostics {
+            radix::services::DiagnosticMode::Normal
+        } else {
+            radix::services::DiagnosticMode::Diagnostics
+        }
+    }
+
+    /// Build the compiler warning-promotion policy from `--deny-warnings` and `--deny`.
+    pub fn warn_policy(&self) -> radix::module::driver::WarnPolicy {
+        radix::module::driver::WarnPolicy {
+            deny_all_warnings: self.deny_warnings,
+            deny_codes: self.deny.clone(),
+        }
+    }
 }
 
 /// Library home selection shared by commands that resolve provider checkouts.
@@ -574,7 +609,11 @@ pub struct DocArgs {
     #[arg(long)]
     pub json: bool,
 
-    /// Reader and diagnostic locale policy; `None` retains source defaults.
+    /// Shared diagnostic presentation, locale, and warning-promotion policy.
+    #[command(flatten)]
+    pub diagnostics: DiagnosticsArgs,
+
+    /// Reader locale policy; `None` retains source defaults.
     #[command(flatten)]
     pub source: SourcePolicyArgs,
 
@@ -590,9 +629,9 @@ pub struct DocArgs {
 /// `commands/format.rs`, not while constructing this request.
 #[derive(clap::Args, Debug)]
 pub struct FormatArgs {
-    /// Use compact diagnostics instead of the default message and help
-    #[arg(long)]
-    pub no_diagnostics: bool,
+    /// Shared diagnostic presentation, locale, and warning-promotion policy.
+    #[command(flatten)]
+    pub diagnostics: DiagnosticsArgs,
 
     /// Files or directories to format (default: current package directory), or `-`
     /// to read one source document from stdin and print the formatted result to stdout.
@@ -645,9 +684,9 @@ pub struct FormatArgs {
 /// before stdout output. Reader-pack validity is checked during pack loading, not argument parsing.
 #[derive(clap::Args, Debug)]
 pub struct ConvertArgs {
-    /// Use compact diagnostics instead of the default message and help
-    #[arg(long)]
-    pub no_diagnostics: bool,
+    /// Shared diagnostic presentation, locale, and warning-promotion policy.
+    #[command(flatten)]
+    pub diagnostics: DiagnosticsArgs,
 
     /// Files or directories to convert (default: current directory), or `-`
     /// to read one source document from stdin and print the converted result to stdout
@@ -703,9 +742,9 @@ pub struct BuildArgs {
     #[arg(long, value_enum, default_value = "explicit")]
     pub device_mode: DeviceMode,
 
-    /// Use compact diagnostics instead of the default message and help
-    #[arg(long)]
-    pub no_diagnostics: bool,
+    /// Shared diagnostic presentation, locale, and warning-promotion policy.
+    #[command(flatten)]
+    pub diagnostics: DiagnosticsArgs,
 
     /// Output target; `None` uses the manifest's target when declared, otherwise `clif` (a native executable, no Rust toolchain).
     /// This selection does not establish backend availability.
@@ -748,15 +787,7 @@ pub struct BuildArgs {
     #[arg(long)]
     pub linter: bool,
 
-    /// Promote all warning diagnostics to errors
-    #[arg(long)]
-    pub deny_warnings: bool,
-
-    /// Promote diagnostics matching this catalog code to errors (repeatable)
-    #[arg(long = "deny", value_name = "CODE")]
-    pub deny: Vec<String>,
-
-    /// Reader and diagnostic locale policy; `None` retains manifest and product defaults.
+    /// Reader locale policy; `None` retains manifest and product defaults.
     #[command(flatten)]
     pub source: SourcePolicyArgs,
 
@@ -980,6 +1011,10 @@ pub struct CheckLibraryArgs {
     /// v1 does not accept a path; use `faber check` for a package directory.
     pub name: String,
 
+    /// Shared diagnostic presentation, locale, and warning-promotion policy.
+    #[command(flatten)]
+    pub diagnostics: DiagnosticsArgs,
+
     /// Primary library home (`--library-home` or `[paths] library_home`);
     /// Norma imports can fall back to the embedded copy when no local `norma/` exists.
     #[command(flatten)]
@@ -1001,7 +1036,11 @@ pub struct CostArgs {
     #[arg(long = "min-class", value_name = "CLASS", default_value = "C0")]
     pub min_class: String,
 
-    /// Reader and diagnostic locale policy; `None` retains manifest and product defaults.
+    /// Shared diagnostic presentation, locale, and warning-promotion policy.
+    #[command(flatten)]
+    pub diagnostics: DiagnosticsArgs,
+
+    /// Reader locale policy; `None` retains manifest and product defaults.
     #[command(flatten)]
     pub source: SourcePolicyArgs,
 
@@ -1032,25 +1071,17 @@ pub struct CheckArgs {
     #[arg(long, value_enum, default_value = "explicit")]
     pub device_mode: DeviceMode,
 
-    /// Use compact diagnostics instead of the default message and help
-    #[arg(long)]
-    pub no_diagnostics: bool,
+    /// Shared diagnostic presentation, locale, and warning-promotion policy.
+    #[command(flatten)]
+    pub diagnostics: DiagnosticsArgs,
 
-    /// Reader and diagnostic locale policy; `None` retains manifest and product defaults.
+    /// Reader locale policy; `None` retains manifest and product defaults.
     #[command(flatten)]
     pub source: SourcePolicyArgs,
 
     /// Downgrade unresolved/import-driven semantic errors to warnings
     #[arg(long)]
     pub permissive: bool,
-
-    /// Promote all warning diagnostics to errors
-    #[arg(long)]
-    pub deny_warnings: bool,
-
-    /// Promote diagnostics matching this catalog code to errors (repeatable)
-    #[arg(long = "deny", value_name = "CODE")]
-    pub deny: Vec<String>,
 
     /// Per-function cyclomatic complexity budget for this check (>= 1);
     /// overrides the baked-in default for this run
@@ -1153,6 +1184,10 @@ pub struct VerifyLibraryArgs {
     /// Target binding surface to verify.
     #[arg(short = 't', long = "target", default_value = "rust")]
     pub target: String,
+
+    /// Shared diagnostic presentation, locale, and warning-promotion policy.
+    #[command(flatten)]
+    pub diagnostics: DiagnosticsArgs,
 
     /// Library package root or faber.toml path (default: current directory). Requires a faber.toml at the library root.
     #[arg(default_value = ".", value_name = "PATH")]
@@ -1267,9 +1302,9 @@ pub struct RunArgs {
     #[arg(long, value_enum, default_value = "explicit")]
     pub device_mode: DeviceMode,
 
-    /// Use compact diagnostics instead of the default message and help
-    #[arg(long)]
-    pub no_diagnostics: bool,
+    /// Shared diagnostic presentation, locale, and warning-promotion policy.
+    #[command(flatten)]
+    pub diagnostics: DiagnosticsArgs,
 
     /// Path to run (defaults to current directory)
     #[arg(default_value = ".", value_name = "PATH")]
@@ -1389,14 +1424,6 @@ pub struct RunArgs {
     #[arg(long)]
     pub debug: bool,
 
-    /// Promote all warning diagnostics to errors
-    #[arg(long)]
-    pub deny_warnings: bool,
-
-    /// Promote diagnostics matching this catalog code to errors (repeatable)
-    #[arg(long = "deny", value_name = "CODE")]
-    pub deny: Vec<String>,
-
     /// Arguments passed to the interpreted program (after --)
     #[arg(allow_hyphen_values = true, last = true)]
     pub args: Vec<String>,
@@ -1442,9 +1469,9 @@ pub struct FmirRunArgs {
 /// later by the runner adapter.
 #[derive(clap::Args, Debug)]
 pub struct TestArgs {
-    /// Use compact diagnostics instead of the default message and help
-    #[arg(long)]
-    pub no_diagnostics: bool,
+    /// Shared diagnostic presentation, locale, and warning-promotion policy.
+    #[command(flatten)]
+    pub diagnostics: DiagnosticsArgs,
 
     /// Package path or single `.fab` / `.proba` file to test
     #[arg(default_value = ".", value_name = "PATH")]
@@ -1486,14 +1513,6 @@ pub struct TestArgs {
     /// `faber corpus` passes it for committed cases.
     #[arg(long = "forbid-only")]
     pub forbid_only: bool,
-
-    /// Promote all warning diagnostics to errors
-    #[arg(long)]
-    pub deny_warnings: bool,
-
-    /// Promote diagnostics matching this catalog code to errors (repeatable)
-    #[arg(long = "deny", value_name = "CODE")]
-    pub deny: Vec<String>,
 
     /// Repeatable substring filter on case path (`suite/name`) or title.
     /// Matching filters are combined with OR. File-scoped filters use

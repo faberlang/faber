@@ -52,9 +52,7 @@ fn run_args(path: PathBuf, device: Option<DeviceChoice>) -> RunArgs {
         stats_file: None,
         shuffle_seed: None,
         debug: false,
-        no_diagnostics: false,
-        deny_warnings: false,
-        deny: Vec::new(),
+        diagnostics: crate::cli::DiagnosticsArgs::default(),
         args: Vec::new(),
     }
 }
@@ -680,7 +678,7 @@ main {
     let (config, _) = script_package_config(
         package_path,
         args.source.locale.as_deref(),
-        args.source.diagnostics_locale.as_deref(),
+        args.diagnostics.diagnostics_locale.as_deref(),
         args.device_mode.to_compiler(),
         KernelSwitches {
             safe: args.safe,

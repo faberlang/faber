@@ -192,10 +192,11 @@ pub(super) fn cmd_cost(args: &CostArgs) {
         }
     };
     let input = package::absolutize_path(Path::new(&args.input[0]));
-    match cost_report_for_input(
+    match cost_report_for_input_with_policy(
         &input,
         args.source.locale.as_deref(),
-        args.source.diagnostics_locale.as_deref(),
+        args.diagnostics.diagnostics_locale.as_deref(),
+        args.diagnostics.warn_policy(),
         min_class,
     ) {
         Ok(report) => {
@@ -211,8 +212,12 @@ pub(super) fn cmd_cost(args: &CostArgs) {
                 print!("{}", render_human(&report));
             }
         }
-        Err(diagnostics) => {
-            super::eprint_compile_diagnostics(&diagnostics);
+        Err((diagnostics, locale_pack)) => {
+            faber_cli::postprocess::print_diagnostics(
+                &diagnostics,
+                args.diagnostics.diagnostic_mode(),
+                locale_pack.as_ref(),
+            );
             faber_cli::exit_status::exit_for_diagnostics(&diagnostics);
         }
     }
@@ -246,16 +251,35 @@ pub(crate) fn cost_report_for_input(
     diagnostics_locale: Option<&str>,
     min_class: CostClass,
 ) -> Result<CostReport, Vec<Diagnostic>> {
+    cost_report_for_input_with_policy(
+        input,
+        locale,
+        diagnostics_locale,
+        radix::module::driver::WarnPolicy::default(),
+        min_class,
+    )
+    .map_err(|(diagnostics, _)| diagnostics)
+}
+
+#[cfg(feature = "run")]
+fn cost_report_for_input_with_policy(
+    input: &Path,
+    locale: Option<&str>,
+    diagnostics_locale: Option<&str>,
+    warn_policy: radix::module::driver::WarnPolicy,
+    min_class: CostClass,
+) -> Result<CostReport, (Vec<Diagnostic>, Option<radix::module::locale::LocalePack>)> {
     let input_path = package::absolutize_path(input);
-    let (config, _locale_pack) =
+    let (config, locale_pack) =
         match package::config_with_locale(Target::HirRust, &input_path, locale, diagnostics_locale)
         {
             Ok(pair) => pair,
             Err(diag) => {
                 let diag = package::attach_path_diagnostic_context(diag);
-                return Err(vec![*diag]);
+                return Err((vec![*diag], None));
             }
         };
+    let config = config.with_warn_policy(warn_policy);
     // The callback's interner and MIR share an identity scope. Resolve names while both are
     // borrowed, so the returned report needs neither the lowering arenas nor a live proof token.
     let (sites, names) = package::with_lowered_package_mir(&config, &input_path, |lowered| {
@@ -267,7 +291,8 @@ pub(crate) fn cost_report_for_input(
             }
         }
         (sites, names)
-    })?;
+    })
+    .map_err(|diagnostics| (diagnostics, locale_pack))?;
     let (entry_file, entry_source) = entry_source_context(&input_path);
     Ok(build_report(
         &input_path,

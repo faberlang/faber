@@ -431,3 +431,37 @@ fn target_missing_from_the_build_exits_69_not_64() {
     let (code, stderr) = faber(&["emit", "-t", "no-such-target", &good]);
     assert_eq!(code, Some(USAGE), "{stderr}");
 }
+
+#[test]
+fn diagnostics_policy_cli_exit_status_and_codes() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let long_b64 = "A".repeat(80);
+    let doc_source = format!(
+        "const i64 x = 1\n\n+++ base64 stdin sha256:5dcc1b5872dd9ff1c234501f1fefda01f664164e1583c3e1bb3dbea47588ab31\n{long_b64}\n"
+    );
+    let doc_file = source(dir.path(), "warn_doc.fab", &doc_source);
+
+    let (code, stderr) = faber(&["doc", &doc_file]);
+    assert_eq!(code, Some(0), "{stderr}");
+    assert!(!stderr.is_empty(), "doc should render non-fatal warning");
+
+    let (code, stderr) = faber(&["doc", "--deny", "NO_SUCH_CODE", &doc_file]);
+    assert_eq!(code, Some(USAGE), "{stderr}");
+
+    let (code, stderr) = faber(&["doc", "--deny-warnings", "--no-diagnostics", &doc_file]);
+    assert_eq!(code, Some(DATA_ERROR), "{stderr}");
+    assert!(!stderr.is_empty(), "doc should render promoted error");
+
+    #[cfg(feature = "hir-faber")]
+    {
+        let fmt_source = "+++ unknown extra\nfoo = 1\n+++\n\nconst i64 x = 1\n";
+        let fmt_file = source(dir.path(), "warn_fmt.fab", fmt_source);
+        let (code, stderr) = faber(&["format", "--deny-warnings", "--write", &fmt_file]);
+        assert_eq!(code, Some(DATA_ERROR), "{stderr}");
+        assert!(!stderr.is_empty(), "format should render promoted error");
+        assert_eq!(
+            fs::read_to_string(&fmt_file).expect("read unchanged file"),
+            fmt_source
+        );
+    }
+}

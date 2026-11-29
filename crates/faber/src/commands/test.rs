@@ -114,7 +114,7 @@ struct RunMetadata {
 /// adapter can resume a worker panic, and device-dispatcher opening is outside proba's runner
 /// unwind catcher; this entry point does not intercept either.
 pub(super) fn cmd_test(args: &TestArgs) {
-    crate::commands::validate_deny_codes(&args.deny);
+    crate::commands::validate_deny_codes(&args.diagnostics.deny);
     if let Some(name) = args.only_in.as_deref() {
         proba::set_solum_in_environment(name);
     }
@@ -145,7 +145,7 @@ pub(super) fn cmd_test(args: &TestArgs) {
         let diagnostic = package::missing_package_path_diagnostic(&args.path);
         faber_cli::postprocess::print_diagnostics(
             std::slice::from_ref(&diagnostic),
-            if args.no_diagnostics {
+            if args.diagnostics.no_diagnostics {
                 radix::services::DiagnosticMode::Normal
             } else {
                 radix::services::DiagnosticMode::Diagnostics
@@ -199,7 +199,7 @@ pub(super) fn cmd_test(args: &TestArgs) {
         default_timeout_secs: args.test_timeout,
         cpu_session,
         cpu_workers,
-        diagnostic_mode: if args.no_diagnostics {
+        diagnostic_mode: if args.diagnostics.no_diagnostics {
             radix::services::DiagnosticMode::Normal
         } else {
             radix::services::DiagnosticMode::Diagnostics
@@ -217,8 +217,8 @@ pub(super) fn cmd_test(args: &TestArgs) {
     );
 
     let warn_policy = radix::module::driver::WarnPolicy {
-        deny_all_warnings: args.deny_warnings,
-        deny_codes: args.deny.clone(),
+        deny_all_warnings: args.diagnostics.deny_warnings,
+        deny_codes: args.diagnostics.deny.clone(),
     };
 
     // Execution does not emit the manifest's target, but analysis still needs its target policy.
@@ -239,7 +239,7 @@ pub(super) fn cmd_test(args: &TestArgs) {
         analysis_target,
         &input_path,
         args.source.locale.as_deref(),
-        args.source.diagnostics_locale.as_deref(),
+        args.diagnostics.diagnostics_locale.as_deref(),
     ) {
         Ok((config, locale_pack)) => (config.with_warn_policy(warn_policy), locale_pack),
         Err(diag) => {

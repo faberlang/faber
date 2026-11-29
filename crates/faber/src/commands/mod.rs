@@ -40,7 +40,7 @@ mod cost;
 #[cfg(test)]
 #[path = "cost_test.rs"]
 mod cost_test;
-mod doc;
+pub(crate) mod doc;
 mod doctor;
 #[cfg(test)]
 #[path = "doctor_test.rs"]
@@ -50,7 +50,7 @@ mod emit;
 #[path = "emit_test.rs"]
 mod emit_test;
 mod explain;
-mod format;
+pub(crate) mod format;
 #[cfg(all(test, feature = "hir-faber"))]
 #[path = "format_blank_lines_test.rs"]
 mod format_blank_lines_test;
@@ -522,7 +522,7 @@ fn dispatch(command: Command) {
                 args.package,
             );
             let target_explicit = args.target.is_some();
-            validate_deny_codes(&args.deny);
+            validate_deny_codes(&args.diagnostics.deny);
             let out_dir_explicit = args.out_dir.is_some();
             let out_dir = args
                 .out_dir
@@ -541,11 +541,11 @@ fn dispatch(command: Command) {
                         .unwrap_or(crate::cli::FaberCliTarget::MirClif)
                         .to_radix(),
                     target_explicit,
-                    deny_warnings: args.deny_warnings,
-                    deny_codes: args.deny,
+                    deny_warnings: args.diagnostics.deny_warnings,
+                    deny_codes: args.diagnostics.deny,
                     locale: args.source.locale,
-                    diagnostics_locale: args.source.diagnostics_locale,
-                    diagnostic_mode: diagnostic_mode(args.no_diagnostics),
+                    diagnostics_locale: args.diagnostics.diagnostics_locale,
+                    diagnostic_mode: diagnostic_mode(args.diagnostics.no_diagnostics),
                 },
                 args.format,
                 args.linter,
@@ -560,13 +560,21 @@ fn dispatch(command: Command) {
             crate::cli::LibraryCommand::Verify(verify_args) => cmd_verify_library(verify_args),
         },
         Command::Doctor(_) => cmd_doctor(),
-        Command::Doc(args) => cmd_doc(&doc::DocCommand {
-            input: args.input,
-            json: args.json,
-            locale: args.source.locale,
-            diagnostics_locale: args.source.diagnostics_locale,
-        }),
+        Command::Doc(args) => {
+            validate_deny_codes(&args.diagnostics.deny);
+            let diagnostic_mode = args.diagnostics.diagnostic_mode();
+            let warn_policy = args.diagnostics.warn_policy();
+            cmd_doc(&doc::DocCommand {
+                input: args.input,
+                json: args.json,
+                locale: args.source.locale,
+                diagnostic_mode,
+                diagnostics_locale: args.diagnostics.diagnostics_locale,
+                warn_policy,
+            });
+        }
         Command::Cost(args) => {
+            validate_deny_codes(&args.diagnostics.deny);
             reject_reader_locale_without_package(
                 args.source.locale.as_deref(),
                 &args.input,
@@ -606,18 +614,20 @@ fn dispatch(command: Command) {
         Command::Emit(args) => {
             reject_in_memory_engine(Some(args.target));
             reject_mixed_stdin(&args.input, "emit");
+            validate_deny_codes(&args.diagnostics.deny);
             let fhir_package_input = args.target == crate::cli::FaberCliTarget::HirFhir
                 && is_fhir_package_input(&args.input, args.package);
+            let warn_policy = args.diagnostics.warn_policy();
             let emit_command = EmitCommand {
                 input: args.input,
                 package: args.package,
                 target: args.target.to_radix(),
                 reflection: args.reflection,
                 output: args.output,
-                diagnostic_mode: diagnostic_mode(args.no_diagnostics),
+                diagnostic_mode: args.diagnostics.diagnostic_mode(),
                 diagnostics_locale_pack: None,
                 locale: args.source.locale,
-                diagnostics_locale: args.source.diagnostics_locale,
+                diagnostics_locale: args.diagnostics.diagnostics_locale,
                 output_mode: radix::module::codegen::OutputMode::Application,
                 module_name: None,
             };
@@ -641,14 +651,14 @@ fn dispatch(command: Command) {
                     );
                     exit_status::exit_usage();
                 }
-                emit::cmd_emit_fhir(emit_command);
+                emit::cmd_emit_fhir(emit_command, &warn_policy);
             } else if emit::is_faber_emit(args.target) {
                 if emit_command.package {
                     eprintln!("error: package Faber emit is not supported; use single-file input");
                     exit_status::exit_usage();
                 }
                 configure_embedded_library_fallback_if_needed(true);
-                emit::cmd_emit_faber(emit_command, args.format, args.linter);
+                emit::cmd_emit_faber(emit_command, args.format, args.linter, &warn_policy);
             } else if package::use_package_compiler_for_emit_from_args(
                 emit_command.target,
                 &emit_command.input,
@@ -659,7 +669,13 @@ fn dispatch(command: Command) {
                     &emit_command.input,
                     emit_command.package,
                 );
-                package::cmd_emit_package(emit_command, args.threads, args.format, args.linter);
+                package::cmd_emit_package(
+                    emit_command,
+                    args.threads,
+                    args.format,
+                    args.linter,
+                    &warn_policy,
+                );
             } else {
                 reject_reader_locale_without_package(
                     emit_command.locale.as_deref(),
@@ -667,10 +683,19 @@ fn dispatch(command: Command) {
                     emit_command.package,
                 );
                 configure_embedded_library_fallback_if_needed(true);
-                emit::cmd_emit_with_locale(emit_command, args.threads, args.format, args.linter);
+                emit::cmd_emit_with_locale(
+                    emit_command,
+                    args.threads,
+                    args.format,
+                    args.linter,
+                    &warn_policy,
+                );
             }
         }
         Command::Convert(args) => {
+            validate_deny_codes(&args.diagnostics.deny);
+            let diagnostic_mode = args.diagnostics.diagnostic_mode();
+            let warn_policy = args.diagnostics.warn_policy();
             let (paths, stdin) = match resolve_rewrite_stdin(
                 args.paths,
                 args.check,
@@ -685,7 +710,9 @@ fn dispatch(command: Command) {
                 }
             };
             cmd_convert(&convert::ConvertCommand {
-                diagnostic_mode: diagnostic_mode(args.no_diagnostics),
+                diagnostic_mode,
+                diagnostics_locale: args.diagnostics.diagnostics_locale,
+                warn_policy,
                 paths,
                 library_home: args.library.library_home,
                 to: args.to,
@@ -698,6 +725,9 @@ fn dispatch(command: Command) {
             });
         }
         Command::Format(args) => {
+            validate_deny_codes(&args.diagnostics.deny);
+            let diagnostic_mode = args.diagnostics.diagnostic_mode();
+            let warn_policy = args.diagnostics.warn_policy();
             let (paths, stdin) = match resolve_rewrite_stdin(
                 args.paths,
                 args.check,
@@ -712,7 +742,9 @@ fn dispatch(command: Command) {
                 }
             };
             cmd_format(&format::FormatCommand {
-                diagnostic_mode: diagnostic_mode(args.no_diagnostics),
+                diagnostic_mode,
+                diagnostics_locale: args.diagnostics.diagnostics_locale,
+                warn_policy,
                 paths,
                 library_home: args.library.library_home,
                 check: args.check,
@@ -741,7 +773,7 @@ fn dispatch(command: Command) {
 fn cmd_check(args: crate::cli::CheckArgs) {
     reject_mixed_stdin(&args.input, "check");
     reject_reader_locale_without_package(args.source.locale.as_deref(), &args.input, args.package);
-    validate_deny_codes(&args.deny);
+    validate_deny_codes(&args.diagnostics.deny);
     let check_target = args.target.map(crate::cli::FaberCliTarget::to_radix);
     if check_target.is_some() {
         // The target-refusal step compiles what a build would compile, so it
@@ -784,12 +816,12 @@ fn cmd_check(args: crate::cli::CheckArgs) {
                 input: args.input,
                 package: args.package,
                 permissive: args.permissive,
-                deny_warnings: args.deny_warnings,
-                deny_codes: args.deny,
-                diagnostic_mode: diagnostic_mode(args.no_diagnostics),
+                deny_warnings: args.diagnostics.deny_warnings,
+                deny_codes: args.diagnostics.deny,
+                diagnostic_mode: diagnostic_mode(args.diagnostics.no_diagnostics),
                 diagnostics_locale_pack: None,
                 locale: args.source.locale.clone(),
-                diagnostics_locale: args.source.diagnostics_locale.clone(),
+                diagnostics_locale: args.diagnostics.diagnostics_locale.clone(),
             },
             true,
             args.json,
@@ -801,12 +833,12 @@ fn cmd_check(args: crate::cli::CheckArgs) {
                 input: args.input,
                 package: args.package,
                 permissive: args.permissive,
-                deny_warnings: args.deny_warnings,
-                deny_codes: args.deny,
-                diagnostic_mode: diagnostic_mode(args.no_diagnostics),
+                deny_warnings: args.diagnostics.deny_warnings,
+                deny_codes: args.diagnostics.deny,
+                diagnostic_mode: diagnostic_mode(args.diagnostics.no_diagnostics),
                 diagnostics_locale_pack: None,
                 locale: args.source.locale,
-                diagnostics_locale: args.source.diagnostics_locale,
+                diagnostics_locale: args.diagnostics.diagnostics_locale,
             },
             args.complexity_budget,
             args.kernel_complexity_budget,
@@ -826,12 +858,12 @@ fn cmd_check(args: crate::cli::CheckArgs) {
                 input: args.input,
                 package: args.package,
                 permissive: args.permissive,
-                deny_warnings: args.deny_warnings,
-                deny_codes: args.deny,
-                diagnostic_mode: diagnostic_mode(args.no_diagnostics),
+                deny_warnings: args.diagnostics.deny_warnings,
+                deny_codes: args.diagnostics.deny,
+                diagnostic_mode: diagnostic_mode(args.diagnostics.no_diagnostics),
                 diagnostics_locale_pack: None,
                 locale: args.source.locale,
-                diagnostics_locale: args.source.diagnostics_locale,
+                diagnostics_locale: args.diagnostics.diagnostics_locale,
             },
             false,
             false,
@@ -951,6 +983,10 @@ pub(crate) fn check_target_refusals(
             command.locale.as_deref(),
             command.diagnostics_locale.as_deref(),
             None,
+            &radix::module::driver::WarnPolicy {
+                deny_all_warnings: command.deny_warnings,
+                deny_codes: command.deny_codes.clone(),
+            },
         )
         .0
     } else {
@@ -1026,16 +1062,45 @@ fn resolve_verify_library_root(input: &std::path::Path) -> std::path::PathBuf {
 /// Prints declaration/binding counts on success; reports diagnostics and exits on failure. This
 /// delegates contract verification, not execution of library implementations.
 fn cmd_verify_library(args: crate::cli::VerifyLibraryArgs) {
+    validate_deny_codes(&args.diagnostics.deny);
+    let warn_policy = args.diagnostics.warn_policy();
     let root = resolve_verify_library_root(&args.input);
-    match package::verify_library_bindings(&root, &args.target) {
+    let mode = args.diagnostics.diagnostic_mode();
+    let diagnostics_locale_pack = match args.diagnostics.diagnostics_locale.as_deref() {
+        Some(locale) => match package::load_locale_pack_for_input(&root, Some(locale)) {
+            Ok(pack) => pack,
+            Err(diagnostic) => {
+                let diagnostic = *diagnostic;
+                faber_cli::postprocess::print_diagnostics(
+                    std::slice::from_ref(&diagnostic),
+                    mode,
+                    None,
+                );
+                exit_status::exit_for_diagnostic(&diagnostic);
+            }
+        },
+        None => None,
+    };
+    match package::verify_library_bindings_with_warn_policy(&root, &args.target, &warn_policy) {
         Ok(report) => {
+            if !report.diagnostics.is_empty() {
+                faber_cli::postprocess::print_diagnostics(
+                    &report.diagnostics,
+                    mode,
+                    diagnostics_locale_pack.as_ref(),
+                );
+            }
             println!(
                 "ok: verified {} declarations and {} bindings for target {}",
                 report.declarations, report.bindings, args.target
             );
         }
         Err(diagnostics) => {
-            eprint_compile_diagnostics(&diagnostics);
+            faber_cli::postprocess::print_diagnostics(
+                &diagnostics,
+                mode,
+                diagnostics_locale_pack.as_ref(),
+            );
             exit_status::exit_for_diagnostics(&diagnostics);
         }
     }

@@ -83,8 +83,8 @@ use device_route::try_device_session;
 ///
 /// Returns on successful interpreted completion; input errors, execution failures, and engines that
 /// own the process can exit instead. Requested statistics writes may replace an execution status
-/// with a reporting failure. Denial-code names are validated, but neither those codes nor
-/// `deny_warnings` are installed as an interpreter warning policy here.
+/// with a reporting failure. Denial-code names are validated, and `--deny-warnings` / `--deny`
+/// promote matching warnings to compile failures before any execution route launches.
 pub(super) fn cmd_run(args: &RunArgs) {
     if matches!(args.target, Some(crate::cli::RunTarget::Interpreter)) {
         eprintln!(
@@ -92,8 +92,9 @@ pub(super) fn cmd_run(args: &RunArgs) {
         );
         exit_status::exit_usage();
     }
-    crate::commands::validate_deny_codes(&args.deny);
-    let diagnostic_mode = if args.no_diagnostics {
+    crate::commands::validate_deny_codes(&args.diagnostics.deny);
+    let warn_policy = args.diagnostics.warn_policy();
+    let diagnostic_mode = if args.diagnostics.no_diagnostics {
         radix::services::DiagnosticMode::Normal
     } else {
         radix::services::DiagnosticMode::Diagnostics
@@ -122,7 +123,7 @@ pub(super) fn cmd_run(args: &RunArgs) {
                 let status = exit_status::status_for_run_diagnostic(&diagnostic);
                 eprint_run_diagnostics(
                     std::slice::from_ref(diagnostic.as_ref()),
-                    if args.no_diagnostics {
+                    if args.diagnostics.no_diagnostics {
                         radix::services::DiagnosticMode::Normal
                     } else {
                         radix::services::DiagnosticMode::Diagnostics
@@ -151,12 +152,13 @@ pub(super) fn cmd_run(args: &RunArgs) {
         analysis_config(
             &input_path,
             args.source.locale.as_deref(),
-            args.source.diagnostics_locale.as_deref(),
+            args.diagnostics.diagnostics_locale.as_deref(),
             args.device_mode.to_compiler(),
         )
         .ok()
         .and_then(|(_, pack)| pack),
     );
+    enforce_run_warn_policy(&input_path, args, &warn_policy, diagnostic_mode);
 
     // Cluster topology owns placement and admission; letting an ordinary engine claim the run
     // first would ignore the requested worker endpoints and their budgets.
@@ -199,7 +201,7 @@ pub(super) fn cmd_run(args: &RunArgs) {
         Some(crate::cli::RunTarget::Python) => package::cmd_run_python(
             &input_path,
             args.source.locale.as_deref(),
-            args.source.diagnostics_locale.as_deref(),
+            args.diagnostics.diagnostics_locale.as_deref(),
             args.device_mode.to_compiler(),
             emitted_workers,
             &args.args,
@@ -208,7 +210,7 @@ pub(super) fn cmd_run(args: &RunArgs) {
         Some(crate::cli::RunTarget::C) => package::cmd_run_c(
             &input_path,
             args.source.locale.as_deref(),
-            args.source.diagnostics_locale.as_deref(),
+            args.diagnostics.diagnostics_locale.as_deref(),
             args.device_mode.to_compiler(),
             emitted_workers,
             &args.args,
@@ -217,7 +219,7 @@ pub(super) fn cmd_run(args: &RunArgs) {
         Some(crate::cli::RunTarget::Swift) => package::cmd_run_swift(
             &input_path,
             args.source.locale.as_deref(),
-            args.source.diagnostics_locale.as_deref(),
+            args.diagnostics.diagnostics_locale.as_deref(),
             args.device_mode.to_compiler(),
             emitted_workers,
             &args.args,
@@ -227,7 +229,7 @@ pub(super) fn cmd_run(args: &RunArgs) {
         Some(crate::cli::RunTarget::Ts) => package::cmd_run_ts(
             &input_path,
             args.source.locale.as_deref(),
-            args.source.diagnostics_locale.as_deref(),
+            args.diagnostics.diagnostics_locale.as_deref(),
             args.device_mode.to_compiler(),
             emitted_workers,
             &args.args,
@@ -244,7 +246,7 @@ pub(super) fn cmd_run(args: &RunArgs) {
         Some(crate::cli::RunTarget::Go) => package::cmd_run_go(
             &input_path,
             args.source.locale.as_deref(),
-            args.source.diagnostics_locale.as_deref(),
+            args.diagnostics.diagnostics_locale.as_deref(),
             args.device_mode.to_compiler(),
             emitted_workers,
             &args.args,
@@ -275,12 +277,12 @@ pub(super) fn cmd_run(args: &RunArgs) {
             package::cmd_run_clif_jit(
                 &input_path,
                 args.source.locale.as_deref(),
-                args.source.diagnostics_locale.as_deref(),
+                args.diagnostics.diagnostics_locale.as_deref(),
                 args.device_mode.to_compiler(),
                 analysis_config(
                     &input_path,
                     args.source.locale.as_deref(),
-                    args.source.diagnostics_locale.as_deref(),
+                    args.diagnostics.diagnostics_locale.as_deref(),
                     args.device_mode.to_compiler(),
                 )
                 .ok(),
@@ -345,7 +347,7 @@ pub(super) fn cmd_run(args: &RunArgs) {
             &input_path,
             &args.args,
             args.source.locale.as_deref(),
-            args.source.diagnostics_locale.as_deref(),
+            args.diagnostics.diagnostics_locale.as_deref(),
             args.device_mode.to_compiler(),
             KernelSwitches {
                 safe: args.safe,
@@ -427,7 +429,7 @@ fn default_engine_route(
         let (config, diagnostics_locale_pack) = match script_package_config(
             input_path,
             args.source.locale.as_deref(),
-            args.source.diagnostics_locale.as_deref(),
+            args.diagnostics.diagnostics_locale.as_deref(),
             args.device_mode.to_compiler(),
             KernelSwitches {
                 safe: args.safe,
@@ -575,7 +577,7 @@ fn default_engine_route(
         match package::run_default_engine_or_decline(
             input_path,
             args.source.locale.as_deref(),
-            args.source.diagnostics_locale.as_deref(),
+            args.diagnostics.diagnostics_locale.as_deref(),
             args.device_mode.to_compiler(),
             &args.args,
             args.debug,
@@ -1129,6 +1131,93 @@ fn script_package_config(
 /// # Errors
 ///
 /// Returns package-discovery, manifest, or locale-resolution diagnostics without printing/exiting.
+/// When `--deny-warnings` or `--deny <CODE>` is active, analyze the source input under that
+/// warning policy before launching any execution engine so promoted warnings fail closed.
+fn enforce_run_warn_policy(
+    input_path: &Path,
+    args: &RunArgs,
+    warn_policy: &radix::module::driver::WarnPolicy,
+    diagnostic_mode: radix::services::DiagnosticMode,
+) {
+    if !warn_policy.deny_all_warnings && warn_policy.deny_codes.is_empty() {
+        return;
+    }
+    let archive_guard = if super::archive::is_zip_archive(input_path) {
+        match super::archive::extract_package_archive(input_path) {
+            Ok(archive) => Some(archive),
+            Err(diagnostic) => {
+                eprint_run_diagnostics(
+                    std::slice::from_ref(diagnostic.as_ref()),
+                    diagnostic_mode,
+                    None,
+                    eprint_route_diagnostics,
+                );
+                exit_status::exit_for_run_diagnostic(diagnostic.as_ref());
+            }
+        }
+    } else {
+        None
+    };
+    let check_path = archive_guard
+        .as_ref()
+        .map_or(input_path, |archive| archive.package_input());
+    let target_spelling = match args.target {
+        Some(crate::cli::RunTarget::Python) => "python",
+        Some(crate::cli::RunTarget::C) => "c",
+        Some(crate::cli::RunTarget::Swift) => "swift",
+        Some(crate::cli::RunTarget::Go) => "go",
+        Some(crate::cli::RunTarget::Ts) => "ts",
+        Some(crate::cli::RunTarget::ClifJit) => "clif",
+        Some(crate::cli::RunTarget::Interpreter) => "stepper",
+        None => match args.device {
+            Some(package::DeviceChoice::Interpreter) => "stepper",
+            _ => "clif",
+        },
+    };
+    let Some(target) = radix::module::codegen::Target::from_spelling(target_spelling) else {
+        return;
+    };
+    let Ok((config, diagnostics_locale_pack)) = package::config_with_locale(
+        target,
+        check_path,
+        args.source.locale.as_deref(),
+        args.diagnostics.diagnostics_locale.as_deref(),
+    ) else {
+        return;
+    };
+    let config = config
+        .with_device_mode(args.device_mode.to_compiler())
+        .with_warn_policy(warn_policy.clone());
+    let mut diagnostics = radix::program::analyze::check_package(
+        &config,
+        check_path,
+        &package::faber_analysis_seams(),
+    );
+    diagnostics = radix::services::normalize_locale002_notes(diagnostics);
+    diagnostics = faber_cli::postprocess::drop_declared_locale002_notes(diagnostics);
+    radix::module::apply_warn_policy(&mut diagnostics, warn_policy);
+    if diagnostics.iter().any(Diagnostic::is_error) {
+        if let Some(archive) = archive_guard {
+            archive.remap_diagnostics(&mut diagnostics);
+            eprint_run_diagnostics(
+                &diagnostics,
+                diagnostic_mode,
+                diagnostics_locale_pack.as_ref(),
+                eprint_route_diagnostics,
+            );
+            drop(archive);
+        } else {
+            eprint_run_diagnostics(
+                &diagnostics,
+                diagnostic_mode,
+                diagnostics_locale_pack.as_ref(),
+                eprint_route_diagnostics,
+            );
+        }
+        exit_status::exit_for_compile_failure(&diagnostics);
+    }
+}
+
 fn analysis_config(
     input: &Path,
     locale: Option<&str>,
@@ -1326,7 +1415,7 @@ fn resolve_emitted_host_workers(
         let status = exit_status::status_for_run_diagnostic(&diagnostic);
         eprint_run_diagnostics(
             std::slice::from_ref(diagnostic.as_ref()),
-            if args.no_diagnostics {
+            if args.diagnostics.no_diagnostics {
                 radix::services::DiagnosticMode::Normal
             } else {
                 radix::services::DiagnosticMode::Diagnostics

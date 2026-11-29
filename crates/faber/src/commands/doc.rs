@@ -46,8 +46,12 @@ pub struct DocCommand {
     pub json: bool,
     /// Explicit reader locale; `None` preserves frontmatter, manifest, and product defaults.
     pub locale: Option<String>,
+    /// Compact vs expanded diagnostic presentation.
+    pub diagnostic_mode: radix::services::DiagnosticMode,
     /// Explicit message locale, independent of reader locale.
     pub diagnostics_locale: Option<String>,
+    /// Warning-promotion policy (`--deny-warnings` / `--deny`).
+    pub warn_policy: radix::module::driver::WarnPolicy,
 }
 
 /// Syntax-derived API of one source file, including files with no exported items.
@@ -141,7 +145,8 @@ struct DocJson<'a> {
 /// success, JSON includes one trailing newline and text preserves the extractor's file order.
 /// Does not write source files or perform semantic analysis.
 pub fn cmd_doc(command: &DocCommand) {
-    let mut config = faber_cli::package::product_locale_base();
+    let mut config =
+        faber_cli::package::product_locale_base().with_warn_policy(command.warn_policy.clone());
     let mut default_diagnostics_locale_pack = None;
     if let Some(locale) = command.locale.as_deref() {
         match faber_cli::package::load_locale_pack_for_input(&command.input, Some(locale)) {
@@ -152,7 +157,11 @@ pub fn cmd_doc(command: &DocCommand) {
             Ok(None) => {}
             Err(diagnostic) => {
                 let diagnostic = *diagnostic;
-                super::eprint_compile_diagnostics(std::slice::from_ref(&diagnostic));
+                faber_cli::postprocess::print_diagnostics(
+                    std::slice::from_ref(&diagnostic),
+                    command.diagnostic_mode,
+                    None,
+                );
                 faber_cli::exit_status::exit_for_diagnostic(&diagnostic);
             }
         }
@@ -163,24 +172,35 @@ pub fn cmd_doc(command: &DocCommand) {
                 Ok(pack) => pack,
                 Err(diagnostic) => {
                     let diagnostic = *diagnostic;
-                    super::eprint_compile_diagnostics(std::slice::from_ref(&diagnostic));
+                    faber_cli::postprocess::print_diagnostics(
+                        std::slice::from_ref(&diagnostic),
+                        command.diagnostic_mode,
+                        None,
+                    );
                     faber_cli::exit_status::exit_for_diagnostic(&diagnostic);
                 }
             }
         }
         None => default_diagnostics_locale_pack,
     };
-    let files = match document_input_with_config(&command.input, &config) {
-        Ok(files) => files,
+    let (files, diagnostics) = match document_input_with_config(&command.input, &config) {
+        Ok(result) => result,
         Err(diagnostics) => {
             faber_cli::postprocess::print_diagnostics(
                 &diagnostics,
-                radix::services::DiagnosticMode::Diagnostics,
+                command.diagnostic_mode,
                 diagnostics_locale_pack.as_ref(),
             );
             faber_cli::exit_status::exit_for_diagnostics(&diagnostics);
         }
     };
+    if !diagnostics.is_empty() {
+        faber_cli::postprocess::print_diagnostics(
+            &diagnostics,
+            command.diagnostic_mode,
+            diagnostics_locale_pack.as_ref(),
+        );
+    }
     if command.json {
         match render_json(&files) {
             Ok(json) => print!("{json}"),
@@ -212,12 +232,13 @@ pub fn cmd_doc(command: &DocCommand) {
 /// any error discards the entire report. Warnings alone are not returned on success.
 pub(crate) fn document_input(input: &Path) -> Result<Vec<DocFile>, Vec<Diagnostic>> {
     document_input_with_config(input, &faber_cli::package::product_locale_base())
+        .map(|(files, _)| files)
 }
 
-fn document_input_with_config(
+pub(crate) fn document_input_with_config(
     input: &Path,
     config: &radix::module::driver::Config,
-) -> Result<Vec<DocFile>, Vec<Diagnostic>> {
+) -> Result<(Vec<DocFile>, Vec<Diagnostic>), Vec<Diagnostic>> {
     let input = faber_cli::package::absolutize_path(input);
     if !input.exists() {
         return Err(vec![Diagnostic::io_error(
@@ -283,10 +304,11 @@ fn document_input_with_config(
             &loaded.body,
         ));
     }
+    radix::module::apply_warn_policy(&mut diagnostics, &config.warn_policy);
     if diagnostics.iter().any(Diagnostic::is_error) {
         return Err(diagnostics);
     }
-    Ok(files)
+    Ok((files, diagnostics))
 }
 
 /// Extract supported exported declarations from one parsed file without I/O or semantic analysis.

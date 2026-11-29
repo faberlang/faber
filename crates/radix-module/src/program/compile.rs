@@ -673,6 +673,7 @@ fn config_for_target(
         config
             .locale_pack_loader
             .clone_from(&base.locale_pack_loader);
+        config.warn_policy.clone_from(&base.warn_policy);
     }
     let config = match module_name {
         Some(name) => config.with_module_name(Some(name.to_owned())),

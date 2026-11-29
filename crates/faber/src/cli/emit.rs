@@ -27,11 +27,11 @@ use std::path::PathBuf;
 /// Constructing this record directly does not compile or validate anything.
 #[derive(Args, Debug)]
 pub struct EmitArgs {
-    /// Use compact diagnostics instead of the default message and help
-    #[arg(long)]
-    pub no_diagnostics: bool,
+    /// Shared diagnostic presentation, locale, and warning-promotion policy.
+    #[command(flatten)]
+    pub diagnostics: super::DiagnosticsArgs,
 
-    /// Reader and diagnostic locale policy; `None` preserves source/package/product defaults.
+    /// Reader locale policy; `None` preserves source/package/product defaults.
     #[command(flatten)]
     pub source: super::SourcePolicyArgs,
 

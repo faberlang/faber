@@ -23,19 +23,19 @@ fn source_policy_flags_are_shared_and_default_to_manifest_policy() {
     for argv in commands {
         let parsed = Cli::try_parse_from(argv.clone())
             .unwrap_or_else(|error| panic!("parse {}: {error}", argv.join(" ")));
-        let source = match parsed.command.expect("subcommand") {
-            Command::Check(args) => args.source,
-            Command::Build(args) => args.source,
-            Command::Run(args) => args.source,
-            Command::Test(args) => args.source,
-            Command::Emit(args) => args.source,
-            Command::Doc(args) => args.source,
-            Command::Cost(args) => args.source,
+        let (source, diagnostics) = match parsed.command.expect("subcommand") {
+            Command::Check(args) => (args.source, args.diagnostics),
+            Command::Build(args) => (args.source, args.diagnostics),
+            Command::Run(args) => (args.source, args.diagnostics),
+            Command::Test(args) => (args.source, args.diagnostics),
+            Command::Emit(args) => (args.source, args.diagnostics),
+            Command::Doc(args) => (args.source, args.diagnostics),
+            Command::Cost(args) => (args.source, args.diagnostics),
             other => panic!("unexpected command {other:?}"),
         };
         assert_eq!(source.locale, None, "{} preserves reader defaults", argv[1]);
         assert_eq!(
-            source.diagnostics_locale, None,
+            diagnostics.diagnostics_locale, None,
             "{} preserves diagnostic defaults",
             argv[1]
         );
@@ -50,18 +50,18 @@ fn source_policy_flags_are_shared_and_default_to_manifest_policy() {
             argv[2],
         ])
         .unwrap_or_else(|error| panic!("parse shared policy for {}: {error}", argv[1]));
-        let source = match parsed.command.expect("subcommand") {
-            Command::Check(args) => args.source,
-            Command::Build(args) => args.source,
-            Command::Run(args) => args.source,
-            Command::Test(args) => args.source,
-            Command::Emit(args) => args.source,
-            Command::Doc(args) => args.source,
-            Command::Cost(args) => args.source,
+        let (source, diagnostics) = match parsed.command.expect("subcommand") {
+            Command::Check(args) => (args.source, args.diagnostics),
+            Command::Build(args) => (args.source, args.diagnostics),
+            Command::Run(args) => (args.source, args.diagnostics),
+            Command::Test(args) => (args.source, args.diagnostics),
+            Command::Emit(args) => (args.source, args.diagnostics),
+            Command::Doc(args) => (args.source, args.diagnostics),
+            Command::Cost(args) => (args.source, args.diagnostics),
             other => panic!("unexpected command {other:?}"),
         };
         assert_eq!(source.locale.as_deref(), Some("la"));
-        assert_eq!(source.diagnostics_locale.as_deref(), Some("th-TH"));
+        assert_eq!(diagnostics.diagnostics_locale.as_deref(), Some("th-TH"));
     }
 }
 
@@ -341,4 +341,130 @@ fn source_policy_mir_inspection_accepts_home() {
             Some(PathBuf::from("main.fab"))
         )
     );
+}
+
+#[test]
+fn diagnostics_policy_is_shared_across_all_eleven_commands() {
+    let cases: Vec<Vec<&str>> = vec![
+        vec!["faber", "check", "main.fab"],
+        vec!["faber", "build", "main.fab"],
+        vec!["faber", "run", "main.fab"],
+        vec!["faber", "test", "main.fab"],
+        vec!["faber", "emit", "main.fab"],
+        vec!["faber", "format", "main.fab"],
+        vec!["faber", "convert", "--to", "en", "main.fab"],
+        vec!["faber", "doc", "main.fab"],
+        vec!["faber", "cost", "main.fab"],
+        vec!["faber", "library", "check", "norma"],
+        vec!["faber", "library", "verify", "."],
+    ];
+    for base in cases {
+        let mut argv = base.clone();
+        argv.extend([
+            "--no-diagnostics",
+            "--diagnostics-locale",
+            "la",
+            "--deny-warnings",
+            "--deny",
+            "WARN028",
+        ]);
+        let command = parsed_command(&argv);
+        let diag = match command {
+            Command::Check(a) => a.diagnostics,
+            Command::Build(a) => a.diagnostics,
+            Command::Run(a) => a.diagnostics,
+            Command::Test(a) => a.diagnostics,
+            Command::Emit(a) => a.diagnostics,
+            Command::Format(a) => a.diagnostics,
+            Command::Convert(a) => a.diagnostics,
+            Command::Doc(a) => a.diagnostics,
+            Command::Cost(a) => a.diagnostics,
+            Command::Library(crate::cli::LibraryArgs {
+                command: crate::cli::LibraryCommand::Check(a),
+            }) => a.diagnostics,
+            Command::Library(crate::cli::LibraryArgs {
+                command: crate::cli::LibraryCommand::Verify(a),
+            }) => a.diagnostics,
+            other => panic!("unexpected command {other:?}"),
+        };
+        assert!(diag.no_diagnostics, "{base:?}");
+        assert_eq!(diag.diagnostics_locale.as_deref(), Some("la"), "{base:?}");
+        assert!(diag.deny_warnings, "{base:?}");
+        assert_eq!(diag.deny, vec!["WARN028".to_owned()], "{base:?}");
+        assert_eq!(
+            diag.diagnostic_mode(),
+            radix::services::DiagnosticMode::Normal
+        );
+        let policy = diag.warn_policy();
+        assert!(policy.deny_all_warnings);
+        assert_eq!(policy.deny_codes, vec!["WARN028".to_owned()]);
+    }
+}
+
+#[test]
+fn diagnostics_policy_promotes_warnings_in_doc_and_format() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let doc_file = dir.path().join("warn_doc.fab");
+    let long_b64 = "A".repeat(80);
+    let doc_source = format!(
+        "const i64 x = 1\n\n+++ base64 stdin sha256:5dcc1b5872dd9ff1c234501f1fefda01f664164e1583c3e1bb3dbea47588ab31\n{long_b64}\n"
+    );
+    std::fs::write(&doc_file, &doc_source).expect("write doc source");
+
+    let base = faber_cli::package::product_locale_base();
+    let (files, warnings) =
+        crate::commands::doc::document_input_with_config(&doc_file, &base).expect("doc warns only");
+    assert_eq!(files.len(), 1);
+    assert!(
+        warnings.iter().any(|d| !d.is_error()
+            && d.code == Some("PARSE052")
+            && d.issue() == Some("base64_line_too_long")),
+        "doc should preserve non-fatal PARSE052:base64_line_too_long warnings under default policy"
+    );
+
+    let denied_by_code = base.with_warn_policy(radix::module::driver::WarnPolicy {
+        deny_all_warnings: false,
+        deny_codes: vec!["PARSE052".to_owned()],
+    });
+    let err = crate::commands::doc::document_input_with_config(&doc_file, &denied_by_code)
+        .expect_err("doc must fail when --deny PARSE052 promotes section warning");
+    assert!(err.iter().any(|d| d.is_error()
+        && d.code == Some("PARSE052")
+        && d.issue() == Some("base64_line_too_long")));
+
+    #[cfg(feature = "hir-faber")]
+    {
+        let fmt_file = dir.path().join("warn_fmt.fab");
+        let fmt_source = "+++ unknown extra\nfoo = 1\n+++\n\npublic func main() {\n    return\n}\n";
+        std::fs::write(&fmt_file, fmt_source).expect("write fmt source");
+        let allow_policy = radix::module::driver::WarnPolicy::default();
+        assert!(
+            crate::commands::format::format_single_doc_with_pack(
+                &fmt_file,
+                fmt_source,
+                None,
+                radix::services::DiagnosticMode::Normal,
+                None,
+                &allow_policy,
+                false,
+            )
+            .is_ok(),
+            "format should succeed with section warnings under default warn policy"
+        );
+        let deny_policy = radix::module::driver::WarnPolicy {
+            deny_all_warnings: true,
+            deny_codes: Vec::new(),
+        };
+        let status = crate::commands::format::format_single_doc_with_pack(
+            &fmt_file,
+            fmt_source,
+            None,
+            radix::services::DiagnosticMode::Normal,
+            None,
+            &deny_policy,
+            false,
+        )
+        .expect_err("format must refuse before writing when --deny-warnings promotes warnings");
+        assert_eq!(status, faber_cli::exit_status::DATA_ERROR);
+    }
 }

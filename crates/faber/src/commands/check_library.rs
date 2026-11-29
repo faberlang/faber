@@ -298,6 +298,14 @@ fn check_target(
 /// their diagnostic vectors. No diagnostics are printed here, and warnings remain non-fatal for
 /// the command's later decision.
 pub(crate) fn check_dev_library(checkout: &DevLibraryCheckout) -> Vec<Diagnostic> {
+    check_dev_library_with_policy(checkout, None, radix::module::driver::WarnPolicy::default()).0
+}
+
+pub(crate) fn check_dev_library_with_policy(
+    checkout: &DevLibraryCheckout,
+    diagnostics_locale: Option<&str>,
+    warn_policy: radix::module::driver::WarnPolicy,
+) -> (Vec<Diagnostic>, Option<radix::module::locale::LocalePack>) {
     // Locale resolution probes the manifest for a faber.toml root; a src/
     // fallback root has no manifest, so the source root stands in as the
     // probe path.
@@ -307,21 +315,26 @@ pub(crate) fn check_dev_library(checkout: &DevLibraryCheckout) -> Vec<Diagnostic
     };
     let target = match check_target(&checkout.provider_repo, checkout.root_rule) {
         Ok(target) => target,
-        Err(diag) => return vec![*diag],
+        Err(diag) => return (vec![*diag], None),
     };
-    let (config, _locale_pack) =
-        match faber_cli::package::config_with_locale(target, locale_input, None, None) {
-            Ok(pair) => pair,
-            Err(diag) => return vec![*diag],
-        };
+    let (config, locale_pack) = match faber_cli::package::config_with_locale(
+        target,
+        locale_input,
+        None,
+        diagnostics_locale,
+    ) {
+        Ok(pair) => pair,
+        Err(diag) => return (vec![*diag], None),
+    };
+    let config = config.with_warn_policy(warn_policy);
     let resolver = match faber_cli::package::library_resolver_for_package(
         &config,
         &checkout.spec.package_root,
     ) {
         Ok(resolver) => resolver,
-        Err(diagnostics) => return diagnostics,
+        Err(diagnostics) => return (diagnostics, locale_pack),
     };
-    match radix::program::analyze::analyze_package_spec(
+    let diagnostics = match radix::program::analyze::analyze_package_spec(
         &config,
         checkout.spec.clone(),
         &resolver,
@@ -332,10 +345,11 @@ pub(crate) fn check_dev_library(checkout: &DevLibraryCheckout) -> Vec<Diagnostic
     ) {
         Ok(program) => program.diagnostics,
         Err(diagnostics) => diagnostics,
-    }
+    };
+    (diagnostics, locale_pack)
 }
 
-/// Run `faber check-library`: resolve the named library, print the checkout
+/// Run `faber library check`: resolve the named library, print the checkout
 /// header, analyze the interface graph, and print its diagnostics. Exits 0
 /// after `ok: <name>` when no diagnostic is an error, and with the classed
 /// resolution status or `DATA_ERROR` otherwise; nothing is analyzed when
@@ -343,6 +357,7 @@ pub(crate) fn check_dev_library(checkout: &DevLibraryCheckout) -> Vec<Diagnostic
 /// the ambient home rather than reapplying the flag. Successful completion returns normally;
 /// failures terminate the process. Output uses ordinary print macros, not a returned I/O result.
 pub(super) fn cmd_check_library(args: &CheckLibraryArgs) {
+    super::validate_deny_codes(&args.diagnostics.deny);
     let checkout = match resolve_dev_library(&args.name) {
         Ok(checkout) => checkout,
         Err(err) => {
@@ -353,11 +368,17 @@ pub(super) fn cmd_check_library(args: &CheckLibraryArgs) {
     };
     print!("{}", render_checkout(&checkout));
 
-    let diagnostics = check_dev_library(&checkout);
+    let (diagnostics, locale_pack) = check_dev_library_with_policy(
+        &checkout,
+        args.diagnostics.diagnostics_locale.as_deref(),
+        args.diagnostics.warn_policy(),
+    );
     let has_errors = diagnostics.iter().any(Diagnostic::is_error);
-    for diag in &diagnostics {
-        eprintln!("{}", radix::module::diagnostics::render_plain(diag));
-    }
+    faber_cli::postprocess::print_diagnostics(
+        &diagnostics,
+        args.diagnostics.diagnostic_mode(),
+        locale_pack.as_ref(),
+    );
     if !has_errors {
         eprintln!("ok: {}", checkout.name);
     } else {
