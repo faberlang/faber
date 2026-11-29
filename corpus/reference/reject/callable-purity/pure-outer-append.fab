@@ -1,0 +1,24 @@
++++ toml
+term = "purus"
+kind = "reject"
+grammar = ["fab_file", "program"]
+category = "function"
+canonical = false
+summary = "A pure closure cannot call a receiver-mutating method on a captured list."
+syntax = "() pure → int ∴ do { xs.append(99) }"
+related = ["purus"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "SEM010:pure_capture_mutation_forbidden"
+
+[case.expect]
+check_only = true
+
++++ faber
+main {
+    mut list<int> xs ← [10]
+    let () pure → int inc ← () pure → int ∴ do {
+        xs.append(99)
+        return xs[0]
+    }
+}

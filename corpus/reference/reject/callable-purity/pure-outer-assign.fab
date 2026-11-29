@@ -1,0 +1,24 @@
++++ toml
+term = "purus"
+kind = "reject"
+grammar = ["fab_file", "program"]
+category = "function"
+canonical = false
+summary = "A pure closure cannot assign to a binding captured from an enclosing scope."
+syntax = "() pure → int ∴ do { count ← 11 }"
+related = ["purus"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "SEM010:pure_capture_mutation_forbidden"
+
+[case.expect]
+check_only = true
+
++++ faber
+main {
+    mut int count ← 10
+    let () pure → int inc ← () pure → int ∴ do {
+        count ← 11
+        return count
+    }
+}

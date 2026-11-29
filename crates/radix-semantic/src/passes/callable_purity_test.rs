@@ -384,3 +384,351 @@ main {}"#,
         );
     }
 }
+
+#[test]
+fn pure_closure_rejects_mutation_of_outer_captured_binding() {
+    // Postfix increment of an outer `mut` binding (`↑` statement form).
+    assert_only_issue_la(
+        r"
+incipit {
+    varia numerus n ← 10
+    sit () purus → numerus g ← () purus → numerus ∴ fac {
+        n ↑
+        redde n
+    }
+    sit numerus ? ← g()
+}
+",
+        "pure_capture_mutation_forbidden",
+    );
+    // Plain assignment to an outer binding.
+    assert_only_issue_la(
+        r"
+incipit {
+    varia numerus n ← 10
+    sit () purus → numerus g ← () purus → numerus ∴ fac {
+        n ← 11
+        redde n
+    }
+    sit numerus ? ← g()
+}
+",
+        "pure_capture_mutation_forbidden",
+    );
+    // Indexed store into an outer list.
+    assert_only_issue_la(
+        r"
+incipit {
+    varia lista<numerus> xs ← [10]
+    sit () purus → numerus g ← () purus → numerus ∴ fac {
+        xs[0] ← 11
+        redde xs[0]
+    }
+    sit numerus ? ← g()
+}
+",
+        "pure_capture_mutation_forbidden",
+    );
+    // Field store through an outer binding.
+    assert_only_issue_la(
+        r"
+genus Capsa { varia numerus valor }
+incipit {
+    varia Capsa c ← Capsa { valor = 10 }
+    sit () purus → numerus g ← () purus → numerus ∴ fac {
+        c.valor ← 11
+        redde c.valor
+    }
+    sit numerus ? ← g()
+}
+",
+        "pure_capture_mutation_forbidden",
+    );
+    // Mutating method call on an outer list.
+    assert_only_issue_la(
+        r"
+incipit {
+    varia lista<numerus> xs ← [10]
+    sit () purus → numerus g ← () purus → numerus ∴ fac {
+        xs.appende(11)
+        redde xs[0]
+    }
+    sit numerus ? ← g()
+}
+",
+        "pure_capture_mutation_forbidden",
+    );
+    // Mutating call on a locally declared receiver-writing method: even a
+    // `purus` method that writes `ego` mutates the captured binding.
+    assert_only_issue_la(
+        r"
+genus Capsulans {
+    varia numerus valor
+    functio cresce() purus → vacuum {
+        ego.valor ↑
+    }
+}
+incipit {
+    varia Capsulans c ← Capsulans { valor = 10 }
+    sit () purus → numerus g ← () purus → numerus ∴ fac {
+        c.cresce()
+        redde c.valor
+    }
+    sit numerus ? ← g()
+}
+",
+        "pure_capture_mutation_forbidden",
+    );
+    // A nested pure closure is one scope deeper than the enclosing closure's
+    // locals: mutating those is still a capture mutation.
+    assert_only_issue_la(
+        r"
+functio externa() purus → numerus {
+    varia numerus acc ← 0
+    sit () purus → numerus g ← () purus → numerus ∴ fac {
+        acc ↑
+        redde acc
+    }
+    sit numerus ? ← g()
+    redde acc
+}
+",
+        "pure_capture_mutation_forbidden",
+    );
+    assert_only_issue_la(
+        r"
+incipit {
+    varia numerus n ← 10
+    sit () purus → numerus outer ← () purus → numerus ∴ fac {
+        sit () purus → numerus inner ← () purus → numerus ∴ fac {
+            n ↑
+            redde n
+        }
+        redde inner()
+    }
+    sit numerus ? ← outer()
+}
+",
+        "pure_capture_mutation_forbidden",
+    );
+}
+
+#[test]
+fn pure_closure_rejects_mutation_of_captured_ego() {
+    for operation in ["ego.valor ← 11", "ego.valor ↑", "ego.cresce()"] {
+        let source = format!(
+            r"
+genus Capsa {{
+    varia numerus valor
+    functio cresce() purus → vacuum {{ ego.valor ↑ }}
+    functio fac() → () purus → numerus {{
+        redde () purus → numerus ∴ fac {{
+            {operation}
+            redde ego.valor
+        }}
+    }}
+}}
+"
+        );
+        assert_only_issue_la(&source, "pure_capture_mutation_forbidden");
+    }
+    // A projection through ego and a nested pure closure still target the
+    // method receiver, rather than a local of either closure.
+    assert_only_issue_la(
+        r"
+genus Capsa {
+    varia lista<numerus> valores
+    functio fac() → () purus → () purus → numerus {
+        redde () purus → () purus → numerus ∴ () purus → numerus ∴ fac {
+            ego.valores.appende(11)
+            redde ego.valores[0]
+        }
+    }
+}
+",
+        "pure_capture_mutation_forbidden",
+    );
+    // Reading the receiver and mutating it outside a closure remain legal.
+    assert_ok_la(
+        r"
+genus Capsa {
+    varia numerus valor
+    functio fac() purus → () purus → numerus {
+        ego.valor ↑
+        redde () purus → numerus ∴ ego.valor
+    }
+}
+",
+    );
+}
+
+#[test]
+fn pure_captured_self_corpus_source_rejects_each_write() {
+    use crate::PassConfig;
+    use crate::locale::LocalePack;
+    use crate::test_support::analyze_source_with_config;
+
+    let case =
+        include_str!("../../../../corpus/reference/reject/callable-purity/pure-captured-self.fab");
+    let source = case.split_once("+++ faber\n").unwrap().1;
+    let mut config = PassConfig::for_target(radix_target::Target::HirRust);
+    config.locale_pack =
+        Some(LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en")).unwrap());
+    let result = analyze_source_with_config(source, config);
+    let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
+    assert_eq!(errors.len(), 3, "unexpected errors: {errors:?}");
+    assert!(
+        errors
+            .iter()
+            .all(|d| has_issue(d, "pure_capture_mutation_forbidden")),
+        "unexpected errors: {errors:?}"
+    );
+}
+
+#[test]
+fn pure_closure_may_mutate_its_own_locals_and_read_captures() {
+    // Own locals (incl. `↑`) stay mutable; captured bindings stay readable.
+    assert_ok_la(
+        r"
+incipit {
+    varia numerus n ← 10
+    sit () purus → numerus g ← () purus → numerus ∴ fac {
+        varia numerus localis ← 0
+        localis ↑
+        localis ← localis + n
+        redde localis
+    }
+    sit numerus ? ← g()
+}
+",
+    );
+    // A pure function mutates its own local and `mut` parameter at depth 0.
+    assert_ok_la(
+        r"
+functio accumula(varia numerus acc, numerus delta) purus → numerus {
+    varia numerus res ← acc + delta
+    acc ← res
+    redde res
+}
+incipit {
+    varia numerus x ← 10
+    sit numerus ? ← accumula(varia x, 5)
+}
+",
+    );
+    // An impure closure inside a pure function is not itself pure: it may
+    // still mutate the enclosing function's local, and the pure-closure
+    // mutation rule does not apply to it (calling it from the pure function
+    // stays forbidden by the impure-call rule).
+    assert_ok_la(
+        r"
+functio externa() purus → numerus {
+    varia numerus acc ← 0
+    sit () → numerus g ← () → numerus ∴ fac {
+        acc ↑
+        redde acc
+    }
+    redde acc
+}
+incipit {
+    sit numerus ? ← externa()
+}
+",
+    );
+}
+
+#[test]
+fn pure_outer_capture_mutation_english_corpus_sources_reject() {
+    use crate::PassConfig;
+    use crate::locale::LocalePack;
+    use crate::test_support::analyze_source_with_config;
+
+    fn analyze_en(source: &str) -> Vec<SemanticError> {
+        let mut config = PassConfig::for_target(radix_target::Target::HirRust);
+        config.locale_pack = Some(
+            LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en")).unwrap(),
+        );
+        let result = analyze_source_with_config(source, config);
+        result.diagnostics.clone()
+    }
+
+    let cases = [
+        (
+            "incdec",
+            r"main {
+    mut int count ← 10
+    let () pure → int inc ← () pure → int ∴ do {
+        count ↑
+        return count
+    }
+}
+",
+        ),
+        (
+            "assign",
+            r"main {
+    mut int count ← 10
+    let () pure → int inc ← () pure → int ∴ do {
+        count ← 11
+        return count
+    }
+}
+",
+        ),
+        (
+            "append",
+            r"main {
+    mut list<int> xs ← [10]
+    let () pure → int inc ← () pure → int ∴ do {
+        xs.append(99)
+        return xs[0]
+    }
+}
+",
+        ),
+        (
+            "field-store",
+            r"class Holder {
+    mut int value
+}
+
+main {
+    mut Holder c ← Holder { value = 10 }
+    let () pure → int read ← () pure → int ∴ do {
+        c.value ← 11
+        return c.value
+    }
+}
+",
+        ),
+    ];
+    for (label, source) in cases {
+        let diagnostics = analyze_en(source);
+        let errors: Vec<_> = diagnostics.iter().filter(|d| d.is_error()).collect();
+        assert!(!errors.is_empty(), "{label}: expected an error");
+        assert!(
+            errors
+                .iter()
+                .all(|d| has_issue(d, "pure_capture_mutation_forbidden")),
+            "{label}: unexpected errors: {errors:?}"
+        );
+    }
+
+    // The accept corpus case (corpus/reference/modifier/purus/closure-local-mutation.fab):
+    // a pure closure mutating its own locals while reading a captured binding.
+    let diagnostics = analyze_en(
+        r"main {
+    mut int factor ← 10
+    let () pure → int inc ← () pure → int ∴ do {
+        mut int total ← 0
+        total ↑
+        total ← total + factor
+        return total
+    }
+    print inc()
+}
+",
+    );
+    let errors: Vec<_> = diagnostics.iter().filter(|d| d.is_error()).collect();
+    assert!(errors.is_empty(), "accept case errors: {errors:?}");
+}

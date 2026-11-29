@@ -6361,6 +6361,10 @@ help = "mark the callee `{purus}` or remove `{purus}` from the caller"
 message = "`{liber}` closure cannot capture bindings from an enclosing scope"
 help = "pass the value as a parameter or remove `{liber}`"
 
+[diagnostics.SEM010.issues.pure_capture_mutation_forbidden]
+message = "`{purus}` closure cannot mutate a binding captured from an enclosing scope"
+help = "mutate a local of the closure itself, pass the value as a parameter, or remove `{purus}`"
+
 [diagnostics.SEM010.issues.intervallum_value_step_unsupported]
 message = "value step is not supported for this range"
 help = "use a supported range step form"

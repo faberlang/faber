@@ -6777,6 +6777,10 @@ help = "vocatum `{purus}` nota aut `{purus}` a vocante remove"
 message = "clausura `{liber}` ligamina e ambitu includente capere non potest"
 help = "valorem ut parametrum trade aut `{liber}` remove"
 
+[diagnostics.SEM010.issues.pure_capture_mutation_forbidden]
+message = "clausura `{purus}` ligamen e ambitu includente mutare non potest"
+help = "ligamen proprium clausurae muta, valorem ut parametrum trade, aut `{purus}` remove"
+
 [diagnostics.SEM008.issues.nucleum_int_not_allowed]
 message = "nucleum '{numerus}' ({site}) adhibere non potest; numeri integri in nucleo latitudinem expressam requirunt"
 help = "scribe i32 aut i64"

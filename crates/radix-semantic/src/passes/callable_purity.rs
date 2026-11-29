@@ -10,26 +10,37 @@
 //!   to non-`pure` functions, methods, or callable values. Deterministic local `mut`
 //!   bindings, explicit `mut` parameters (isolated by `SEM065`), `⇥ E` error
 //!   channels, and ordinary runtime-checked traps (`xs[i]`, overflow, `mori`) remain
-//!   permitted.
+//!   permitted. A `pure` closure may mutate only its own locals and its own
+//!   explicit `mut` parameters: assignments (`←`, `↤`, `⇇`), postfix `↑`/`↓`, and
+//!   receiver-mutating method calls that target a binding declared in an
+//!   enclosing callable or closure are rejected (`pure_capture_mutation_forbidden`).
 
+use super::method_receiver_mutation::{self, MutatingMethods, class_def, place_root};
 use crate::{Resolver, SemanticError, SemanticErrorKind, SymbolKind, Type, TypeId, TypeTable};
 use handroll::FxHashMap;
-use radix_hir::visit::{HirVisitor, walk_block, walk_expr, walk_local};
+use radix_hir::visit::{HirVisitor, walk_block, walk_expr, walk_local, walk_stmt};
 use radix_hir::{
     DefId, HirBlock, HirExpression, HirExpressionKind, HirFunction, HirItemKind, HirLocal,
-    HirModule,
+    HirModule, HirStatement, HirStatementKind,
 };
-use radix_lexer::{Span, Symbol};
+use radix_intrinsics::{is_mutating_receiver, lookup_method_for_type_id};
+use radix_lexer::{Interner, Span, Symbol};
 
 const ISSUE_PURE_ASYNC_FORBIDDEN: &str = "pure_async_forbidden";
 const ISSUE_PURE_HOST_EFFECT_FORBIDDEN: &str = "pure_host_effect_forbidden";
 const ISSUE_PURE_IMPURE_CALL_FORBIDDEN: &str = "pure_impure_call_forbidden";
+const ISSUE_PURE_CAPTURE_MUTATION_FORBIDDEN: &str = "pure_capture_mutation_forbidden";
 const ISSUE_FREE_CLOSURE_CAPTURE_FORBIDDEN: &str = "free_closure_capture_forbidden";
 
 /// Check all functions, struct methods, interface methods, and nested closures in
 /// `hir` for `liber` (`free`) capture-freedom and `purus` (`pure`) effect-freedom.
 #[must_use]
-pub fn check(hir: &HirModule, resolver: &Resolver, types: &TypeTable) -> Vec<SemanticError> {
+pub fn check(
+    hir: &HirModule,
+    resolver: &Resolver,
+    types: &TypeTable,
+    interner: &Interner,
+) -> Vec<SemanticError> {
     let mut func_purity: FxHashMap<DefId, bool> = FxHashMap::default();
     let mut method_purity: FxHashMap<(DefId, Symbol), bool> = FxHashMap::default();
     let mut interface_method_purity: FxHashMap<(DefId, Symbol), bool> = FxHashMap::default();
@@ -73,13 +84,17 @@ pub fn check(hir: &HirModule, resolver: &Resolver, types: &TypeTable) -> Vec<Sem
         }
     }
 
+    let mutating_methods = method_receiver_mutation::collect(hir, types, interner);
+
     let mut checker = PurityChecker {
         resolver,
         types,
+        interner,
         func_purity,
         method_purity,
         interface_method_purity,
         field_types,
+        mutating_methods,
         diagnostics: Vec::new(),
         declared: FxHashMap::default(),
         closure_depth: 0,
@@ -119,10 +134,12 @@ pub fn check(hir: &HirModule, resolver: &Resolver, types: &TypeTable) -> Vec<Sem
 struct PurityChecker<'a> {
     resolver: &'a Resolver,
     types: &'a TypeTable,
+    interner: &'a Interner,
     func_purity: FxHashMap<DefId, bool>,
     method_purity: FxHashMap<(DefId, Symbol), bool>,
     interface_method_purity: FxHashMap<(DefId, Symbol), bool>,
     field_types: FxHashMap<(DefId, Symbol), TypeId>,
+    mutating_methods: MutatingMethods,
     diagnostics: Vec<SemanticError>,
     declared: FxHashMap<DefId, u32>,
     closure_depth: u32,
@@ -147,6 +164,8 @@ impl PurityChecker<'_> {
         };
         self.reset_body_state(func.is_pure);
         if let Some(receiver) = receiver {
+            // Lowering represents `ego`/`self` as Path(class_def), not a
+            // separate HIR variant. Treat that path as an enclosing binding.
             self.declared.insert(receiver, 0);
         }
         for param in &func.params {
@@ -270,6 +289,42 @@ impl PurityChecker<'_> {
             self.report(ISSUE_PURE_IMPURE_CALL_FORBIDDEN, call_span);
         }
     }
+
+    /// Reject a store through a place rooted at a binding declared outside the
+    /// current closure. Only meaningful inside a `pure` closure: an enclosing
+    /// callable's own locals stay mutable at depth 0, and the closure's own
+    /// locals and `mut` parameters sit at `closure_depth` itself.
+    fn check_outer_capture_mutation(&mut self, place: &HirExpression, span: Span) {
+        if self.closure_depth == 0 {
+            return;
+        }
+        if let Some(root) = place_root(place)
+            && let Some(&decl_depth) = self.declared.get(&root)
+            && decl_depth < self.closure_depth
+        {
+            self.report(ISSUE_PURE_CAPTURE_MUTATION_FORBIDDEN, span);
+        }
+    }
+
+    /// Whether a method call writes its receiver: a mutating intrinsic row or a
+    /// locally declared method known to write its receiver.
+    fn method_mutates_receiver(
+        &self,
+        receiver: &HirExpression,
+        method: Symbol,
+        arg_count: usize,
+    ) -> bool {
+        let Some(ty) = receiver.ty else {
+            return false;
+        };
+        if class_def(self.types, ty)
+            .is_some_and(|def| self.mutating_methods.contains(&(def, method)))
+        {
+            return true;
+        }
+        lookup_method_for_type_id(ty, self.types, self.interner.resolve(method), arg_count)
+            .is_some_and(is_mutating_receiver)
+    }
 }
 
 impl HirVisitor for PurityChecker<'_> {
@@ -286,6 +341,15 @@ impl HirVisitor for PurityChecker<'_> {
             self.report(ISSUE_PURE_ASYNC_FORBIDDEN, span);
         }
         walk_local(self, local);
+    }
+
+    fn visit_stmt(&mut self, stmt: &HirStatement) {
+        if self.in_pure
+            && let HirStatementKind::IncDec(inc_dec) = &stmt.kind
+        {
+            self.check_outer_capture_mutation(&inc_dec.target, stmt.span);
+        }
+        walk_stmt(self, stmt);
     }
 
     fn visit_block(&mut self, block: &HirBlock) {
@@ -337,11 +401,22 @@ impl HirVisitor for PurityChecker<'_> {
                 | HirExpressionKind::Await(_) => {
                     self.report(ISSUE_PURE_ASYNC_FORBIDDEN, expr.span);
                 }
+                HirExpressionKind::Assign(target, _)
+                | HirExpressionKind::ConversioAssign { target, .. }
+                | HirExpressionKind::CopyInto { target, .. } => {
+                    self.check_outer_capture_mutation(target, expr.span);
+                }
+                HirExpressionKind::SinkInto { sink, .. } => {
+                    self.check_outer_capture_mutation(sink, expr.span);
+                }
                 HirExpressionKind::Call(callee, _, _, _) => {
                     self.check_call_target(callee, expr.span);
                 }
-                HirExpressionKind::MethodCall(receiver, method, _, _, _) => {
+                HirExpressionKind::MethodCall(receiver, method, _, args, _) => {
                     self.check_method_call_target(receiver, *method, expr.span);
+                    if self.method_mutates_receiver(receiver, *method, args.len()) {
+                        self.check_outer_capture_mutation(receiver, expr.span);
+                    }
                 }
                 _ => {}
             }

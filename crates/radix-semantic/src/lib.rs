@@ -969,7 +969,9 @@ pub fn analyze_with_cli(
     diagnostics.extend(evm_contract::validate_hir(&hir, &types, interner));
     let refusals = passes::ledger_gate::check(&hir, &types);
     passes::ledger_gate::replace_cascades(&mut diagnostics, refusals);
-    diagnostics.extend(passes::callable_purity::check(&hir, &resolver, &types));
+    diagnostics.extend(passes::callable_purity::check(
+        &hir, &resolver, &types, interner,
+    ));
     // Eligibility records proofs for original typed bodies even when helper
     // admission is disabled. A separate proof view lets contextual checkers see
     // admitted helpers as kernels without changing authored roles in output HIR.
