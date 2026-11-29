@@ -29,6 +29,7 @@ impl KeywordSurface for LaSurface {
     fn type_surface(&self, kind: TypeBindingKind) -> &str {
         match kind {
             TypeBindingKind::Primitive(Primitive::Numerus) => "numerus",
+            TypeBindingKind::Primitive(Primitive::Fractus) => "fractus",
             TypeBindingKind::TrappingWord => "exactus",
             TypeBindingKind::SaturatingWord => "saturatus",
             TypeBindingKind::ModularWord => "modulus",
@@ -60,6 +61,7 @@ impl KeywordSurface for EnSurface {
     fn type_surface(&self, kind: TypeBindingKind) -> &str {
         match kind {
             TypeBindingKind::Primitive(Primitive::Numerus) => "int",
+            TypeBindingKind::Primitive(Primitive::Fractus) => "float",
             TypeBindingKind::TrappingWord => "trapping",
             TypeBindingKind::SaturatingWord => "saturating",
             TypeBindingKind::ModularWord => "wrapping",
