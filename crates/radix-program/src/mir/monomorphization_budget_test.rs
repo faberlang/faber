@@ -221,3 +221,51 @@ fn monomorphization_muon_workloads() {
         "at least one restored workload must publish more than the old 64-key cap"
     );
 }
+
+#[test]
+fn monomorphization_behavior_many_shapes() {
+    let source = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/behavior/monomorphization/many-shapes/main.fab");
+    let body = fs::read_to_string(source).expect("read behavior case");
+    let dir = crate::test_support::test_temp_dir("mono-behavior-many-shapes");
+    let entry = write_package(dir.as_ref(), &[("main.fab", &body)]);
+    let keys = published_key_count(&entry, &[])
+        .unwrap_or_else(|errors| panic!("behavior case must lower: {errors:?}"));
+    assert!(keys >= 70, "expected 70 distinct shapes, got {keys}");
+}
+
+#[test]
+fn monomorphization_behavior_imported_shapes() {
+    let source = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/behavior/monomorphization/imported-shapes");
+    let main = fs::read_to_string(source.join("main.fab")).expect("read behavior entry");
+    let shapes = fs::read_to_string(source.join("z_shapes.fab")).expect("read behavior unit");
+    let dir = crate::test_support::test_temp_dir("mono-behavior-imported-shapes");
+    let entry = write_package(
+        dir.as_ref(),
+        &[("main.fab", &main), ("z_shapes.fab", &shapes)],
+    );
+    let keys = published_key_count(&entry, &[])
+        .unwrap_or_else(|errors| panic!("imported behavior case must lower: {errors:?}"));
+    assert_eq!(keys, 70, "repeated imported key must be reused");
+}
+
+#[test]
+fn monomorphization_budget_recursive_key_reuse() {
+    let body = r#"+++
+locale = "en"
++++
+fn recur<size N>(tensor<f32, [N]> x) → tensor<f32, [N]> {
+    return recur<size N>(x)
+}
+main {
+    let tensor<f32, [3]> x ← empty
+    let _ y ← recur<size 3>(x)
+}
+"#;
+    let dir = crate::test_support::test_temp_dir("mono-recursive-reuse");
+    let entry = write_package(dir.as_ref(), &[("main.fab", body)]);
+    let keys = published_key_count(&entry, &[])
+        .unwrap_or_else(|errors| panic!("same-key recursion must lower: {errors:?}"));
+    assert_eq!(keys, 1, "recursive calls must reuse their published key");
+}
