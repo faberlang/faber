@@ -285,6 +285,7 @@ The stable core:
 faber check [path]                   # full check (defaults to `.`); prints ok or diagnostics; exit 65 on error
 cat file.fab | faber check -         # stdin, import-free sources only; reads en unless frontmatter says otherwise
 faber run [path]                     # Cranelift JIT by default (defaults to `.`; `faber run -` is not supported). The MIR interpreter exists only in a build with cargo feature `interpreter`; without it `--device interpreter` is refused by name
+faber shell [opts] <script> [args]   # Cranelift JIT script runner (also `fsh` symlink); `-c <stmts|->`, `-e <prog|->`, `-`, or bare on a TTY for the paste sandbox
 faber --device interpreter -c '+++ toml
 locale = "en"
 
@@ -347,6 +348,64 @@ installed `faber` binaries go stale and lag the grammar, which shows up as false
 reds. From the repo root: `cargo build -p faber` then `target/debug/faber ...`, or
 `cargo run -p faber -- check <path>`.
 
+### Running scripts and interactive snippets (`faber shell` / `fsh`)
+
+`faber shell` and the `fsh -> faber` multi-call symlink run Faber scripts and
+one-liners directly on the default **Cranelift JIT** (no `--features interpreter`
+required) with clean stderr (no engine banners) and Python-style argument
+termination (everything after the script path, `-c <value>`, `-e <value>`, or `-`
+passes verbatim to `norma:process.argv()` without `--`):
+
+```bash
+fsh script.fab --flag value          # run a .fab or extensionless script; flags after path go to argv()
+fsh -c 'print "hi"'                  # wrap statements in the active locale's entry block (`main`, `incipit`, `入口`, ...)
+fsh -l la -c 'scribe "salve"'        # explicit reader locale override (`-l` / `--locale`)
+fsh -l zh-Hans -c '写入 "你好"'
+printf 'print 1 + 2\n' | fsh -c -    # read statements from stdin and wrap
+fsh -e 'main { print 42 }'           # execute a complete program verbatim (`-e -` or `-` reads raw stdin)
+printf 'main { print "ok" }\n' | fsh # bare piped stdin executes raw stdin
+```
+
+Pre-source options (`-l`/`--locale`, `--library-home <DIR>`, `--device <auto|cpu|metal|cuda|amd>`)
+must appear before the source selector. Inline (`-c`/`-e`) and stdin runs resolve
+relative imports (`import from "./helper"`) against the caller's current working
+directory without writing scratch files into it.
+
+Executable scripts can start with a line-1 `#!` shebang directly before `+++ toml`
+(preserved by `faber format` and `faber convert`) and carry co-located
+`+++ faber test` cases runnable with `faber test <script>`:
+
+```fab
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:process"
+
+main {
+    let list<string> argv ← process.argv()
+    print "args: §"(argv.length())
+}
+```
+
+**Interactive paste-first TTY sandbox:** running bare `fsh` or `faber shell`
+with stdin attached to a terminal opens a paste-first sandbox designed for
+running copied/LLM-generated Faber snippets without hand-typing Unicode glyphs:
+
+- **Bracketed paste:** paste a snippet directly (outer ```` ``` ```` / ```` ```faber ````
+  markdown fences are stripped automatically). Bare statements auto-wrap in the
+  active locale's entry keyword; complete programs run verbatim (honoring any
+  frontmatter `locale`); test-only snippets auto-run via `faber test`.
+- **Isolated execution:** each paste runs in a fresh `clif-jit` child process
+  with inherited terminal stdin (so `norma:console.read_line()` works) and
+  parent `SIGINT` isolation (Ctrl-C interrupts a running snippet without exiting
+  `fsh`).
+- **Plain-ASCII meta-commands:** `:rerun [ARGS...]`, `:save <PATH>` (sets `+x`
+  if starting with `#!`), `:test`, `:locale [LOCALE]`, `:paste` (manual
+  multi-line fallback finished with `:run` or Ctrl-D, cancelled with `:cancel`),
+  `:help`, and `:quit` / Ctrl-D.
+
 ### Reading a diagnostic
 
 Default `faber check` prints expanded phase-aware diagnostics, including the
@@ -389,10 +448,10 @@ Before diagnosing syntax, generating source, or translating an exemplar:
 5. Only after resolving the locale, consult `EBNF.md` and live parser code to
    decide whether the grammar itself changed.
 
-The product default for an untagged file, package, stdin source or `faber -c` source
-is `en`; there is no Latin exception on any route, so a Latin file must say
-`locale = "la"` in frontmatter or the package
-manifest. `format -` and `convert --to <locale> -` also default to `en`. Converting between locale
+The product default for an untagged file, package, stdin source, `faber shell` / `fsh`
+input, or `faber -c` source is `en`; there is no Latin exception on any route, so a Latin
+file must say `locale = "la"` in frontmatter or the package manifest (or pass `-l la` to
+`fsh` / `faber shell`). `format -` and `convert --to <locale> -` also default to `en`. Converting between locale
 surfaces is `faber convert <path> --to <LOCALE>` — not `format` (formatting
 reflows; converting translates the surface; both report only until `--write`). Code locale and diagnostics
 locale are separate; error-message language is not evidence of source locale.
