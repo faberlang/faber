@@ -39,8 +39,8 @@
 use super::fixture::{Fixture, stdin_stream};
 use super::{
     Case, Outcome, SUITE_STEP_TIMEOUT, SuiteTarget, is_check_only_library_candidate,
-    is_library_shaped, judge_lower_pass, ms, run_bounded, runner_lower_args, runner_run_args,
-    summary_status,
+    is_library_shaped, judge_lower_pass, library_probe_run_args, ms, run_bounded,
+    runner_lower_args, summary_status,
 };
 use serde_json::{Value, json};
 use std::fs;
@@ -1686,7 +1686,7 @@ fn c_check_only_library_entry(
     let Some(adjusted) = replace_c_no_entry_main_with_empty(code) else {
         return code.to_owned();
     };
-    let mut args = runner_run_args(case);
+    let mut args = library_probe_run_args(case);
     super::append_library_home_args(&mut args, library_home);
     let mut probe = Command::new(faber);
     probe.args(&args).current_dir(&case.dir);
@@ -1743,7 +1743,7 @@ pub(super) fn lower_library_detour_with_probe(
     let probe_output = match probe {
         Some(output) => output,
         None => {
-            let mut probe_args = runner_run_args(case);
+            let mut probe_args = library_probe_run_args(case);
             super::append_library_home_args(&mut probe_args, library_home);
             let mut command = Command::new(faber);
             command.args(&probe_args).current_dir(&case.dir);

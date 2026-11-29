@@ -1,8 +1,8 @@
 use super::fixture::Fixture;
 use super::{
     Case, ChildError, DrainMessage, Expected, Outcome, TargetExpectation, collect_drains,
-    judge_case_output, judge_pass, parse_case, parse_source_case, run_bounded, run_case,
-    runner_lower_args, runner_run_args, runner_run_args_for_threads,
+    judge_case_output, judge_pass, library_probe_run_args, parse_case, parse_source_case,
+    run_bounded, run_case, runner_lower_args, runner_run_args, runner_run_args_for_threads,
     runner_run_args_with_output_dir, single_case, thread_outputs_disagree,
 };
 use std::collections::BTreeMap;
@@ -307,6 +307,16 @@ fn runner_target_pins_the_reference_route() {
             "b"
         ]
     );
+}
+
+#[test]
+fn library_probe_run_args_falls_back_when_interpreter_is_absent() {
+    let args = library_probe_run_args(&case(&[]));
+    if cfg!(feature = "interpreter") {
+        assert_eq!(args, ["run", "--device", "interpreter", "/d/main.fab"]);
+    } else {
+        assert_eq!(args, ["run", "/d/main.fab"]);
+    }
 }
 
 #[cfg(unix)]

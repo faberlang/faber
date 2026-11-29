@@ -2025,6 +2025,23 @@ fn runner_run_args(case: &Case) -> Vec<String> {
     runner_run_args_with_output_dir(case, None)
 }
 
+/// Arguments after the `faber` executable for probing whether a `check_only` case lacks an entry
+/// function. Prefers the interpreter runner when compiled in, and falls back to the default `run`
+/// engine (`clif-jit`) when `faber` is built without `interpreter` (e.g. `edge-c`).
+fn library_probe_run_args(case: &Case) -> Vec<String> {
+    if cfg!(feature = "interpreter") {
+        return runner_run_args(case);
+    }
+    let mut args = vec!["run".to_owned()];
+    append_device_mode_args(&mut args, case);
+    args.push(case.input.display().to_string());
+    if !case.args.is_empty() {
+        args.push("--".to_owned());
+        args.extend(program_args(case, None));
+    }
+    args
+}
+
 fn runner_run_args_with_output_dir(case: &Case, output_dir: Option<&Path>) -> Vec<String> {
     runner_run_args_for_threads(
         case,

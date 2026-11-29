@@ -2276,3 +2276,37 @@ fn corpus_refuses_a_reject_case_that_carries_a_test_section() {
         "{row}"
     );
 }
+
+#[cfg(feature = "hir-c")]
+#[test]
+fn corpus_c_runs_entryless_check_only_case_cleanly() {
+    let runtime = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../runtime/c")
+        .canonicalize()
+        .expect("C runtime directory");
+    let suite = file_suite(
+        &format!(
+            "\n[targets.c]\nruntime = {:?}\nemit = \"c\"\nextension = \"c\"\nbuild = [\"cc\", \"-std=c11\", \"-I\", \"{{runtime}}\", \"-o\", \"{{artifact}}\", \"{{source}}\", \"-lm\"]\nrun = [\"{{artifact}}\"]\n",
+            runtime
+        ),
+        &[(
+            "library.fab",
+            "+++ toml\nlocale = \"en\"\n\n[case.expect]\ncheck_only = true\n\n+++ faber\nfn answer() → int {\n    return 42\n}\n",
+        )],
+    );
+    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+        .arg("corpus")
+        .arg(suite.path())
+        .args(["--target", "c"])
+        .output()
+        .expect("run C corpus suite");
+    assert!(
+        output.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let row = &records(&output.stdout)[0];
+    assert_eq!(row["status"], "pass", "{row}");
+    assert_eq!(row["exit"], 0, "{row}");
+}
