@@ -443,7 +443,7 @@ fn leading_body_destructure_of_non_loop_subject_stays_in_body() {
 }
 
 #[test]
-fn lockstep_reduction_emits_localized_cum_sources_and_binders() {
+fn lockstep_reduction_emits_localized_and_sources_and_binders() {
     let types = TypeTable::new();
     let mut interner = Interner::new();
     let xs = interner.intern("xs");
@@ -494,11 +494,11 @@ fn lockstep_reduction_emits_localized_cum_sources_and_binders() {
 
     let mut en_writer = CodeWriter::new();
     codegen.write_expr(&reduction, &names, &EnglishSurface, &mut en_writer);
-    assert_eq!(en_writer.finish(), "∑ from xs with ys let x with y ∴ x * y");
+    assert_eq!(en_writer.finish(), "∑ from xs and ys let x and y ∴ x * y");
 
     let mut la_writer = CodeWriter::new();
     codegen.write_expr(&reduction, &names, &LatinSurface, &mut la_writer);
-    assert_eq!(la_writer.finish(), "∑ ex xs cum ys sit x cum y ∴ x * y");
+    assert_eq!(la_writer.finish(), "∑ ex xs et ys sit x et y ∴ x * y");
 }
 
 #[test]
@@ -560,4 +560,67 @@ fn reduction_result_and_is_parenthesized_in_both_locales() {
     let mut writer = CodeWriter::new();
     codegen.write_expr(&plain, &names, &EnglishSurface, &mut writer);
     assert_eq!(writer.finish(), "flags and ready");
+}
+
+#[test]
+fn lockstep_reduction_roundtrips_with_locale_packs() {
+    struct PackSurface<'a>(radix_semantic::locale::KeywordSurface<'a>);
+    impl KeywordSurface for PackSurface<'_> {
+        fn keyword(&self, kind: TokenKind) -> &str {
+            self.0.keyword(kind)
+        }
+        fn contextual_keyword(&self, key: &'static str) -> &str {
+            self.0.contextual_keyword(key)
+        }
+        fn type_surface(&self, kind: TypeBindingKind) -> &str {
+            self.0.type_surface(kind)
+        }
+    }
+    for (locale, fixture, joined) in [
+        (
+            "en",
+            include_str!(
+                "../../../corpus/reference/concept/reducta-lockstep-roundtrip-en/reducta-lockstep-roundtrip-en.fab"
+            ),
+            "from a and b let x and y",
+        ),
+        (
+            "la",
+            include_str!(
+                "../../../corpus/reference/concept/reducta-lockstep-roundtrip-la/reducta-lockstep-roundtrip-la.fab"
+            ),
+            "ex a et b sit x et y",
+        ),
+    ] {
+        let source = fixture.split_once("+++ faber\n").unwrap().1;
+        let pack = radix_semantic::locale::LocalePack::from_toml_path(
+            radix_semantic::locale::workspace_locale_pack_path(locale),
+        )
+        .unwrap();
+        let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &pack));
+        assert!(parsed.success(), "{locale}: {:?}", parsed.errors);
+        let program = parsed.program.take().unwrap();
+        let mut interner = parsed.interner;
+        let mut config = radix_semantic::PassConfig::base();
+        config.locale_pack = Some(pack);
+        let analysis = radix_semantic::analyze(&program, &config, &mut interner);
+        assert!(analysis.success(), "{locale}: {:?}", analysis.diagnostics);
+        let pack = config.locale_pack.as_ref().unwrap();
+        let surface = PackSurface(radix_semantic::locale::KeywordSurface::locale(pack));
+        let output = FaberCodegen::new(&analysis.types, &interner)
+            .generate(
+                analysis.hir.as_ref().unwrap(),
+                &analysis.presentation,
+                &surface,
+            )
+            .unwrap()
+            .code;
+        assert!(output.contains(joined), "{locale}: {output}");
+        let reparsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(&output, pack));
+        assert!(
+            reparsed.success(),
+            "{locale}: {:?}\n{output}",
+            reparsed.errors
+        );
+    }
 }

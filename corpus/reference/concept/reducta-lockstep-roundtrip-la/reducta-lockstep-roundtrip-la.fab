@@ -1,0 +1,17 @@
++++ toml
+locale = "la"
+term = "reducta-lockstep-roundtrip-la"
+kind = "concept"
+category = "reduction"
+grammar = ["reducta_expr", "reducta_body"]
+canonical = false
+summary = "Lockstep reduction roundtrips with joined sources and binders."
+no_expected = "declaration-only"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio total(tensor<numerus, [4]> a, tensor<numerus, [4]> b) → numerus {
+    redde reducta via summa ex a et b sit x et y { redde x * y }
+}

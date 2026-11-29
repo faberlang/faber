@@ -168,7 +168,7 @@ fn carried_reduction_parser_refusals_have_named_issues() {
             "reducta_carry_via_exclusive",
         ),
         (
-            "reduce via sum from xs with ys carry 0 as total",
+            "reduce via sum from xs and ys carry 0 as total",
             "reducta_carry_via_exclusive",
         ),
     ] {

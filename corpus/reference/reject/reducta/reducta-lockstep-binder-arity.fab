@@ -4,7 +4,7 @@ kind = "reject"
 grammar = ["reducta_expr", "reducta_op", "reducta_source", "reducta_body"]
 category = "reduction"
 summary = "A lockstep body needs one binder per source; a short binder list is refused by name."
-syntax = "reducta via <op> ex <tensor> cum <tensor> sit x { redde term }"
+syntax = "reducta via <op> ex <tensor> et <tensor> sit x { redde term }"
 related = ["reducta", "et", "sit"]
 locale = "la"
 diagnostics = ["PARSE001:reducta_lockstep_binder_arity"]
@@ -15,5 +15,5 @@ check_only = true
 +++ faber
 
 functio total(tensor<numerus, [4]> a, tensor<numerus, [4]> b) → numerus {
-    redde reducta via summa ex a cum b sit x { redde x }
+    redde reducta via summa ex a et b sit x { redde x }
 }

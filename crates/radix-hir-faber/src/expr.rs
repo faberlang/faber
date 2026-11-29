@@ -1677,7 +1677,7 @@ impl super::FaberCodegen<'_> {
                 }
                 for extra in lockstep {
                     writer.write(" ");
-                    writer.write(surface.contextual_keyword("cum"));
+                    writer.write(surface.keyword(TokenKind::Et));
                     writer.write(" ");
                     if let HirExpressionKind::Intervallum {
                         implied_start: true,
@@ -2179,7 +2179,7 @@ impl super::FaberCodegen<'_> {
             writer.write(&self.symbol_to_string(binder));
             for &(_, extra) in extra_binders {
                 writer.write(" ");
-                writer.write(surface.contextual_keyword("cum"));
+                writer.write(surface.keyword(TokenKind::Et));
                 writer.write(" ");
                 writer.write(&self.symbol_to_string(extra));
             }
