@@ -46,6 +46,7 @@ fn executable_requires_current_bin_evidence_even_when_an_old_file_exists() {
 
 fn case(dir: &Path) -> Case {
     Case {
+        needs_device_only: false,
         id: "nullable-list-type-test".to_owned(),
         category: None,
         domain: None,

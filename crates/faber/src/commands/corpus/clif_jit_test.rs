@@ -14,6 +14,7 @@ use std::time::Duration;
 
 fn base_case() -> Case {
     Case {
+        needs_device_only: false,
         id: "c".to_owned(),
         category: None,
         domain: None,
@@ -633,4 +634,51 @@ fn a_test_only_case_runs_only_its_tests() {
     assert_eq!(row["phase"], "test", "{row}");
     assert_eq!(row["tests"]["passed"], 1);
     assert!(row.get("command").is_none(), "no program ran: {row}");
+}
+
+#[test]
+fn needs_device_only_skips_cpu_without_starting_child() {
+    let mut case = base_case();
+    case.needs_device_only = true;
+    let row = run_case(&case, Path::new("/nonexistent/faber"));
+    assert_eq!(row["status"], "not-applicable");
+    assert!(row.get("command").is_none());
+    assert!(row.get("exit").is_none());
+    assert!(row["reason"].as_str().unwrap().contains("needs-device"));
+}
+
+#[test]
+fn needs_device_declaration_requires_exact_reason() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("case.fab");
+    for (header, expected) in [
+        ("no_expected = \"needs-device\"", true),
+        ("no_expected = \"rejects\"", false),
+        ("", false),
+    ] {
+        fs::write(
+            &path,
+            format!("+++ toml\n{header}\n+++ faber\nmain {{ }}\n"),
+        )
+        .unwrap();
+        let case =
+            super::super::single_case(&path, "clif-jit").unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(case.needs_device_only, expected);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn needs_device_does_not_hide_undeclared_refusal() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let executable = dir.path().join("fake");
+    fs::write(
+        &executable,
+        "#!/bin/sh\necho 'error[PKG001:E_DEVICE_UNSUPPORTED] unsupported' >&2\nexit 69\n",
+    )
+    .unwrap();
+    fs::set_permissions(&executable, fs::Permissions::from_mode(0o755)).unwrap();
+    let row = run_case(&running_case(dir.path()), &executable);
+    assert_eq!(row["status"], "refused");
+    assert_eq!(row["refusal"], "never");
 }

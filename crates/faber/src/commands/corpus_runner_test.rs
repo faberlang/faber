@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 
 fn case(args: &[&str]) -> Case {
     Case {
+        needs_device_only: false,
         id: "c".to_owned(),
         category: None,
         domain: None,

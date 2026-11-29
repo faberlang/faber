@@ -235,6 +235,13 @@ fn run_case_on(case: &Case, faber: &Path, device: &str, library_home: Option<&Pa
             "timing_ms": {"read": 0.0, "run": 0.0, "compare": 0.0, "total": ms(started)}
         });
     };
+    if case.needs_device_only && device == "cpu" {
+        return json!({
+            "schema": 1, "type": "case", "case": case.id, "target": "clif-jit",
+            "status": "not-applicable", "reason": "no_expected = needs-device on cpu",
+            "timing_ms": {"read": 0.0, "run": 0.0, "compare": 0.0, "total": ms(started)}
+        });
+    }
     // The test step follows a passing pin only: a known-fail pin judges the program's own pinned
     // failure, and a refused case cannot carry tests (refused at load).
     let run_tests = case.has_tests && matches!(outcome, Judged::Pass);

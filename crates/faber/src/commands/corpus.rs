@@ -335,6 +335,8 @@ struct CaseSpec {
     diagnostics: Vec<String>,
     /// A source frontmatter `[build].target` limits this case to the declared target.
     bound_target: Option<String>,
+    /// The source requires a device rather than the CPU lane.
+    needs_device_only: bool,
     /// The input header's top-level `category` (reference frontmatter); it becomes the case's
     /// category only in a suite that declares `[domains]` (`CaseOverlay`).
     frontmatter_category: Option<String>,
@@ -526,6 +528,8 @@ struct Case {
     /// The input has no program, only a test section: on the runner lane the tests are the whole
     /// case, and every other lane reports it not applicable.
     test_only: bool,
+    /// The source declares no expected result without a device.
+    needs_device_only: bool,
 }
 
 impl Case {
@@ -945,27 +949,37 @@ fn single_file_spec(
     dir: PathBuf,
     sections: InputSections,
 ) -> Result<CaseSpec, String> {
-    let (header, diagnostics, frontmatter_category, bound_target) = match sections.header.as_deref()
-    {
-        None => (None, Vec::new(), None, None),
-        Some(text) => {
-            let mut table: toml::Table = toml::from_str(text)
-                .map_err(|error| format!("{id}: invalid header in {}: {error}", input.display()))?;
-            let diagnostics = header_diagnostics(&table)
-                .map_err(|reason| format!("{id}: {reason} in {}", input.display()))?;
-            let frontmatter_category = table
-                .get("category")
-                .and_then(toml::Value::as_str)
-                .map(str::to_owned);
-            let bound_target = frontmatter_build_target(&table);
-            let header = table
-                .remove("case")
-                .map(toml::Value::try_into::<CaseHeader>)
-                .transpose()
-                .map_err(|error| format!("{id}: invalid [case] in {}: {error}", input.display()))?;
-            (header, diagnostics, frontmatter_category, bound_target)
-        }
-    };
+    let (header, diagnostics, frontmatter_category, bound_target, needs_device_only) =
+        match sections.header.as_deref() {
+            None => (None, Vec::new(), None, None, false),
+            Some(text) => {
+                let mut table: toml::Table = toml::from_str(text).map_err(|error| {
+                    format!("{id}: invalid header in {}: {error}", input.display())
+                })?;
+                let diagnostics = header_diagnostics(&table)
+                    .map_err(|reason| format!("{id}: {reason} in {}", input.display()))?;
+                let frontmatter_category = table
+                    .get("category")
+                    .and_then(toml::Value::as_str)
+                    .map(str::to_owned);
+                let bound_target = frontmatter_build_target(&table);
+                let needs_device_only = frontmatter_needs_device(&table);
+                let header = table
+                    .remove("case")
+                    .map(toml::Value::try_into::<CaseHeader>)
+                    .transpose()
+                    .map_err(|error| {
+                        format!("{id}: invalid [case] in {}: {error}", input.display())
+                    })?;
+                (
+                    header,
+                    diagnostics,
+                    frontmatter_category,
+                    bound_target,
+                    needs_device_only,
+                )
+            }
+        };
     let header = header.unwrap_or(CaseHeader {
         group: None,
         category: None,
@@ -992,9 +1006,14 @@ fn single_file_spec(
             .collect(),
         diagnostics,
         bound_target,
+        needs_device_only,
         frontmatter_category,
         sections,
     })
+}
+
+fn frontmatter_needs_device(table: &toml::Table) -> bool {
+    table.get("no_expected").and_then(toml::Value::as_str) == Some("needs-device")
 }
 
 /// Read the source-owned package target from frontmatter, when it is a string.
@@ -1629,16 +1648,18 @@ fn parse_case(
     };
     let unit = section_unit(&input).map_err(|error| format!("{id}: {error}"))?;
     let sections = read_input_sections(&unit).map_err(|error| format!("{id}: {error}"))?;
-    let (diagnostics, bound_target) = if let Some(text) = sections.header.as_deref() {
-        let table: toml::Table =
-            toml::from_str(text).map_err(|error| format!("{id}: invalid input header: {error}"))?;
-        (
-            header_diagnostics(&table)?,
-            frontmatter_build_target(&table),
-        )
-    } else {
-        (Vec::new(), None)
-    };
+    let (diagnostics, bound_target, needs_device_only) =
+        if let Some(text) = sections.header.as_deref() {
+            let table: toml::Table = toml::from_str(text)
+                .map_err(|error| format!("{id}: invalid input header: {error}"))?;
+            (
+                header_diagnostics(&table)?,
+                frontmatter_build_target(&table),
+                frontmatter_needs_device(&table),
+            )
+        } else {
+            (Vec::new(), None, false)
+        };
     resolve_case(
         CaseSpec {
             id,
@@ -1658,6 +1679,7 @@ fn parse_case(
                 .collect(),
             diagnostics,
             bound_target,
+            needs_device_only,
             frontmatter_category: None,
             sections,
         },
@@ -1688,6 +1710,7 @@ fn resolve_case(
         mut targets,
         diagnostics,
         bound_target,
+        needs_device_only,
         frontmatter_category: _,
         sections,
     } = spec;
@@ -1866,6 +1889,7 @@ fn resolve_case(
         timeout,
         has_tests: sections.has_tests,
         test_only: sections.test_only,
+        needs_device_only,
     })
 }
 

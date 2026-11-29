@@ -15,6 +15,7 @@ use std::time::Duration;
 
 fn case(outcome: Outcome, phase: Option<&str>) -> Case {
     Case {
+        needs_device_only: false,
         id: "case".to_owned(),
         category: None,
         domain: None,

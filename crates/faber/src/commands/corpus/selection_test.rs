@@ -6,6 +6,7 @@ use std::time::Duration;
 
 fn case(id: &str, category: Option<&str>) -> Case {
     Case {
+        needs_device_only: false,
         id: id.to_owned(),
         category: category.map(str::to_owned),
         domain: None,
