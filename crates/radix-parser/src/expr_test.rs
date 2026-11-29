@@ -2286,3 +2286,42 @@ fn extrema_glyph_retired_reports_each_site_and_recovers() {
     };
     assert_eq!(retired_max.op, BinOp::Maximum);
 }
+
+#[test]
+fn extrema_glyph_retired_recovers_nested_expression_and_next_statement() {
+    let result = parse_program_la("sit _ value ← a ⊔ (b ⤓ c * d)\nsit _ next ← e ⊓ f");
+    assert_eq!(result.errors.len(), 1, "{:?}", result.errors);
+    assert!(
+        result.errors[0]
+            .args
+            .iter()
+            .any(|arg| { arg.name == "issue" && arg.value == "extrema_glyph_retired" })
+    );
+    let program = result.program.as_ref().expect("recovered program");
+    assert_eq!(program.statements.len(), 2);
+    let StmtKind::Var(var) = &program.statements[0].kind else {
+        panic!("expected declaration");
+    };
+    let ExprKind::Binary(outer) = &var.init.as_ref().expect("initializer").kind else {
+        panic!("expected maximum");
+    };
+    assert_eq!(outer.op, BinOp::Maximum);
+    let ExprKind::Paren(inner) = &outer.rhs.kind else {
+        panic!("expected parenthesized minimum");
+    };
+    let ExprKind::Binary(minimum) = &inner.kind else {
+        panic!("expected minimum");
+    };
+    assert_eq!(minimum.op, BinOp::Minimum);
+    let ExprKind::Binary(product) = &minimum.rhs.kind else {
+        panic!("expected product");
+    };
+    assert_eq!(product.op, BinOp::Mul);
+    let StmtKind::Var(next) = &program.statements[1].kind else {
+        panic!("expected following declaration");
+    };
+    let ExprKind::Binary(next_expr) = &next.init.as_ref().expect("initializer").kind else {
+        panic!("expected following minimum");
+    };
+    assert_eq!(next_expr.op, BinOp::Minimum);
+}
