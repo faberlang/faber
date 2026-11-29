@@ -28,6 +28,7 @@ mod aggregate;
 mod context;
 mod error;
 mod intrinsic;
+mod link;
 mod stmt;
 #[path = "type.rs"]
 mod type_checks;
@@ -38,6 +39,8 @@ mod value;
 pub use context::*;
 /// Validation diagnostics and callable signatures from `error`.
 pub use error::*;
+/// Link-time companion metadata checks.
+pub use link::*;
 /// Borrowed validation entry points and owned proof-token transitions from `validator`.
 pub use validator::*;
 

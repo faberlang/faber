@@ -438,3 +438,173 @@ fn function_id_shift_moves_option_chain_calls_switch_cases_and_closures() {
 }
 
 // ── Const data member initializer transplant across analyses ──
+
+#[test]
+fn linked_aggregate_metadata_rejects_missing_entries() {
+    let types = TypeTable::new();
+    let mut context = radix_mir::MirValidationContext::new(&types);
+    let def = DefId(801);
+    let variant = DefId(802);
+    let parent = DefId(803);
+    let ty = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let make_statement = |kind| MirStatement {
+        kind: MirStatementKind::Construct {
+            destination: MirPlace::local(radix_mir::MirLocalId(0)),
+            aggregate: MirAggregate {
+                kind,
+                ty,
+                fields: MirAggregateFields::Ordered(vec![]),
+            },
+        },
+        span: Default::default(),
+    };
+    let program = MirProgram {
+        functions: vec![MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: vec![],
+            locals: vec![],
+            temps: vec![],
+            blocks: vec![MirBlock {
+                id: MirBlockId(0),
+                statements: vec![
+                    make_statement(MirAggregateKind::Struct(def)),
+                    make_statement(MirAggregateKind::EnumVariant(variant)),
+                ],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(None),
+                    span: Default::default(),
+                },
+                span: Default::default(),
+            }],
+            return_ty: ty,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            shader_stage: None,
+            span: Default::default(),
+        }],
+    };
+    let check = |context: &radix_mir::MirValidationContext<'_>| {
+        validate_linked_aggregate_metadata(&program, context, Path::new("linked.fab"))
+    };
+    let error = check(&context).unwrap_err();
+    assert!(
+        error[0]
+            .args
+            .iter()
+            .any(|arg| (arg.name, arg.value.as_str()) == ("def_id", "801"))
+    );
+    assert!(
+        error[0]
+            .args
+            .iter()
+            .any(|arg| (arg.name, arg.value.as_str()) == ("table", "struct_fields"))
+    );
+    context.struct_fields.insert(def, Default::default());
+    context.struct_field_order.insert(def, vec![]);
+    let error = check(&context).unwrap_err();
+    assert!(
+        error[0]
+            .args
+            .iter()
+            .any(|arg| (arg.name, arg.value.as_str()) == ("def_id", "802"))
+    );
+    assert!(
+        error[0]
+            .args
+            .iter()
+            .any(|arg| (arg.name, arg.value.as_str()) == ("table", "variant_parents"))
+    );
+    context.variant_parents.insert(variant, parent);
+    context.enum_variants.insert(parent, vec![variant]);
+    context.variant_fields.insert(variant, Default::default());
+    context.variant_field_order.insert(variant, vec![]);
+    assert!(check(&context).is_ok());
+}
+
+#[test]
+fn rebuild_merged_validated_rejects_missing_struct_order() {
+    let mut types = TypeTable::new();
+    let def = DefId(901);
+    let struct_ty = MirType::semantic(types.intern(Type::Struct(def)));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let program = MirProgram {
+        functions: vec![MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: vec![],
+            locals: vec![radix_mir::MirLocal {
+                id: radix_mir::MirLocalId(0),
+                ty: struct_ty,
+                name: None,
+                mutable: false,
+                span: Default::default(),
+            }],
+            temps: vec![],
+            blocks: vec![MirBlock {
+                id: MirBlockId(0),
+                statements: vec![MirStatement {
+                    kind: MirStatementKind::Construct {
+                        destination: MirPlace::local(radix_mir::MirLocalId(0)),
+                        aggregate: MirAggregate {
+                            kind: MirAggregateKind::Struct(def),
+                            ty: struct_ty,
+                            fields: MirAggregateFields::Named(vec![]),
+                        },
+                    },
+                    span: Default::default(),
+                }],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(None),
+                    span: Default::default(),
+                },
+                span: Default::default(),
+            }],
+            return_ty: vacuum,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            shader_stage: None,
+            span: Default::default(),
+        }],
+    };
+    let mut context = radix_mir::MirValidationContext::new(&types);
+    context.struct_fields.insert(def, Default::default());
+    let validated = radix_mir::ValidatedMir::new(program, context)
+        .expect("ordinary MIR validation permits absent struct order");
+    let lowered = LoweredMirUnit {
+        interner: Interner::new(),
+        monomorphizations: Vec::new(),
+        closure_environments: Vec::new(),
+        device_function_metadata: MirDeviceFunctionMetadataMap::default(),
+        kernel_eligibility_rejections: Vec::new(),
+        generic_templates: Vec::new(),
+        generic_params: Vec::new(),
+        tensor_edge_policy_metadata: MirTensorEdgePolicyMetadata::default(),
+        validated,
+        companions: Default::default(),
+        imported_device_routes: Default::default(),
+        imported_device_registrations: Vec::new(),
+        display_tokens: radix_module::runtime_contract::display_tokens::DisplayTokens::latin(),
+    };
+    let errors =
+        match rebuild_merged_validated(lowered, Path::new("linked.fab"), None, &HashMap::new()) {
+            Ok(_) => panic!("link must reject absent order"),
+            Err(errors) => errors,
+        };
+    assert!(
+        errors[0]
+            .args
+            .iter()
+            .any(|arg| (arg.name, arg.value.as_str()) == ("def_id", "901"))
+    );
+    assert!(
+        errors[0]
+            .args
+            .iter()
+            .any(|arg| (arg.name, arg.value.as_str()) == ("table", "struct_field_order"))
+    );
+}
