@@ -104,26 +104,31 @@ fn kernel_head_tier_words_carry_tiers() {
 
 #[test]
 fn kernel_head_rejects_fragment_mode_at_its_keyword() {
-    let source = "nucleum k(f32 x) fragment → vacuum { }\n";
-    let result = parse_program_la(source);
-    let error = result
-        .errors
-        .iter()
-        .find(|error| {
+    for source in [
+        "nucleum k(f32 x) fragment → vacuum { }\n",
+        "nucleum k(f32 x) laxus fragment → vacuum { }\n",
+        "nucleum k(f32 x) intutus fragment → vacuum { }\n",
+    ] {
+        let result = parse_program_la(source);
+        let error = result
+            .errors
+            .iter()
+            .find(|error| {
+                error
+                    .args
+                    .iter()
+                    .any(|arg| arg.name == "issue" && arg.value == "nucleum_fragment_mode_retired")
+            })
+            .expect("retired fragment diagnostic");
+        assert_eq!(error.kind, ParseErrorKind::AnnotationInvalid);
+        assert_eq!(error.span, span_for(source, "fragment"));
+        assert!(
             error
                 .args
                 .iter()
-                .any(|arg| arg.name == "issue" && arg.value == "nucleum_fragment_mode_retired")
-        })
-        .expect("retired fragment diagnostic");
-    assert_eq!(error.kind, ParseErrorKind::AnnotationInvalid);
-    assert_eq!(error.span, span_for(source, "fragment"));
-    assert!(
-        error
-            .args
-            .iter()
-            .any(|arg| arg.name == "keyword" && arg.value == "fragment")
-    );
+                .any(|arg| arg.name == "keyword" && arg.value == "fragment")
+        );
+    }
 }
 
 #[test]

@@ -44,6 +44,50 @@ fn latin_retired_fragment_forms_keep_identity_and_span() {
     }
 }
 
+#[test]
+fn retired_fragment_behavior_fixtures_report_retirement() {
+    for fixture in [
+        include_str!(
+            "../../../corpus/behavior/nucleum-annotation/rejects-doubled-kernel-braced/main.fab"
+        ),
+        include_str!(
+            "../../../corpus/behavior/nucleum-annotation/rejects-braced-kernel-fragment-combined-with-graphics-fragment/main.fab"
+        ),
+        include_str!(
+            "../../../corpus/behavior/nucleum-annotation/rejects-kernel-fragment-combined-with-graphics-fragment/main.fab"
+        ),
+        include_str!(
+            "../../../corpus/behavior/nucleum-head/kernel-head-with-graphics-fragment-annotation/main.fab"
+        ),
+    ] {
+        assert!(
+            fixture
+                .lines()
+                .any(|line| line == "diagnostics = [\"PARSE018:nucleum_fragment_mode_retired\"]")
+        );
+        let (_, source) = fixture.split_once("+++ faber\n").expect("Faber body");
+        let result = parse_program_la(source);
+        let error = result.errors.first().expect("retired fragment diagnostic");
+        assert_eq!(error.kind, ParseErrorKind::AnnotationInvalid);
+        assert!(
+            error
+                .args
+                .iter()
+                .any(|arg| { arg.name == "issue" && arg.value == "nucleum_fragment_mode_retired" })
+        );
+        assert_eq!(
+            &source[error.span.start as usize..error.span.end as usize],
+            "fragment"
+        );
+        assert!(
+            error
+                .args
+                .iter()
+                .any(|arg| arg.name == "keyword" && arg.value == "fragment")
+        );
+    }
+}
+
 fn first_annotation_kind(source: &str) -> AnnotationKindSnapshot {
     let result = parse_ok_la(source);
     let program = result.program.as_ref().expect("program");
