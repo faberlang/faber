@@ -54,3 +54,21 @@ fn en_string_cursor_accepts_as_iterator_character() {
     let result = crate::test_support::analyze_source_with_config(source, config);
     assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);
 }
+
+#[test]
+fn en_string_retired_cursor_is_refused() {
+    let source = r"fn walk(string s) → iterator<char> {
+    return s.cursor()
+}";
+    let mut config = crate::PassConfig::for_target(Target::HirRust);
+    config.locale_pack = Some(en_pack());
+    let result = crate::test_support::analyze_source_with_config(source, config);
+    assert!(
+        result.diagnostics.iter().any(|diagnostic| diagnostic
+            .args
+            .iter()
+            .any(|arg| arg.name == "issue" && arg.value == "unknown_method")),
+        "expected unknown_method, got {:?}",
+        result.diagnostics
+    );
+}

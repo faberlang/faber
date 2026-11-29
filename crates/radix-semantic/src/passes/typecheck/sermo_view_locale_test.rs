@@ -35,6 +35,15 @@ fn unknown_method_count(result: &AnalyzedFixture) -> usize {
         .count()
 }
 
+fn has_issue(result: &AnalyzedFixture, issue: &str) -> bool {
+    result.diagnostics.iter().any(|error| {
+        error
+            .args
+            .iter()
+            .any(|arg| arg.name == "issue" && arg.value == issue)
+    })
+}
+
 fn en_program(body: &str) -> String {
     format!("main {{\n    let channel s ← call 'runtime:echo' (\"salve\")\n{body}\n}}\n")
 }
@@ -78,6 +87,28 @@ fn en_refuses_each_latin_channel_view_spelling() {
         assert!(
             unknown_method_count(&result) >= 1,
             "expected unknown_method for {body:?}, got {:?}",
+            result.diagnostics
+        );
+    }
+}
+
+#[test]
+fn en_refuses_the_retired_english_channel_view_spellings() {
+    let cases = [
+        (
+            "    let _ inbound ← s.recv<string>()",
+            "method_call_type_args",
+        ),
+        (
+            "    let receive<string> t ← s.receive<string>()\n    let _ frames ← t.cursor()",
+            "unknown_method",
+        ),
+    ];
+    for (body, issue) in cases {
+        let result = analyze("en", &en_program(body));
+        assert!(
+            has_issue(&result, issue),
+            "expected {issue} for {body:?}, got {:?}",
             result.diagnostics
         );
     }
