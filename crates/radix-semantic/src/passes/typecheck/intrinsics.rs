@@ -69,6 +69,10 @@ pub(super) const ISSUE_IMPERATIVUS_OPERATOR_METHOD_REQUIRES_VARIA_RECEIVER: &str
 const ISSUE_MUTATING_RECEIVER_THROUGH_CONST: &str = "mutating_receiver_through_const";
 const ISSUE_INTERVALLUM_VALUE_STEP_UNSUPPORTED: &str = "intervallum_value_step_unsupported";
 const ISSUE_INTRINSIC_METHOD_TYPE_ARGS: &str = "intrinsic_method_type_args";
+/// A byte slice view needs a statically known size generic.
+const ISSUE_SLICE_VIEW_SIZE_NOT_STATIC: &str = "slice_view_size_not_static";
+/// A byte slice view only reads a byte-list receiver.
+const ISSUE_SLICE_VIEW_REQUIRES_BYTE_LIST: &str = "slice_view_requires_byte_list";
 const ISSUE_TENSOR_FORMATA_ELEMENT_TYPE_MISMATCH: &str = "tensor_formata_element_type_mismatch";
 const ISSUE_TENSOR_FORMATA_ELEMENT_COUNT_MISMATCH: &str = "tensor_formata_element_count_mismatch";
 const ISSUE_TENSOR_TYPE_ARG_INCOMPLETE: &str = "tensor_type_arg_incomplete";
@@ -616,6 +620,15 @@ pub(super) fn check_intrinsic_method_call(
     // Edge-policy resolution consumes a pending shifted view, while shift creates
     // one. Dispatch both before the ordinary-method gate that refuses such views;
     // their own checks decide whether the source provenance is usable.
+    if matches!(entry.mir_kind, IntrinsicMirKind::ByteSliceView) {
+        return Some(check_byte_slice_view(
+            checker,
+            payload_ty,
+            explicit_type_args,
+            args,
+            span,
+        ));
+    }
     if matches!(entry.mir_kind, IntrinsicMirKind::TensorLimes) {
         return Some(check_tensor_limes(
             checker,
@@ -902,6 +915,98 @@ pub(super) fn check_intrinsic_method_call(
             span,
         )),
     }
+}
+
+/// Check `lista<b8>.sectio<magnitudo N>(off)` / `list<b8>.slice<size N>(off)`.
+///
+/// The receiver must be a byte list, `N` must be a compile-time literal or a
+/// forwarded `magnitudo` parameter, and the result is a read-only view of
+/// exactly `N` bytes. A runtime `N` is refused rather than boxed into a
+/// run-time-sized view; the offset stays a runtime `numerus` and is checked
+/// by the failable alternate-exit contract.
+fn check_byte_slice_view(
+    checker: &mut TypeChecker<'_>,
+    payload_ty: TypeId,
+    explicit_type_args: &[TypeId],
+    args: &mut [HirCallArg],
+    span: radix_lexer::Span,
+) -> TypeId {
+    if checker.check_backend && checker.target != radix_target::Target::HirRust {
+        checker.typecheck_call_arg_exprs(args);
+        checker.invalid_operand_types("slice_view_target_unsupported", span);
+        return checker.error_type;
+    }
+    let resolved = checker.resolve_inferred_type(payload_ty);
+    let byte = match checker.types.get(resolved).clone() {
+        Type::Array(element) | Type::BoundedArray { element, .. }
+            if matches!(
+                checker.types.get(element),
+                Type::Bits(radix_types::BitsWidth::B8)
+            ) =>
+        {
+            Some(element)
+        }
+        Type::Primitive(Primitive::Octeti) | Type::BoundedOcteti { .. } => {
+            Some(checker.types.bits(radix_types::BitsWidth::B8))
+        }
+        _ => None,
+    };
+    let Some(byte) = byte else {
+        checker.invalid_operand_types(ISSUE_SLICE_VIEW_REQUIRES_BYTE_LIST, span);
+        checker.typecheck_call_arg_exprs(args);
+        return checker.error_type;
+    };
+    let Some(size_arg) = explicit_type_args.first().copied() else {
+        checker.typecheck_call_arg_exprs(args);
+        return checker.error_type;
+    };
+    let Some(size) = checker.explicit_size_witness_index(size_arg) else {
+        checker.invalid_operand_types_with_args(
+            super::generic::ISSUE_GENERIC_TYPE_ARG_SORT,
+            span,
+            &[
+                ("param", "N".to_owned()),
+                ("expected", "a size argument".to_owned()),
+            ],
+        );
+        checker.typecheck_call_arg_exprs(args);
+        return checker.error_type;
+    };
+    if !matches!(
+        checker.types.get_index(size),
+        IndexExpr::Literal(_) | IndexExpr::Param(_)
+    ) {
+        checker.invalid_operand_types(ISSUE_SLICE_VIEW_SIZE_NOT_STATIC, span);
+        checker.typecheck_call_arg_exprs(args);
+        return checker.error_type;
+    }
+    let bounded = checker.types.bounded_array(byte, size);
+    let view = checker
+        .types
+        .reference(radix_types::SemanticMutability::Immutable, bounded);
+    let number = checker.number_type();
+    let params = vec![ParamType {
+        ty: number,
+        mode: SemanticParamMode::Owned,
+        optional: false,
+        sponte: false,
+    }];
+    let result = checker.check_known_method_args(args, params, view, span);
+    if !checker.has_local_error_sink() {
+        let err = checker.text_type();
+        let sig = FuncSig {
+            type_params: Vec::new(),
+            params: Vec::new(),
+            ret: result,
+            err: Some(err),
+            is_async: false,
+            is_generator: false,
+            is_free: false,
+            is_pure: false,
+        };
+        checker.reject_failable_call(&sig, span);
+    }
+    result
 }
 
 /// Check an ordinary catalog row after receiver gates and special dispatch.

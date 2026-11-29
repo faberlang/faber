@@ -1,0 +1,119 @@
+//! `list<b8>.slice<size N>(off)` typing and borrow identities.
+//!
+//! The sized byte view is checked against the byte-list receiver, requires a
+//! compile-time size, and reports SEM052/SEM053 through the same view roots as
+//! a tensor view. The two-argument copy-out window keeps its own contract.
+
+use crate::test_support::{analyze_source_with_config, issue};
+
+fn analyzed(source: &str) -> Vec<String> {
+    let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+    config.locale_pack = Some(
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .expect("load English locale pack"),
+    );
+    let result = analyze_source_with_config(source, config);
+    result
+        .diagnostics
+        .iter()
+        .filter(|d| d.is_error())
+        .map(|d| {
+            format!(
+                "{}:{}",
+                crate::catalog_semantic::semantic_spec(d.kind).code,
+                issue(d).unwrap_or("<no issue slug>")
+            )
+        })
+        .collect()
+}
+
+const VIEW: &str = "main {\n    let list<b8> raw ← |00 01 02 03|\n    let ref list<b8, size 2> view ← raw.slice<size 2>(1)\n    print view[0]\n}\n";
+
+#[test]
+fn byte_slice_view_types_as_a_read_only_sized_view() {
+    assert_eq!(analyzed(VIEW), Vec::<String>::new());
+}
+
+#[test]
+fn the_two_argument_window_keeps_its_copy_contract() {
+    let source = "main {\n    let list<b8> raw ← |00 01 02 03|\n    let list<b8> window ← raw.slice(1, 3) ⊥ |00|\n    print window[0]\n}\n";
+    assert_eq!(analyzed(source), Vec::<String>::new());
+}
+
+#[test]
+fn a_non_byte_receiver_is_refused() {
+    let source = "main {\n    let list<int> raw ← [1, 2, 3]\n    let ref list<int, size 2> view ← raw.slice<size 2>(1)\n    print view[0]\n}\n";
+    let issues = analyzed(source);
+    assert_eq!(
+        issues.first().map(String::as_str),
+        Some("SEM011:slice_view_requires_byte_list"),
+        "{issues:?}"
+    );
+}
+
+#[test]
+fn a_runtime_size_is_refused() {
+    let source = "main {\n    let list<b8> raw ← |00 01 02 03|\n    let size n ← 2\n    print raw.slice<size n>(1).length()\n}\n";
+    let issues = analyzed(source);
+    assert_eq!(
+        issues.first().map(String::as_str),
+        Some("SEM011:slice_view_size_not_static"),
+        "{issues:?}"
+    );
+}
+
+#[test]
+fn a_missing_size_is_refused() {
+    let source = "main {\n    let list<b8> raw ← |00 01 02 03|\n    print raw.slice(1)\n}\n";
+    assert_eq!(analyzed(source), ["SEM011:slice_view_size_required"]);
+}
+
+#[test]
+fn a_write_to_the_source_while_the_view_is_live_is_refused() {
+    let source = "main {\n    mut list<b8> raw ← |00 01 02 03|\n    let ref list<b8, size 2> view ← raw.slice<size 2>(1)\n    raw[0] ← 9\n    print view[0]\n}\n";
+    assert_eq!(analyzed(source), ["SEM052:write_while_borrowed"]);
+}
+
+#[test]
+fn a_move_of_the_source_while_the_view_is_live_is_refused() {
+    let source = "fn swallow(own list<b8> raw) → void { print raw[0] }\nmain {\n    let list<b8> raw ← |00 01 02 03|\n    let ref list<b8, size 2> view ← raw.slice<size 2>(1)\n    swallow(own raw)\n    print view[0]\n}\n";
+    assert_eq!(analyzed(source), ["SEM053:cannot_move_while_borrowed"]);
+}
+
+#[test]
+fn a_byte_view_decodes_as_an_endian_scalar_and_tensor_source() {
+    for source in [
+        "main {\n    let list<b8> raw ← |00 00 00 2a|\n    let u32 value ← raw.slice<size 4>(0) ↦ u32 via le\n    print value\n}\n",
+        "main {\n    let list<b8> raw ← |00 00 00 2a|\n    let tensor<u32, [1]> value ← raw.slice<size 4>(0) ↦ tensor<u32, [1]> via le\n    print value[0]\n}\n",
+    ] {
+        assert_eq!(analyzed(source), Vec::<String>::new(), "{source}");
+    }
+}
+
+#[test]
+fn byte_slice_view_is_refused_on_clif_but_copy_slice_is_not() {
+    let config = || {
+        let mut config = crate::PassConfig::for_target(radix_target::Target::MirClif);
+        config.locale_pack = Some(
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
+                "en",
+            ))
+            .expect("load English locale pack"),
+        );
+        config
+    };
+    let result = analyze_source_with_config(VIEW, config());
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| issue(d) == Some("slice_view_target_unsupported"))
+    );
+    let copy = "main {\n    let list<b8> raw ← |00 01 02 03|\n    let list<b8> window ← raw.slice(1, 3) ⊥ |00|\n    print window[0]\n}\n";
+    let result = analyze_source_with_config(copy, config());
+    assert!(
+        !result.diagnostics.iter().any(|d| d.is_error()),
+        "{:?}",
+        result.diagnostics
+    );
+}

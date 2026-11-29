@@ -3902,6 +3902,18 @@ help = "da unum tantum argumentum genericum `{magnitudo}`: `x.rope<{magnitudo} d
 message = "rope duo argumenta valoris requirit: positionem et tabulam rotationis"
 help = "da positionem et tabulam rotationis: `x.rope<{magnitudo} dim>(pos, table)`"
 
+[diagnostics.SEM011.issues.slice_view_size_required]
+message = "visio sectionis octetorum argumentum genericum magnitudinis postulat; scribe `sectio<magnitudo N>(off)`"
+help = "da magnitudinem tempore compilationis cognitam, exempli gratia `raw.sectio<magnitudo 4>(0)`"
+
+[diagnostics.SEM011.issues.slice_view_size_not_static]
+message = "magnitudo visionis sectionis octetorum litteralis aut parametrum magnitudinis transmissum esse debet"
+help = "adhibe magnitudinem litteralem aut parametrum `magnitudo N`; magnitudo temporis executionis visionem fixae magnitudinis nominare non potest"
+
+[diagnostics.SEM011.issues.slice_view_requires_byte_list]
+message = "visio sectionis octetorum receptaculum listae octetorum (`lista<b8>`) postulat"
+help = "invoca `sectio<magnitudo N>(off)` in receptaculo `lista<b8>`"
+
 [diagnostics.SEM011.issues.tensor_type_arg_incomplete]
 message = "tensor type argument must be a complete tensor type such as tf32[2, 2] or tensor<numerus, [4]>"
 help = "include both element type and shape in the tensor type argument"
@@ -6877,3 +6889,7 @@ help = "conversio ligaminis reductionis in hoc scopo nondum deducitur"
 [diagnostics.CODEGEN001.issues.rust_reduction_prelude_unsupported_not_yet]
 message = "conversio ligaminis reductionis in Rust nondum sustinetur"
 help = "conversio ligaminis reductionis in hoc scopo nondum emittitur"
+
+[diagnostics.SEM011.issues.slice_view_target_unsupported]
+message = "visus sectionis octetorum in hoc scopo nondum sustinentur"
+help = "utere scopo Rust ad visus sectionis octetorum"

@@ -541,5 +541,9 @@ mod borrow_own_arg_test;
 mod borrow_ref_bounded_view_test;
 
 #[cfg(test)]
+#[path = "typecheck/byte_slice_view_test.rs"]
+mod byte_slice_view_test;
+
+#[cfg(test)]
 #[path = "borrow_bounded_capture_test.rs"]
 mod borrow_bounded_capture_test;

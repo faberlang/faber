@@ -823,6 +823,16 @@ impl TypeChecker<'_> {
             };
         let HirConversioTarget::Type(target) = target;
         let target_resolved = self.resolve_inferred_type(*target);
+        let (target_marker, target_payload) = self.types.peel_access_marker(target_resolved);
+        if target_marker.is_some() && self.is_byte_view_payload(target_payload) {
+            // A read-only byte view names source storage and cannot be a
+            // conversion destination; the target would need writable storage.
+            self.invalid_conversion(ISSUE_UNSUPPORTED_CONVERSION, span);
+            return self.error_type;
+        }
+        // A byte view reads its payload bytes, so conversions use the same
+        // rows as the bounded byte carrier it views.
+        let source_ty = self.byte_view_source_type(source_ty);
         // A folded integer constant converted to float must stay within the
         // target's finite range. This is an overflow check, not an exactness
         // requirement: explicit conversion may still round.
@@ -2341,6 +2351,30 @@ impl TypeChecker<'_> {
             | (Type::RangedArray { element: from, .. }, Type::BoundedArray { element: to, .. }) => {
                 self.types.equals(*from, *to)
             }
+            _ => false,
+        }
+    }
+
+    /// The byte carrier behind a read-only byte view; other types are returned
+    /// unchanged. A view source converts through the same endian decode rows as
+    /// the bounded byte list it names.
+    fn byte_view_source_type(&self, ty: TypeId) -> TypeId {
+        let (marker, payload) = self.types.peel_access_marker(ty);
+        if marker.is_some() && self.is_byte_view_payload(payload) {
+            payload
+        } else {
+            ty
+        }
+    }
+
+    /// Whether `ty` is a bounded or unbounded byte-list payload.
+    fn is_byte_view_payload(&self, ty: TypeId) -> bool {
+        match self.types.get(self.resolve_inferred_type(ty)) {
+            Type::Array(element) | Type::BoundedArray { element, .. } => matches!(
+                self.types.get(self.resolve_inferred_type(*element)),
+                Type::Bits(radix_types::BitsWidth::B8)
+            ),
+            Type::Primitive(Primitive::Octeti) | Type::BoundedOcteti { .. } => true,
             _ => false,
         }
     }

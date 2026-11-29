@@ -70,6 +70,9 @@ fn macro_rows_keep_default_policy_unless_named() {
         (IntrinsicReceiver::Lista, "ultima", 1),
         (IntrinsicReceiver::Lista, "omissa", 1),
         (IntrinsicReceiver::Lista, "sectio", 2),
+        // `lista<b8>.sectio<magnitudo N>(off)` requires its static size and
+        // reports a bounds failure on `⇥`.
+        (IntrinsicReceiver::Lista, "sectio", 1),
         (IntrinsicReceiver::Tabula, "apud", 1),
         (IntrinsicReceiver::Textus, "apud", 1),
         // Issue #2453: Fractus rounding methods report NaN, ±∞, and out-of-i64-range on `⇥ textus`.
@@ -121,7 +124,12 @@ fn empty_generic_rows_reject_angle_brackets_and_declared_rows_are_explicit() {
     assert_eq!(limes.generic_arity(), 1);
     assert_eq!(limes.generic[0].sort, GenericParamSort::Typus);
     for entry in INTRINSICS {
-        if matches!(entry.faber_name, "formata" | "rope" | "rope_half" | "limes") {
+        if matches!(entry.faber_name, "formata" | "rope" | "rope_half" | "limes")
+            || matches!(
+                (entry.receiver, entry.faber_name, entry.arg_count),
+                (IntrinsicReceiver::Lista, "sectio", 1)
+            )
+        {
             continue;
         }
         assert!(
@@ -280,8 +288,13 @@ fn byte_slice_view_classification_is_not_a_copy_or_atomic_operation() {
     assert!(!mir_is_higher_order_lista(&view));
     assert_eq!(mir_collection_op(slice), Some(MirCollectionOp::Slice));
     assert!(slice.failable);
-    // The classification alone does not expose a callable view method.
-    assert!(lookup_method(IntrinsicReceiver::Lista, "sectio", 1).is_none());
+    // The view is a distinct, generically sized row, not the two-argument copy.
+    let view =
+        lookup_method_generic(IntrinsicReceiver::Lista, "sectio", 1, 1).expect("byte slice view");
+    assert_eq!(view.mir_kind, IntrinsicMirKind::ByteSliceView);
+    assert!(view.failable);
+    assert_eq!(view.generic[0].sort, GenericParamSort::Magnitudo);
+    assert_eq!(view.missing_generic_issue, Some("slice_view_size_required"));
 }
 
 #[test]

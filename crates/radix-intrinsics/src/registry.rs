@@ -707,6 +707,24 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
             collection Slice
         )
     },
+    // `lista<b8>.sectio<magnitudo N>(off)` is the checked, source-bound
+    // zero-copy byte view. It shares the canonical spelling with the copy-out
+    // window above but has its own generic/value arity and lowering tag.
+    MethodIntrinsic {
+        receiver: IntrinsicReceiver::Lista,
+        faber_name: "sectio",
+        generic: &[CatalogGenericParam::magnitudo("N")],
+        arg_count: 1,
+        params: &[IntrinsicParamKind::NumerusIndex],
+        return_kind: IntrinsicReturnKind::SameAsReceiver,
+        mir_kind: IntrinsicMirKind::ByteSliceView,
+        missing_generic_issue: Some("slice_view_size_required"),
+        excess_generic_issue: None,
+        value_arity_issue: None,
+        failable: true,
+        range_checked_arg: None,
+        axis_arg: None,
+    },
     intrinsic!(Lista, "summa", 0, &[], NumericSum, collection Sum),
     // The 2026-11-25 ruling reports a negative or past-the-end count on `⇥`, not a
     // silent clamp; the row also serves byte lists, which share the Lista family.

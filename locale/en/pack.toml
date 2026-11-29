@@ -4360,6 +4360,18 @@ help = "pass a single generic `{magnitudo}` argument: `x.rope<{magnitudo} dim>(p
 message = "rope requires two value arguments: a position and a rotary table"
 help = "pass the position and rotary table: `x.rope<{magnitudo} dim>(pos, table)`"
 
+[diagnostics.SEM011.issues.slice_view_size_required]
+message = "byte slice view requires a size generic; use `slice<size N>(off)`"
+help = "pass a compile-time size, as in `raw.slice<size 4>(0)`"
+
+[diagnostics.SEM011.issues.slice_view_size_not_static]
+message = "byte slice view size must be a literal or a forwarded size parameter"
+help = "use a literal size or a `size N` parameter; a run-time size cannot name a fixed-size view"
+
+[diagnostics.SEM011.issues.slice_view_requires_byte_list]
+message = "byte slice view requires a byte-list receiver (`list<b8>`)"
+help = "call `slice<size N>(off)` on a `list<b8>` receiver"
+
 [diagnostics.SEM011.issues.tensor_type_arg_incomplete]
 message = "tensor type argument must be a complete tensor type such as tf32[2, 2] or tensor<int, [4]>"
 help = "include both element type and shape in the tensor type argument"
@@ -7466,3 +7478,7 @@ help = "this target does not lower reduction binder conversions yet"
 [diagnostics.CODEGEN001.issues.rust_reduction_prelude_unsupported_not_yet]
 message = "reduction binder conversion preludes are not supported by the Rust target yet"
 help = "this target does not emit reduction binder conversions yet"
+
+[diagnostics.SEM011.issues.slice_view_target_unsupported]
+message = "byte slice views are not implemented for this target"
+help = "use the Rust target for byte slice views"

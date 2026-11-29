@@ -64,6 +64,17 @@ use radix_hir::{
 use radix_intrinsics::{is_mutating_receiver, lookup_method_for_type_id};
 use radix_lexer::Interner;
 
+/// Whether `ty` is a byte-list carrier (`lista<b8>` or `octeti`).
+fn is_byte_list(types: &TypeTable, ty: TypeId) -> bool {
+    match types.get(ty) {
+        Type::Array(element) | Type::BoundedArray { element, .. } => {
+            matches!(types.get(*element), Type::Bits(radix_types::BitsWidth::B8))
+        }
+        Type::Primitive(Primitive::Octeti) | Type::BoundedOcteti { .. } => true,
+        _ => false,
+    }
+}
+
 // Stable issue keys keep diagnostic identity independent of rendering locale.
 // Warning keys share this namespace because warnings use the same result list.
 const ISSUE_BORROW_OF_MOVED: &str = "borrow_of_moved";
@@ -3649,9 +3660,10 @@ impl<'a> BorrowChecker<'a> {
         matches!(param.mode, SemanticParamMode::Ref) || self.types.is_ref_view(param.ty)
     }
 
-    /// Resolve a tensor method's canonical intrinsic name, not its localized
-    /// source spelling. `None` means a nontensor/unknown receiver or no matching
-    /// registry row; a method name alone never establishes view semantics.
+    /// Resolve a view-producing method's canonical intrinsic name, not its
+    /// localized source spelling. `None` means an unknown receiver or no
+    /// matching registry row; a method name alone never establishes view
+    /// semantics.
     fn tensor_view_method(
         &self,
         receiver: &HirExpression,
@@ -3659,15 +3671,26 @@ impl<'a> BorrowChecker<'a> {
         arity: usize,
     ) -> Option<&'static str> {
         let ty = receiver.ty?;
-        // Only a tensor receiver can yield a borrowed view: text and list
-        // slices and matrix transposes are fresh values, whatever the method
-        // is named.
+        let name = self.interner.strings().get(method.0 as usize)?;
+        let entry = lookup_method_for_type_id(ty, self.types, name, arity)?;
+        // A tensor/matrix receiver keeps the existing view methods. A byte
+        // list also yields a borrowed view, but only through the sized byte
+        // view row: the two-argument `sectio(lo, hi)` remains a fresh copy.
+        if matches!(
+            entry.mir_kind,
+            radix_intrinsics::IntrinsicMirKind::ByteSliceView
+        ) {
+            let (_, inner) = self.types.peel_access_marker(ty);
+            if is_byte_list(self.types, inner) {
+                return Some(entry.faber_name);
+            }
+            return None;
+        }
         let (_, inner) = self.types.peel_access_marker(ty);
         if !matches!(self.types.get(inner), Type::Tensor(_, _)) {
             return None;
         }
-        let name = self.interner.strings().get(method.0 as usize)?;
-        lookup_method_for_type_id(ty, self.types, name, arity).map(|entry| entry.faber_name)
+        Some(entry.faber_name)
     }
 
     /// Canonical tensor intrinsics that retain backing storage rather than

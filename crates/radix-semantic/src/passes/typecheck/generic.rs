@@ -100,7 +100,7 @@ fn numeric_param_issues(family: NumericParamKind) -> (&'static str, &'static str
 /// Issue used when the instantiated result cannot reach its expected carrier type.
 const ISSUE_EXPRESSION_TYPE_MISMATCH: &str = "expression_type_mismatch";
 /// Issue for an explicit generic argument of the wrong declared sort.
-const ISSUE_GENERIC_TYPE_ARG_SORT: &str = "generic_type_arg_sort";
+pub(super) const ISSUE_GENERIC_TYPE_ARG_SORT: &str = "generic_type_arg_sort";
 /// Issue for a required `via` policy parameter left unbound at a call site.
 const ISSUE_GENERIC_POLICY_ARG_REQUIRED: &str = "generic_policy_arg_required";
 /// Issue for an unrecognized or foreign-locale concrete `via` policy name.
@@ -2167,7 +2167,7 @@ impl TypeChecker<'_> {
     /// shape identity is preserved, and an in-scope value is the run-time
     /// extent of that binding. Returns `None` if the encoding or named binding
     /// cannot be recovered; no diagnostic is emitted.
-    fn explicit_size_witness_index(&mut self, ty: TypeId) -> Option<IndexId> {
+    pub(super) fn explicit_size_witness_index(&mut self, ty: TypeId) -> Option<IndexId> {
         let size = self.explicit_size_of(ty)?;
         match size {
             radix_types::ExplicitSize::Natural(value) => {
