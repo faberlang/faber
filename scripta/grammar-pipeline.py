@@ -84,6 +84,13 @@ KEYWORD_ROW_RE = re.compile(r"^# \| \*?([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*([^|]+?)\
 GLOSSARY_SCHEMA = "grammar-glossary/v1"
 LOCALES = ("ar", "hi", "th-TH", "vi", "zh-Hans", "zh-Hant")
 
+# Pinned glyph→role baseline for the @glyphs registry in
+# grammar/sources/source.fg. The generated artifacts never carry registry
+# rows, so registry-only drift would otherwise pass the byte comparison
+# silently. Update this mapping in the same change as an intentional
+# registry edit (added, removed or re-roled [[glyphs]] rows); every
+# departure from it is gate drift.
+
 
 @dataclass
 class Production:
@@ -1287,6 +1294,185 @@ def render_identity(
     return "\n".join(lines).rstrip() + "\n"
 
 
+GLYPH_ROLE_BASELINE: dict[str, str] = {
+    "!": "access", "%": "arithmetic", "*": "arithmetic", "+": "arithmetic",
+    "-": "arithmetic", ".": "access", "/": "arithmetic", ":": "separator",
+    "<": "generic", "=": "assignment", ">": "generic", "?": "access",
+    "@": "annotation", "§": "template_hole", "«": "string_delimiter", "¬": "unary",
+    "¶": "format", "·": "tensor_product", "»": "string_delimiter", "×": "tensor_product",
+    "÷": "arithmetic", "π": "literal", "‥": "range", "…": "range",
+    "←": "assignment", "↑": "increment", "→": "return_type", "↓": "increment",
+    "↞": "assignment", "↠": "conversion", "↢": "await_assignment", "↤": "assignment",
+    "↦": "conversion", "⇇": "transfer", "⇐": "shift", "⇒": "shift",
+    "⇥": "alternate_exit", "∀": "reduction_head", "∃": "reduction_head", "∇": "gradient",
+    "∈": "comparison", "∉": "comparison", "∏": "reduction_head", "∑": "reduction_head",
+    "√": "unary", "∛": "unary", "∜": "unary", "∞": "literal",
+    "∧": "bitwise", "∨": "bitwise", "∩": "type_intersection", "∪": "type_union",
+    "∴": "closure_joint", "∷": "type_ascription", "≅": "equality", "≇": "equality",
+    "≈": "equality", "≉": "equality", "≡": "equality", "≢": "equality",
+    "≤": "comparison", "≥": "comparison", "≺": "comparison", "≻": "comparison",
+    "⊗": "tensor_product", "⊘": "tensor_product", "⊙": "tensor_product", "⊥": "default",
+    "⊺": "transpose", "⊻": "bitwise", "⌈": "rounding", "⌉": "rounding",
+    "⌊": "rounding", "⌋": "rounding", "✓": "conditional", "✗": "conditional",
+    "⤒": "arithmetic", "⤓": "arithmetic",
+}
+
+
+def glyph_registry(source_text: str, *, path: str) -> dict[str, object]:
+    """Parse the embedded @glyphs TOML registry (through the next @region).
+
+    tomllib, not a regex: comment text and quoting must not change what the
+    registry means, and an unparsable region is a gate failure in itself.
+    """
+    region: list[str] = []
+    inside = False
+    for raw in source_text.splitlines():
+        stripped = raw.strip()
+        if not inside:
+            if stripped == "@glyphs":
+                inside = True
+            continue
+        if re.match(r"@[A-Za-z_]", stripped):
+            break
+        region.append(raw)
+    if not inside:
+        raise ValueError(f"no @glyphs region in {path}")
+    try:
+        return tomllib.loads("\n".join(region))
+    except tomllib.TOMLDecodeError as exc:
+        raise ValueError(f"@glyphs TOML in {path} does not parse: {exc}") from exc
+
+
+def glyph_registry_drift(registry: dict[str, object]) -> list[str]:
+    """Check the @glyphs registry against GLYPH_ROLE_BASELINE.
+
+    Every row needs exactly one single-character string glyph and one string
+    role matching the baseline; missing, extra, duplicate, incomplete and
+    re-roled rows all drift, and every role must be listed in the sorted,
+    duplicate-free [registry] role_table.
+    """
+    drift: list[str] = []
+    registry_table = registry.get("registry")
+    role_table = (
+        registry_table.get("role_table")
+        if isinstance(registry_table, dict)
+        else None
+    )
+    if not isinstance(role_table, list) or not all(
+        isinstance(role, str) for role in role_table
+    ):
+        return ["[registry] role_table is missing or not a list of strings"]
+    if len(set(role_table)) != len(role_table) or role_table != sorted(role_table):
+        drift.append("[registry] role_table must be sorted and duplicate-free")
+    roles = set(role_table)
+    rows = registry.get("glyphs")
+    if not isinstance(rows, list):
+        drift.append("[[glyphs]] rows are missing")
+        return drift
+    seen: dict[str, str] = {}
+    for index, row in enumerate(rows, start=1):
+        if not isinstance(row, dict):
+            drift.append(f"[[glyphs]] row {index} is not a table")
+            continue
+        glyph = row.get("glyph")
+        role = row.get("role")
+        if not isinstance(glyph, str) or len(glyph) != 1:
+            drift.append(f"[[glyphs]] row {index} has no single-character string glyph")
+            continue
+        if not isinstance(role, str):
+            drift.append(f"[[glyphs]] {glyph!r} has no string role")
+            continue
+        if glyph in seen:
+            drift.append(
+                f"[[glyphs]] {glyph!r} is duplicated (roles {seen[glyph]!r} and {role!r})"
+            )
+            continue
+        seen[glyph] = role
+    for glyph, role in seen.items():
+        if role not in roles:
+            drift.append(f"[[glyphs]] {glyph!r} role {role!r} is not in [registry] role_table")
+        expected = GLYPH_ROLE_BASELINE.get(glyph)
+        if expected is None:
+            drift.append(f"[[glyphs]] {glyph!r} is not in the pinned registry baseline")
+        elif expected != role:
+            drift.append(
+                f"[[glyphs]] {glyph!r} role is {role!r}; the baseline pins {expected!r}"
+            )
+    for glyph, expected in GLYPH_ROLE_BASELINE.items():
+        if glyph not in seen:
+            drift.append(
+                f"[[glyphs]] pinned glyph {glyph!r} (U+{ord(glyph):04X}, role {expected!r})"
+                " has no registry row"
+            )
+    return drift
+
+
+def rewrite_terminal_glyphs(grammar: Grammar) -> set[str]:
+    """Non-ASCII codepoints appearing in quoted @rewrite terminals."""
+    glyphs: set[str] = set()
+    for production in grammar.productions:
+        if production.region != "rewrite":
+            continue
+        for literal in rhs_literals(production.rhs):
+            glyphs.update(ch for ch in literal if ord(ch) > 127)
+    return glyphs
+
+
+def glyph_coverage_drift(
+    grammar: Grammar, registry: dict[str, object]
+) -> list[str]:
+    """Every non-ASCII @rewrite terminal codepoint needs a [[glyphs]] entry."""
+    rows = registry.get("glyphs")
+    claimed = set()
+    if isinstance(rows, list):
+        claimed = {
+            row.get("glyph")
+            for row in rows
+            if isinstance(row, dict) and isinstance(row.get("glyph"), str)
+        }
+    return [
+        f"terminal glyph {glyph!r} (U+{ord(glyph):04X}) has no [[glyphs]] entry"
+        for glyph in sorted(rewrite_terminal_glyphs(grammar) - claimed)
+    ]
+
+
+def jsonl_terminal_drift(
+    grammar: Grammar, jsonl_text: str, display: str
+) -> list[str]:
+    """Compare per-production quoted terminals: source RHS vs checked-in JSONL."""
+    drift: list[str] = []
+    recorded: dict[str, str] = {}
+    for line_no, line in enumerate(jsonl_text.splitlines(), start=1):
+        if not line.strip():
+            continue
+        try:
+            record = json.loads(line)
+        except json.JSONDecodeError as exc:
+            drift.append(f"{display}:{line_no} does not parse: {exc.msg}")
+            continue
+        if not isinstance(record, dict) or not isinstance(record.get("id"), str):
+            drift.append(f"{display}:{line_no} has no string id")
+            continue
+        rhs = record.get("rhs")
+        recorded[record["id"]] = rhs if isinstance(rhs, str) else ""
+    source: dict[str, list[str]] = {
+        production.name: rhs_literals(production.rhs)
+        for production in grammar.productions
+    }
+    for name in sorted(set(source) - set(recorded)):
+        drift.append(f"production {name} has no {display} record")
+    for name in sorted(set(recorded) - set(source)):
+        drift.append(f"{display} records {name}; the source has no such production")
+    for name in sorted(set(source) & set(recorded)):
+        expected = source[name]
+        actual = rhs_literals(recorded[name])
+        if expected != actual:
+            drift.append(
+                f"production {name} terminals drifted: source {expected} vs {display} {actual}"
+            )
+    return drift
+
+
 def generated_artifacts(
     source_path: Path, sidecar_path: Path
 ) -> tuple[str, str]:
@@ -1310,14 +1496,45 @@ def check_triple(
         mismatches.append(display_path(ebnf_path))
     if actual_jsonl != expected_jsonl:
         mismatches.append(display_path(jsonl_path))
+    # Registry and terminal invariants beyond the byte comparison: the
+    # generated artifacts never carry @glyphs rows, so registry-only drift
+    # would otherwise pass silently (canonical_source_grammar already
+    # validated closure above, so parse_source here cannot raise).
+    source_display = display_path(source_path)
+    glyph_drift: list[str] = []
+    terminal_drift: list[str] = []
+    glyph_count = 0
+    try:
+        source_text = grammar_inputs(source_path, sidecar_path)[0]
+        registry = glyph_registry(source_text, path=source_display)
+        glyph_drift = glyph_registry_drift(registry)
+        grammar = parse_source(source_text, path=source_display)
+        glyph_drift.extend(glyph_coverage_drift(grammar, registry))
+        glyph_rows = registry.get("glyphs")
+        glyph_count = (
+            len([row for row in glyph_rows if isinstance(row, dict)])
+            if isinstance(glyph_rows, list)
+            else 0
+        )
+        if actual_jsonl:
+            terminal_drift = jsonl_terminal_drift(
+                grammar, actual_jsonl, display_path(jsonl_path)
+            )
+    except ValueError as exc:
+        glyph_drift = [str(exc)]
+    mismatches.extend(f"glyph: {item}" for item in glyph_drift)
+    mismatches.extend(f"terminals: {item}" for item in terminal_drift)
     payload = {
         "schema": TRIPLE_SCHEMA,
         "ok": not mismatches,
-        "source": display_path(source_path),
+        "source": source_display,
         "render": display_path(ebnf_path),
         "jsonl": display_path(jsonl_path),
         "mismatches": mismatches,
         "productions": len(expected_jsonl.splitlines()),
+        "glyphs": glyph_count,
+        "glyph_drift": glyph_drift,
+        "terminal_drift": terminal_drift,
     }
     return not mismatches, payload
 

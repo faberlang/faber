@@ -22,6 +22,7 @@ role_table = [
   "annotation",
   "arithmetic",
   "assignment",
+  "await_assignment",
   "bitwise",
   "closure_joint",
   "comparison",
@@ -35,7 +36,9 @@ role_table = [
   "increment",
   "literal",
   "range",
+  "reduction_head",
   "return_type",
+  "rounding",
   "separator",
   "shift",
   "string_delimiter",
@@ -384,6 +387,55 @@ codepoint = "U+2203"
 unicode_name = "THERE EXISTS"
 role = "reduction_head"
 claiming_slots = ["reducta_head"]
+
+[[glyphs]]
+glyph = "√"
+codepoint = "U+221A"
+unicode_name = "SQUARE ROOT"
+role = "unary"
+claiming_slots = ["unary_expr"]
+
+[[glyphs]]
+glyph = "∛"
+codepoint = "U+221B"
+unicode_name = "CUBE ROOT"
+role = "unary"
+claiming_slots = ["unary_expr"]
+
+[[glyphs]]
+glyph = "∜"
+codepoint = "U+221C"
+unicode_name = "FOURTH ROOT"
+role = "unary"
+claiming_slots = ["unary_expr"]
+
+[[glyphs]]
+glyph = "⌈"
+codepoint = "U+2308"
+unicode_name = "LEFT CEILING"
+role = "rounding"
+claiming_slots = ["rounding_expr"]
+
+[[glyphs]]
+glyph = "⌉"
+codepoint = "U+2309"
+unicode_name = "RIGHT CEILING"
+role = "rounding"
+claiming_slots = ["rounding_expr"]
+
+[[glyphs]]
+glyph = "⌊"
+codepoint = "U+230A"
+unicode_name = "LEFT FLOOR"
+role = "rounding"
+claiming_slots = ["rounding_expr"]
+
+[[glyphs]]
+glyph = "⌋"
+codepoint = "U+230B"
+unicode_name = "RIGHT FLOOR"
+role = "rounding"
+claiming_slots = ["rounding_expr"]
 
 [[glyphs]]
 glyph = "∷"
