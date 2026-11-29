@@ -548,6 +548,15 @@ fn a2_wave_speed_source_fuses_with_a_local_caller() {
                 .collect::<Vec<_>>()
         );
     }
+    let cpu = KirTarget::cranelift();
+    spec.combine = GridCombine::TwoStage;
+    let kir = build(&spec, &cpu, KernelTier::Relaxed).expect("wave_speed CPU KIR");
+    assert!(
+        kir.stages
+            .iter()
+            .any(|stage| stage.name().ends_with(".terms")),
+        "CPU must retain a separate terms stage"
+    );
 }
 
 #[cfg(feature = "kir")]
