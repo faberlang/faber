@@ -591,6 +591,9 @@ fn map_kernel_requirements(
                                     radix_hir_fhir::KernelNumericPolicyWire::Saturating => {
                                         live::KernelNumericPolicy::Saturating
                                     }
+                                    radix_hir_fhir::KernelNumericPolicyWire::SaturatingRanged => {
+                                        live::KernelNumericPolicy::SaturatingRanged
+                                    }
                                     radix_hir_fhir::KernelNumericPolicyWire::PolicyFloat => {
                                         live::KernelNumericPolicy::PolicyFloat
                                     }

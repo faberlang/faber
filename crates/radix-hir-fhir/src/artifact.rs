@@ -902,8 +902,9 @@ pub struct FunctionProvenanceTableWire {
 /// and resolved member), float, fixed-width signed/unsigned integer and raw-bits generic
 /// constraints, lockstep reduction sources and binders, synthetic walk-coordinate bindings,
 /// exported AIR-lane callable markers, and the `thread lane` directive carried as data (an
-/// `Itera` lane-domain id, a `Reduction` bool, and no `Scan` field) instead of a binder pair.
-pub const SCHEMA_VERSION: u32 = 95;
+/// `Itera` lane-domain id, a `Reduction` bool, and no `Scan` field) instead of a binder pair,
+/// and the ranged kernel numeric policy split out from the unbounded saturating word.
+pub const SCHEMA_VERSION: u32 = 96;
 
 /// Runtime boundary at which a retained shape equality must be enforced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1065,6 +1066,9 @@ pub enum KernelNumericPolicyWire {
     /// Word clamped to the carrier bounds at the store; recording it does not establish device
     /// lowering support.
     Saturating,
+    /// A bounded ranged integer (`saturating<i32, lo ‥ hi>`) clamped to its declared range at
+    /// the store; its lane lowering exists and targets admit it wherever they carry the width.
+    SaturatingRanged,
     /// Floating-point cell with an explicit rounding policy.
     PolicyFloat,
 }

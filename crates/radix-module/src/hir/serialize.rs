@@ -362,6 +362,9 @@ fn kernel_requirements_wire(
                                     live::KernelNumericPolicy::Exact => KernelNumericPolicyWire::Exact,
                                     live::KernelNumericPolicy::Wrapping => KernelNumericPolicyWire::Wrapping,
                                     live::KernelNumericPolicy::Saturating => KernelNumericPolicyWire::Saturating,
+                                    live::KernelNumericPolicy::SaturatingRanged => {
+                                        KernelNumericPolicyWire::SaturatingRanged
+                                    }
                                     live::KernelNumericPolicy::PolicyFloat => KernelNumericPolicyWire::PolicyFloat,
                                 },
                             })

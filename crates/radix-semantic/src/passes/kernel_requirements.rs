@@ -215,6 +215,12 @@ pub enum KernelNumericPolicy {
     /// A `saturating<W>` word whose store clamps to the carrier bounds.
     /// This pass records deferred lowering for every target row using one.
     Saturating,
+    /// A bounded ranged integer (`saturating<i32, lo ‥ hi>` or its witness)
+    /// whose store clamps to the declared range. Its lane lowering exists
+    /// (`radix-kir-lower` applies the ranged policy at the store), so no
+    /// target row defers it; the width still has to be one the target
+    /// carries, like any other policy.
+    SaturatingRanged,
     /// A policy-float cell (`Type::PolicyFloat`), recorded separately from
     /// an ordinary float so consumers can retain its rounding-policy origin.
     PolicyFloat,
@@ -1823,9 +1829,10 @@ fn device_target_index(target: Target) -> Option<usize> {
 /// Integers: every target carries the exact widths up to 32 bits; exact
 /// 64-bit integers and `d64` (a 128-bit carrier) only where
 /// [`Target::supports_wide_kernel_values`] holds; wrapping words only where
-/// [`Target::supports_wrapping_kernel_integers`] holds. A saturating width
-/// passes here but is separately refused by the deferred-lowering row
-/// `target_rows` adds. Floating point accepts `f32` everywhere and `f16`/`bf16`
+/// [`Target::supports_wrapping_kernel_integers`] holds. An unbounded
+/// `saturating<W>` word passes here but is separately refused by the
+/// deferred-lowering row `target_rows` adds; a bounded ranged saturating
+/// integer needs only its width. Floating point accepts `f32` everywhere and `f16`/`bf16`
 /// on device targets, without inspecting `requirement.policy` in that branch.
 /// There is no `f64` in these portable rows. These are policy-table decisions,
 /// independent of backend build features; they do not prove device execution.
@@ -1853,7 +1860,9 @@ fn supports_width(target: Target, requirement: &KernelWidthRequirement) -> bool 
                         || (target.supports_wide_kernel_values()
                             && requirement.width == NumericWidth::D64)
                 }
-                KernelNumericPolicy::Saturating => integer_width,
+                KernelNumericPolicy::Saturating | KernelNumericPolicy::SaturatingRanged => {
+                    integer_width
+                }
                 KernelNumericPolicy::Wrapping => {
                     target.supports_wrapping_kernel_integers() && integer_width
                 }
@@ -4481,7 +4490,10 @@ impl BodyFacts<'_> {
                     policy: match policy {
                         radix_types::IntPolicy::Trapping => KernelNumericPolicy::Exact,
                         radix_types::IntPolicy::Wrapping => KernelNumericPolicy::Wrapping,
-                        radix_types::IntPolicy::Saturating => KernelNumericPolicy::Saturating,
+                        // The unbounded `saturating<W>` word keeps its
+                        // deferral; a declared range clamps at the store and
+                        // its lowering exists on every lane target.
+                        radix_types::IntPolicy::Saturating => KernelNumericPolicy::SaturatingRanged,
                     },
                 });
             }

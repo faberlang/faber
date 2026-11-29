@@ -1575,6 +1575,73 @@ main {}
     assert!(row.admitted, "{:?}", row.failures);
 }
 
+/// The reported routed-MoE gather: an expert id loaded at runtime, converted
+/// through a bounded saturating ranged integer, feeding a tensor gather. The
+/// ranged policy's lane lowering exists, so no target row defers it and the
+/// index is proven in range without a warning.
+#[test]
+fn ranged_saturating_dynamic_gather_is_admitted_on_metal() {
+    let fixture = analyze_en(
+        r"
+@ kernel
+@ public
+fn gather_dyn_i32(tensor<i32, [4]> idx, tensor<f32, [4, 8]> w, mut tensor<f32, [4]> out) → void {
+    for from out at [t] thread lane let old {
+        let trapping<i32, 0 ‥ 4> e ← idx[[t]] ↦ saturating<i32, 0 ‥ 4>
+        out[[t]] ← w[[e, t]]
+    }
+}
+main {}
+",
+    );
+    assert!(fixture.is_ok(), "{:?}", fixture.diagnostics);
+    assert!(
+        !fixture
+            .diagnostics
+            .iter()
+            .any(|error| error.issue() == Some("unproven_kernel_index")),
+        "the ranged conversion proves the index: {:?}",
+        fixture.diagnostics
+    );
+    for target in Target::DEVICE_TARGETS {
+        let row = target_row(&fixture, "gather_dyn_i32", target);
+        assert!(row.admitted, "{target:?}: {:?}", row.failures);
+        assert!(row.failures.is_empty(), "{target:?}: {:?}", row.failures);
+    }
+    let metal = target_row(&fixture, "gather_dyn_i32", Target::MirMetal);
+    assert!(
+        metal.widths.iter().any(|width| width.policy
+            == crate::passes::kernel_requirements::KernelNumericPolicy::SaturatingRanged),
+        "the conversion records the ranged saturating policy: {:?}",
+        metal.widths
+    );
+}
+
+/// The neighbour the fix must not open: the same gather over an un-ranged
+/// `i32` expert id keeps its wide-intermediate refusal until its address-range
+/// safety is established separately.
+#[test]
+fn unranged_dynamic_gather_keeps_its_wide_intermediate_refusal() {
+    let fixture = analyze_en(
+        r"
+@ kernel
+@ public
+fn gather_dyn_i32(tensor<i32, [4]> idx, tensor<f32, [4, 8]> w, mut tensor<f32, [4]> out) → void {
+    for from out at [t] thread lane let old {
+        let i32 e ← idx[[t]]
+        out[[t]] ← w[[e, t]]
+    }
+}
+main {}
+",
+    );
+    assert!(
+        has_diagnostic_identity(&fixture, "SEM008", "nucleum_wide_intermediate"),
+        "the un-ranged index keeps its refusal: {:?}",
+        fixture.diagnostics
+    );
+}
+
 #[test]
 fn shape_metadata_recipe_places_no_wide_integer_requirement() {
     let fixture = analyze_en(
