@@ -380,3 +380,73 @@ fn authored_range_lockstep_length_diagnostics() {
         }
     }
 }
+
+#[test]
+fn haskell_range_lockstep_unsupported_clauses_are_refused() {
+    let source = "main { print reduce via sum exclusive 4 and 0 ‥ 4 let x and y { return x + y } }";
+    for clause in [
+        "coordinates",
+        "walk_coordinates",
+        "group",
+        "filum",
+        "bodyless",
+        "later_nonrange",
+    ] {
+        let cfg = Config::default()
+            .with_dev_locale_root()
+            .with_target(Target::HirHaskell);
+        let analysis_cfg = cfg.clone().with_target(Target::HirFaber);
+        let mut unit = analyze_source(&Session::new(analysis_cfg), "ranges.fab", source, AnalyzeRequest::default())
+            .expect("range lockstep analyzes");
+        struct AddClause(&'static str);
+        impl radix_hir::visit::HirVisitorMut for AddClause {
+            fn visit_expr_mut(&mut self, expr: &mut HirExpression) {
+                if let HirExpressionKind::Reduction {
+                    source,
+                    coordinates,
+                    walk_coordinates,
+                    group,
+                    filum,
+                    binding,
+                    body,
+                    lockstep,
+                    ..
+                } = &mut expr.kind
+                {
+                    match self.0 {
+                        "coordinates" => coordinates.push((DefId(900), Symbol(0))),
+                        "walk_coordinates" => walk_coordinates.push((DefId(900), Symbol(0))),
+                        "group" => {
+                            let HirExpressionKind::Intervallum { end, .. } = &source.kind else {
+                                panic!()
+                            };
+                            let mut key = (**end).clone();
+                            key.id = HirId(901);
+                            *group = Some(Box::new(key));
+                        }
+                        "filum" => *filum = true,
+                        "later_nonrange" => {
+                            let HirExpressionKind::Intervallum { end, .. } = &source.kind else {
+                                panic!()
+                            };
+                            let mut value = (**end).clone();
+                            value.id = HirId(902);
+                            lockstep.push(HirReductionLockstep { source: value, binding: (DefId(903), Symbol(0)) });
+                        }
+                        "bodyless" => {
+                            *binding = None;
+                            *body = None;
+                        }
+                        _ => unreachable!(),
+                    }
+                }
+                radix_hir::visit::walk_expr_mut(self, expr);
+            }
+        }
+        radix_hir::visit::HirVisitorMut::visit_program_mut(&mut AddClause(clause), &mut unit.hir);
+        let errors = qualify_for_target(&mut unit, &cfg, "ranges.fab", source).unwrap_err();
+        assert_eq!(errors.len(), 1, "{clause}: {errors:?}");
+        assert_eq!(errors[0].code, Some("SEM008"));
+        assert_eq!(errors[0].issue(), Some("reducta_lockstep_unsupported"));
+    }
+}
