@@ -646,6 +646,38 @@ pub const FLOAT_F32_TO_BF16_BITS: RuntimeItem = RuntimeItem {
     targets: &[Target::HirRust],
 };
 
+/// `float.f64_to_f16_bits`: Encode an `f64` as half-precision bits without intermediate `f32` rounding.
+pub const FLOAT_F64_TO_F16_BITS: RuntimeItem = RuntimeItem {
+    ns: Namespace::Float,
+    name: "f64_to_f16_bits",
+    kind: RuntimeKind::Fn,
+    targets: FLOAT_TS,
+};
+
+/// `float.f64_to_bf16_bits`: Encode an `f64` as bfloat16 bits without intermediate `f32` rounding.
+pub const FLOAT_F64_TO_BF16_BITS: RuntimeItem = RuntimeItem {
+    ns: Namespace::Float,
+    name: "f64_to_bf16_bits",
+    kind: RuntimeKind::Fn,
+    targets: FLOAT_TS,
+};
+
+/// `float.int_to_f16_bits`: Encode an integer (`number | bigint`) as half-precision bits without intermediate `f64` rounding.
+pub const FLOAT_INT_TO_F16_BITS: RuntimeItem = RuntimeItem {
+    ns: Namespace::Float,
+    name: "int_to_f16_bits",
+    kind: RuntimeKind::Fn,
+    targets: FLOAT_TS,
+};
+
+/// `float.int_to_bf16_bits`: Encode an integer (`number | bigint`) as bfloat16 bits without intermediate `f64` rounding.
+pub const FLOAT_INT_TO_BF16_BITS: RuntimeItem = RuntimeItem {
+    ns: Namespace::Float,
+    name: "int_to_bf16_bits",
+    kind: RuntimeKind::Fn,
+    targets: FLOAT_TS,
+};
+
 const TRAP_RUST: &[Target] = &[Target::HirRust];
 
 /// Build a Rust trap row; metadata construction never raises a trap or installs a handler.
@@ -1632,6 +1664,10 @@ pub const TABLE: &[RuntimeItem] = &[
     FLOAT_BF16_BITS_TO_F32,
     FLOAT_F32_TO_F16_BITS,
     FLOAT_F32_TO_BF16_BITS,
+    FLOAT_F64_TO_F16_BITS,
+    FLOAT_F64_TO_BF16_BITS,
+    FLOAT_INT_TO_F16_BITS,
+    FLOAT_INT_TO_BF16_BITS,
     TRAP_TRAP,
     TRAP_FAIL,
     TRAP_ABORT,
