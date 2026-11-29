@@ -161,6 +161,41 @@ fn sermo_kernel_handler_prelaunch_throw_is_the_error_terminal() {
 }
 
 #[test]
+fn sermo_kernel_prelaunch_preserves_nontext_error() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let mut program = prelaunch_program(&mut types, &mut interner);
+    let integer = MirType::semantic(types.primitive(Primitive::Numerus));
+    program.functions[0].error_ty = Some(integer);
+    program.functions[1].error_ty = Some(integer);
+    program.functions[1].blocks[0].terminator.kind =
+        MirTerminatorKind::ReturnError(MirOperand::Constant(MirConstant::Int(42)));
+    let mut context = MirValidationContext::new(&types);
+    context
+        .ad_routes
+        .insert("prelaunch:serve".to_owned(), DefId(70));
+    let mut host = BufferHost::default();
+    let dispatcher = Rc::new(RefCell::new(PrelaunchDispatcher {
+        kernel: MirFunctionId(0),
+        prelaunch: MirFunctionId(1),
+    }));
+    let mut runner = Runner::new(&program, &context, &types, &interner, &mut host);
+    runner.kernel_policy = RunnerKernelPolicy::Dispatch;
+    runner.kernel_dispatcher = Some(dispatcher as kernel_dispatch::ResidencyHook);
+    runner.push_frame(MirFunctionId(3), MirBlockId(0));
+    let Value::Sermo(sermo) = runner
+        .sermo_open("prelaunch:serve".to_owned(), Span::default())
+        .unwrap()
+    else {
+        panic!("sermo_open did not return a conversation");
+    };
+    assert_eq!(
+        runner.sermo_finish(&sermo, Span::default()).unwrap(),
+        SermoTerminal::Error(Value::Int(42))
+    );
+}
+
+#[test]
 fn sermo_kernel_prelaunch_throw_fails_materialization_with_payload() {
     let mut types = TypeTable::new();
     let mut interner = Interner::new();
