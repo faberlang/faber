@@ -41,7 +41,7 @@ Every program below runs with `faber run`, and the kernel example with
 
 ### Tensors and shapes in the type
 
-Outer product `⊗`, matrix product `·`, element-wise product `⊙` and transpose
+Outer product `⊗`, matrix product `⋅`, element-wise product `⊙` and transpose
 `⊺` are glyphs, and shapes are part of the type: a mismatch is a compile error
 (`SEM011 glyph_hadamard_shapes_mismatch`), not a run-time surprise.
 
