@@ -11,6 +11,7 @@ live in **`corpus/reference/`**; the `faber format` fixtures in
 
 | Path | Role |
 | --- | --- |
+| `cross-module-applied-size-field-projection/` | A package entry imports a sibling's 7-`size`-parameter class, constructs it, and projects its fields from a `+++ faber test` section; the merged applied-struct metadata must keep the declaration parameter count (`PKG001` field-projection arity) |
 | `proba-canary/` | Proba canary: pure functions with colocated `main.proba` tests; `faber test` must report 0 failed / 0 blocked |
 | `ref-param-struct-literal/` | Library + consumer fixture passing struct literals to `ref` method parameters across both a library's own `+++ faber test` link (`libhome/pl/src/store.fab`) and imported method calls (`math.Color.lerp`) |
 | `regio/` | `module` default import name: `import from "./planum"` binds the sibling's declared `geometry` |

@@ -889,6 +889,10 @@ mod lane_tests;
 mod mixed_shape_link_tests;
 
 #[cfg(test)]
+#[path = "applied_size_field_link_test.rs"]
+mod applied_size_field_link_tests;
+
+#[cfg(test)]
 #[path = "generic_field_argument_link_test.rs"]
 mod generic_field_argument_link_tests;
 
