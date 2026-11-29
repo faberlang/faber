@@ -3093,6 +3093,34 @@ impl Validator<'_, '_> {
                     );
                 }
             }
+            // Binary elementwise tensor arithmetic accepts `tensor ○ tensor`, `tensor ○ scalar`,
+            // and `scalar ○ tensor` (used by reverse-AD VJP emitters such as `1.0 - t` and
+            // `2.0 * sqrt(x)`), while still rejecting `scalar ○ scalar`.
+            MirCollectionOp::TensorAdd
+            | MirCollectionOp::TensorSub
+            | MirCollectionOp::TensorMul
+            | MirCollectionOp::TensorDiv => {
+                let second_arg_ty = call
+                    .args
+                    .get(1)
+                    .and_then(|arg| self.validate_operand(scope, arg, span));
+                if let Some(lhs) = first_arg_ty {
+                    let lhs_is_tensor = self.tensor_leaf_kind(lhs) == Some(false);
+                    let rhs_is_tensor =
+                        second_arg_ty.is_some_and(|rhs| self.tensor_leaf_kind(rhs) == Some(false));
+                    if !lhs_is_tensor
+                        && !rhs_is_tensor
+                        && (second_arg_ty.is_some() || call.args.len() < 2)
+                    {
+                        self.error(span, "tensor intrinsic receiver is not tensor");
+                    }
+                }
+                self.require_tensor_type(
+                    call.return_ty,
+                    span,
+                    "tensor intrinsic result is not tensor",
+                );
+            }
             // These tensor operations share category checks only. Additional arguments still
             // receive general reference validation, but their element/shape relationships are
             // not proved by requiring tensor receiver and result types.
@@ -3100,11 +3128,7 @@ impl Validator<'_, '_> {
             | MirCollectionOp::TensorCreate
             | MirCollectionOp::TensorFromFlat
             | MirCollectionOp::TensorSlice
-            | MirCollectionOp::TensorAdd
-            | MirCollectionOp::TensorSub
-            | MirCollectionOp::TensorMul
             | MirCollectionOp::TensorMatMul
-            | MirCollectionOp::TensorDiv
             | MirCollectionOp::TensorNeg
             | MirCollectionOp::TensorMath(_)
             | MirCollectionOp::TensorMath2(_)

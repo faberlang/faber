@@ -480,3 +480,76 @@ fn shape_checks_validate_expression_trees_and_bad_witnesses() {
             .any(|issue| issue == "mir_validation_tensor_shape_size_does_not_return_fractus")
     );
 }
+
+#[test]
+fn binary_tensor_arithmetic_admits_scalar_first_and_rejects_scalar_pairs() {
+    let mut types = TypeTable::new();
+    let f32_id = types.sized_numeric(Primitive::Fractus, radix_types::NumericWidth::F32);
+    let f32_ty = MirType::semantic(f32_id);
+    let axis = types.intern_index(radix_types::IndexExpr::Literal(4));
+    let shape = types.intern_index(radix_types::IndexExpr::Tuple(vec![axis]));
+    let tensor_ty = MirType::semantic(types.tensor_with_shape(f32_id, shape));
+
+    let ops = [
+        crate::MirCollectionOp::TensorAdd,
+        crate::MirCollectionOp::TensorSub,
+        crate::MirCollectionOp::TensorMul,
+        crate::MirCollectionOp::TensorDiv,
+    ];
+    for op in ops {
+        let valid = program(
+            &types,
+            vec![
+                local(0, f32_ty),
+                local(1, tensor_ty),
+                local(2, tensor_ty),
+                local(3, tensor_ty),
+            ],
+            vec![
+                runtime(
+                    MirIntrinsic::Collection(op),
+                    vec![place(0), place(1)],
+                    tensor_ty,
+                    Some(2),
+                ),
+                runtime(
+                    MirIntrinsic::Collection(op),
+                    vec![place(1), place(0)],
+                    tensor_ty,
+                    Some(3),
+                ),
+            ],
+        );
+        assert_eq!(issues(&valid, &types), Vec::<String>::new());
+
+        let scalar_pair = program(
+            &types,
+            vec![local(0, f32_ty), local(1, tensor_ty)],
+            vec![runtime(
+                MirIntrinsic::Collection(op),
+                vec![place(0), place(0)],
+                tensor_ty,
+                Some(1),
+            )],
+        );
+        assert_eq!(
+            issues(&scalar_pair, &types),
+            ["mir_validation_tensor_intrinsic_receiver_is_not_tensor"]
+        );
+
+        let scalar_result = program(
+            &types,
+            vec![local(0, f32_ty), local(1, tensor_ty), local(2, f32_ty)],
+            vec![runtime(
+                MirIntrinsic::Collection(op),
+                vec![place(0), place(1)],
+                f32_ty,
+                Some(2),
+            )],
+        );
+        assert_eq!(
+            issues(&scalar_result, &types),
+            ["mir_validation_tensor_intrinsic_result_is_not_tensor"]
+        );
+    }
+}
