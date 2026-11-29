@@ -898,51 +898,77 @@ fn runtime_sources(root: &std::path::Path, suffix: &str, is_test: fn(&str) -> bo
 #[test]
 fn every_runtime_route_carries_the_english_arithmetic_and_index_texts() {
     // The binary does not know the locale, so these four phrases are English in
-    // every locale. Each runtime route keeps its own copy of the words (the
-    // contract cannot be linked from C, Go or TypeScript), so a change to the
-    // shared constants must reach the routes too, and the retired Latin wording
-    // must not survive anywhere.
+    // every locale. The C route keeps its own copy of the words (the contract
+    // cannot be linked from C), the Go route writes the shared constant into its
+    // generated code, and the TypeScript and Rust routes take bounds that cannot
+    // reach the index trap at all. A change to the shared constants must reach
+    // the routes that carry the text, and the retired Latin wording must not
+    // survive on any route.
     let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
     let routes = [
-        runtime_sources(&root.join("runtime/c"), ".inc", |_| false),
-        runtime_sources(&root.join("runtime/go"), ".go", |name| {
-            name.ends_with("_test.go")
-        }),
-        runtime_sources(&root.join("runtime/typescript"), ".ts", |name| {
-            name.ends_with(".test.ts")
-        }),
-        runtime_sources(&root.join("runtime/rust/src"), ".rs", |name| {
-            name.ends_with("_test.rs")
-        }),
+        (
+            "C",
+            vec![runtime_sources(&root.join("runtime/c"), ".inc", |_| false)],
+            vec!["expected non-negative integer index"],
+        ),
+        (
+            "Go",
+            vec![
+                runtime_sources(&root.join("runtime/go"), ".go", |name| {
+                    name.ends_with("_test.go")
+                }),
+                runtime_sources(&root.join("crates/radix-hir-go/src"), ".rs", |name| {
+                    name.ends_with("_test.rs")
+                }),
+            ],
+            vec!["trap::text::NEGATIVE_INDEX"],
+        ),
+        (
+            "TypeScript",
+            vec![runtime_sources(
+                &root.join("runtime/typescript"),
+                ".ts",
+                |name| name.ends_with(".test.ts"),
+            )],
+            vec![],
+        ),
+        (
+            "Rust",
+            vec![runtime_sources(
+                &root.join("runtime/rust/src"),
+                ".rs",
+                |name| name.ends_with("_test.rs"),
+            )],
+            vec![],
+        ),
     ];
-    for (route, text) in ["C", "Go", "TypeScript", "Rust"].into_iter().zip(&routes) {
+    for (route, sources, index_phrases) in routes {
+        let text = sources.concat();
         assert!(!text.is_empty(), "runtime route {route} has no source text");
         for phrase in [
             "integer overflow",
             "integer division failed",
             "integer power failed: negative exponent",
-        ] {
+        ]
+        .into_iter()
+        .chain(index_phrases)
+        {
             assert!(
                 text.contains(phrase),
                 "runtime route {route} lacks {phrase:?}"
             );
         }
-    }
-    let all: String = routes.concat();
-    assert!(
-        all.contains("expected non-negative integer index"),
-        "no runtime route carries the expected non-negative integer index phrase"
-    );
-    for retired in [
-        &["numerus", "overflow"][..],
-        &["numerus", "division", "failed"][..],
-        &["numerus", "potentia", "failed"][..],
-        &["non-negative", "numerus", "index"][..],
-    ] {
-        let retired = retired.join(" ");
-        assert!(
-            !all.contains(&retired),
-            "a runtime route still carries the retired phrase {retired:?}"
-        );
+        for retired in [
+            &["numerus", "overflow"][..],
+            &["numerus", "division", "failed"][..],
+            &["numerus", "potentia", "failed"][..],
+            &["non-negative", "numerus", "index"][..],
+        ] {
+            let retired = retired.join(" ");
+            assert!(
+                !text.contains(&retired),
+                "runtime route {route} still carries the retired phrase {retired:?}"
+            );
+        }
     }
 }
