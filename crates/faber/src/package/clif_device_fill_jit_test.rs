@@ -230,6 +230,9 @@ fn fill_row_program(case: &FillProgram, types: &mut TypeTable) -> (MirProgram, T
             receiver,
         ),
         nota(MirOperand::Place(place(0)), unit),
+        // Mutating the original must not change either bound result.
+        nota(MirOperand::Place(place(6)), unit),
+        nota(MirOperand::Place(place(7)), unit),
         // A dropped scalar Fill also mutates its receiver.
         call(
             None,
@@ -241,6 +244,8 @@ fn fill_row_program(case: &FillProgram, types: &mut TypeTable) -> (MirProgram, T
             receiver,
         ),
         nota(MirOperand::Place(place(0)), unit),
+        nota(MirOperand::Place(place(6)), unit),
+        nota(MirOperand::Place(place(7)), unit),
     ];
     let locals = [
         receiver,
@@ -364,14 +369,18 @@ fn expected(case: &Case) -> String {
     let replaced = vec![-9.5; count];
     let dropped_scalar = vec![case.fill[0]; count];
     format!(
-        "{}{}{}{}{}{}{}",
+        "{}{}{}{}{}{}{}{}{}{}{}",
         line(&bound_values),
         line(&zeros),
         line(&replaced),
         line(&bound_values),
         line(&zeros),
         line(&row_values),
+        line(&bound_values),
+        line(&replaced),
         line(&dropped_scalar),
+        line(&bound_values),
+        line(&replaced),
     )
 }
 
