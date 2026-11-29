@@ -72,6 +72,14 @@ main {
     let set<int> vacua ← empty
     print vacua.subseteq(primi), primi.supseteq(vacua), primi.subseteq(primi), vacua.supseteq(vacua)
     print primi.subseteq(vacua), vacua.supseteq(primi)
+    # Equal cardinality alone does not imply inclusion; insertion order does not matter.
+    mut set<int> eadem ← empty
+    eadem.add(3)
+    eadem.add(2)
+    eadem.add(1)
+    print primi.subseteq(eadem), eadem.supseteq(primi)
+    print primi.subseteq(pares), primi.supseteq(pares)
+    print communia.subseteq(pares), pares.supseteq(communia)
 }
 
 +++ text stdout
@@ -79,3 +87,6 @@ main {
 true true
 true true true true
 false false
+true true
+false false
+true true

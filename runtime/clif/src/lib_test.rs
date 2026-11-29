@@ -1610,6 +1610,8 @@ fn set_relation_modes_cover_strict_inclusive_and_empty_sets() {
     let equal = make(&[(TAG_INT, 1), (TAG_INT, 1)]);
     let two = make(&[(TAG_INT, 1), (TAG_INT, 2)]);
     let disjoint = make(&[(TAG_INT, 3), (TAG_INT, 4)]);
+    let reordered = make(&[(TAG_INT, 2), (TAG_INT, 1)]);
+    let overlap = make(&[(TAG_INT, 1), (TAG_INT, 3)]);
     for (left, right, expected) in [
         (empty, empty, [1, 1, 0, 0]),
         (empty, one, [1, 0, 1, 0]),
@@ -1618,6 +1620,10 @@ fn set_relation_modes_cover_strict_inclusive_and_empty_sets() {
         (one, two, [1, 0, 1, 0]),
         (two, one, [0, 1, 0, 1]),
         (one, disjoint, [0, 0, 0, 0]),
+        (two, reordered, [1, 1, 0, 0]),
+        (two, overlap, [0, 0, 0, 0]),
+        (two, disjoint, [0, 0, 0, 0]),
+        (disjoint, one, [0, 0, 0, 0]),
     ] {
         for (mode, result) in expected.into_iter().enumerate() {
             assert_eq!(
@@ -1629,6 +1635,47 @@ fn set_relation_modes_cover_strict_inclusive_and_empty_sets() {
             );
         }
     }
+}
+
+#[test]
+fn set_relation_modes_match_membership_for_all_small_sets_and_indexed_sets() {
+    let make = |values: &[i64]| {
+        let entries: Vec<_> = values.iter().map(|&value| (TAG_INT, value)).collect();
+        let list = list_new_from(crate::test_arena_ptr(), &entries);
+        unsafe { __faber_clif_v1_list_to_set(crate::test_arena_ptr(), list) }
+    };
+    let check = |left: &[i64], right: &[i64]| {
+        let a = make(left);
+        let b = make(right);
+        let subset = left.iter().all(|value| right.contains(value));
+        let superset = right.iter().all(|value| left.contains(value));
+        let expected = [
+            subset,
+            superset,
+            subset && left.len() < right.len(),
+            superset && left.len() > right.len(),
+        ];
+        for (mode, expected) in expected.into_iter().enumerate() {
+            assert_eq!(
+                unsafe { __faber_clif_v1_set_subset(crate::test_arena_ptr(), a, b, mode as i32) },
+                i8::from(expected),
+                "left={left:?} right={right:?} mode={mode}"
+            );
+        }
+    };
+    for a in 0..16 {
+        for b in 0..16 {
+            let left: Vec<_> = (0..4).filter(|i| a & (1 << i) != 0).collect();
+            let right: Vec<_> = (0..4).rev().filter(|i| b & (1 << i) != 0).collect();
+            check(&left, &right);
+        }
+    }
+    let eight: Vec<_> = (0..8).collect();
+    let twelve: Vec<_> = (0..12).collect();
+    let shifted: Vec<_> = (4..16).collect();
+    check(&eight, &twelve);
+    check(&twelve, &eight);
+    check(&twelve, &shifted);
 }
 
 #[test]
