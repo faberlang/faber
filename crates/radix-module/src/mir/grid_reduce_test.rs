@@ -549,3 +549,50 @@ fn a2_wave_speed_source_fuses_with_a_local_caller() {
         );
     }
 }
+
+#[cfg(feature = "kir")]
+#[test]
+fn a2_consumer_lowers_wave_speed_and_neighbor_calls_as_package_imports() {
+    use radix_mir::{MirIntrinsic, MirStatementKind};
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/simulations/a2-flood/src/main.fab");
+    let source = std::fs::read_to_string(&path).expect("read A2 main");
+    let session = Session::new(Config::default().with_target(Target::HirTypeScript));
+    let unit = crate::program::analyze_prepared_program_path(&session, &path, &source)
+        .unwrap_or_else(|errors| panic!("A2 consumer analysis: {errors:?}"));
+    let provider = unit
+        .provider_units
+        .get("./kernels")
+        .expect("kernels import");
+    let provider = provider.lock_unit().expect("kernels provider analyzed");
+    for name in ["wave_speed", "init_state"] {
+        assert!(
+            provider.hir.items.iter().any(|item| matches!(
+                &item.kind, radix_hir::HirItemKind::Function(function)
+                    if provider.interner.resolve(function.name) == name && function.body.is_some()
+            )),
+            "missing provider body for {name}"
+        );
+    }
+    let lowered = lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())
+        .unwrap_or_else(|errors| panic!("A2 consumer lowering: {errors:?}"));
+    let mut calls = Vec::new();
+    for function in &lowered.validated.program().functions {
+        for block in &function.blocks {
+            for statement in &block.statements {
+                if let MirStatementKind::RuntimeCall { call, .. } = &statement.kind {
+                    if let MirIntrinsic::Provider(provider) = &call.intrinsic {
+                        if provider
+                            .module
+                            .iter()
+                            .any(|symbol| lowered.interner.resolve(*symbol) == "kernels")
+                        {
+                            calls.push(lowered.interner.resolve(provider.name));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(calls.iter().filter(|name| **name == "wave_speed").count(), 2, "{calls:?}");
+    assert_eq!(calls.iter().filter(|name| **name == "init_state").count(), 2, "{calls:?}");
+}
