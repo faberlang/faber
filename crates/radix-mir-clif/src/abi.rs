@@ -547,6 +547,30 @@ pub const LIST_EXTEND: RuntimeSymbol = RuntimeSymbol {
     params: &[Ptr, Ptr],
     ret: None,
 };
+/// Length of a borrowed byte-list carrier: (kind, handle).
+pub const BYTE_LIST_LEN: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_byte_list_len",
+    params: &[I64, Ptr],
+    ret: Some(I64),
+};
+/// Read a byte from a carrier, trapping on an invalid index.
+pub const BYTE_LIST_GET: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_byte_list_get",
+    params: &[I64, Ptr, I64],
+    ret: Some(I64),
+};
+/// Read a byte as an optional, returning none for an invalid index.
+pub const BYTE_LIST_GET_OPT: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_byte_list_get_opt",
+    params: &[I64, Ptr, I64],
+    ret: Some(Ptr),
+};
+/// Materialize a carrier's clamped half-open range.
+pub const BYTE_LIST_SLICE: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_byte_list_slice",
+    params: &[I64, Ptr, I64, I64],
+    ret: Some(Ptr),
+};
 /// Number of list elements, saturated at `i64::MAX`.
 pub const LIST_LEN: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_list_len",
@@ -3572,6 +3596,10 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     LIST_WITH_CAPACITY,
     LIST_PUSH,
     LIST_EXTEND,
+    BYTE_LIST_LEN,
+    BYTE_LIST_GET,
+    BYTE_LIST_GET_OPT,
+    BYTE_LIST_SLICE,
     LIST_LEN,
     LIST_GET,
     LIST_F64_CELL,

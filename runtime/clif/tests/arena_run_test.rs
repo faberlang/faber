@@ -62,3 +62,57 @@ fn run_releases_arena_backed_conversations_before_returning() {
         );
     }
 }
+
+unsafe extern "C" fn trap_byte_list(arena: *const c_void) -> i32 {
+    let arena = arena.cast::<Arena>();
+    let text = std::env::var_os("FABER_BYTE_LIST_TEXT").is_some();
+    let handle = if text {
+        faber_rt_clif::text_from_utf8(unsafe { &*arena }, b"")
+    } else {
+        faber_rt_clif::__faber_clif_v1_list_new(arena)
+            .cast_const()
+            .cast()
+    };
+    let index = if std::env::var_os("FABER_BYTE_LIST_NEGATIVE").is_some() {
+        -1
+    } else {
+        0
+    };
+    unsafe { faber_rt_clif::__faber_clif_v1_byte_list_get(arena, i64::from(text), handle, index) };
+    0
+}
+
+#[test]
+fn byte_list_trap_child() {
+    if std::env::var_os("FABER_BYTE_LIST_TRAP_CHILD").is_some() {
+        unsafe { run_program(Vec::new(), trap_byte_list) };
+        panic!("invalid byte-list index must terminate the process");
+    }
+}
+
+#[test]
+fn byte_list_traps_match_list_index_failures() {
+    use radix_runtime_contract::trap::text::NEGATIVE_INDEX;
+    for text in [false, true] {
+        for negative in [false, true] {
+            let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+            command
+                .args(["--exact", "byte_list_trap_child", "--nocapture"])
+                .env("FABER_BYTE_LIST_TRAP_CHILD", "1");
+            if text {
+                command.env("FABER_BYTE_LIST_TEXT", "1");
+            }
+            if negative {
+                command.env("FABER_BYTE_LIST_NEGATIVE", "1");
+            }
+            let child = command.output().expect("spawn byte-list trap child");
+            assert_eq!(child.status.code(), Some(70));
+            let expected = trap_line(if negative {
+                NEGATIVE_INDEX
+            } else {
+                LIST_INDEX_OUT_OF_BOUNDS
+            });
+            assert_eq!(child.stderr, format!("{expected}\n").as_bytes());
+        }
+    }
+}

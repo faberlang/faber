@@ -87,6 +87,85 @@ fn byte_list_view_reads_both_backings_without_owning_them() {
 }
 
 #[test]
+fn byte_list_view_queries_across_backings() {
+    let arena = crate::test_arena_ptr();
+    let list = list_new_from(arena, &[(TAG_BITS, 0), (TAG_BITS, 255)]);
+    let other = list_new_from(arena, &[(TAG_BITS, 0), (TAG_BITS, 254)]);
+    let text = text_new(arena, &[0, 255]);
+    let unordered_list = list_new_from(arena, &[(TAG_BITS, 255), (TAG_BITS, 0), (TAG_BITS, 1)]);
+    let unordered_text = text_new(arena, &[255, 0, 1]);
+    for view in [
+        ByteListView::List(unsafe { &*unordered_list }),
+        ByteListView::Text(unsafe { text_bytes(unordered_text) }),
+    ] {
+        for (sorted, expected) in [
+            (false, &[(TAG_BITS, 1), (TAG_BITS, 0), (TAG_BITS, 255)][..]),
+            (true, &[(TAG_BITS, 0), (TAG_BITS, 1), (TAG_BITS, 255)][..]),
+        ] {
+            let copy = view.ordered_copy(arena, sorted);
+            assert_eq!(unsafe { list_ref(copy) }.items.as_slice(), expected);
+        }
+    }
+    let list_view = ByteListView::List(unsafe { &*list });
+    let text_view = ByteListView::Text(unsafe { text_bytes(text) });
+    let other_view = ByteListView::List(unsafe { &*other });
+    let empty = ByteListView::Text(&[]);
+    for view in [&list_view, &text_view] {
+        assert!(view.contains(255));
+        assert!(!view.contains(256));
+        assert_eq!(view.compare(&list_view), std::cmp::Ordering::Equal);
+        assert_eq!(view.compare(&text_view), std::cmp::Ordering::Equal);
+        assert_eq!(view.compare(&other_view), std::cmp::Ordering::Greater);
+        assert_eq!(view.compare(&empty), std::cmp::Ordering::Greater);
+    }
+    assert!(!empty.contains(0));
+    assert_eq!(empty.compare(&empty), std::cmp::Ordering::Equal);
+    assert_eq!(other_view.compare(&text_view), std::cmp::Ordering::Less);
+    assert_eq!(unsafe { text_bytes(text) }, &[0, 255]);
+    assert_eq!(unsafe { list_ref(list) }.items.len(), 2);
+}
+
+#[test]
+fn byte_list_runtime_reads_and_slices_both_backings() {
+    let arena = crate::test_arena_ptr();
+    let list = list_new_from(arena, &[(TAG_BITS, 0), (TAG_BITS, 255)]);
+    let text = text_new(arena, &[0, 255]);
+    let empty = text_new(arena, &[]);
+    for (kind, handle) in [
+        (ByteListCarrier::LIST, list.cast_const().cast::<u8>()),
+        (ByteListCarrier::TEXT, text),
+    ] {
+        unsafe {
+            assert_eq!(__faber_clif_v1_byte_list_len(arena, kind, handle), 2);
+            assert_eq!(__faber_clif_v1_byte_list_get(arena, kind, handle, 1), 255);
+            let present = __faber_clif_v1_byte_list_get_opt(arena, kind, handle, 0);
+            assert_eq!(optional_cell(present), Some((TAG_BITS, 0)));
+            for index in [-1, 2, i64::MAX] {
+                assert!(__faber_clif_v1_byte_list_get_opt(arena, kind, handle, index).is_null());
+            }
+            let slice = __faber_clif_v1_byte_list_slice(arena, kind, handle, 1, i64::MAX);
+            assert_eq!(list_ref(slice).items.as_slice(), &[(TAG_BITS, 255)]);
+            let slice = __faber_clif_v1_byte_list_slice(arena, kind, handle, 2, 1);
+            assert!(list_ref(slice).items.as_slice().is_empty());
+        }
+    }
+    unsafe {
+        assert_eq!(
+            __faber_clif_v1_byte_list_len(arena, ByteListCarrier::TEXT, empty),
+            0
+        );
+        assert!(
+            __faber_clif_v1_byte_list_get_opt(arena, ByteListCarrier::TEXT, empty, 0).is_null()
+        );
+        assert_eq!(
+            list_ref(list).items.as_slice(),
+            &[(TAG_BITS, 0), (TAG_BITS, 255)]
+        );
+        assert_eq!(text_bytes(text), &[0, 255]);
+    }
+}
+
+#[test]
 fn inf_runtime_does_not_allow_possible_truncation() {
     assert!(!include_str!("inf.rs").contains("clippy::cast_possible_truncation"));
 }

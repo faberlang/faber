@@ -582,6 +582,39 @@ impl ByteListView<'_> {
         }
     }
 
+    /// Iterate byte payloads without copying either backing.
+    fn bytes(&self) -> impl Iterator<Item = i64> + '_ {
+        (0..self.len()).map(|index| match self {
+            Self::List(list) => list.items[index].1,
+            Self::Text(bytes) => i64::from(bytes[index]),
+        })
+    }
+
+    fn contains(&self, byte: i64) -> bool {
+        self.bytes().any(|item| item == byte)
+    }
+
+    fn compare(&self, other: &Self) -> std::cmp::Ordering {
+        self.bytes()
+            .map(|byte| u64::from_ne_bytes(byte.to_ne_bytes()))
+            .cmp(
+                other
+                    .bytes()
+                    .map(|byte| u64::from_ne_bytes(byte.to_ne_bytes())),
+            )
+    }
+
+    /// Materialize a reversed or sorted byte list, leaving the backing unchanged.
+    fn ordered_copy(&self, arena: *const Arena, sorted: bool) -> *mut List {
+        let mut items: Vec<_> = self.bytes().map(|byte| (TAG_BITS, byte)).collect();
+        if sorted {
+            items.sort_by(|a, b| element_order(TAG_BITS, a.1, b.1));
+        } else {
+            items.reverse();
+        }
+        list_new_from(arena, &items)
+    }
+
     fn slice(&self, arena: *const Arena, start: i64, end: i64) -> *mut List {
         let (start, end) = clamp_range(start, end, self.len());
         match self {
@@ -595,6 +628,81 @@ impl ByteListView<'_> {
             }
         }
     }
+}
+
+/// Length of a non-owning byte-list carrier.
+///
+/// # Safety
+/// `kind` and `handle` must identify a live immutable byte-list backing.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_byte_list_len(
+    _arena: *const Arena,
+    kind: i64,
+    handle: *const u8,
+) -> i64 {
+    let Some(view) = (unsafe { ByteListCarrier { kind, handle }.view() }) else {
+        exact_trap("invalid byte-list carrier");
+    };
+    i64::try_from(view.len()).unwrap_or(i64::MAX)
+}
+
+/// Read a byte, using the same index traps as a list read.
+///
+/// # Safety
+/// `kind` and `handle` must identify a live immutable byte-list backing.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_byte_list_get(
+    _arena: *const Arena,
+    kind: i64,
+    handle: *const u8,
+    index: i64,
+) -> i64 {
+    let Some(view) = (unsafe { ByteListCarrier { kind, handle }.view() }) else {
+        exact_trap("invalid byte-list carrier");
+    };
+    view.get(index)
+        .unwrap_or_else(|| index_out_of_bounds(index))
+}
+
+/// Read a byte as an optional, returning none for an invalid index.
+///
+/// # Safety
+/// `kind` and `handle` must identify a live immutable byte-list backing.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_byte_list_get_opt(
+    arena: *const Arena,
+    kind: i64,
+    handle: *const u8,
+    index: i64,
+) -> *const Present {
+    let Some(view) = (unsafe { ByteListCarrier { kind, handle }.view() }) else {
+        exact_trap("invalid byte-list carrier");
+    };
+    match view.get(index) {
+        Some(bits) => arena.put(Present {
+            tag: TAG_BITS,
+            bits,
+        }),
+        None => std::ptr::null(),
+    }
+}
+
+/// Materialize the clamped half-open range of a byte-list carrier.
+///
+/// # Safety
+/// `kind` and `handle` must identify a live immutable byte-list backing.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_byte_list_slice(
+    arena: *const Arena,
+    kind: i64,
+    handle: *const u8,
+    start: i64,
+    end: i64,
+) -> *mut List {
+    let Some(view) = (unsafe { ByteListCarrier { kind, handle }.view() }) else {
+        exact_trap("invalid byte-list carrier");
+    };
+    view.slice(arena, start, end)
 }
 
 const TAG_INT: i32 = 0;
