@@ -1,0 +1,23 @@
++++ toml
+locale = "en"
+term = "range-head-sugar-en"
+kind = "concept"
+category = "reduction"
+grammar = ["reducta_expr", "implied_range"]
+canonical = false
+summary = "A product reduction checks every exact per-term multiplication against the integer representation cap."
+syntax = "reduce via product inclusive <end> let <item> { return <term> }"
+related = ["reduce", "product", "integer overflow"]
+
+[case.expect]
+exit = 70
+stderr_contains = "integer overflow"
+
++++ faber
+main {
+    print reduce via product inclusive 2 let k {
+        return 9223372036854775807 * (k + 1)
+    }
+}
+
++++ text stdout

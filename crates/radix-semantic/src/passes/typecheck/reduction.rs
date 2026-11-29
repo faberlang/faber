@@ -1831,8 +1831,9 @@ pub(super) fn check_reduce_next(
 /// A tail expression or `redde filum` cannot satisfy that count.
 ///
 /// This is a syntactic walk, not control-flow or termination proof: returns in branches and
-/// closure bodies are counted when visited, while nested folds/scans/sorts are refused without
-/// descent. It does not re-type the body or roll back the checker's preceding mutations.
+/// closure bodies are counted when visited; nested reductions, carried folds, scans, and sorts are
+/// refused without descent. It does not re-type the body or roll back the checker's preceding
+/// mutations.
 pub(super) fn check_reducta_body_laws(
     checker: &mut TypeChecker<'_>,
     coordinates: &[(DefId, Symbol)],
@@ -2054,10 +2055,8 @@ impl ReductionBodyState {
                 }
                 self.walk_block(checker, body);
             }
-            // Nested reductions are admitted/declined by their own admission
-            // check under the ordinary expression path; the fragment subset
-            // treats the nested node as an unapproved effect, so the outer
-            // body walk does not descend into it.
+            // Nested reductions, carried folds, scans and sorts remain outside
+            // this term-body subset until they receive an explicit language ruling.
             HirExpressionKind::Reduction { .. }
             | HirExpressionKind::CarriedReduction { .. }
             | HirExpressionKind::CarriedReduce { .. }
