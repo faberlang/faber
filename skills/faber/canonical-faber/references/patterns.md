@@ -255,9 +255,13 @@ non-preferred · Evidence: `../../references/idioms.md` (Conversion-Directed Ass
 # (in main — see the failable-conversion note in the preamble)
 # ✗ typed declaration, explicit route + store (declaration form — most of the live family)
 let int total ← "7" ↦ int
+let tensor<f32, [4]> t ← [1.0, 1.5, 2.0, -3.0] ↦ tensor<f32, [4]>
+let list<b8> raw ← t ↦ list<b8> via le
 
 # ✓ conversion is the point of the binding — the written type is the target
 let int total ↤ "7"
+let tensor<f32, [4]> t ↤ [1.0, 1.5, 2.0, -3.0]
+let list<b8> raw ↤ t via le
 
 mut int count ← 0
 
@@ -271,12 +275,14 @@ count ↤ "42"
 ```fab
 main {
     let int total ↤ "7"
+    let tensor<f32, [4]> t ↤ [1.0, 1.5, 2.0, -3.0]
+    let list<b8> raw ↤ t via le
     mut int count ← 0
     count ↤ "42"
     mut int a ← 0
     mut int b ← 0
     a ↤ b ↤ "x" ⊥ 7
-    print total, count, a, b
+    print total, t, raw, count, a, b
 }
 ```
 
@@ -459,9 +465,9 @@ non-preferred · Evidence: `corpus/reference/method/tensor/arithmetic-elementwis
 ```fab
 main {
     # ✓ canonical operators (probed: vf32 `+`, `-`, `⊙`, and the `⊗` outer product)
-    let vf32[3] a ← [1.0, 2.0, 3.0] ↦ vf32[3]
-    let vf32[3] b ← [4.0, 5.0, 6.0] ↦ vf32[3]
-    let vf32[2] p ← [1.0, 2.0] ↦ vf32[2]
+    let vf32[3] a ↤ [1.0, 2.0, 3.0]
+    let vf32[3] b ↤ [4.0, 5.0, 6.0]
+    let vf32[2] p ↤ [1.0, 2.0]
     let vf32[3] sum ← a + b
     let vf32[3] diff ← a - b
     let vf32[3] squared ← b ⊙ b
@@ -650,13 +656,13 @@ mut list<u8> out ← empty
 
 # ✓ full sugar in a numeric-primary module (declared once at top of file)
 # STYLE: numeric sugar (tf32, mf32, sf32, lf32, lu32)
-let tf32[2, 2] dense ← [[1.0, 0.0], [0.0, 2.0]] ↦ tf32[2, 2]
+let tf32[2, 2] dense ↤ [[1.0, 0.0], [0.0, 2.0]]
 ```
 
 ```fab
 main {
     mut list<u8> out ← empty
-    let tf32[2, 2] dense ← [[1.0, 0.0], [0.0, 2.0]] ↦ tf32[2, 2]
+    let tf32[2, 2] dense ↤ [[1.0, 0.0], [0.0, 2.0]]
     print out.length(), dense.length()
 }
 ```
@@ -677,24 +683,24 @@ fn header8(int n) → list<u8> {
 }
 
 # ✓ typed endian conversion over a byte window; hint is a `via` clause
-let u32 word ← window[0 ‥ 4] ↦ u32 via le
-let ascii<size 4> hex ← 255 ↦ ascii<size 4> via hex
+let u32 word ↤ window[0 ‥ 4] via le
+let ascii<size 4> hex ↤ 255 via hex
 
 # ✓ a whole buffer or weight file at once: `via le|be` for elements wider than
 #   one byte, byte length exactly product(shape) x width (a run-time extent such
 #   as `tensor<f32, [2, size n]>` is supported; a wrong length is caught on the
 #   error channel); never a per-element list round trip
-let tf32[2, 3] weights ← raw ↦ tf32[2, 3] via le
+let tf32[2, 3] weights ↤ raw via le
 ```
 
 ```fab
 main {
     let list<b8> window ← |de ad be ef|
-    let u32 word ← window[0 ‥ 4] ↦ u32 via le
-    let ascii<size 4> hex ← 255 ↦ ascii<size 4> via hex
-    let tensor<f32, [2]> floats ← [1.0, -2.0] ↦ tensor<f32, [2]>
-    let list<b8> raw ← floats ↦ list<b8> via le
-    let tensor<f32, [2]> back ← raw ↦ tensor<f32, [2]> via le
+    let u32 word ↤ window[0 ‥ 4] via le
+    let ascii<size 4> hex ↤ 255 via hex
+    let tensor<f32, [2]> floats ↤ [1.0, -2.0]
+    let list<b8> raw ↤ floats via le
+    let tensor<f32, [2]> back ↤ raw via le
     print word
     print hex
     print back

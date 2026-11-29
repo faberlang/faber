@@ -196,20 +196,23 @@ In a right-associated chain the `⊥` attaches to the nearest `↤`: after
 
 A typed declaration whose initializer ends in `↦` to the declared type is the
 long form of `↤`; write the short one. The declared type is the target, so
-repeating it adds nothing:
+repeating it adds nothing — whether converting a variable or initializing a
+tensor/vector directly from a list literal:
 
 ```fab
 main {
+    let tensor<f32, [4]> weights ↤ [1.0, 1.5, 2.0, -3.0]
     let list<u8> xs ← [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
     let tensor<u8, [3, 4]> t ↤ xs
     let list<f32> floats ← [1.0, 2.0, 3.0, 4.0]
     let list<b8> raw ↤ floats via le
     let tensor<f32, [4]> back ↤ raw via le
-    print t[[1, 2]], back[[2]]
+    print weights[[1]], t[[1, 2]], back[[2]]
 }
 ```
 
-Not `let tensor<u8, [3, 4]> t ← xs ↦ tensor<u8, [3, 4]>`. Both forms run the
+Not `let tensor<f32, [4]> weights ← [1.0, 1.5, 2.0, -3.0] ↦ tensor<f32, [4]>`
+or `let tensor<u8, [3, 4]> t ← xs ↦ tensor<u8, [3, 4]>`. Both forms run the
 same conversion and the same checks; a `via` hint and a `⊥` default follow
 `↤` exactly as they follow `↦`.
 
@@ -376,8 +379,8 @@ The glyphs act on `tensor` / `vector` / `matrix` values (`vf32[3]`, `tf32[4]`, `
 
 ```fab
 main {
-    let vf32[3] a ← [1.0, 2.0, 3.0] ↦ vf32[3]
-    let vf32[3] b ← [4.0, 5.0, 6.0] ↦ vf32[3]
+    let vf32[3] a ↤ [1.0, 2.0, 3.0]
+    let vf32[3] b ↤ [4.0, 5.0, 6.0]
     let _ dot ← a · b
     let _ outer ← a ⊗ b
     let _ had ← a ⊙ b

@@ -308,8 +308,8 @@ for exclusive rows let i {
 
 ```fab
 main {
-    let vf32[3] a ← [2.0, 3.0, 4.0] ↦ vf32[3]
-    let vf32[3] b ← [5.0, 7.0, 11.0] ↦ vf32[3]
+    let vf32[3] a ↤ [2.0, 3.0, 4.0]
+    let vf32[3] b ↤ [5.0, 7.0, 11.0]
     let matrix<f32, [3, 3]> grid ← a ⊗ b
     for from grid at [r, c] let cell {
         if r ≤ c {

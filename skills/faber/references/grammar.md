@@ -251,8 +251,8 @@ are not yet parsed or executable; do not use them in programs.
 type of the left place through the existing `↦` route, then assigns. Same
 precedence and right-associativity as `←`. The
 operator is preserved verbatim through syntax and emission — never rewritten
-to `←` or `↦`. A `⊥ default` (see **Format (`¶`) and default (`⊥`)** below) is legal only on
-`↤` and attaches to the nearest `↤` in a right-associated chain.
+to `←` or `↦`. Both `via` hints and `⊥ default` (see **Format (`¶`) and default (`⊥`)** below) follow `↤` directly; `⊥` is legal only on
+`↤` (not `←`) and attaches to the nearest `↤` in a right-associated chain. Prefer `↤` over repeating the destination type with `← … ↦ T`.
 
 ```fab
 main {
@@ -261,12 +261,15 @@ main {
     mut int b ← 0
     # string → int conversion, then store
     count ↤ "42"
-    # typed initializer: convert to the written type
+    # typed initializer: convert to the written type (scalars, tensors, vectors, bytes)
     let int typed ↤ "7"
+    let tensor<f32, [4]> weights ↤ [1.0, 1.5, 2.0, -3.0]
+    let list<b8> raw ↤ weights via le
     # ⊥ default stored only on conversion failure
     count ↤ "x" ⊥ 0
     # right-associated: inner converts first
     a ↤ b ↤ "42"
+    print count, typed, weights, raw, a, b
 }
 ```
 
@@ -294,7 +297,7 @@ Teaching exemplar: `corpus/reference/operator-group/numerus/numerus-widening.fab
 
 - Bit patterns go through the raw-bits markers `b8 b16 b32 b64` (bits are not numbers): `x ↦ b32` reads the pattern of an `f32` (`↦ b64` for `f64`), `u32 ↦ b32 ↦ f32` and `u16 ↦ b16 ↦ f16` reinterpret a pattern as a float; reinterpretation, never value conversion.
 - **The `via` clause.** A convert hint follows the target: `x ↦ u16 via le`, `"ff" ↦ i32 via hex`, `65 ↦ char via code`; register targets take it too (`v ↦ list<b8, size 16> via le`). The text/byte hint set is `hex`, `bin`, `oct`, `be`, `le`, `code`, and a float or `d64` to integer takes the rounding hints `floor`, `ceil`, `half_even`, `trunc`; it binds tighter than `⊥` and applies per hop (`list<b8>[0 ‥ 2] ↦ u16 via le ↦ b16 ↦ f16 ↦ f32`). On bits lists a `via le|be` clause is required when the bit width changes (`list<b8> ↦ list<u16> via le`) and refused on a multi-byte same-width row (`list<b16> ↦ list<u16>`); on 8-bit elements (`list<b8> ↦ list<u8>`) it is an optional no-op. `via` is a contextual keyword (an ordinary identifier elsewhere).
-- **Bulk bytes ↔ tensor.** `list<b8> ↦ tensor<E, shape>` reinterprets a whole byte buffer in row-major order, and the inverse `tensor ↦ list<b8>` is shipped and infallible. For elements wider than one byte write `via le` or `via be` (no hint, or `Bits`/`hex`, is `SEM016 list_b8_to_tensor_unspecified`); on one-byte `u8`/`i8` elements it is an optional no-op. `E` is one of `u8 i8 i16 u16 i32 u32 i64 u64 f32 f64` (fixed-layout record elements also have supported forms; another element type is `list_b8_to_tensor_element_unsupported`). Shapes may carry supported run-time extents, e.g. `tensor<f32, [2, size n]>`. A pure bit copy (NaN payloads, `-0.0`, subnormals survive); the byte count must equal `product(shape)·w`: a statically known mismatch is `list_b8_to_tensor_length_mismatch`, a dynamic one is a recoverable error (`do { } catch`/`⊥`/`⇥`; a bare `↦` outside `main` needs a handler). Example: `let tf32[2, 2] m ← raw ↦ tf32[2, 2] via le`. Decode a whole buffer at once this way, never element by element; `list<f32> via le` is still `SEM016 unsupported_conversio`. Diagnostic names are `list_b8_to_tensor_*` and `tensor_to_list_b8_*`; check target support before choosing an emitter.
+- **Bulk bytes ↔ tensor.** `list<b8> ↦ tensor<E, shape>` reinterprets a whole byte buffer in row-major order, and the inverse `tensor ↦ list<b8>` is shipped and infallible. For elements wider than one byte write `via le` or `via be` (no hint, or `Bits`/`hex`, is `SEM016 list_b8_to_tensor_unspecified`); on one-byte `u8`/`i8` elements it is an optional no-op. `E` is one of `u8 i8 i16 u16 i32 u32 i64 u64 f32 f64` (fixed-layout record elements also have supported forms; another element type is `list_b8_to_tensor_element_unsupported`). Shapes may carry supported run-time extents, e.g. `tensor<f32, [2, size n]>`. A pure bit copy (NaN payloads, `-0.0`, subnormals survive); the byte count must equal `product(shape)·w`: a statically known mismatch is `list_b8_to_tensor_length_mismatch`, a dynamic one is a recoverable error (`do { } catch`/`⊥`/`⇥`; a bare `↦` outside `main` needs a handler). Example: `let tf32[2, 2] m ↤ raw via le`. Decode a whole buffer at once this way, never element by element; `list<f32> via le` is still `SEM016 unsupported_conversio`. Diagnostic names are `list_b8_to_tensor_*` and `tensor_to_list_b8_*`; check target support before choosing an emitter.
 - finite/NaN detection reads the bit fields through `x ↦ b32 ↦ u32` (exponent all-ones, fraction nonzero separates NaN from ±Inf) — never `x ≢ x`, which is lane-dependent (the MIR runner's float `≢` is NaN-total). Exemplar: `corpus/reference/conversio/finite/finite-nan.fab`.
 
 ## Into (`⇇`)
@@ -319,8 +322,8 @@ fn fill(mut tf32[2, 2] target, tf32[2, 2] source) → void {
 main {
     let list<f32> flat_source ← [1.0, 2.0, 3.0, 4.0]
     let list<f32> flat_target ← [10.0, 20.0, 30.0, 40.0]
-    let tf32[2, 2] source ← flat_source ↦ tf32[2, 2]
-    mut tf32[2, 2] target ← flat_target ↦ tf32[2, 2]
+    let tf32[2, 2] source ↤ flat_source
+    mut tf32[2, 2] target ↤ flat_target
     # `←` makes an alias of the same storage
     let tf32[2, 2] alias ← target
 
@@ -640,9 +643,9 @@ Bare `{ key = expr }` field literals are legal: they use the expected type or de
 **Format (`¶`) and default (`⊥`):** `value ¶ "spec"` renders a value to `string` — the value is the
 value, `¶` says how it is shown (`"§"(price ¶ ".2")`). Same glyph in every locale (no word twin);
 binds looser than arithmetic, tighter than comparison; does not chain. `⊥` supplies a value when a
-conversion or a failable call fails: `let int n ← "abc" ↦ int ⊥ 0`, or `let int n ←
+conversion or a failable call fails: `let int n ↤ "abc" ⊥ 0` (or `let _ n ← "abc" ↦ int ⊥ 0`), or `let int n ←
 read_count() ⊥ 0` when `read_count` is failable. On a conversion it follows the target immediately (`↦ T ⊥
-expr`); at a call site it follows the call. `⇥ E` names an error **type** only, never a fallback value.
+expr`, or the right side of `↤`); at a call site it follows the call. `⇥ E` names an error **type** only, never a fallback value.
 
 ## Operators and expression notes
 
