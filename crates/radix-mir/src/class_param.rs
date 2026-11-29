@@ -196,18 +196,11 @@ impl ClassParamUse {
     }
 }
 
-/// Resolve the nominal `DefId` of `ty` after following any `Type::Alias` chain.
+/// Resolve the nominal `DefId` of `ty` after following any `Type::Alias` chain and peeling one
+/// specialized application (`Type::Applied` over a nominal class).
 #[must_use]
 pub fn struct_def_of_type(ty: MirType, validation: &MirValidationContext<'_>) -> Option<DefId> {
-    let types = validation.types.as_table();
-    let mut id = ty.semantic_id();
-    while let Type::Alias(_, target) = types.get(id) {
-        id = *target;
-    }
-    match types.get(id) {
-        Type::Struct(def_id) => Some(*def_id),
-        _ => None,
-    }
+    applied_class_of_type(ty, validation).map(|applied| applied.def_id)
 }
 
 /// A class type resolved to its nominal definition plus the application's own arguments.
@@ -431,6 +424,7 @@ pub fn collect_class_param_uses(
                 param.local,
                 RawUse {
                     struct_def,
+                    param_ty: param.ty,
                     param_mode: param.mode,
                     used: FxHashSet::default(),
                     written: FxHashSet::default(),
@@ -453,12 +447,17 @@ pub fn collect_class_param_uses(
     collector.visit_function(function);
 
     raw.into_iter()
-        .map(|(param_local, info)| (param_local, info.finish(param_local, validation)))
+        .filter_map(|(param_local, info)| {
+            info.finish(param_local, validation)
+                .map(|use_info| (param_local, use_info))
+        })
         .collect()
 }
 
 struct RawUse {
     struct_def: DefId,
+    /// The parameter's own type; a specialized application instantiates field types from it.
+    param_ty: MirType,
     param_mode: MirParamMode,
     used: FxHashSet<Symbol>,
     written: FxHashSet<Symbol>,
@@ -472,27 +471,43 @@ impl RawUse {
         self,
         param_local: MirLocalId,
         validation: &MirValidationContext<'_>,
-    ) -> ClassParamUse {
+    ) -> Option<ClassParamUse> {
+        // A specialized application carries its own field types: instantiate them per
+        // application so tensor/uniform classification and the recorded types are the ones
+        // the kernel body actually sees, while field identity, order and access stay the
+        // declaration's. A plain class keeps its declared types. An application whose
+        // argument metadata cannot bind fails closed: the entry is dropped, the parameter
+        // falls through to the ordinary buffer path, and the device layout gates refuse it.
+        let applied = applied_class_of_type(self.param_ty, validation)
+            .filter(|applied| applied.args.is_some());
+        let rows: Vec<(Symbol, MirType)> = match applied {
+            Some(applied) => applied_class_field_types(applied, validation)?,
+            None => match (
+                validation.struct_field_order.get(&self.struct_def),
+                validation.struct_fields.get(&self.struct_def),
+            ) {
+                (Some(order), Some(fields)) => order
+                    .iter()
+                    .filter_map(|name| fields.get(name).map(|ty| (*name, *ty)))
+                    .collect(),
+                _ => Vec::new(),
+            },
+        };
+
         let mut uniform_fields = Vec::new();
         let mut tensor_fields = Vec::new();
         let mut used_fields = self.used;
         let mut written_fields = self.written;
 
-        if let (Some(order), Some(fields)) = (
-            validation.struct_field_order.get(&self.struct_def),
-            validation.struct_fields.get(&self.struct_def),
-        ) {
+        {
             let mutable_set = validation.mutable_struct_fields.get(&self.struct_def);
-            for &name in order {
+            for (name, field_ty) in rows {
                 if !self.whole_used && !used_fields.contains(&name) {
                     continue;
                 }
                 if self.whole_used {
                     used_fields.insert(name);
                 }
-                let Some(&field_ty) = fields.get(&name) else {
-                    continue;
-                };
                 if is_tensor_field_type(field_ty, validation) {
                     let declared_mutable = mutable_set.is_some_and(|set| set.contains(&name));
                     if declared_mutable
@@ -515,7 +530,7 @@ impl RawUse {
             }
         }
 
-        ClassParamUse {
+        Some(ClassParamUse {
             param_local,
             struct_def: self.struct_def,
             param_mode: self.param_mode,
@@ -524,7 +539,7 @@ impl RawUse {
             whole_used: self.whole_used,
             uniform_fields,
             tensor_fields,
-        }
+        })
     }
 }
 

@@ -1,0 +1,46 @@
++++ toml
+term = "size-generic-class-field-kernel-call"
+kind = "kernel"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_name", "genus_decl", "genus_member", "field_decl", "functio_decl", "generic_params", "generic_param", "param_list", "parameter", "return_clause", "type_annotation", "base_type", "type_arguments", "type_argument", "transfer", "assignment", "expression", "call_expr", "call_suffix", "argument_list", "argument", "typed_constructor", "field_list", "field_init", "field_key", "literal", "nota_stmt", "incipit_stmt"]
+category = "kernel"
+summary = "A kernel over a size-generic class parameter runs at two instantiated sizes: the tensor input field reads, the mut tensor output field writes, the scalar field packs as a uniform, and each size computes its own output."
+related = ["class", "tensor", "kernel", "mut"]
+locale = "en"
+
++++ faber
+class Pair<size D> {
+    let tensor<f32, [D]> inp
+    mut tensor<f32, [D]> out
+    let f32 gain
+}
+
+@ kernel
+@ public
+fn scale<size D>(mut Pair<D> p) → void {
+    p.out ⇇ p.inp * p.gain
+}
+
+main {
+    let tensor<f32, [4]> a ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [4]>
+    let tensor<f32, [8]> d ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0] ↦ tensor<f32, [8]>
+    mut tensor<f32, [4]> store4 ← tf32[4] {}
+    mut tensor<f32, [8]> store8 ← tf32[8] {}
+    mut Pair<4> small ← Pair<4> {
+        inp = a,
+        out = store4,
+        gain = 2.0
+    }
+    mut Pair<8> big ← Pair<8> {
+        inp = d,
+        out = store8,
+        gain = 3.0
+    }
+    scale(mut small)
+    scale(mut big)
+    print small.out[[0]]
+    print big.out[[0]]
+}
+
++++ text stdout
+2.0
+3.0

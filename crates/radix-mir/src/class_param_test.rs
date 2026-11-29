@@ -1054,3 +1054,200 @@ fn materialize_applied_class_fields_limits_each_application_in_a_batch() {
         }
     }
 }
+
+#[test]
+fn class_param_use_tracks_instantiated_fields_of_specialized_params() {
+    let mut types = TypeTable::new();
+    let f32_ty = types.sized_numeric(Primitive::Fractus, radix_types::NumericWidth::F32);
+    let i32_ty = types.sized_numeric(Primitive::Numerus, radix_types::NumericWidth::I32);
+
+    let mut interner = Interner::new();
+    let t_param = interner.intern("T");
+    let n_param = interner.intern("N");
+    let data = interner.intern("data");
+    let meta = interner.intern("meta");
+    let spare = interner.intern("spare");
+    let shape_param = types.intern_index(IndexExpr::Param(n_param));
+    let element_param = types.intern(Type::Param(t_param));
+    let declared_data = MirType::semantic(types.tensor_with_shape(element_param, shape_param));
+
+    let def_id = DefId(7);
+    let struct_ty = types.intern(Type::Struct(def_id));
+    let two = types.intern_index(IndexExpr::Literal(2));
+    let three = types.intern_index(IndexExpr::Literal(3));
+    let shape_2_3 = types.intern_index(IndexExpr::Tuple(vec![two, three]));
+    let shape_4 = types.intern_index(IndexExpr::Literal(4));
+    let f32_app = types.intern(Type::Applied(
+        struct_ty,
+        vec![AppliedArg::Type(f32_ty), AppliedArg::Size(shape_2_3)],
+    ));
+    let i32_app = types.intern(Type::Applied(
+        struct_ty,
+        vec![AppliedArg::Type(i32_ty), AppliedArg::Size(shape_4)],
+    ));
+    let params = FxHashMap::from_iter([(def_id, vec![t_param, n_param])]);
+    let fields = FxHashMap::from_iter([(
+        def_id,
+        FxHashMap::from_iter([
+            (data, declared_data),
+            (meta, MirType::semantic(element_param)),
+            (spare, MirType::semantic(element_param)),
+        ]),
+    )]);
+    materialize_applied_class_fields(&mut types, &params, &fields)
+        .expect("materialization converges");
+    let f32_data = MirType::semantic(types.find_equal(&Type::Tensor(f32_ty, shape_2_3)).unwrap());
+    let i32_data = MirType::semantic(types.find_equal(&Type::Tensor(i32_ty, shape_4)).unwrap());
+    let mut validation = MirValidationContext::new(&types);
+    validation.struct_type_params = params;
+    validation
+        .struct_field_order
+        .insert(def_id, vec![data, meta, spare]);
+    validation.struct_fields = fields;
+    let mut muts = FxHashSet::default();
+    muts.insert(data);
+    validation.mutable_struct_fields.insert(def_id, muts);
+
+    // One body, two specialized parameters: the writable `Class<f32, (2,3)>` reads its scalar
+    // and writes its tensor, the read-only `Class<i32, 4>` reads both. `spare` is dead in both,
+    // and field identity and order are the declaration's while the types are each application's.
+    let span = Span::default();
+    let f32_local = MirLocalId(0);
+    let i32_local = MirLocalId(1);
+    let read_local = MirLocalId(2);
+    let elem = |local: MirLocalId, field| {
+        MirOperand::Place(MirPlace {
+            base: MirPlaceBase::Local(local),
+            projections: vec![
+                MirProjection::Field(field),
+                MirProjection::Index(MirOperand::Constant(MirConstant::Int(0))),
+            ],
+        })
+    };
+    let scalar_of = |local: MirLocalId, field| {
+        MirOperand::Place(MirPlace {
+            base: MirPlaceBase::Local(local),
+            projections: vec![MirProjection::Field(field)],
+        })
+    };
+    let assign = |place: MirPlace, value: MirOperand, ty: MirType| MirStatement {
+        kind: MirStatementKind::Assign {
+            place,
+            value: MirValue {
+                id: MirValueId(0),
+                kind: MirValueKind::Operand(value),
+                ty,
+                span,
+            },
+        },
+        span,
+    };
+    let function = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![
+            MirParam {
+                local: f32_local,
+                name: None,
+                ty: MirType::semantic(f32_app),
+                mode: MirParamMode::MutRef,
+                span,
+            },
+            MirParam {
+                local: i32_local,
+                name: None,
+                ty: MirType::semantic(i32_app),
+                mode: MirParamMode::Ref,
+                span,
+            },
+        ],
+        locals: vec![
+            MirLocal {
+                id: f32_local,
+                name: None,
+                ty: MirType::semantic(f32_app),
+                mutable: false,
+                span,
+            },
+            MirLocal {
+                id: i32_local,
+                name: None,
+                ty: MirType::semantic(i32_app),
+                mutable: false,
+                span,
+            },
+            MirLocal {
+                id: read_local,
+                name: None,
+                ty: MirType::semantic(f32_ty),
+                mutable: true,
+                span,
+            },
+        ],
+        temps: Vec::new(),
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![
+                assign(
+                    MirPlace {
+                        base: MirPlaceBase::Local(f32_local),
+                        projections: vec![
+                            MirProjection::Field(data),
+                            MirProjection::Index(MirOperand::Constant(MirConstant::Int(0))),
+                        ],
+                    },
+                    elem(f32_local, data),
+                    MirType::semantic(f32_ty),
+                ),
+                assign(
+                    MirPlace::local(read_local),
+                    scalar_of(f32_local, meta),
+                    MirType::semantic(f32_ty),
+                ),
+                assign(
+                    MirPlace::local(read_local),
+                    elem(i32_local, data),
+                    MirType::semantic(i32_ty),
+                ),
+                assign(
+                    MirPlace::local(read_local),
+                    scalar_of(i32_local, meta),
+                    MirType::semantic(i32_ty),
+                ),
+            ],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(None),
+                span,
+            },
+            span,
+        }],
+        return_ty: MirType::semantic(types.primitive(Primitive::Vacuum)),
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span,
+    };
+
+    let uses = collect_class_param_uses(&function, &validation);
+    let f32_use = uses.get(&f32_local).expect("specialized f32 param tracked");
+    assert_eq!(f32_use.struct_def, def_id);
+    assert_eq!(f32_use.uniform_fields, vec![meta]);
+    assert_eq!(f32_use.tensor_fields.len(), 1);
+    assert_eq!(f32_use.tensor_fields[0].field, data);
+    assert_eq!(f32_use.tensor_fields[0].ty, f32_data);
+    assert!(f32_use.tensor_fields[0].declared_mutable);
+    assert!(f32_use.tensor_fields[0].writable);
+    assert!(f32_use.tensor_fields[0].written_in_body);
+    assert!(!f32_use.used_fields.contains(&spare));
+
+    let i32_use = uses.get(&i32_local).expect("specialized i32 param tracked");
+    assert_eq!(i32_use.struct_def, def_id);
+    assert_eq!(i32_use.uniform_fields, vec![meta]);
+    assert_eq!(i32_use.tensor_fields.len(), 1);
+    assert_eq!(i32_use.tensor_fields[0].field, data);
+    assert_eq!(i32_use.tensor_fields[0].ty, i32_data);
+    assert!(!i32_use.tensor_fields[0].writable);
+    assert!(!i32_use.tensor_fields[0].written_in_body);
+}

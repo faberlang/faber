@@ -107,7 +107,8 @@ pub enum StructLayoutRefusal {
     F64,
     /// A nested class expansion revisited a class already on the recursion stack.
     NestedGenus,
-    /// A generic genus, a generic type parameter, or `Type::Applied`.
+    /// A genus whose declared size/type parameters are not bound by the parameter's own
+    /// application, a generic type parameter, or a `Type::Applied` without a nominal class base.
     Generic,
     /// A positional tuple field has no record-field layout here.
     Tuple,
@@ -311,12 +312,29 @@ fn resolve_struct_layout_inner(
     while let Type::Alias(_, target) = types.get(raw_id) {
         raw_id = *target;
     }
-    let def_id = match types.get(raw_id) {
-        Type::Struct(def_id) => *def_id,
-        Type::Record(_) if selected.is_none() => return resolve_record_layout(ty, ctx, visiting),
-        Type::Record(_) => return Err(StructLayoutRefusal::NotAGenus),
-        Type::Applied(_, _) | Type::Param(_) => return Err(StructLayoutRefusal::Generic),
-        _ => return Err(StructLayoutRefusal::NotAGenus),
+    // A specialized application (`Type::Applied` over a nominal class) resolves through its
+    // own arguments: the declared field types instantiate per application before layout, so
+    // two sizes of one class pack their scalars identically without sharing layout rows.
+    // A `Type::Param`, a plain genus that still declares parameters, and an application
+    // without a nominal class base stay refused as generic.
+    let application = match types.get(raw_id) {
+        Type::Applied(_, _) => match crate::class_param::applied_class_of_type(ty, ctx) {
+            Some(applied) if applied.args.is_some() => Some(applied),
+            _ => return Err(StructLayoutRefusal::Generic),
+        },
+        _ => None,
+    };
+    let def_id = match application {
+        Some(applied) => applied.def_id,
+        None => match types.get(raw_id) {
+            Type::Struct(def_id) => *def_id,
+            Type::Record(_) if selected.is_none() => {
+                return resolve_record_layout(ty, ctx, visiting);
+            }
+            Type::Record(_) => return Err(StructLayoutRefusal::NotAGenus),
+            Type::Applied(_, _) | Type::Param(_) => return Err(StructLayoutRefusal::Generic),
+            _ => return Err(StructLayoutRefusal::NotAGenus),
+        },
     };
     if visiting.contains(&def_id) {
         return Err(StructLayoutRefusal::NestedGenus);
@@ -324,10 +342,17 @@ fn resolve_struct_layout_inner(
     if ctx.opaque_structs.contains(&def_id) {
         return Err(StructLayoutRefusal::OpaqueGenus);
     }
-    if ctx
-        .struct_type_params
-        .get(&def_id)
-        .is_some_and(|params| !params.is_empty())
+    let instantiated_fields = application
+        .map(|applied| {
+            crate::class_param::applied_class_field_types(applied, ctx)
+                .ok_or(StructLayoutRefusal::UnknownFields)
+        })
+        .transpose()?;
+    if instantiated_fields.is_none()
+        && ctx
+            .struct_type_params
+            .get(&def_id)
+            .is_some_and(|params| !params.is_empty())
     {
         return Err(StructLayoutRefusal::Generic);
     }
@@ -358,7 +383,13 @@ fn resolve_struct_layout_inner(
         // field offsets and the layout used by host codecs. Nullable flags must be checked before
         // the base field type, which otherwise looks like an ordinary admitted scalar.
         for name in &chosen {
-            let Some(field_ty) = fields.get(name) else {
+            let Some(field_ty) = (match &instantiated_fields {
+                Some(pairs) => pairs
+                    .iter()
+                    .find(|(field, _)| field == name)
+                    .map(|(_, ty)| ty),
+                None => fields.get(name),
+            }) else {
                 return Err(StructLayoutRefusal::UnknownFields);
             };
             let nullable = ctx

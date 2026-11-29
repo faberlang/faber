@@ -119,15 +119,22 @@ fn is_lane_form(function: &MirFunction) -> bool {
 }
 
 fn require_valid_class_meta(
+    param_ty: MirType,
     def_id: radix_hir::DefId,
     validation: &MirValidationContext<'_>,
 ) -> Result<(), MirAbiError> {
+    // Declared generic parameters are expected on a specialized application: its own arguments
+    // bind them, and the layout resolver instantiates the field types per application. Only an
+    // unapplied generic genus stays refused.
+    let applied = crate::class_param::applied_class_of_type(param_ty, validation)
+        .is_some_and(|applied| applied.args.is_some());
     let refusal = if validation.opaque_structs.contains(&def_id) {
         Some(crate::StructLayoutRefusal::OpaqueGenus)
-    } else if validation
-        .struct_type_params
-        .get(&def_id)
-        .is_some_and(|params| !params.is_empty())
+    } else if !applied
+        && validation
+            .struct_type_params
+            .get(&def_id)
+            .is_some_and(|params| !params.is_empty())
     {
         Some(crate::StructLayoutRefusal::Generic)
     } else if !validation.struct_fields.contains_key(&def_id) {
@@ -2205,7 +2212,7 @@ impl MirKernelSignature {
                 continue;
             }
             if let Some(use_info) = class_uses.get(&param.local) {
-                require_valid_class_meta(use_info.struct_def, validation)?;
+                require_valid_class_meta(param.ty, use_info.struct_def, validation)?;
                 if !use_info.tensor_fields.is_empty() {
                     return Err(MirAbiError::new("device genus parameter: tensor field"));
                 }
@@ -2798,7 +2805,7 @@ impl MirKernelSignature {
         let mut outputs = Vec::new();
         for (position, param) in declared.iter().enumerate() {
             if let Some(use_info) = class_uses.get(&param.local) {
-                require_valid_class_meta(use_info.struct_def, validation)?;
+                require_valid_class_meta(param.ty, use_info.struct_def, validation)?;
                 for tf in &use_info.tensor_fields {
                     let element_ty =
                         device_view_element_type(tf.ty, validation, allow_host_owned_tensor_entry)?;

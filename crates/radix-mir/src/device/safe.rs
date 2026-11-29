@@ -937,15 +937,12 @@ impl<'a> DeviceSafeClassifier<'a> {
     /// Admit structural records (`Type::Record`, read-only packed) and flattened nominal class
     /// parameters (`Type::Struct`, both read-only and `mut`, with dead-field stripping).
     fn check_genus_param(&mut self, param: &MirParam) {
-        if !crate::is_struct_type(param.ty, self.validation) {
+        let Some(def_id) = crate::class_param::struct_def_of_type(param.ty, self.validation) else {
             if param.mode == crate::MirParamMode::MutRef {
                 self.record_policy(SHAPE_GENUS_PARAM_MUTABLE);
             } else if let Err(refusal) = resolve_struct_layout(param.ty, self.validation) {
                 self.record_layout(format!("{SHAPE_GENUS_PARAM}: {}", refusal.reason()));
             }
-            return;
-        }
-        let Some(def_id) = crate::class_param::struct_def_of_type(param.ty, self.validation) else {
             return;
         };
         if self.validation.opaque_structs.contains(&def_id) {
@@ -955,11 +952,31 @@ impl<'a> DeviceSafeClassifier<'a> {
             ));
             return;
         }
-        if self
-            .validation
-            .struct_type_params
-            .get(&def_id)
-            .is_some_and(|params| !params.is_empty())
+        // Declared generic parameters are expected on a specialized application: its own
+        // arguments bind them, and the field types below instantiate per application. Only
+        // an unapplied generic genus stays refused.
+        let instantiated_fields =
+            match crate::class_param::applied_class_of_type(param.ty, self.validation) {
+                Some(applied) if applied.args.is_some() => {
+                    match crate::class_param::applied_class_field_types(applied, self.validation) {
+                        Some(pairs) => Some(pairs),
+                        None => {
+                            self.record_layout(format!(
+                                "{SHAPE_GENUS_PARAM}: {}",
+                                crate::StructLayoutRefusal::UnknownFields.reason()
+                            ));
+                            return;
+                        }
+                    }
+                }
+                _ => None,
+            };
+        if instantiated_fields.is_none()
+            && self
+                .validation
+                .struct_type_params
+                .get(&def_id)
+                .is_some_and(|params| !params.is_empty())
         {
             self.record_layout(format!(
                 "{SHAPE_GENUS_PARAM}: {}",
@@ -977,7 +994,7 @@ impl<'a> DeviceSafeClassifier<'a> {
             ));
             return;
         };
-        if order.is_empty() {
+        if instantiated_fields.is_none() && order.is_empty() {
             self.record_layout(format!(
                 "{SHAPE_GENUS_PARAM}: {}",
                 crate::StructLayoutRefusal::EmptyGenus.reason()
@@ -987,17 +1004,17 @@ impl<'a> DeviceSafeClassifier<'a> {
         let Some(use_info) = self.class_param_uses.get(&param.local).cloned() else {
             return;
         };
-        for name in order {
+        let rows: Vec<(radix_lexer::Symbol, MirType)> = match instantiated_fields {
+            Some(pairs) => pairs,
+            None => order
+                .iter()
+                .filter_map(|name| fields.get(name).map(|ty| (*name, *ty)))
+                .collect(),
+        };
+        for (name, field_ty) in rows {
             if !use_info.whole_used && !use_info.used_fields.contains(&name) {
                 continue;
             }
-            let Some(&field_ty) = fields.get(&name) else {
-                self.record_layout(format!(
-                    "{SHAPE_GENUS_PARAM}: {}",
-                    crate::StructLayoutRefusal::UnknownFields.reason()
-                ));
-                continue;
-            };
             if crate::is_tensor_field_type(field_ty, self.validation) {
                 self.check_device_type(field_ty);
             } else if let Err(refusal) =
@@ -1334,7 +1351,7 @@ impl MirVisitor for DeviceSafeClassifier<'_> {
     fn visit_param(&mut self, param: &MirParam) {
         if self.in_device_function {
             if self.in_lane_form_function
-                && (crate::is_struct_type(param.ty, self.validation)
+                && (crate::class_param::struct_def_of_type(param.ty, self.validation).is_some()
                     || matches!(self.types.get(param.ty.semantic_id()), Type::Record(_)))
             {
                 self.check_genus_param(param);

@@ -1026,3 +1026,355 @@ fn class_tensor_field_writes_require_mut_param_and_mut_field() {
     let immutable_field = run_with_mut(&[Field::Tensor], &[], "G", Body::TensorWrite(0), true);
     assert!(!immutable_field.gate.is_capable());
 }
+
+/// A size-generic class specialized at the kernel boundary carries its own instantiated field
+/// types through the device ABI: the live tensor field becomes one output storage buffer at its
+/// concrete shape, the live scalar field packs into one `GenusParam` uniform, and the dead
+/// field is stripped. Field identity and order stay the declaration's.
+#[test]
+fn signature_instantiates_specialized_genus_fields_at_the_device_abi() {
+    let mut types = TypeTable::new();
+    let f32_id = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f32_ty = MirType::semantic(f32_id);
+    let mut interner = Interner::new();
+    let d_param = interner.intern("D");
+    let data = interner.intern("data");
+    let scale = interner.intern("scale");
+    let spare = interner.intern("spare");
+    let shape_param = types.intern_index(IndexExpr::Param(d_param));
+    let declared_data = MirType::semantic(types.tensor_with_shape(f32_id, shape_param));
+
+    let def_id = DefId(9);
+    let struct_ty = types.intern(Type::Struct(def_id));
+    let two = types.intern_index(IndexExpr::Literal(2));
+    let four = types.intern_index(IndexExpr::Literal(4));
+    let shape_2_4 = types.intern_index(IndexExpr::Tuple(vec![two, four]));
+    let app = types.intern(Type::Applied(
+        struct_ty,
+        vec![radix_types::AppliedArg::Size(shape_2_4)],
+    ));
+    let params = handroll::FxHashMap::from_iter([(def_id, vec![d_param])]);
+    let fields = handroll::FxHashMap::from_iter([(
+        def_id,
+        handroll::FxHashMap::from_iter([(data, declared_data), (scale, f32_ty), (spare, f32_ty)]),
+    )]);
+    crate::class_param::materialize_applied_class_fields(&mut types, &params, &fields)
+        .expect("materialization converges");
+    assert!(
+        types.find_equal(&Type::Tensor(f32_id, shape_2_4)).is_some(),
+        "the application's concrete tensor field was materialized"
+    );
+    let u32t = MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::U32));
+
+    let mut validation = MirValidationContext::new(&types);
+    validation.struct_type_params = params;
+    validation
+        .struct_field_order
+        .insert(def_id, vec![data, scale, spare]);
+    validation.struct_fields = fields;
+    validation
+        .mutable_struct_fields
+        .insert(def_id, handroll::FxHashSet::from_iter([data]));
+
+    let span = test_span();
+    let genus_local = MirLocalId(0);
+    let lane_local = MirLocalId(1);
+    let read_local = MirLocalId(2);
+    let function = MirFunction {
+        id: MirFunctionId(0),
+        source: Some(DefId(1)),
+        name: Some(interner.intern("specialized_genus_kernel")),
+        params: vec![
+            MirParam {
+                local: genus_local,
+                name: Some(interner.intern("g")),
+                ty: MirType::semantic(app),
+                mode: MirParamMode::MutRef,
+                span,
+            },
+            MirParam {
+                local: lane_local,
+                name: Some(interner.intern("lane")),
+                ty: u32t,
+                mode: MirParamMode::Lane,
+                span,
+            },
+        ],
+        locals: vec![
+            MirLocal {
+                id: genus_local,
+                name: None,
+                ty: MirType::semantic(app),
+                mutable: false,
+                span,
+            },
+            MirLocal {
+                id: lane_local,
+                name: None,
+                ty: u32t,
+                mutable: false,
+                span,
+            },
+            MirLocal {
+                id: read_local,
+                name: None,
+                ty: f32_ty,
+                mutable: true,
+                span,
+            },
+        ],
+        temps: Vec::new(),
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![
+                MirStatement {
+                    kind: MirStatementKind::Assign {
+                        place: MirPlace {
+                            base: crate::MirPlaceBase::Local(genus_local),
+                            projections: vec![
+                                MirProjection::Field(data),
+                                MirProjection::Index(MirOperand::Constant(MirConstant::Int(0))),
+                            ],
+                        },
+                        value: MirValue {
+                            id: MirValueId(0),
+                            kind: MirValueKind::Operand(MirOperand::Constant(MirConstant::Float(
+                                1.0,
+                            ))),
+                            ty: f32_ty,
+                            span,
+                        },
+                    },
+                    span,
+                },
+                MirStatement {
+                    kind: MirStatementKind::Assign {
+                        place: MirPlace::local(read_local),
+                        value: MirValue {
+                            id: MirValueId(1),
+                            kind: MirValueKind::Operand(MirOperand::Place(MirPlace {
+                                base: crate::MirPlaceBase::Local(genus_local),
+                                projections: vec![MirProjection::Field(scale)],
+                            })),
+                            ty: f32_ty,
+                            span,
+                        },
+                    },
+                    span,
+                },
+            ],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(None),
+                span,
+            },
+            span,
+        }],
+        return_ty: MirType::semantic(types.primitive(Primitive::Vacuum)),
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: Some(MirKernelShaderStage::Compute),
+        span,
+    };
+    let validated = ValidatedMir::new(
+        crate::MirProgram {
+            functions: vec![function],
+        },
+        validation,
+    )
+    .expect("the specialized genus kernel fixture validates");
+    let signature = MirKernelSignature::storage_buffer_kernel_with_interner_for_target_entry(
+        &validated.program().functions[0],
+        validated.validation(),
+        &interner,
+    )
+    .expect("the specialized genus kernel builds a device ABI");
+    let resources: Vec<_> = signature.resources_by_binding().collect();
+    assert_eq!(
+        resources.len(),
+        2,
+        "dead field stripped, two live field resources"
+    );
+    let data_resource = resources
+        .iter()
+        .find(|resource| {
+            resource.class_origin == Some(crate::abi::MirClassResourceOrigin::TensorField(data))
+        })
+        .expect("tensor field resource");
+    assert_eq!(
+        data_resource.kind,
+        MirKernelResourceKind::StorageBuffer,
+        "tensor field binds its own buffer"
+    );
+    assert_eq!(
+        data_resource.access,
+        crate::abi::MirKernelResourceAccess::ReadWrite,
+        "mut tensor field under a mut param is written"
+    );
+    assert_eq!(
+        data_resource.element_ty, f32_ty,
+        "element type is the application's instantiated element"
+    );
+    assert_eq!(
+        data_resource.element_count, 8,
+        "the instantiated [2,4] shape yields a static element count"
+    );
+    let scale_resource = resources
+        .iter()
+        .find(|resource| resource.uniform_fields() == Some([scale].as_slice()))
+        .expect("uniform field resource");
+    assert!(matches!(
+        scale_resource.kind,
+        MirKernelResourceKind::GenusParam { size_bytes: 4 }
+    ));
+}
+
+/// A specialized class whose live uniform field instantiates to a layout the packed record
+/// encoding refuses stays refused at the ABI: specialization admits applications, it does not
+/// loosen the field-layout gates.
+#[test]
+fn signature_refuses_a_specialized_genus_with_a_non_admitted_uniform_field() {
+    let mut types = TypeTable::new();
+    let f32_id = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let flag_ty = MirType::semantic(types.primitive(Primitive::Bivalens));
+    let mut interner = Interner::new();
+    let n_param = interner.intern("N");
+    let t_param = interner.intern("T");
+    let data = interner.intern("data");
+    let flag = interner.intern("flag");
+    let shape_param = types.intern_index(IndexExpr::Param(n_param));
+    let element_param = types.intern(Type::Param(t_param));
+    let declared_data = MirType::semantic(types.tensor_with_shape(f32_id, shape_param));
+
+    let def_id = DefId(10);
+    let struct_ty = types.intern(Type::Struct(def_id));
+    let four = types.intern_index(IndexExpr::Literal(4));
+    let app = types.intern(Type::Applied(
+        struct_ty,
+        vec![
+            radix_types::AppliedArg::Size(four),
+            radix_types::AppliedArg::Type(flag_ty.semantic_id()),
+        ],
+    ));
+    let params = handroll::FxHashMap::from_iter([(def_id, vec![n_param, t_param])]);
+    let fields = handroll::FxHashMap::from_iter([(
+        def_id,
+        handroll::FxHashMap::from_iter([
+            (data, declared_data),
+            (flag, MirType::semantic(element_param)),
+        ]),
+    )]);
+    crate::class_param::materialize_applied_class_fields(&mut types, &params, &fields)
+        .expect("materialization converges");
+    let u32t = MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::U32));
+
+    let mut validation = MirValidationContext::new(&types);
+    validation.struct_type_params = params;
+    validation
+        .struct_field_order
+        .insert(def_id, vec![data, flag]);
+    validation.struct_fields = fields;
+
+    let span = test_span();
+    let genus_local = MirLocalId(0);
+    let lane_local = MirLocalId(1);
+    let read_local = MirLocalId(2);
+    let function = MirFunction {
+        id: MirFunctionId(0),
+        source: Some(DefId(1)),
+        name: Some(interner.intern("specialized_refusal_kernel")),
+        params: vec![
+            MirParam {
+                local: genus_local,
+                name: Some(interner.intern("g")),
+                ty: MirType::semantic(app),
+                mode: MirParamMode::Owned,
+                span,
+            },
+            MirParam {
+                local: lane_local,
+                name: Some(interner.intern("lane")),
+                ty: u32t,
+                mode: MirParamMode::Lane,
+                span,
+            },
+        ],
+        locals: vec![
+            MirLocal {
+                id: genus_local,
+                name: None,
+                ty: MirType::semantic(app),
+                mutable: false,
+                span,
+            },
+            MirLocal {
+                id: lane_local,
+                name: None,
+                ty: u32t,
+                mutable: false,
+                span,
+            },
+            MirLocal {
+                id: read_local,
+                name: None,
+                ty: flag_ty,
+                mutable: true,
+                span,
+            },
+        ],
+        temps: Vec::new(),
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![MirStatement {
+                kind: MirStatementKind::Assign {
+                    place: MirPlace::local(read_local),
+                    value: MirValue {
+                        id: MirValueId(0),
+                        kind: MirValueKind::Operand(MirOperand::Place(MirPlace {
+                            base: crate::MirPlaceBase::Local(genus_local),
+                            projections: vec![MirProjection::Field(flag)],
+                        })),
+                        ty: flag_ty,
+                        span,
+                    },
+                },
+                span,
+            }],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(None),
+                span,
+            },
+            span,
+        }],
+        return_ty: MirType::semantic(types.primitive(Primitive::Vacuum)),
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: Some(MirKernelShaderStage::Compute),
+        span,
+    };
+    let validated = ValidatedMir::new(
+        crate::MirProgram {
+            functions: vec![function],
+        },
+        validation,
+    )
+    .expect("the refusal fixture validates");
+    assert!(
+        MirKernelSignature::storage_buffer_kernel_with_interner_for_target_entry(
+            &validated.program().functions[0],
+            validated.validation(),
+            &interner,
+        )
+        .is_err(),
+        "a boolean uniform field is refused at the ABI"
+    );
+    // The refusal is the layout resolver's named category, not a new one.
+    let refusal = crate::resolve_struct_uniform_layout(
+        MirType::semantic(app),
+        validated.validation(),
+        &[flag],
+    )
+    .expect_err("a boolean uniform field is not an admitted record encoding");
+    assert_eq!(refusal, crate::StructLayoutRefusal::Bool);
+}
