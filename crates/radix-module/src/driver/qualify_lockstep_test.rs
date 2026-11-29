@@ -111,6 +111,65 @@ fn compiling_routes_desugar_and_authored_routes_preserve_lockstep() {
 }
 
 #[test]
+fn c_qualifies_range_led_lockstep_reductions_and_refuses_other_identities() {
+    let range = |n: u32| HirExpression {
+        id: HirId(89),
+        ty: None,
+        span: Span::default(),
+        kind: HirExpressionKind::Intervallum {
+            start: Box::new(HirExpression {
+                id: HirId(90),
+                kind: HirExpressionKind::Literal(radix_hir::HirLiteral::Int(0)),
+                ty: None,
+                span: Span::default(),
+            }),
+            end: Box::new(HirExpression {
+                id: HirId(91),
+                kind: HirExpressionKind::Literal(radix_hir::HirLiteral::Int(n.into())),
+                ty: None,
+                span: Span::default(),
+            }),
+            step: None,
+            kind: radix_hir::HirRangeKind::Exclusive,
+            implied_start: true,
+        },
+    };
+    let plant_range_primary = |unit: &mut AnalyzedModule| {
+        let HirStatementKind::Expr(reduction) = &mut unit.hir.entry.as_mut().unwrap().statements[0].kind else {
+            panic!()
+        };
+        let HirExpressionKind::Reduction { source, .. } = &mut reduction.kind else {
+            panic!()
+        };
+        **source = range(4);
+    };
+    // A range-led head keeps its lockstep form for the C reduction walk.
+    let mut admitted = analyzed(Target::HirC);
+    plant_range_primary(&mut admitted);
+    qualify_for_target(&mut admitted, &config(Target::HirC), "qualify_lockstep.fab", "")
+        .unwrap_or_else(|errors| panic!("{errors:?}"));
+    assert_eq!(
+        lockstep_count(&admitted),
+        1,
+        "the C route keeps the lockstep head for its reduction walk"
+    );
+    // An identity outside the C fold subset keeps the named refusal.
+    let mut refused = analyzed(Target::HirC);
+    plant_range_primary(&mut refused);
+    let HirStatementKind::Expr(reduction) = &mut refused.hir.entry.as_mut().unwrap().statements[0].kind else {
+        panic!()
+    };
+    let HirExpressionKind::Reduction { op, .. } = &mut reduction.kind else {
+        panic!()
+    };
+    *op = radix_hir::HirReductionOp::ArgMax;
+    let errors = qualify_for_target(&mut refused, &config(Target::HirC), "qualify_lockstep.fab", "").unwrap_err();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].issue(), Some("reducta_lockstep_unsupported"));
+    assert_eq!(errors[0].code, Some("SEM008"));
+}
+
+#[test]
 fn range_lockstep_is_refused_by_compiling_targets() {
     for target in [Target::HirOdin, Target::HirRust, Target::MirClif] {
         let mut unit = analyzed(target);
@@ -264,9 +323,10 @@ fn authored_range_lockstep_reaches_qualification() {
             let mut unit = analyze_source(&Session::new(analysis_cfg), "ranges.fab", source, AnalyzeRequest::default())
                 .unwrap_or_else(|errors| panic!("{source}: {errors:?}"));
             assert_eq!(lockstep_count(&unit), 1);
-            if matches!(target, Target::HirHaskell | Target::HirCobol) {
-                // Haskell and COBOL lower plain range walks; COBOL's qualification
-                // check additionally verifies the emitter's result/operator subset.
+            if matches!(target, Target::HirHaskell | Target::HirCobol | Target::HirC) {
+                // Haskell, COBOL, and C lower plain range walks; COBOL's and C's
+                // qualification checks additionally verify the emitter's
+                // result/operator subset.
                 qualify_for_target(&mut unit, &cfg, "ranges.fab", source)
                     .unwrap_or_else(|errors| panic!("{target:?}: {source}: {errors:?}"));
                 assert_eq!(lockstep_count(&unit), 1, "{target:?} keeps the authored head");
@@ -487,6 +547,13 @@ fn authored_mixed_range_tensor_lockstep_reaches_qualification() {
             let analysis_cfg = cfg.clone().with_target(Target::HirFaber);
             let mut unit = analyze_source(&Session::new(analysis_cfg), "mixed.fab", source, AnalyzeRequest::default())
                 .unwrap_or_else(|errors| panic!("{source}: {errors:?}"));
+            if matches!(target, Target::HirC) {
+                // The C reduction walk folds range-led heads with tensor companions.
+                qualify_for_target(&mut unit, &cfg, "mixed.fab", source)
+                    .unwrap_or_else(|errors| panic!("{target:?}: {source}: {errors:?}"));
+                assert_eq!(lockstep_count(&unit), 1, "{target:?} keeps the authored head");
+                continue;
+            }
             let errors = qualify_for_target(&mut unit, &cfg, "mixed.fab", source).unwrap_err();
             assert_eq!(errors.len(), 1, "{target:?}: {errors:?}");
             assert_eq!(errors[0].code, Some("SEM008"));

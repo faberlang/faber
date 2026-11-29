@@ -249,17 +249,20 @@ fn bounded_walk(
 }
 
 impl Emitter<'_> {
-    /// Emit aligned finite integer-range sources for one reduction fold. All source expressions
-    /// are held before exact lengths are computed; mismatches trap before the indexed body.
-    /// Each range step is checked while its axis is prepared, before emptiness can skip the walk.
-    /// A missing binding is used for bodyless folds; the primary value is always supplied to the
-    /// callback. Only range companions are admitted here (never list/tensor Cartesian products).
+    /// Emit aligned finite integer-range sources for one reduction fold or statement walk.
+    /// All source expressions are held before exact lengths are computed; mismatches trap
+    /// before the indexed body. Each range step is checked while its axis is prepared, before
+    /// emptiness can skip the walk. A missing binding is used for bodyless folds; the primary
+    /// value is always supplied to the callback. Only range companions are admitted here
+    /// (never list/tensor Cartesian products). A statement walk (`statement`) declares list
+    /// companions at their own element class, while a reduction fold keeps integer companions.
     fn range_lockstep_walk(
         &mut self,
         out: &mut String,
         sources: &[(&HirExpression, Option<(DefId, Symbol)>)],
         coordinates: &[(DefId, Symbol)],
         mutable: bool,
+        statement: bool,
         body: impl FnOnce(&mut Self, &mut String, &str) -> Result<(), CodegenError>,
     ) -> Result<(), CodegenError> {
         if sources.len() < 2 {
@@ -281,7 +284,7 @@ impl Emitter<'_> {
         // index, and list/tensor members are taken in flat order.
         enum Walk {
             Range(Axis),
-            List(String),
+            List { name: String, class: Ty },
             Tensor { name: String, marker: String },
         }
         let mut held = Vec::with_capacity(sources.len());
@@ -301,7 +304,8 @@ impl Emitter<'_> {
                 let value = self.expr(source)?;
                 match value.value {
                     Value::List(elem) => {
-                        if elem.ty() != Ty::Int {
+                        let class = self.list_element_class(source.ty, elem)?;
+                        if !statement && class != Ty::Int {
                             return Err(not_yet(
                                 "lockstep list reduction outside integer elements",
                             ));
@@ -310,9 +314,13 @@ impl Emitter<'_> {
                         self.temps += 1;
                         self.line(
                             out,
-                            &format!("faber_list_i64 *const {name} = {};", value.text),
+                            &format!(
+                                "faber_list_{} *const {name} = {};",
+                                self.elem_suffix(elem)?,
+                                value.text
+                            ),
                         );
-                        held.push(Walk::List(name));
+                        held.push(Walk::List { name, class });
                     }
                     Value::Tensor(elem) => {
                         if elem.ty() != Ty::Int {
@@ -343,7 +351,7 @@ impl Emitter<'_> {
                 self.temps += 1;
                 let count = match walk {
                     Walk::Range(axis) => axis.lockstep_length()?,
-                    Walk::List(list) => format!("{list}->len"),
+                    Walk::List { name, .. } => format!("{name}->len"),
                     Walk::Tensor { name, marker } => {
                         format!("faber_tensor_{marker}_length({name})")
                     }
@@ -386,23 +394,25 @@ impl Emitter<'_> {
                         self.mutable_defs.insert(*id);
                     }
                 }
-                Walk::List(list) => {
-                    let Some((id, name)) = binding else { continue };
+                Walk::List { name, class } => {
+                    let Some((id, name_symbol)) = binding else {
+                        continue;
+                    };
                     let Some(kind) = self.names.binding_kind(*id) else {
                         return Err(unsupported(
                             "loop binding the name catalog does not classify",
                         ));
                     };
-                    let raw = self.names.resolve_symbol(*name);
+                    let raw = self.names.resolve_symbol(*name_symbol);
                     let c_name = self.scope.claim(&prefixed_binding_name(kind, raw));
-                    self.need_class(Ty::Int);
-                    let declaration = self.declare(Ty::Int, &c_name, mutable)?;
-                    self.line(out, &format!("{declaration} = {list}->items[{index}];"));
+                    self.need_class(*class);
+                    let declaration = self.declare(*class, &c_name, mutable)?;
+                    self.line(out, &format!("{declaration} = {name}->items[{index}];"));
                     self.locals.insert(
                         *id,
                         Local {
                             name: c_name,
-                            ty: Ty::Int,
+                            ty: *class,
                             constant: None,
                         },
                     );
@@ -462,19 +472,24 @@ impl Emitter<'_> {
                 },
             );
         }
-        let value = match &held[0] {
-            Walk::List(list) => format!("{list}->items[{index}]"),
-            Walk::Tensor { name, marker } => {
-                format!("faber_tensor_{marker}_flat_at({name}, {index})")
-            }
-            Walk::Range(primary) => {
-                if primary.narrow.is_some() || primary.native {
-                    primary.counter.clone()
-                } else if primary.fits {
-                    format!("(int64_t){}", primary.counter)
-                } else {
-                    self.support.need(Helper::StoreI64);
-                    format!("faber_store_i64({}, \"range binding\")", primary.counter)
+        // A statement walk ignores the primary member; only folds consume it.
+        let value = if statement {
+            String::new()
+        } else {
+            match &held[0] {
+                Walk::List { name, .. } => format!("{name}->items[{index}]"),
+                Walk::Tensor { name, marker } => {
+                    format!("faber_tensor_{marker}_flat_at({name}, {index})")
+                }
+                Walk::Range(primary) => {
+                    if primary.narrow.is_some() || primary.native {
+                        primary.counter.clone()
+                    } else if primary.fits {
+                        format!("(int64_t){}", primary.counter)
+                    } else {
+                        self.support.need(Helper::StoreI64);
+                        format!("faber_store_i64({}, \"range binding\")", primary.counter)
+                    }
                 }
             }
         };
@@ -510,9 +525,14 @@ impl Emitter<'_> {
                     .map(|extra| (&extra.source, Some(extra.binding))),
             )
             .collect::<Vec<_>>();
-        self.range_lockstep_walk(out, &sources, coordinates, mutable, |emitter, out, _| {
-            body(emitter, out)
-        })
+        self.range_lockstep_walk(
+            out,
+            &sources,
+            coordinates,
+            mutable,
+            false,
+            |emitter, out, _| body(emitter, out),
+        )
     }
 
     /// Reduction counterpart of `range_loop_with_value`; companions are still held and checked
@@ -541,8 +561,48 @@ impl Emitter<'_> {
             &sources,
             coordinates,
             mutable,
+            false,
             |emitter, out, value| body(emitter, out, value),
         )
+    }
+
+    /// Emit a lockstep statement walk whose head holds at least one range source.
+    ///
+    /// The head keeps the statement lockstep shape laws (at least two sources,
+    /// one binder per source, at most one shared coordinate) and reuses the
+    /// reduction walk's ordered source holding, per-axis step validation, exact
+    /// length comparison, binder installation, and coordinate handling; the body
+    /// is the loop's statement block, and list companions bind at their own
+    /// element class.
+    ///
+    /// # Errors
+    /// Propagates head-shape, axis, binder, and body errors; partial output and
+    /// state must be discarded by the caller, as for the reduction walk.
+    pub(crate) fn range_lockstep_stmt(
+        &mut self,
+        out: &mut String,
+        sources: &[HirExpression],
+        coordinates: &[(DefId, Symbol)],
+        bindings: &[(DefId, Symbol)],
+        body: &HirBlock,
+        mutable: bool,
+    ) -> Result<(), CodegenError> {
+        if sources.len() < 2 || sources.len() != bindings.len() {
+            return Err(unsupported(
+                "lockstep iteration without at least two sources, one per binder",
+            ));
+        }
+        if coordinates.len() > 1 {
+            return Err(unsupported("lockstep iteration with several coordinates"));
+        }
+        let held: Vec<(&HirExpression, Option<(DefId, Symbol)>)> = sources
+            .iter()
+            .zip(bindings)
+            .map(|(source, binding)| (source, Some(*binding)))
+            .collect();
+        self.range_lockstep_walk(out, &held, coordinates, mutable, true, |emitter, out, _| {
+            emitter.block(out, body)
+        })
     }
 
     /// Emit one range loop by using the range-product machinery with one axis/binder.

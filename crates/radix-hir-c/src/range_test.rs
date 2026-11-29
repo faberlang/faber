@@ -4,7 +4,6 @@ use crate::test_support::{emitted, run_c};
 use radix_codegen_shared::{Codegen, CodegenError};
 use radix_hir::{
     HirBlock, HirExpression, HirExpressionKind, HirId, HirLiteral, HirModule, HirStatement,
-    HirStatementKind,
 };
 
 #[test]
@@ -293,18 +292,16 @@ fn issue_of(error: &CodegenError) -> String {
         .expect("refusal carries an issue")
 }
 
-fn lockstep_refusal_from_nested(source: &str) -> CodegenError {
-    lockstep_from_nested(source).expect_err("a guarded lockstep head must be refused")
-}
-
 /// Build an `IteraLockstep` statement over the given sources with the asked
 /// binder and coordinate counts and generate it, expecting the refusal. The
-/// binders stay unresolved: every guarded shape is refused before emission.
+/// binders stay unresolved, so a walk that reaches binder installation is
+/// refused by the name catalog. Returns the output written so far beside the
+/// error, so a caller can assert which refusals precede any emission.
 fn direct_lockstep_error(
     sources: Vec<radix_hir::HirExpression>,
     binder_count: usize,
     coordinate_count: usize,
-) -> CodegenError {
+) -> (String, CodegenError) {
     use radix_hir::{HirExpressionKind as E, HirStatementKind as S};
     use radix_lexer::{Interner, Span};
     use radix_types::{Primitive, TypeTable};
@@ -449,8 +446,7 @@ fn direct_lockstep_error(
     let error = emitter
         .statement(&mut out, &hir.entry.as_ref().unwrap().statements[0])
         .expect_err("a guarded lockstep head must be refused");
-    assert_eq!(out, "sentinel");
-    error
+    (out, error)
 }
 
 fn direct_list_source(numerus: radix_types::TypeId, list: radix_types::TypeId) -> HirExpression {
@@ -490,43 +486,80 @@ fn direct_range_source(numerus: radix_types::TypeId) -> HirExpression {
     }
 }
 
-/// Implied ranges refuse before any source is evaluated or any walk output is
-/// opened: every bound and stride here prints when evaluated, and refusal
-/// abandons partial output, so none of it can appear.
+/// Range sources are held once, left to right, before the walk opens; the
+/// bounds and step all evaluate, and unequal lengths trap before any body
+/// visit.
 #[test]
-fn lockstep_implied_ranges_refuse_before_any_source_emits() {
-    let source = "fn bound() → int { print 10\n return 3 }\nfn stride() → int { print 20\n return 1 }\nfn other() → int { print 30\n return 2 }\nmain {\n for exclusive bound() step stride(), inclusive other() let i, j { print i, j }\n}";
-    let error = lockstep_refusal_from_nested(source);
-    assert_eq!(issue_of(&error), "c_target_unsupported_not_yet");
-    assert_eq!(construct_of(&error), "range lockstep");
+fn lockstep_range_lengths_trap_before_any_body_visit() {
+    let source = "fn bound() → int { print 10\n return 3 }\nfn stride() → int { print 20\n return 1 }\nfn other() → int { print 30\n return 2 }\nmain {\n for exclusive bound() step stride(), exclusive other() let i, j { print i, j }\n}";
+    let run = crate::test_support::run_c_output(&lockstep_code_from_nested(source));
+    assert!(!run.status.success());
+    assert!(
+        String::from_utf8_lossy(&run.stderr).contains("iteration sources must have equal length")
+    );
 }
 
-/// A range whose stride would trap at runtime is refused at generation, before
-/// the stride expression is ever read or run.
+/// Range sources evaluate left to right, once each, before the walk opens.
 #[test]
-fn lockstep_refusal_precedes_the_range_stride_read() {
+fn lockstep_range_sources_evaluate_once_in_order() {
+    let source = "fn first() → int { print 10\n return 2 }\nfn second() → int { print 20\n return 2 }\nmain {\n for exclusive first(), exclusive second() let i, j { print i, j }\n}";
+    assert_eq!(
+        crate::test_support::run_c_code(&lockstep_code_from_nested(source)),
+        "10\n20\n0 0\n1 1\n"
+    );
+}
+
+/// A stride that would trap at runtime is read and checked while its axis is
+/// prepared, before lengths are compared or the body runs.
+#[test]
+fn lockstep_range_stride_is_validated_at_walk_entry() {
     let source = "fn bad() → int { print 42\n return -1 }\nmain {\n for exclusive 0, range 0 … 3 step bad() let i, j { print i, j }\n}";
-    let error = lockstep_refusal_from_nested(source);
-    assert_eq!(construct_of(&error), "range lockstep");
+    let run = crate::test_support::run_c_output(&lockstep_code_from_nested(source));
+    assert!(!run.status.success());
+    assert!(String::from_utf8_lossy(&run.stderr).contains("range step must be positive"));
 }
 
-/// A range after a list and a list after a range both refuse: the scan walks
-/// the whole head, so the position of the range never matters.
+/// An empty earlier axis does not skip a later axis's step validation.
 #[test]
-fn lockstep_refuses_a_range_after_a_list_and_a_list_after_a_range() {
+fn lockstep_empty_walk_still_validates_later_steps() {
+    let source = "fn zero() → int { return 0 }\nmain {\n for exclusive -1, exclusive 2 step zero() let i, j { print i, j }\n}";
+    let run = crate::test_support::run_c_output(&lockstep_code_from_nested(source));
+    assert!(!run.status.success());
+    assert!(String::from_utf8_lossy(&run.stderr).contains("range step must be positive"));
+}
+
+/// A range after a list and a list after a range both walk in source order,
+/// binding each companion's members at the shared index.
+#[test]
+fn lockstep_walks_a_range_after_a_list_and_a_list_after_a_range() {
     let range_after_list = "main {\n for from [10, 20], exclusive 2 let i, j { print i, j }\n}";
-    let error = lockstep_refusal_from_nested(range_after_list);
-    assert_eq!(construct_of(&error), "range lockstep");
+    assert_eq!(
+        crate::test_support::run_c_code(&lockstep_code_from_nested(range_after_list)),
+        "10 0\n20 1\n"
+    );
     let list_after_range = "main {\n for exclusive 2, from [10, 20] let i, j { print i, j }\n}";
-    let error = lockstep_refusal_from_nested(list_after_range);
-    assert_eq!(construct_of(&error), "range lockstep");
+    assert_eq!(
+        crate::test_support::run_c_code(&lockstep_code_from_nested(list_after_range)),
+        "0 10\n1 20\n"
+    );
 }
 
-/// The whole head is scanned before any source is emitted: the later range is
-/// named instead of the earlier source that would fail its own emission.
+/// Unequal range and list lengths trap before the first body visit.
 #[test]
-fn lockstep_refusal_precedes_an_earlier_failing_source() {
-    let mut types = radix_types::TypeTable::new();
+fn lockstep_range_list_length_mismatch_traps_before_the_body() {
+    let source = "main {\n for from [10, 20, 30] let i { for exclusive 2 let j { print i, j } }\n}";
+    let run = crate::test_support::run_c_output(&lockstep_code_from_nested(source));
+    assert!(!run.status.success());
+    assert!(
+        String::from_utf8_lossy(&run.stderr).contains("iteration sources must have equal length")
+    );
+}
+
+/// Sources emit in source order now, so an unsupported earlier source is
+/// refused by its own emission instead of a head-level range refusal.
+#[test]
+fn lockstep_unsupported_source_keeps_its_own_refusal() {
+    let types = radix_types::TypeTable::new();
     let numerus = types.primitive(radix_types::Primitive::Numerus);
     let span = radix_lexer::Span::default();
     let await_source = HirExpression {
@@ -540,44 +573,27 @@ fn lockstep_refusal_precedes_an_earlier_failing_source() {
         ty: Some(numerus),
         span,
     };
-    let error = direct_lockstep_error(vec![await_source, direct_range_source(numerus)], 2, 0);
-    assert_eq!(issue_of(&error), "c_target_unsupported_not_yet");
-    assert_eq!(construct_of(&error), "range lockstep");
-}
-
-/// An earlier list must not open the walk before a later range is refused.
-#[test]
-fn lockstep_refusal_leaves_output_unchanged_after_list_source() {
-    let mut types = radix_types::TypeTable::new();
-    let numerus = types.primitive(radix_types::Primitive::Numerus);
-    let list = types.array(numerus);
-    let error = direct_lockstep_error(
-        vec![
-            direct_list_source(numerus, list),
-            direct_range_source(numerus),
-        ],
-        2,
-        0,
-    );
-    assert_eq!(issue_of(&error), "c_target_unsupported_not_yet");
-    assert_eq!(construct_of(&error), "range lockstep");
+    let (_out, error) =
+        direct_lockstep_error(vec![await_source, direct_range_source(numerus)], 2, 0);
+    assert_eq!(construct_of(&error), "await");
 }
 
 /// Heads below two sources, and one that does not hold one binder per source,
-/// are refused as unsupported shapes before anything else runs.
+/// are refused as unsupported shapes before anything is emitted.
 #[test]
 fn lockstep_refuses_heads_that_cannot_align() {
     let mut types = radix_types::TypeTable::new();
     let numerus = types.primitive(radix_types::Primitive::Numerus);
     let list = types.array(numerus);
     let shape = "lockstep iteration without at least two sources, one per binder";
-    let empty = direct_lockstep_error(Vec::new(), 0, 0);
+    let (out, empty) = direct_lockstep_error(Vec::new(), 0, 0);
+    assert_eq!(out, "sentinel");
     assert_eq!(issue_of(&empty), "c_target_unsupported");
     assert_eq!(construct_of(&empty), shape);
-    let single = direct_lockstep_error(vec![direct_list_source(numerus, list)], 1, 0);
+    let (_out, single) = direct_lockstep_error(vec![direct_list_source(numerus, list)], 1, 0);
     assert_eq!(issue_of(&single), "c_target_unsupported");
     assert_eq!(construct_of(&single), shape);
-    let mismatch = direct_lockstep_error(
+    let (_out, mismatch) = direct_lockstep_error(
         vec![
             direct_list_source(numerus, list),
             direct_range_source(numerus),
@@ -594,7 +610,7 @@ fn lockstep_refuses_several_coordinates() {
     let mut types = radix_types::TypeTable::new();
     let numerus = types.primitive(radix_types::Primitive::Numerus);
     let list = types.array(numerus);
-    let error = direct_lockstep_error(
+    let (out, error) = direct_lockstep_error(
         vec![
             direct_list_source(numerus, list),
             direct_range_source(numerus),
@@ -602,6 +618,7 @@ fn lockstep_refuses_several_coordinates() {
         2,
         2,
     );
+    assert_eq!(out, "sentinel");
     assert_eq!(issue_of(&error), "c_target_unsupported");
     assert_eq!(
         construct_of(&error),
@@ -616,15 +633,79 @@ fn lockstep_lists_still_walk_and_keep_coordinate() {
     assert_eq!(run_c(source), "0 10 30\n1 20 40\n");
 }
 
-/// A stored range reaches the head as a path whose type classifies as a
-/// range; the scan refuses it without evaluating the path.
+/// Surface-joined implied ranges walk in lockstep: each binder takes its own
+/// axis's member at the shared index, and the shared coordinate is installed.
 #[test]
-fn lockstep_typed_indirect_ranges_refuse() {
+fn lockstep_joined_implied_ranges_walk_with_coordinate() {
     let source =
-        "main {\n let range<int> r ← 3 … 1\n for range r, from [1, 2] let i, j { print i, j }\n}";
-    let error = lockstep_refusal_from_nested(source);
-    assert_eq!(issue_of(&error), "c_target_unsupported_not_yet");
-    assert_eq!(construct_of(&error), "range lockstep");
+        "main {\n for exclusive 2 with inclusive 1 at [p] let i with j { print p, i, j }\n}";
+    assert_eq!(run_c(source), "0 0 0\n1 1 1\n");
+}
+
+/// Negative and zero bounds: an exclusive zero range holds no members and an
+/// inclusive one holds exactly zero, so the equal-length walk stays aligned.
+#[test]
+fn lockstep_covers_negative_zero_and_inclusive_zero_bounds() {
+    let empty =
+        "main {\n for exclusive 0 with exclusive 0 let i with j { print i, j }\n print 9\n}";
+    assert_eq!(run_c(empty), "9\n");
+    let zero = "main {\n for inclusive 0 with inclusive 0 let i with j { print i, j }\n}";
+    assert_eq!(run_c(zero), "0 0\n");
+    let negative = "main {\n for range -2 … -1 with inclusive 1 let i with j { print i, j }\n}";
+    assert_eq!(run_c(negative), "-2 0\n-1 1\n");
+    let empty_negative =
+        "main {\n for exclusive -1 with exclusive -1 let i with j { print i, j }\n print 9\n}";
+    assert_eq!(run_c(empty_negative), "9\n");
+}
+
+/// Explicit two-bound companions keep their authored direction: descending
+/// ranges walk downward while an implied range ascends.
+#[test]
+fn lockstep_explicit_descending_ranges_keep_direction() {
+    let descending = "main {\n for range 3 … 1 with 5 … 3 let i with j { print i, j }\n}";
+    assert_eq!(run_c(descending), "3 5\n2 4\n1 3\n");
+    let mixed = "main {\n for range 3 … 1 with inclusive 2 let i with j { print i, j }\n}";
+    assert_eq!(run_c(mixed), "3 0\n2 1\n1 2\n");
+}
+
+/// A text list companion binds at its own element class beside a range axis.
+#[test]
+fn lockstep_range_with_text_list_companion_binds_text() {
+    let source = "main {\n for exclusive 2 with [\"a\", \"b\"] let i with j { print j }\n}";
+    assert_eq!(run_c(source), "a\nb\n");
+}
+
+/// `continue` and `break` inside a range lockstep walk target the walk.
+#[test]
+fn lockstep_range_continue_and_break_target_the_walk() {
+    let source = "main {\n for exclusive 4 with exclusive 4 let i with j {\n if i ≡ 0 { continue }\n if i ≡ 3 { break }\n print i, j\n }\n print 9\n}";
+    assert_eq!(run_c(source), "1 1\n2 2\n9\n");
+}
+
+/// A comma head whose inner clause joins ranges lowers to one lockstep walk
+/// nested inside the outer loop.
+#[test]
+fn nested_comma_head_with_joined_ranges_walks_inner_lockstep() {
+    let source = "main {\n for exclusive 2, exclusive 2 with exclusive 2 let i, j with k { print i, j, k }\n}";
+    assert_eq!(run_c(source), "0 0 0\n0 1 1\n1 0 0\n1 1 1\n");
+}
+
+/// A stored range value drives the walk from its held bounds, keeping the
+/// stored endpoint convention and descending direction.
+#[test]
+fn lockstep_typed_indirect_ranges_walk_from_stored_values() {
+    let source = "main {\n let range<int> r ← 3 … 1\n for range r, from [10, 20, 30] let i, j { print i, j }\n}";
+    assert_eq!(
+        crate::test_support::run_c_code(&lockstep_code_from_nested(source)),
+        "3 10\n2 20\n1 30\n"
+    );
+    let mismatch =
+        "main {\n let range<int> r ← 3 … 1\n for range r, from [10, 20] let i, j { print i, j }\n}";
+    let run = crate::test_support::run_c_output(&lockstep_code_from_nested(mismatch));
+    assert!(!run.status.success());
+    assert!(
+        String::from_utf8_lossy(&run.stderr).contains("iteration sources must have equal length")
+    );
 }
 
 fn lockstep_from_nested(source: &str) -> Result<String, CodegenError> {

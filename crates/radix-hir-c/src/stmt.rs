@@ -1992,11 +1992,13 @@ impl Emitter<'_> {
     /// Emit aligned list iteration with one held source per binder.
     ///
     /// Requires at least two sources with equal binder count and at most one shared
-    /// index coordinate, and refuses every range source before the walk is opened:
-    /// the target has no aligned range walk, and a later range must not be caught
-    /// behind an already emitted list. Different source lengths abort before
-    /// entering the loop. Only initial lengths are compared; each turn tests the
-    /// first source's current length. Shape stability remains an upstream obligation.
+    /// index coordinate. A range-bearing head (authored interval or range-typed
+    /// source) routes to the aligned range walk, which holds every bound and step
+    /// once in source order, validates each step before emptiness, and traps on
+    /// unequal lengths before the body; list companions bind at their own element
+    /// class. A list-only head keeps the list walk below: lengths are compared only
+    /// after every source entry is evaluated. Shape stability remains an upstream
+    /// obligation.
     fn lockstep(
         &mut self,
         out: &mut String,
@@ -2014,8 +2016,10 @@ impl Emitter<'_> {
         if coordinates.len() > 1 {
             return Err(unsupported("lockstep iteration with several coordinates"));
         }
-        // Refuse every range source before the walk is opened or any source is
-        // evaluated, so an earlier list never emits behind a later range.
+        // A range-bearing head takes the aligned range walk; the scan is complete
+        // before any source is evaluated, so a mixed head is not split between
+        // the two walks.
+        let mut range_led = false;
         for source in sources {
             if matches!(source.kind, HirExpressionKind::Intervallum { .. })
                 || source
@@ -2024,8 +2028,11 @@ impl Emitter<'_> {
                     .transpose()?
                     == Some(Ty::Range)
             {
-                return Err(not_yet("range lockstep"));
+                range_led = true;
             }
+        }
+        if range_led {
+            return self.range_lockstep_stmt(out, sources, coordinates, bindings, body, mutable);
         }
         let coordinate = coordinates.first();
         self.support.need(Helper::Trap);

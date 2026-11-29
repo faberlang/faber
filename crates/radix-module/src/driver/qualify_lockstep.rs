@@ -104,7 +104,34 @@ impl HirVisitor for LockstepScan<'_> {
                 && lockstep
                     .iter()
                     .all(|joined| matches!(joined.source.kind, HirExpressionKind::Intervallum { .. }));
+            // The C emitter folds range-led heads over its reduction walk:
+            // the eight integer identities with no coordinates, grouping,
+            // thread, or custom identity. Mixed range/list and range/tensor
+            // companions reach the emitter, which owns their carrier refusals.
+            let range_led = matches!(source.kind, HirExpressionKind::Intervallum { .. })
+                || lockstep
+                    .iter()
+                    .any(|joined| matches!(joined.source.kind, HirExpressionKind::Intervallum { .. }));
             let supported = match self.target {
+                Target::HirC => {
+                    range_led
+                        && coordinates.is_empty()
+                        && walk_coordinates.len() <= 1
+                        && group.is_none()
+                        && !*filum
+                        && identity.is_none()
+                        && matches!(
+                            op,
+                            radix_hir::HirReductionOp::Sum
+                                | radix_hir::HirReductionOp::Product
+                                | radix_hir::HirReductionOp::Max
+                                | radix_hir::HirReductionOp::Min
+                                | radix_hir::HirReductionOp::Count
+                                | radix_hir::HirReductionOp::All
+                                | radix_hir::HirReductionOp::Any
+                                | radix_hir::HirReductionOp::First
+                        )
+                }
                 Target::HirHaskell => {
                     binding.is_some()
                         && body.is_some()
