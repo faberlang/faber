@@ -142,6 +142,34 @@ fn writes_through_the_ref_view_are_refused() {
 }
 
 #[test]
+fn queue_remove_first_obeys_the_view_region() {
+    let queue = &KINDS[3];
+    let through_view = scenario(queue, &[view_bind(queue), "b.remove_first()".to_owned()]);
+    assert_eq!(
+        issues(&through_view),
+        ["SEM056:mutating_receiver_through_ref"]
+    );
+    let while_live = scenario(
+        queue,
+        &[
+            view_bind(queue),
+            "a.remove_first()".to_owned(),
+            queue.read_b.to_owned(),
+        ],
+    );
+    assert_eq!(issues(&while_live), ["SEM052:write_while_borrowed"]);
+    let after_last_use = scenario(
+        queue,
+        &[
+            view_bind(queue),
+            queue.read_b.to_owned(),
+            "a.remove_first()".to_owned(),
+        ],
+    );
+    assert!(issues(&after_last_use).is_empty());
+}
+
+#[test]
 fn a_source_write_while_the_view_is_live_is_refused() {
     for kind in &KINDS {
         // The write sits before the view's later read, so the borrow is still
