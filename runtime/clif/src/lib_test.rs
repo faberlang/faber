@@ -599,7 +599,7 @@ fn updating_integer_record_field_does_not_duplicate_display_order() {
 
 #[test]
 fn list_encode_bytes_does_not_suppress_cast_lints() {
-    let source = include_str!("lib.rs");
+    let source = include_str!("numeric.rs");
     let encoder_doc = source
         .find("/// Every element of a list written as its own bytes")
         .expect("list encoder documentation exists");
@@ -620,7 +620,7 @@ fn list_encode_bytes_does_not_suppress_cast_lints() {
 
 #[test]
 fn dyn_scalar_cell_does_not_suppress_cast_precision_loss() {
-    let source = include_str!("lib.rs");
+    let source = include_str!("dynamic.rs");
     let helper_start = source
         .find("fn dyn_scalar_cell(")
         .expect("dynamic scalar helper declaration exists");

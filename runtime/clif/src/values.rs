@@ -1,0 +1,613 @@
+//! Tagged runtime values: type tag constants, optionals (`Present`), records,
+//! deep duplication, display formatting, equality, and ordering.
+
+use radix_runtime_contract::display::{display_bivalens, display_fractus};
+use radix_runtime_contract::trap::text as trap_text;
+
+use crate::arena::{Arena, ArenaBuf, ArenaPointer};
+use crate::list::{List, list_new_from, list_order, list_ref};
+use crate::map::{Map, map_equal, map_text_in};
+use crate::numeric::f64_to_f32;
+use crate::text::{text_bytes, text_new, text_str, text_string};
+use crate::{bits_text, complex, dec, emit, exact_trap, inf, ins, regex_rt, tokens, words};
+
+pub(crate) const TAG_INT: i32 = 0;
+pub(crate) const TAG_U64: i32 = 24;
+pub(crate) const TAG_FLOAT: i32 = 1;
+/// A float cell of declared `f32` width: same payload law as [`TAG_FLOAT`],
+/// rendered at single precision.
+pub(crate) const TAG_FLOAT32: i32 = 18;
+
+/// A float cell tag: `f64` or the `f32` carrier.
+pub(crate) const fn is_float_tag(tag: i32) -> bool {
+    tag == TAG_FLOAT || tag == TAG_FLOAT32
+}
+pub(crate) const TAG_BOOL: i32 = 2;
+pub(crate) const TAG_TEXT: i32 = 3;
+pub(crate) const TAG_BITS: i32 = 4;
+pub(crate) const TAG_LIST: i32 = 8;
+pub(crate) const TAG_TUPLE: i32 = 23;
+pub(crate) const TAG_STRUCT: i32 = 9;
+pub(crate) const TAG_OPT: i32 = 10;
+pub(crate) const TAG_MAP: i32 = 11;
+pub(crate) const TAG_LEDGER: i32 = 21;
+pub(crate) const TAG_CHAR: i32 = 12;
+pub(crate) const TAG_MATCH: i32 = 13;
+pub(crate) const TAG_REGEX: i32 = 14;
+pub(crate) const TAG_DEC: i32 = 15;
+pub(crate) const TAG_INF: i32 = 16;
+pub(crate) const TAG_INS: i32 = 17;
+pub(crate) const TAG_TENSOR: i32 = 19;
+/// A flattened dense tensor carried by `valor`; unlike `TAG_TENSOR`, the payload is a List.
+pub(crate) const TAG_TENSOR_VALUE: i32 = 22;
+pub(crate) const TAG_UNIT: i32 = 20;
+pub(crate) const TAG_WORDS: i32 = 25;
+pub(crate) const TAG_COMPLEX: i32 = 29;
+
+/// A present optional payload.
+pub struct Present {
+    pub(crate) tag: i32,
+    pub(crate) bits: i64,
+}
+
+/// Read a nullable runtime cell without exposing its allocation layout.
+///
+/// # Safety
+/// `handle` must be null or a live present optional allocation.
+pub unsafe fn optional_cell(handle: *const Present) -> Option<(i32, i64)> {
+    // SAFETY: the caller supplies a live optional handle or null.
+    unsafe { handle.as_ref() }.map(|present| (present.tag, present.bits))
+}
+
+/// The named, tagged fields of a runtime record, in declaration order.
+///
+/// # Safety
+/// `handle` is a live record handle (a `TAG_STRUCT` payload).
+pub unsafe fn record_cells(handle: *const Record) -> Vec<(String, i32, i64)> {
+    unsafe { &*handle }
+        .fields
+        .as_slice()
+        .iter()
+        .map(|&(name, tag, bits)| (unsafe { text_string(name) }, tag, bits))
+        .collect()
+}
+
+/// A runtime `genus` instance: its display name and named, tagged fields in
+/// declaration order.
+pub struct Record {
+    pub(crate) name: *const u8,
+    pub(crate) variant: bool,
+    pub(crate) fields: ArenaBuf<(*const u8, i32, i64)>,
+    /// Canonical field indexes in first-write order, used for literal display order.
+    pub(crate) display_order: ArenaBuf<usize>,
+}
+
+/// Display one element; text elements are quoted as the runner quotes them.
+pub(crate) fn element_text(tag: i32, bits: i64) -> String {
+    element_text_in(tag, bits, false)
+}
+
+/// Display one element. In the typed display text is quoted; in the dynamic
+/// (`valor`/`json`) display it is bare and maps sort their keys, all the way down,
+/// as the runner's dynamic display does.
+pub(crate) fn element_text_in(tag: i32, bits: i64, dynamic: bool) -> String {
+    let float = f64::from_bits(u64::from_ne_bytes(bits.to_ne_bytes()));
+    match tag {
+        TAG_TEXT | TAG_CHAR if dynamic => {
+            text_str(unsafe { text_bytes(bits as *const u8) }).into_owned()
+        }
+        TAG_FLOAT => display_fractus(float),
+        TAG_FLOAT32 => display_fractus(f64_to_f32(float)),
+        TAG_U64 => u64::from_ne_bytes(bits.to_ne_bytes()).to_string(),
+        TAG_BOOL => display_bivalens(bits != 0, tokens()).to_owned(),
+        TAG_TEXT => format!("{:?}", text_str(unsafe { text_bytes(bits as *const u8) })),
+        TAG_CHAR => format!(
+            "{:?}",
+            text_str(unsafe { text_bytes(bits as *const u8) })
+                .chars()
+                .next()
+                .unwrap_or_default()
+        ),
+        TAG_DEC => unsafe { dec::text(bits as *const u8) },
+        TAG_INF => unsafe { inf::text(bits as *const u8) },
+        TAG_INS => unsafe { ins::text(bits as *const u8) },
+        TAG_WORDS => unsafe { words::words_text(bits as *const u8) },
+        TAG_COMPLEX => unsafe { complex::complex_text(bits as *const u8) },
+        TAG_MATCH => regex_rt::match_element_text(bits),
+        TAG_REGEX => regex_rt::regex_element_text(bits),
+        TAG_LIST | TAG_TENSOR_VALUE => {
+            list_text_in(unsafe { list_ref(bits as *const List) }, dynamic)
+        }
+        TAG_TUPLE => format!(
+            "{} {}",
+            tokens().tuple,
+            list_text_in(unsafe { list_ref(bits as *const List) }, false)
+        ),
+        TAG_STRUCT => record_text_in(unsafe { &*(bits as *const Record) }, dynamic),
+        TAG_TENSOR if dynamic => list_text_in(unsafe { list_ref(bits as *const List) }, true),
+        TAG_OPT => match unsafe { (bits as *const Present).as_ref() } {
+            Some(present) => element_text_in(present.tag, present.bits, dynamic),
+            None => tokens().none.clone(),
+        },
+        TAG_MAP | TAG_LEDGER => map_text_in(unsafe { &*(bits as *const Map) }, dynamic),
+        tag if (TAG_BITS..TAG_BITS + 4).contains(&tag) => bits_text(bits, 8 << (tag - TAG_BITS)),
+        _ => bits.to_string(),
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn list_text(list: &List) -> String {
+    list_text_in(list, false)
+}
+
+pub(crate) fn list_text_in(list: &List, dynamic: bool) -> String {
+    let parts: Vec<String> = list
+        .items
+        .iter()
+        .map(|&(tag, bits)| element_text_in(tag, bits, dynamic))
+        .collect();
+    format!("[{}]", parts.join(", "))
+}
+
+pub(crate) fn record_text_in(record: &Record, dynamic: bool) -> String {
+    let name = text_str(unsafe { text_bytes(record.name) }).into_owned();
+    if record.fields.is_empty() {
+        return if dynamic || name.is_empty() {
+            "{}".to_owned()
+        } else if record.variant {
+            name
+        } else {
+            format!("{name} {{}}")
+        };
+    }
+    let parts: Vec<String> = record
+        .display_order
+        .as_slice()
+        .iter()
+        .filter_map(|&index| record.fields.get(index))
+        .map(|(field, tag, bits)| {
+            let field = text_str(unsafe { text_bytes(field) });
+            if dynamic {
+                format!("{field:?}: {}", element_text_in(tag, bits, true))
+            } else {
+                format!("{field} = {}", element_text(tag, bits))
+            }
+        })
+        .collect();
+    if dynamic {
+        format!("{{{}}}", parts.join(", "))
+    } else if name.is_empty() {
+        format!("{{ {} }}", parts.join(", "))
+    } else {
+        format!("{name} {{ {} }}", parts.join(", "))
+    }
+}
+
+pub(crate) fn record_text(record: &Record) -> String {
+    record_text_in(record, false)
+}
+
+pub(crate) fn duplicate(arena: *const Arena, tag: i32, bits: i64) -> i64 {
+    match tag {
+        TAG_MAP | TAG_LEDGER => {
+            let source = unsafe { &*(bits as *const Map) };
+            let entries: Vec<(i32, i64, i32, i64)> = source
+                .entries
+                .as_slice()
+                .iter()
+                .map(|&(kt, kb, vt, vb)| {
+                    (kt, duplicate(arena, kt, kb), vt, duplicate(arena, vt, vb))
+                })
+                .collect();
+            arena.put(Map {
+                set: source.set,
+                ledger: source.ledger,
+                entries: ArenaBuf::from_slice(arena, &entries),
+                slots: ArenaBuf::new(),
+                index_mask: 0,
+                indexed_len: 0,
+            }) as i64
+        }
+        TAG_OPT => match unsafe { (bits as *const Present).as_ref() } {
+            Some(present) => arena.put(Present {
+                tag: present.tag,
+                bits: duplicate(arena, present.tag, present.bits),
+            }) as i64,
+            None => 0,
+        },
+        TAG_LIST | TAG_TUPLE => {
+            let source = unsafe { list_ref(bits as *const List) };
+            let items: Vec<(i32, i64)> = source
+                .items
+                .as_slice()
+                .iter()
+                .map(|&(tag, bits)| (tag, duplicate(arena, tag, bits)))
+                .collect();
+            list_new_from(arena, &items) as i64
+        }
+        TAG_STRUCT => {
+            let source = unsafe { &*(bits as *const Record) };
+            let fields: Vec<(*const u8, i32, i64)> = source
+                .fields
+                .as_slice()
+                .iter()
+                .map(|&(name, tag, bits)| (name, tag, duplicate(arena, tag, bits)))
+                .collect();
+            arena.put(Record {
+                name: source.name,
+                variant: source.variant,
+                fields: ArenaBuf::from_slice(arena, &fields),
+                display_order: ArenaBuf::from_slice(arena, source.display_order.as_slice()),
+            }) as i64
+        }
+        _ => bits,
+    }
+}
+
+/// Deep copy of a list or record value; other values copy as themselves.
+///
+/// # Safety
+///
+/// `bits` is a live handle of the kind `tag` names.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_duplicate(
+    arena: *const Arena,
+    tag: i32,
+    bits: i64,
+) -> i64 {
+    duplicate(arena, tag, bits)
+}
+
+/// Box a present optional payload.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_opt_some(
+    arena: *const Arena,
+    tag: i32,
+    bits: i64,
+) -> *const Present {
+    arena.put(Present { tag, bits })
+}
+
+/// Payload bits of a present optional; none ends the run.
+///
+/// # Safety
+///
+/// `handle` is null or a present optional.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_opt_bits(
+    _arena: *const Arena,
+    handle: *const Present,
+) -> i64 {
+    let Some(present) = (unsafe { handle.as_ref() }) else {
+        exact_trap(trap_text::UNWRAP_OF_NIHIL);
+    };
+    present.bits
+}
+
+/// Payload bits, or `fallback` when none.
+///
+/// # Safety
+///
+/// `handle` is null or a present optional.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_opt_bits_or(
+    _arena: *const Arena,
+    handle: *const Present,
+    fallback: i64,
+) -> i64 {
+    unsafe { handle.as_ref() }.map_or(fallback, |present| present.bits)
+}
+
+/// Optional equality.
+///
+/// # Safety
+///
+/// Both are null or present optionals.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_opt_eq(
+    _arena: *const Arena,
+    left: *const Present,
+    right: *const Present,
+) -> i8 {
+    match unsafe { (left.as_ref(), right.as_ref()) } {
+        (None, None) => 1,
+        (Some(a), Some(b)) => i8::from(a.tag == b.tag && element_equal(a.tag, a.bits, b.bits)),
+        _ => 0,
+    }
+}
+
+fn opt_top_text(handle: *const Present, dynamic: bool) -> String {
+    match unsafe { handle.as_ref() } {
+        None => tokens().none.clone(),
+        Some(present) if present.tag == TAG_TEXT || present.tag == TAG_CHAR => {
+            text_str(unsafe { text_bytes(present.bits as *const u8) }).into_owned()
+        }
+        Some(present) => element_text_in(present.tag, present.bits, dynamic),
+    }
+}
+
+/// Print one optional line.
+///
+/// # Safety
+///
+/// `handle` is null or a present optional.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_print_opt(
+    _arena: *const Arena,
+    stream: i32,
+    handle: *const Present,
+    dynamic: i32,
+) {
+    emit(stream, &opt_top_text(handle, dynamic != 0));
+}
+
+/// Render an optional as text.
+///
+/// # Safety
+///
+/// `handle` is null or a present optional.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_text_from_opt(
+    arena: *const Arena,
+    handle: *const Present,
+    dynamic: i32,
+) -> *const u8 {
+    text_new(arena, opt_top_text(handle, dynamic != 0).as_bytes())
+}
+
+/// New empty record.
+///
+/// # Safety
+///
+/// `name` addresses a well-formed text.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_record_new(
+    arena: *const Arena,
+    name: *const u8,
+    variant: i32,
+) -> *mut Record {
+    arena.put(Record {
+        name,
+        variant: variant != 0,
+        fields: ArenaBuf::new(),
+        display_order: ArenaBuf::new(),
+    })
+}
+
+fn record_equal(left: &Record, right: &Record) -> bool {
+    (unsafe { text_bytes(left.name) == text_bytes(right.name) })
+        && left.fields.len() == right.fields.len()
+        && left
+            .fields
+            .iter()
+            .zip(&right.fields)
+            .all(|(a, b)| a.1 == b.1 && element_equal(a.1, a.2, b.2))
+}
+
+/// Structural equality of two records or variants.
+///
+/// # Safety
+///
+/// Both are live runtime records.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_record_eq(
+    _arena: *const Arena,
+    left: *const Record,
+    right: *const Record,
+) -> i8 {
+    i8::from(record_equal(unsafe { &*left }, unsafe { &*right }))
+}
+
+/// Set (or extend to) field `index`.
+///
+/// # Safety
+///
+/// `record` is a live runtime record and `field` a well-formed text.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_record_set(
+    arena: *const Arena,
+    record: *mut Record,
+    index: i64,
+    field: *const u8,
+    tag: i32,
+    bits: i64,
+) {
+    let record = unsafe { &mut *record };
+    let index = usize::try_from(index).unwrap_or(0);
+    if record.fields.len() <= index {
+        record.fields.resize(arena, index + 1, (field, 0, 0));
+    }
+    if !record.display_order.as_slice().contains(&index) {
+        record.display_order.push(arena, index);
+    }
+    record.fields.set(index, (field, tag, bits));
+}
+
+/// Field bits at `index`.
+///
+/// # Safety
+///
+/// `record` is a live runtime record.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_record_get(
+    _arena: *const Arena,
+    record: *const Record,
+    index: i64,
+) -> i64 {
+    let record = unsafe { &*record };
+    usize::try_from(index)
+        .ok()
+        .and_then(|at| record.fields.get(at))
+        .map_or(0, |(_, _, bits)| bits)
+}
+
+/// Print one record line.
+///
+/// # Safety
+///
+/// `record` is a live runtime record.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_print_record(
+    _arena: *const Arena,
+    stream: i32,
+    record: *const Record,
+) {
+    emit(stream, &record_text(unsafe { &*record }));
+}
+
+/// Render a record as text.
+///
+/// # Safety
+///
+/// `record` is a live runtime record.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_text_from_record(
+    arena: *const Arena,
+    record: *const Record,
+) -> *const u8 {
+    text_new(arena, record_text(unsafe { &*record }).as_bytes())
+}
+
+/// The runner's float equality is the exact `==` on the reconstructed bits
+/// (signed zero ties compare equal), not an epsilon compare.
+#[allow(clippy::float_cmp)]
+pub(crate) fn element_equal(tag: i32, left: i64, right: i64) -> bool {
+    match tag {
+        tag if is_float_tag(tag) => {
+            f64::from_bits(u64::from_ne_bytes(left.to_ne_bytes()))
+                == f64::from_bits(u64::from_ne_bytes(right.to_ne_bytes()))
+        }
+        TAG_TEXT | TAG_CHAR => unsafe {
+            text_bytes(left as *const u8) == text_bytes(right as *const u8)
+        },
+        TAG_DEC => unsafe { dec::order(left as *const u8, right as *const u8) }.is_eq(),
+        TAG_INF => unsafe { inf::order(left as *const u8, right as *const u8) }.is_eq(),
+        TAG_INS => unsafe { ins::order(left as *const u8, right as *const u8) }.is_eq(),
+        TAG_WORDS => unsafe { words::words_eq(left as *const u8, right as *const u8) },
+        TAG_COMPLEX => unsafe { complex::complex_eq(left as *const u8, right as *const u8) },
+        TAG_MATCH => regex_rt::match_element_equal(left, right),
+        TAG_REGEX => regex_rt::regex_element_equal(left, right),
+        TAG_MAP | TAG_LEDGER => unsafe {
+            map_equal(
+                &*(left as *const Map),
+                &*(right as *const Map),
+                tag == TAG_LEDGER,
+            )
+        },
+        TAG_STRUCT => unsafe {
+            record_equal(&*(left as *const Record), &*(right as *const Record))
+        },
+        TAG_LIST | TAG_TUPLE => unsafe {
+            let (left, right) = (
+                list_ref(left as *const List),
+                list_ref(right as *const List),
+            );
+            left.items.len() == right.items.len()
+                && left
+                    .items
+                    .iter()
+                    .zip(&right.items)
+                    .all(|(a, b)| a.0 == b.0 && element_equal(a.0, a.1, b.1))
+        },
+        TAG_OPT => unsafe {
+            match (
+                (left as *const Present).as_ref(),
+                (right as *const Present).as_ref(),
+            ) {
+                (None, None) => true,
+                (Some(a), Some(b)) => a.tag == b.tag && element_equal(a.tag, a.bits, b.bits),
+                _ => false,
+            }
+        },
+        _ => left == right,
+    }
+}
+
+pub(crate) fn element_order(tag: i32, left: i64, right: i64) -> std::cmp::Ordering {
+    match tag {
+        tag if is_float_tag(tag) => f64::from_bits(u64::from_ne_bytes(left.to_ne_bytes()))
+            .total_cmp(&f64::from_bits(u64::from_ne_bytes(right.to_ne_bytes()))),
+        TAG_TEXT | TAG_CHAR => unsafe {
+            text_bytes(left as *const u8).cmp(text_bytes(right as *const u8))
+        },
+        TAG_DEC => unsafe { dec::order(left as *const u8, right as *const u8) },
+        TAG_INF => unsafe { inf::order(left as *const u8, right as *const u8) },
+        TAG_INS => unsafe { ins::order(left as *const u8, right as *const u8) },
+        TAG_INT => left.cmp(&right),
+        TAG_U64 | TAG_BITS..=7 => {
+            u64::from_ne_bytes(left.to_ne_bytes()).cmp(&u64::from_ne_bytes(right.to_ne_bytes()))
+        }
+        TAG_LIST | TAG_TUPLE => unsafe {
+            list_order(
+                list_ref(left as *const List),
+                list_ref(right as *const List),
+            )
+        },
+        _ => left.cmp(&right),
+    }
+}
+
+pub(crate) fn present_box(arena: *const Arena, item: Option<(i32, i64)>) -> *const Present {
+    match item {
+        Some((tag, bits)) => arena.put(Present { tag, bits }),
+        None => std::ptr::null(),
+    }
+}
+
+/// Whether a boxed payload carries `tag`; null (a none) never does.
+///
+/// # Safety
+///
+/// `handle` is null or a live boxed payload.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_union_has_tag(
+    _arena: *const Arena,
+    handle: *const Present,
+    tag: i32,
+) -> i8 {
+    i8::from(unsafe { handle.as_ref() }.is_some_and(|present| present.tag == tag))
+}
+
+/// Whether a record is a `genus` instance (`variant` zero) or a `discretio`
+/// variant (`variant` nonzero) named `name`.
+///
+/// # Safety
+///
+/// `record` is a live runtime record; `name` is a text handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_record_is_named(
+    _arena: *const Arena,
+    record: *const Record,
+    name: *const u8,
+    variant: i32,
+) -> i8 {
+    let record = unsafe { &*record };
+    i8::from(
+        record.variant == (variant != 0) && unsafe { text_bytes(record.name) == text_bytes(name) },
+    )
+}
+
+/// Whether a boxed payload is a `genus` instance named `name`.
+///
+/// # Safety
+///
+/// `handle` is null or a live boxed payload; `name` is a text handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_union_is_struct(
+    _arena: *const Arena,
+    handle: *const Present,
+    name: *const u8,
+) -> i8 {
+    let Some(present) = (unsafe { handle.as_ref() }) else {
+        return 0;
+    };
+    if present.tag != TAG_STRUCT {
+        return 0;
+    }
+    let record = unsafe { &*(present.bits as *const Record) };
+    i8::from(!record.variant && unsafe { text_bytes(record.name) == text_bytes(name) })
+}
+
+#[cfg(test)]
+#[path = "values_test.rs"]
+mod values_test;
