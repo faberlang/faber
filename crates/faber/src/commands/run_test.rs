@@ -39,6 +39,7 @@ fn run_args(path: PathBuf, device: Option<DeviceChoice>) -> RunArgs {
         cluster: None,
         kernel: crate::cli::KernelPolicyArgs::default(),
         path,
+        routing: crate::cli::PackageRoutingArgs::default(),
         library: crate::cli::LibraryHomeArgs::default(),
         target: None,
         source: crate::cli::SourcePolicyArgs::default(),

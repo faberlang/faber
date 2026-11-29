@@ -190,8 +190,8 @@ pub use cmd::compile_clif_package_input;
 /// Package command routing, checking, and build entry points owned by `cmd`.
 pub use cmd::{
     CHECKS_BUT_DOES_NOT_LOWER, CheckTargetRefusalStep, DeviceAdviceRequest, KernelPolicy,
-    cmd_build, cmd_check_package, cmd_emit_package, emitted_host_target,
-    should_treat_as_package_from_args, use_package_compiler,
+    cmd_build, cmd_check_package, cmd_check_package_with_routing, cmd_emit_package,
+    emitted_host_target, should_treat_as_package_from_args, use_package_compiler,
     use_package_compiler_for_emit_from_args, use_package_compiler_from_args,
 };
 /// Package compilation and process-level diagnostic reporting owned by `cmd`.
@@ -253,6 +253,76 @@ pub use test_route::{analyze_package_for_tests, test_source_filter_for_input};
 #[cfg(feature = "hir-ts")]
 /// Generated TypeScript program execution owned by `ts_build`.
 pub use ts_build::cmd_run_ts;
+
+/// Package-routing override forwarded to emitted-host `faber run --target` launchers.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct HostRunRouting {
+    /// Force package compilation (`--package`).
+    pub package: bool,
+    /// Force standalone single-file compilation without package discovery (`--no-package`).
+    pub no_package: bool,
+}
+
+/// Copy a single source file into an isolated scratch subdirectory so `--no-package` builds
+/// cannot discover ancestor manifests or sibling modules.
+///
+/// # Errors
+///
+/// Returns `IO001` if reading the input source, creating the staging directory, or writing the
+/// staged file fails.
+pub fn stage_no_package_source(input: &Path, scratch: &Path) -> Result<PathBuf, Box<Diagnostic>> {
+    let source = std::fs::read_to_string(input).map_err(|err| {
+        Box::new(
+            Diagnostic::io_error(input, &err)
+                .with_code("IO001")
+                .with_arg("issue", "source_read_failed"),
+        )
+    })?;
+    let source_dir = scratch.join("no-package-source");
+    std::fs::create_dir_all(&source_dir).map_err(|err| {
+        Box::new(
+            Diagnostic::io_error(&source_dir, &err)
+                .with_code("IO001")
+                .with_arg("issue", "source_stage_failed"),
+        )
+    })?;
+    let file_name = input
+        .file_name()
+        .unwrap_or_else(|| std::ffi::OsStr::new("main.fab"));
+    let staged = source_dir.join(file_name);
+    std::fs::write(&staged, source).map_err(|err| {
+        Box::new(
+            Diagnostic::io_error(&staged, &err)
+                .with_code("IO001")
+                .with_arg("issue", "source_stage_failed"),
+        )
+    })?;
+    Ok(staged)
+}
+
+/// Rewrite diagnostic file paths that point at a temporary `--no-package` staging copy back to
+/// the caller's original source path before the staging directory is deleted.
+pub fn remap_staged_diagnostic_paths(
+    diagnostics: &mut [Diagnostic],
+    staged: &Path,
+    original: &Path,
+) {
+    let staged_display = staged.display().to_string();
+    let staged_canonical = staged
+        .canonicalize()
+        .ok()
+        .map(|path| path.display().to_string());
+    let original_display = original.display().to_string();
+    for diag in diagnostics {
+        let matches_staged = diag.file == staged_display
+            || staged_canonical
+                .as_deref()
+                .is_some_and(|canonical| diag.file == canonical);
+        if matches_staged {
+            diag.file = original_display.clone();
+        }
+    }
+}
 
 /// Obtain a repository-shaped cache root containing the embedded runtime files.
 ///
@@ -334,7 +404,7 @@ pub use locale::locale_pack_for_emit;
 pub use locale::{
     DEFAULT_CODE_LOCALE, config_with_locale, default_config_with_locale,
     embedded_conversion_locale_pack, load_locale_pack_for_input,
-    locale_pack_for_emit_with_diagnostic, product_locale_base,
+    locale_pack_for_emit_with_diagnostic, no_package_config_with_locale, product_locale_base,
 };
 
 /// Package manifest filename used by product discovery and policy adapters.

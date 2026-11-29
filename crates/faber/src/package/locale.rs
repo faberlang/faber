@@ -191,6 +191,36 @@ pub(super) fn single_file_build_config_with_locale(
     Ok((config, diagnostic_pack))
 }
 
+/// Build locale configuration for a `--no-package` route using embedded packs only.
+pub fn no_package_config_with_locale(
+    target: Target,
+    cli_locale: Option<&str>,
+    cli_diagnostics_locale: Option<&str>,
+) -> Result<(Config, Option<LocalePack>), Box<Diagnostic>> {
+    let config = match cli_locale {
+        Some(locale) => {
+            let trimmed = locale.trim();
+            if trimmed.is_empty() {
+                return Err(Box::new(
+                    crate::exit_status::usage_diagnostic_error("--locale must not be empty")
+                        .with_arg("flag", "--locale"),
+                ));
+            }
+            let pack = embedded_conversion_locale_pack(trimmed)?;
+            product_locale_base()
+                .with_target(target)
+                .with_resolved_locale_pack(pack)
+        }
+        None => default_config_with_locale(target)?,
+    };
+    let diagnostic_pack = resolve_diagnostics_locale_pack(
+        Path::new("-"),
+        cli_diagnostics_locale,
+        config.locale_pack.as_ref(),
+    )?;
+    Ok((config, diagnostic_pack))
+}
+
 /// Select a rendering pack without mutating the supplied reader pack or config.
 ///
 /// `Some(cli_diagnostics_locale)` is trimmed and resolved as an explicit locale:

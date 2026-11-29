@@ -267,6 +267,20 @@ impl KernelPolicyArgs {
     }
 }
 
+/// Mutually exclusive package-vs-single-file routing overrides.
+///
+/// When neither flag is set, each command retains its automatic path-based routing default.
+#[derive(clap::Args, Debug, Default, Clone, Copy, Eq, PartialEq)]
+pub struct PackageRoutingArgs {
+    /// Force package routing mode
+    #[arg(long, conflicts_with = "no_package")]
+    pub package: bool,
+
+    /// Force single-file mode without package discovery
+    #[arg(long = "no-package", conflicts_with = "package")]
+    pub no_package: bool,
+}
+
 /// Library home selection shared by commands that resolve provider checkouts.
 #[derive(clap::Args, Debug, Default, Clone)]
 pub struct LibraryHomeArgs {
@@ -571,7 +585,8 @@ fn build_runs_a_single_file_lane(args: &BuildArgs) -> bool {
             // The same default `faber build` applies when no target is named.
             .unwrap_or_else(|| FaberCliTarget::MirClif.to_radix()),
     };
-    !faber_cli::package::use_package_compiler(target, path, args.package)
+    !faber_cli::package::use_package_compiler(target, path, args.routing.package)
+        || args.routing.no_package
 }
 
 /// Arguments for `faber debug`, a hidden group of low-level developer commands.
@@ -799,9 +814,9 @@ pub struct BuildArgs {
     #[arg(short = 'o', long = "out-dir")]
     pub out_dir: Option<PathBuf>,
 
-    /// Force package compilation mode
-    #[arg(long)]
-    pub package: bool,
+    /// Package vs single-file routing override; neither flag keeps automatic detection.
+    #[command(flatten)]
+    pub routing: PackageRoutingArgs,
 
     /// Build release profile instead of debug
     #[arg(long)]
@@ -1079,11 +1094,6 @@ pub struct CostArgs {
     #[command(flatten)]
     pub source: SourcePolicyArgs,
 
-    /// Compatibility package-mode request; the cost handler already uses package discovery
-    /// for every path and does not consult this flag.
-    #[arg(long)]
-    pub package: bool,
-
     /// Input file or package path (default: current directory)
     #[arg(default_value = ".", value_name = "PATH")]
     pub input: Vec<String>,
@@ -1183,9 +1193,9 @@ pub struct CheckArgs {
     )]
     pub partitions: Option<u32>,
 
-    /// Force package checking mode
-    #[arg(long)]
-    pub package: bool,
+    /// Package vs single-file routing override; neither flag keeps automatic detection.
+    #[command(flatten)]
+    pub routing: PackageRoutingArgs,
 
     /// Compilation target to check against: reports the refusals a build or
     /// emit for this target would give, writing nothing. Without it, a
@@ -1345,6 +1355,10 @@ pub struct RunArgs {
     /// Path to run (defaults to current directory)
     #[arg(default_value = ".", value_name = "PATH")]
     pub path: PathBuf,
+
+    /// Package vs single-file routing override; neither flag keeps automatic detection.
+    #[command(flatten)]
+    pub routing: PackageRoutingArgs,
 
     /// Library-home override for import resolution (`LibraryHomeArgs`);
     /// `None` defers to the manifest `[paths] library_home` and then the
@@ -1527,6 +1541,10 @@ pub struct TestArgs {
     #[arg(long = "threads", value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
     pub threads: Option<u32>,
 
+    /// Logical partition count for the `cpu` device (default 1). Valid only with `--device cpu`.
+    #[arg(long = "partitions", value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
+    pub partitions: Option<u32>,
+
     /// Environment name that `only_in` modifiers match, in addition to the
     /// OS name.
     #[arg(long = "only-in", value_name = "NAME")]
@@ -1604,9 +1622,9 @@ pub struct TestArgs {
     #[arg(long)]
     pub include_ignored: bool,
 
-    /// Test a single `.fab` / `.proba` file without package analysis
-    #[arg(long = "no-package")]
-    pub no_package: bool,
+    /// Package vs single-file routing override; neither flag keeps automatic detection.
+    #[command(flatten)]
+    pub routing: PackageRoutingArgs,
 
     /// Exit 0 when no cases are discovered or matched after filtering
     #[arg(long = "allow-no-tests")]

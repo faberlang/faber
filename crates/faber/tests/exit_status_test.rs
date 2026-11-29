@@ -675,3 +675,227 @@ test "runs_kernel" {
     ]);
     assert_eq!(code, Some(0), "{stderr}");
 }
+
+#[test]
+fn package_policy_cli_routes_and_conflicts() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let pkg = dir.path().join("pkg");
+    fs::create_dir_all(pkg.join("src")).expect("create src");
+    fs::write(
+        pkg.join("faber.toml"),
+        "[package]\nname = \"pkgpol\"\nversion = \"0.1.0\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[build]\nkind = \"bin\"\n",
+    )
+    .expect("write manifest");
+    fs::write(
+        pkg.join("src/helper.fab"),
+        "+++\nlocale = \"en\"\n+++\n@ public\nfn value() → i64 { return 42 }\n",
+    )
+    .expect("write helper");
+    fs::write(
+        pkg.join("src/main.fab"),
+        "+++\nlocale = \"en\"\n+++\nimport from \"./helper\" let helper\nmain { print helper.value() }\n\n+++ faber test\nimport from \"./helper\" let helper\ntest \"uses_helper\" {\n    assert helper.value() ≻ 0\n}\n",
+    )
+    .expect("write main");
+    let main_arg = pkg.join("src/main.fab").to_str().expect("utf8").to_owned();
+    let pkg_arg = pkg.to_str().expect("utf8").to_owned();
+
+    // Mutually exclusive `--package` and `--no-package` rejected on all five commands.
+    for cmd in ["check", "build", "run", "test", "emit"] {
+        let (code, _) = faber(&[cmd, "--package", "--no-package", &main_arg]);
+        assert_eq!(code, Some(USAGE), "{cmd} conflict");
+    }
+
+    // Dead `cost --package` flag is removed.
+    let (code, _) = faber(&["cost", "--package", &main_arg]);
+    assert_eq!(code, Some(USAGE));
+
+    // Package route resolves sibling import; `--no-package` refuses package discovery.
+    let (code, stderr) = faber(&["test", &main_arg]);
+    assert_eq!(code, Some(0), "{stderr}");
+    let (code, stderr) = faber(&["test", "--package", &main_arg]);
+    assert_eq!(code, Some(0), "{stderr}");
+    let (code, _) = faber(&["test", "--no-package", &main_arg]);
+    assert_ne!(code, Some(0));
+    let (code, _) = faber(&["emit", "--no-package", "-t", "clif", &main_arg]);
+    assert_ne!(code, Some(0));
+
+    // Directory inputs rejected under `--no-package`.
+    for cmd in ["check", "build", "run", "test"] {
+        let (code, _) = faber(&[cmd, "--no-package", &pkg_arg]);
+        assert_eq!(code, Some(USAGE), "{cmd} --no-package dir");
+    }
+
+    // Standalone file inside a directory with an invalid `faber.toml` fails default package
+    // discovery but succeeds under `--no-package`.
+    let broken = dir.path().join("broken");
+    fs::create_dir_all(&broken).expect("create broken");
+    fs::write(broken.join("faber.toml"), "this is = [not valid toml\n").expect("write bad toml");
+    let solo = source(&broken, "solo.fab", "main {\n    print \"ok\"\n}\n");
+    let solo_proba = source(
+        &broken,
+        "solo.proba",
+        "test \"solo\" {\n    assert true\n}\n",
+    );
+    let (code, _) = faber(&["check", &solo]);
+    assert_ne!(code, Some(0));
+    let (code, stderr) = faber(&["check", "--no-package", &solo]);
+    assert_eq!(code, Some(0), "{stderr}");
+    let (code, _) = faber(&["run", &solo]);
+    assert_ne!(code, Some(0));
+    let (code, stderr) = faber(&["run", "--no-package", &solo]);
+    assert_eq!(code, Some(0), "{stderr}");
+    let (code, _) = faber(&["test", &solo_proba]);
+    assert_ne!(code, Some(0));
+    let (code, stderr) = faber(&["test", "--no-package", &solo_proba]);
+    assert_eq!(code, Some(0), "{stderr}");
+    let (code, _) = faber(&["emit", "-t", "faber", &solo]);
+    assert_ne!(code, Some(0));
+    let (code, stderr) = faber(&["emit", "--no-package", "-t", "faber", &solo]);
+    assert_eq!(code, Some(0), "{stderr}");
+
+    // Standalone CPU kernel program inside a broken-manifest directory still takes the CPU
+    // device-session route under `run --no-package --device cpu`.
+    let solo_kernel = source(
+        &broken,
+        "solo_kernel.fab",
+        r#"+++
+locale = "en"
++++
+@ kernel
+@ public
+fn copy(tensor<f32, [4]> src, mut tensor<f32, [4]> dst) → void {
+    for from src at [i] thread lane let value {
+        dst[[i]] ← value
+    }
+}
+main {
+    mut tensor<f32, [4]> dst ← tf32[4] {}
+    let tensor<f32, [4]> src ← tf32[4] {}
+    do device {
+        copy(src, mut dst)
+    }
+    catch err {
+        print "failed"
+    }
+}
+"#,
+    );
+    let (code, stderr) = faber(&["run", "--no-package", "--device", "cpu", &solo_kernel]);
+    assert_eq!(code, Some(0), "{stderr}");
+
+    // `check --no-package` supports `--lower` and `--device` in single-file mode while still
+    // bypassing broken ancestor manifests.
+    let (code, stderr) = faber(&["check", "--no-package", "--lower", &solo]);
+    assert_eq!(code, Some(0), "{stderr}");
+    let (code, stderr) = faber(&["check", "--no-package", "--device", "cpu", &solo_kernel]);
+    assert_eq!(code, Some(0), "{stderr}");
+
+    // Staged `--no-package` diagnostics on `build` and `emit` report the original source path,
+    // never the temporary scratch copy.
+    let solo_err = source(
+        &broken,
+        "solo_err.fab",
+        "+++\nlocale = \"en\"\n+++\nmain {\n    let number x ← \"not a number\"\n}\n",
+    );
+    let out_file = dir.path().join("solo_err_out.fab");
+    let out_arg = out_file.to_str().expect("utf8").to_owned();
+    let (code, stderr) = faber(&[
+        "build",
+        "--no-package",
+        "--target",
+        "faber",
+        "-o",
+        &out_arg,
+        &solo_err,
+    ]);
+    assert_ne!(code, Some(0));
+    assert!(
+        stderr.contains(&solo_err) && !stderr.contains("no-package-source"),
+        "build --no-package diagnostic should reference original path: {stderr}"
+    );
+    let (code, stderr) = faber(&["emit", "--no-package", "--target", "faber", &solo_err]);
+    assert_ne!(code, Some(0));
+    assert!(
+        stderr.contains(&solo_err) && !stderr.contains("no-package-source"),
+        "emit --no-package diagnostic should reference original path: {stderr}"
+    );
+}
+
+#[test]
+fn test_partitions_cli_validation_and_cpu_propagation() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let pkg = dir.path().join("part_pkg");
+    fs::create_dir_all(pkg.join("src")).expect("create src");
+    fs::write(
+        pkg.join("faber.toml"),
+        "[package]\nname = \"parttest\"\nversion = \"0.1.0\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[build]\nkind = \"bin\"\n",
+    )
+    .expect("write manifest");
+    fs::write(
+        pkg.join("src/k.fab"),
+        r#"+++
+locale = "en"
++++
+@ kernel
+@ public
+fn copy(tensor<f32, [4]> src, mut tensor<f32, [4]> dst) → void {
+    for from src at [i] thread lane let value {
+        dst[[i]] ← value
+    }
+}
+"#,
+    )
+    .expect("write kernel module");
+    fs::write(
+        pkg.join("src/main.fab"),
+        r#"+++
+locale = "en"
++++
+main {}
+
++++ faber test
+import from "./k" let k
+test "runs_partitioned" {
+    mut tensor<f32, [4]> dst ← tf32[4] {}
+    let tensor<f32, [4]> src ← tf32[4] {}
+    do device {
+        k.copy(src, mut dst)
+    }
+    catch err {
+        assert false
+    }
+    assert true
+}
+"#,
+    )
+    .expect("write partitioned kernel test");
+    let pkg_arg = pkg.to_str().expect("utf8").to_owned();
+
+    // Zero partitions rejected at CLI parse time.
+    let (code, _) = faber(&["test", "--device", "cpu", "--partitions", "0", &pkg_arg]);
+    assert_eq!(code, Some(USAGE));
+
+    // Incompatible device rejected.
+    let (code, _) = faber(&[
+        "test",
+        "--device",
+        "interpreter",
+        "--partitions",
+        "2",
+        &pkg_arg,
+    ]);
+    assert_eq!(code, Some(USAGE));
+
+    // Positive partitions propagate into CPU execution and pass.
+    let (code, stderr) = faber(&[
+        "test",
+        "--device",
+        "cpu",
+        "--threads",
+        "2",
+        "--partitions",
+        "2",
+        &pkg_arg,
+    ]);
+    assert_eq!(code, Some(0), "{stderr}");
+}

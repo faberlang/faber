@@ -532,3 +532,97 @@ fn kernel_policy_is_shared_and_applies_cli_and_manifest_defaults() {
     assert!(applied.deny_kernel_tiers);
     assert!(applied.deterministic_kernels);
 }
+
+#[test]
+fn package_policy_switches_are_mutually_exclusive_and_cost_package_is_removed() {
+    for sub in ["check", "build", "run", "test", "emit"] {
+        let default_cmd = parsed_command(&["faber", sub, "main.fab"]);
+        let default_routing = match default_cmd {
+            Command::Check(a) => a.routing,
+            Command::Build(a) => a.routing,
+            Command::Run(a) => a.routing,
+            Command::Test(a) => a.routing,
+            Command::Emit(a) => a.routing,
+            other => panic!("unexpected command {other:?}"),
+        };
+        assert!(
+            !default_routing.package && !default_routing.no_package,
+            "{sub}"
+        );
+
+        let pkg_cmd = parsed_command(&["faber", sub, "--package", "main.fab"]);
+        let pkg_routing = match pkg_cmd {
+            Command::Check(a) => a.routing,
+            Command::Build(a) => a.routing,
+            Command::Run(a) => a.routing,
+            Command::Test(a) => a.routing,
+            Command::Emit(a) => a.routing,
+            other => panic!("unexpected command {other:?}"),
+        };
+        assert!(pkg_routing.package && !pkg_routing.no_package, "{sub}");
+
+        let no_pkg_cmd = parsed_command(&["faber", sub, "--no-package", "main.fab"]);
+        let no_pkg_routing = match no_pkg_cmd {
+            Command::Check(a) => a.routing,
+            Command::Build(a) => a.routing,
+            Command::Run(a) => a.routing,
+            Command::Test(a) => a.routing,
+            Command::Emit(a) => a.routing,
+            other => panic!("unexpected command {other:?}"),
+        };
+        assert!(
+            !no_pkg_routing.package && no_pkg_routing.no_package,
+            "{sub}"
+        );
+
+        assert!(
+            Cli::try_parse_from(["faber", sub, "--package", "--no-package", "main.fab"]).is_err(),
+            "{sub} must reject --package and --no-package together"
+        );
+    }
+
+    assert!(
+        Cli::try_parse_from(["faber", "cost", "--package", "."]).is_err(),
+        "dead `cost --package` flag must be rejected"
+    );
+}
+
+#[test]
+fn test_partitions_validates_positive_values_and_cpu_only_device() {
+    let parsed = parsed_command(&["faber", "test", "--device", "cpu", "--partitions", "3", "."]);
+    let Command::Test(args) = parsed else {
+        panic!("expected test command");
+    };
+    assert_eq!(args.partitions, Some(3));
+
+    assert!(
+        Cli::try_parse_from(["faber", "test", "--device", "cpu", "--partitions", "0", "."])
+            .is_err(),
+        "zero partitions must be rejected"
+    );
+
+    #[cfg(feature = "run")]
+    {
+        assert!(
+            crate::commands::test::partition_selection_refusal(
+                Some(2),
+                radix::program::mir::DeviceSelection::Cpu
+            )
+            .is_none()
+        );
+        assert!(
+            crate::commands::test::partition_selection_refusal(
+                Some(2),
+                radix::program::mir::DeviceSelection::Auto
+            )
+            .is_some()
+        );
+        assert!(
+            crate::commands::test::partition_selection_refusal(
+                None,
+                radix::program::mir::DeviceSelection::Auto
+            )
+            .is_none()
+        );
+    }
+}

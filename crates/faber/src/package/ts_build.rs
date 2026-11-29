@@ -327,42 +327,90 @@ pub fn cmd_run_ts(
     diagnostics_locale: Option<&str>,
     kernel: super::KernelPolicy,
     workers: radix::module::driver::HostWorkerCount,
+    routing: super::HostRunRouting,
     program_args: &[String],
     diagnostic_mode: radix::services::DiagnosticMode,
 ) -> ! {
     let input = super::absolutize_path(input);
-    let (config, locale_pack) =
-        match super::config_with_locale(TS_TARGET, &input, locale, diagnostics_locale) {
-            Ok(pair) => pair,
-            Err(diag) => crate::package::build_recipe::report_and_exit_mode(
-                std::slice::from_ref(&*diag),
-                None,
-                diagnostic_mode,
-            ),
-        };
-    let config = kernel
-        .apply(config, Some(&input))
-        .with_host_worker_count(workers);
-    // A manifestless file has no package-owned target tree. Keep concurrent
-    // `faber run` processes from clearing one another's generated projects.
-    let scratch = run_scratch_root(std::process::id());
-    let layout = match super::cmd::discover_build_layout(&input, &scratch) {
-        Ok(layout) => layout,
+    let resolved = if routing.no_package {
+        super::no_package_config_with_locale(TS_TARGET, locale, diagnostics_locale)
+    } else {
+        super::config_with_locale(TS_TARGET, &input, locale, diagnostics_locale)
+    };
+    let (config, locale_pack) = match resolved {
+        Ok(pair) => pair,
         Err(diag) => crate::package::build_recipe::report_and_exit_mode(
             std::slice::from_ref(&*diag),
-            locale_pack.as_ref(),
+            None,
             diagnostic_mode,
         ),
     };
-    let program = match build_ts_program(&config, &input, &layout) {
+    let config = kernel
+        .apply(config, (!routing.no_package).then_some(input.as_path()))
+        .with_host_worker_count(workers);
+    // A manifestless file has no package-owned target tree. Under `--no-package`, isolate
+    // staged source and generated TypeScript in a per-invocation temporary directory and clean it
+    // up before exiting so earlier or concurrent runs cannot leak sibling modules.
+    let isolated_scratch = if routing.no_package {
+        Some(
+            tempfile::Builder::new()
+                .prefix("faber-run-ts-")
+                .tempdir()
+                .unwrap_or_else(|error| {
+                    eprintln!("error: could not create TypeScript run scratch directory: {error}");
+                    crate::exit_status::exit_cant_create();
+                }),
+        )
+    } else {
+        None
+    };
+    let scratch = isolated_scratch.as_ref().map_or_else(
+        || run_scratch_root(std::process::id()),
+        |dir| dir.path().to_path_buf(),
+    );
+    let effective_input = if routing.no_package {
+        match super::stage_no_package_source(&input, &scratch) {
+            Ok(staged) => staged,
+            Err(diag) => {
+                drop(isolated_scratch);
+                crate::package::build_recipe::report_and_exit_mode(
+                    std::slice::from_ref(&*diag),
+                    locale_pack.as_ref(),
+                    diagnostic_mode,
+                );
+            }
+        }
+    } else {
+        input.clone()
+    };
+    let layout = match super::cmd::discover_build_layout(&effective_input, &scratch) {
+        Ok(layout) => layout,
+        Err(diag) => {
+            drop(isolated_scratch);
+            crate::package::build_recipe::report_and_exit_mode(
+                std::slice::from_ref(&*diag),
+                locale_pack.as_ref(),
+                diagnostic_mode,
+            );
+        }
+    };
+    let program = match build_ts_program(&config, &effective_input, &layout) {
         Ok(program) => program,
-        Err(diagnostics) => crate::package::build_recipe::report_and_exit_mode(
-            &diagnostics,
-            locale_pack.as_ref(),
-            diagnostic_mode,
-        ),
+        Err(mut diagnostics) => {
+            if routing.no_package {
+                super::remap_staged_diagnostic_paths(&mut diagnostics, &effective_input, &input);
+            }
+            drop(isolated_scratch);
+            crate::package::build_recipe::report_and_exit_mode(
+                &diagnostics,
+                locale_pack.as_ref(),
+                diagnostic_mode,
+            );
+        }
     };
-    match run_ts_program(&program, program_args) {
+    let result = run_ts_program(&program, program_args);
+    drop(isolated_scratch);
+    match result {
         Ok(status) => std::process::exit(exit_code_of(status)),
         Err(diag) => crate::package::build_recipe::report_and_exit_mode(
             std::slice::from_ref(&diag),

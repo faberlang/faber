@@ -43,10 +43,9 @@ pub struct EmitArgs {
     #[arg(short = 't', long = "target", value_enum, default_value_t = FaberCliTarget::HirRust)]
     pub target: FaberCliTarget,
 
-    /// Request package mode instead of relying only on target/input autodetection.
-    /// Some targets, notably Faber source re-emission, refuse package input.
-    #[arg(long)]
-    pub package: bool,
+    /// Package vs single-file routing override; neither flag keeps automatic detection.
+    #[command(flatten)]
+    pub routing: super::PackageRoutingArgs,
 
     /// Run the target's external formatter after emission; requires an installed supported tool.
     /// Binary targets can refuse this option, and reflection output bypasses text postprocessing.

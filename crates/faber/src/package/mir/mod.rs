@@ -1122,7 +1122,7 @@ pub(crate) struct AdmittedDeviceSession {
     /// reports none. The placement policy reads this instead of live session statistics.
     min_budget_bytes: u64,
     /// The number of partitions the opened device spans (at least one).
-    partition_count: usize,
+    pub(crate) partition_count: usize,
     /// Whether the program's kernels are deterministic (`--deterministic`
     /// or `[device] deterministic = true`): bit-reproducible on this target.
     /// Off, they are checked within the tolerance bound.

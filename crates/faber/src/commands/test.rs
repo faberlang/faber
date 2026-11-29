@@ -77,6 +77,8 @@ struct TestRunOptions {
     /// CPU device worker count: CLI `--threads` overrides manifest `[device] threads`.
     /// `None` delegates to the runtime default; only the CPU session consumes this value.
     cpu_workers: Option<std::num::NonZeroU32>,
+    /// CPU device logical partition count: CLI `--partitions`; `None` defaults to 1.
+    cpu_partitions: Option<std::num::NonZeroU32>,
     /// Expanded diagnostics by default, or the compact renderer requested by the CLI.
     diagnostic_mode: radix::services::DiagnosticMode,
     /// Optional diagnostic-language pack; `None` uses the renderer's default, not source locale.
@@ -156,13 +158,18 @@ pub(super) fn cmd_test(args: &TestArgs) {
     }
 
     // `--device` > manifest `[device] device` > `auto`, the same precedence as
-    // `faber run`. Reject unsupported explicit GPU selections before inventory or execution;
-    // CPU session routing is decided only after the input's package shape is known.
-    let selection = match package::resolve_device_selection(args.device, &input_path) {
-        Ok(selection) => selection,
-        Err(diag) => {
-            eprintln!("error: {}", diag.message);
-            exit_status::exit_for_diagnostic(&diag);
+    // `faber run`. Under `--no-package`, skip manifest discovery and resolve only
+    // from CLI flags so a nearby manifest cannot override single-file testing.
+    let selection = if args.routing.no_package {
+        args.device
+            .map_or(DeviceSelection::Auto, package::DeviceChoice::selection)
+    } else {
+        match package::resolve_device_selection(args.device, &input_path) {
+            Ok(selection) => selection,
+            Err(diag) => {
+                eprintln!("error: {}", diag.message);
+                exit_status::exit_for_diagnostic(&diag);
+            }
         }
     };
     if let Some(message) = device_selection_refusal(selection) {
@@ -171,14 +178,52 @@ pub(super) fn cmd_test(args: &TestArgs) {
     }
     // Resolve worker counts before constructing a session so an inapplicable `--threads` is
     // rejected rather than silently ignored on a non-CPU route.
-    let cpu_workers = match package::resolve_cpu_threads(args.threads, selection, &input_path) {
-        Ok(workers) => workers,
-        Err(diag) => {
-            eprintln!("error: {}", diag.message);
-            exit_status::exit_for_diagnostic(&diag);
+    let cpu_workers = if args.routing.no_package {
+        if let Some(threads) = args.threads {
+            if selection != DeviceSelection::Cpu {
+                eprintln!("error: `--threads` requires `--device cpu`");
+                exit_status::exit_usage();
+            }
+            std::num::NonZeroU32::new(threads)
+        } else {
+            None
+        }
+    } else {
+        match package::resolve_cpu_threads(args.threads, selection, &input_path) {
+            Ok(workers) => workers,
+            Err(diag) => {
+                eprintln!("error: {}", diag.message);
+                exit_status::exit_for_diagnostic(&diag);
+            }
         }
     };
-    let input_route = package::test_input_route(&input_path, args.no_package);
+    if let Some(message) = partition_selection_refusal(args.partitions, selection) {
+        eprintln!("{message}");
+        exit_status::exit_usage();
+    }
+    let cpu_partitions = args.partitions.and_then(std::num::NonZeroU32::new);
+    if args.routing.no_package
+        && (input_path.is_dir()
+            || input_path
+                .file_name()
+                .is_some_and(|name| name == "faber.toml")
+            || !matches!(
+                input_path.extension().and_then(std::ffi::OsStr::to_str),
+                Some("fab" | "proba")
+            ))
+    {
+        eprintln!(
+            "error: `test --no-package` requires a single `.fab` or `.proba` source file, not a directory or manifest"
+        );
+        exit_status::exit_usage();
+    }
+    let input_route = if args.routing.package {
+        package::TestInputRoute::Package
+    } else if args.routing.no_package {
+        package::TestInputRoute::SingleFile
+    } else {
+        package::test_input_route(&input_path, false)
+    };
     let cpu_session = selection == DeviceSelection::Cpu;
 
     let mut filters = args.filter_flag.clone();
@@ -199,6 +244,7 @@ pub(super) fn cmd_test(args: &TestArgs) {
         default_timeout_secs: args.test_timeout,
         cpu_session,
         cpu_workers,
+        cpu_partitions,
         diagnostic_mode: if args.diagnostics.no_diagnostics {
             radix::services::DiagnosticMode::Normal
         } else {
@@ -225,30 +271,55 @@ pub(super) fn cmd_test(args: &TestArgs) {
     // Preserve the manifest selection (including its implicit FHIR default); only an input with no
     // manifest receives the executed-route FMIR default. A placeholder HIR target would wrongly
     // reject a package whose lane requires a MIR-backed target before it reaches the interpreter.
-    let analysis_target = match package::executed_lane_analysis_target(
-        &package::product_locale_base(),
-        &input_path,
-    ) {
-        Ok(target) => target,
-        Err(diag) => {
-            eprintln!("error: {}", diag.message);
-            exit_status::exit_for_diagnostic(&diag);
+    let analysis_target = if args.routing.no_package {
+        radix::module::codegen::Target::from_spelling("fmir")
+            .unwrap_or_else(|| package::product_locale_base().target)
+    } else {
+        match package::executed_lane_analysis_target(&package::product_locale_base(), &input_path) {
+            Ok(target) => target,
+            Err(diag) => {
+                eprintln!("error: {}", diag.message);
+                exit_status::exit_for_diagnostic(&diag);
+            }
         }
     };
-    let (config, diagnostics_locale_pack) = match package::config_with_locale(
-        analysis_target,
-        &input_path,
-        args.source.locale.as_deref(),
-        args.diagnostics.diagnostics_locale.as_deref(),
-    ) {
-        Ok((config, locale_pack)) => (
-            args.kernel
-                .apply_to_config(config.with_warn_policy(warn_policy), &input_path),
-            locale_pack,
-        ),
-        Err(diag) => {
-            eprintln!("error: {}", diag.message);
-            exit_status::exit_for_diagnostic(&diag);
+    let (config, diagnostics_locale_pack) = if args.routing.no_package {
+        let (config, diag_pack) = match package::no_package_config_with_locale(
+            analysis_target,
+            args.source.locale.as_deref(),
+            args.diagnostics.diagnostics_locale.as_deref(),
+        ) {
+            Ok(resolved) => resolved,
+            Err(diag) => {
+                eprintln!("error: {}", diag.message);
+                exit_status::exit_for_diagnostic(&diag);
+            }
+        };
+        let kernel = package::KernelPolicy {
+            device_mode: args.kernel.device_mode.to_compiler(),
+            safe: args.kernel.safe,
+            deterministic: args.kernel.deterministic,
+        };
+        (
+            kernel.apply(config.with_warn_policy(warn_policy), None),
+            diag_pack,
+        )
+    } else {
+        match package::config_with_locale(
+            analysis_target,
+            &input_path,
+            args.source.locale.as_deref(),
+            args.diagnostics.diagnostics_locale.as_deref(),
+        ) {
+            Ok((config, locale_pack)) => (
+                args.kernel
+                    .apply_to_config(config.with_warn_policy(warn_policy), &input_path),
+                locale_pack,
+            ),
+            Err(diag) => {
+                eprintln!("error: {}", diag.message);
+                exit_status::exit_for_diagnostic(&diag);
+            }
         }
     };
     options.diagnostics_locale_pack = diagnostics_locale_pack;
@@ -298,6 +369,18 @@ pub(super) fn cmd_test(args: &TestArgs) {
 
     print_report(&report, args.nocapture, args.json, &metadata, args.list);
     std::process::exit(i32::from(!report.success()));
+}
+
+/// Refuse `--partitions` when `faber test` is not running on `--device cpu`.
+pub(crate) fn partition_selection_refusal(
+    partitions: Option<u32>,
+    selection: DeviceSelection,
+) -> Option<String> {
+    if partitions.is_some() && selection != DeviceSelection::Cpu {
+        Some("error: `faber test --partitions` is valid only with `--device cpu`".to_owned())
+    } else {
+        None
+    }
 }
 
 /// The fail-closed message for a device selection `faber test` does not serve, or `None` for
@@ -462,6 +545,7 @@ fn run_source_with_options(
             lowered: &lowered,
             workers: options.cpu_workers,
             deterministic_kernels: session.config.deterministic_kernels,
+            partitions: options.cpu_partitions.unwrap_or(std::num::NonZeroU32::MIN),
         }
     } else {
         CaseDeviceSession::Absent
@@ -816,6 +900,7 @@ fn run_package_test_unit_with_options(
                         lowered,
                         workers: options.cpu_workers,
                         deterministic_kernels: config.deterministic_kernels,
+                        partitions: options.cpu_partitions.unwrap_or(std::num::NonZeroU32::MIN),
                     },
                 )
             },

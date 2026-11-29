@@ -1171,6 +1171,8 @@ pub enum CaseDeviceSession<'a, 'mir> {
         workers: Option<std::num::NonZeroU32>,
         /// Enforce deterministic kernel lowering (`--deterministic` or manifest default).
         deterministic_kernels: bool,
+        /// Logical CPU partition count (default 1).
+        partitions: std::num::NonZeroU32,
     },
 }
 
@@ -1230,12 +1232,13 @@ fn emit_test_case(
             lowered,
             workers,
             deterministic_kernels,
+            partitions,
         } if has_kernels && crate::package::mir::lowered_declares_kernels(lowered) => {
-            Some((input, lowered, workers, *deterministic_kernels))
+            Some((input, lowered, workers, *deterministic_kernels, *partitions))
         }
         _ => None,
     };
-    let Some((input, lowered, workers, deterministic_kernels)) = session_kernels else {
+    let Some((input, lowered, workers, deterministic_kernels, partitions)) = session_kernels else {
         // Host tensors over the bridge with no session; a kernel call stays a named refusal.
         install_host_tensors_with_record_specs(
             validated,
@@ -1260,16 +1263,7 @@ fn emit_test_case(
             .collect::<Vec<_>>()
             .join("; ")
     };
-    let workers = workers.or_else(crate::package::mir::default_cpu_workers);
-    let shape = CpuDeviceShape {
-        workers,
-        partitions: std::num::NonZeroU32::MIN,
-    };
-    let mut registry = crate::package::mir::cpu_device_registry(workers);
-    let mut admitted =
-        crate::package::mir::open_device_session(input, DeviceSelection::Cpu, &mut registry, shape)
-            .map_err(diagnostics_text)?;
-    admitted.deterministic_kernels = deterministic_kernels;
+    let admitted = open_case_cpu_session(input, *workers, partitions, deterministic_kernels)?;
     let dispatcher = crate::package::mir::session_dispatcher(input, admitted, lowered, validated)
         .map_err(diagnostics_text)?;
     let targets = dispatcher
@@ -1308,6 +1302,34 @@ fn emit_test_case(
     );
     radix_mir_clif::emit_jit_function(validated, interner, &symbols, Some(&device_route), function)
         .map_err(refusal)
+}
+
+/// Admit a fresh CPU device session for a `faber test` case with the requested worker count,
+/// logical partition count, and determinism policy.
+pub(crate) fn open_case_cpu_session(
+    input: &Path,
+    workers: Option<std::num::NonZeroU32>,
+    partitions: std::num::NonZeroU32,
+    deterministic_kernels: bool,
+) -> Result<crate::package::mir::AdmittedDeviceSession, String> {
+    let diagnostics_text = |diagnostics: Vec<Diagnostic>| {
+        diagnostics
+            .iter()
+            .map(|diagnostic| diagnostic.message.clone())
+            .collect::<Vec<_>>()
+            .join("; ")
+    };
+    let workers = workers.or_else(crate::package::mir::default_cpu_workers);
+    let shape = CpuDeviceShape {
+        workers,
+        partitions,
+    };
+    let mut registry = crate::package::mir::cpu_device_registry(workers);
+    let mut admitted =
+        crate::package::mir::open_device_session(input, DeviceSelection::Cpu, &mut registry, shape)
+            .map_err(diagnostics_text)?;
+    admitted.deterministic_kernels = deterministic_kernels;
+    Ok(admitted)
 }
 
 /// Render one Cranelift emission refusal with the driver's codegen envelope.

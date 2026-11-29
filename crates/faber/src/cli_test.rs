@@ -480,7 +480,7 @@ fn cli_parses_build_output_and_mode_flags() {
         panic!("expected build subcommand");
     };
     assert_eq!(args.out_dir, Some(std::path::PathBuf::from("dist")));
-    assert!(args.package);
+    assert!(args.routing.package);
     assert!(args.release);
     assert!(args.format);
     assert!(args.linter);
@@ -818,7 +818,7 @@ fn cli_parses_check_flags_and_multiple_inputs() {
     };
     assert!(args.diagnostics.no_diagnostics);
     assert!(args.permissive);
-    assert!(args.package);
+    assert!(args.routing.package);
     assert_eq!(args.input, vec!["main.fab", "other.fab"]);
 
     assert!(

@@ -71,21 +71,30 @@ fn compile_jit(
     locale: Option<&str>,
     diagnostics_locale: Option<&str>,
     kernel: crate::package::KernelPolicy,
+    routing: crate::package::HostRunRouting,
 ) -> JitCompile {
     let target = Target::MirClif;
-    let is_package = use_package_compiler_with_locale(target, input, false, locale);
+    let is_package = !routing.no_package
+        && use_package_compiler_with_locale(target, input, routing.package, locale);
     let input_path: PathBuf = if is_package {
         crate::package::absolutize_path(input)
     } else {
         input.to_path_buf()
     };
-    let (config, locale_pack) =
-        match crate::package::config_with_locale(target, &input_path, locale, diagnostics_locale) {
-            Ok(pair) => pair,
-            Err(diagnostic) => return JitCompile::ConfigFailed(diagnostic),
-        };
+    let resolved = if routing.no_package {
+        crate::package::no_package_config_with_locale(target, locale, diagnostics_locale)
+    } else {
+        crate::package::config_with_locale(target, &input_path, locale, diagnostics_locale)
+    };
+    let (config, locale_pack) = match resolved {
+        Ok(pair) => pair,
+        Err(diagnostic) => return JitCompile::ConfigFailed(diagnostic),
+    };
     let config = kernel
-        .apply(config, Some(&input_path))
+        .apply(
+            config,
+            (!routing.no_package).then_some(input_path.as_path()),
+        )
         .with_clif_engine(ClifEngine::Jit(ClifRuntimeTable::new(
             faber_rt_clif::runtime_symbols(),
         )));
@@ -185,12 +194,41 @@ pub fn cmd_run_clif_jit(
     selection: radix::program::mir::DeviceSelection,
     shape: crate::package::mir::CpuDeviceShape,
     package_prep: bool,
+    routing: crate::package::HostRunRouting,
     program_args: &[String],
     diagnostic_mode: radix::services::DiagnosticMode,
 ) {
+    let isolated_scratch = if routing.no_package {
+        Some(
+            tempfile::Builder::new()
+                .prefix("faber-run-clif-")
+                .tempdir()
+                .unwrap_or_else(|error| {
+                    eprintln!("error: could not create JIT run scratch directory: {error}");
+                    crate::exit_status::exit_cant_create();
+                }),
+        )
+    } else {
+        None
+    };
+    let effective_input = if let Some(dir) = isolated_scratch.as_ref() {
+        match crate::package::stage_no_package_source(input, dir.path()) {
+            Ok(staged) => staged,
+            Err(diag) => {
+                drop(isolated_scratch);
+                crate::package::build_recipe::report_and_exit_mode(
+                    std::slice::from_ref(&*diag),
+                    None,
+                    diagnostic_mode,
+                );
+            }
+        }
+    } else {
+        input.to_path_buf()
+    };
     exit_with_cli_help_if_requested(
         analysis.as_ref().map(|(config, _)| config),
-        input,
+        &effective_input,
         program_args,
     );
     // Kernel packages use the device-session bridge route. Kernel-free tensor programs use the
@@ -205,14 +243,37 @@ pub fn cmd_run_clif_jit(
             shape,
             package_prep,
         },
-        input,
+        &effective_input,
         program_args,
     )
     .is_err()
     {
+        drop(isolated_scratch);
         return;
     }
-    match compile_jit(input, locale, diagnostics_locale, kernel) {
+    let mut compiled = compile_jit(
+        &effective_input,
+        locale,
+        diagnostics_locale,
+        kernel,
+        routing,
+    );
+    if routing.no_package {
+        match &mut compiled {
+            JitCompile::ConfigFailed(diagnostic) => {
+                crate::package::remap_staged_diagnostic_paths(
+                    std::slice::from_mut(&mut **diagnostic),
+                    &effective_input,
+                    input,
+                );
+            }
+            JitCompile::Declined { diagnostics, .. } | JitCompile::Accepted { diagnostics, .. } => {
+                crate::package::remap_staged_diagnostic_paths(diagnostics, &effective_input, input);
+            }
+        }
+    }
+    drop(isolated_scratch);
+    match compiled {
         JitCompile::ConfigFailed(diagnostic) => crate::package::build_recipe::report_and_exit_mode(
             std::slice::from_ref(&*diagnostic),
             None,
@@ -329,18 +390,82 @@ pub fn run_default_engine_or_decline(
     locale: Option<&str>,
     diagnostics_locale: Option<&str>,
     kernel: crate::package::KernelPolicy,
+    routing: crate::package::HostRunRouting,
     program_args: &[String],
     note: bool,
     kernels: Option<&KernelRouting<'_>>,
 ) -> DefaultDecline {
-    exit_with_cli_help_if_requested(kernels.map(|routing| routing.config), input, program_args);
-    if let Some(routing) = kernels
-        && let Err(decline) =
-            try_kernel_route(KernelEntry::Default { routing, note }, input, program_args)
+    let isolated_scratch = if routing.no_package {
+        match tempfile::Builder::new().prefix("faber-run-clif-").tempdir() {
+            Ok(dir) => Some(dir),
+            Err(error) => {
+                return DefaultDecline::Refused(vec![
+                    Diagnostic::io_error(input, &error)
+                        .with_code("IO001")
+                        .with_arg("issue", "source_stage_failed"),
+                ]);
+            }
+        }
+    } else {
+        None
+    };
+    let effective_input = if let Some(dir) = isolated_scratch.as_ref() {
+        match crate::package::stage_no_package_source(input, dir.path()) {
+            Ok(staged) => staged,
+            Err(diag) => {
+                drop(isolated_scratch);
+                return DefaultDecline::Refused(vec![*diag]);
+            }
+        }
+    } else {
+        input.to_path_buf()
+    };
+    exit_with_cli_help_if_requested(
+        kernels.map(|routing| routing.config),
+        &effective_input,
+        program_args,
+    );
+    if let Some(kernel_routing) = kernels
+        && let Err(mut decline) = try_kernel_route(
+            KernelEntry::Default {
+                routing: kernel_routing,
+                note,
+            },
+            &effective_input,
+            program_args,
+        )
     {
+        if routing.no_package
+            && let DefaultDecline::Refused(diagnostics) = &mut decline
+        {
+            crate::package::remap_staged_diagnostic_paths(diagnostics, &effective_input, input);
+        }
+        drop(isolated_scratch);
         return decline;
     }
-    let (diagnostics, locale_pack) = match compile_jit(input, locale, diagnostics_locale, kernel) {
+    let mut compiled = compile_jit(
+        &effective_input,
+        locale,
+        diagnostics_locale,
+        kernel,
+        routing,
+    );
+    if routing.no_package {
+        match &mut compiled {
+            JitCompile::ConfigFailed(diagnostic) => {
+                crate::package::remap_staged_diagnostic_paths(
+                    std::slice::from_mut(&mut **diagnostic),
+                    &effective_input,
+                    input,
+                );
+            }
+            JitCompile::Declined { diagnostics, .. } | JitCompile::Accepted { diagnostics, .. } => {
+                crate::package::remap_staged_diagnostic_paths(diagnostics, &effective_input, input);
+            }
+        }
+    }
+    drop(isolated_scratch);
+    let (diagnostics, locale_pack) = match compiled {
         JitCompile::Accepted { image, .. } => {
             eprintln!("engine: clif-jit");
             if note {

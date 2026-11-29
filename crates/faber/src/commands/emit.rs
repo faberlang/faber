@@ -87,6 +87,7 @@ pub fn cmd_emit_faber(
     linter: bool,
     warn_policy: &radix::module::driver::WarnPolicy,
     kernel: faber_cli::package::KernelPolicy,
+    no_package: bool,
 ) {
     if command.package {
         eprintln!("error: package Faber emit is not supported; use single-file input");
@@ -95,7 +96,15 @@ pub fn cmd_emit_faber(
 
     // The `faber` re-emission target is not an emitted host target, so dispatch
     // has already refused `--threads` for it.
-    cmd_emit_with_locale(command, None, format, linter, warn_policy, kernel);
+    cmd_emit_with_locale(
+        command,
+        None,
+        format,
+        linter,
+        warn_policy,
+        kernel,
+        no_package,
+    );
 }
 
 /// Emit a single-unit postcard FHIR artifact without entering package emission.
@@ -108,6 +117,7 @@ pub fn cmd_emit_fhir(
     command: EmitCommand,
     warn_policy: &radix::module::driver::WarnPolicy,
     kernel: faber_cli::package::KernelPolicy,
+    no_package: bool,
 ) {
     use std::path::PathBuf;
 
@@ -132,8 +142,9 @@ pub fn cmd_emit_fhir(
         faber_cli::exit_status::exit_no_input();
     });
 
+    let locale_input: &[String] = if no_package { &[] } else { &command.input };
     let code_pack = match faber_cli::package::locale_pack_for_emit_with_diagnostic(
-        &command.input,
+        locale_input,
         command.locale.as_deref(),
     ) {
         Ok(pack) => pack,
@@ -142,7 +153,7 @@ pub fn cmd_emit_fhir(
     let diagnostic_pack = match command.diagnostics_locale.as_deref() {
         Some(locale) => {
             match faber_cli::package::locale_pack_for_emit_with_diagnostic(
-                &command.input,
+                locale_input,
                 Some(locale),
             ) {
                 Ok(pack) => pack,
@@ -168,7 +179,7 @@ pub fn cmd_emit_fhir(
         emit_locale_base()
             .with_target(radix::Target::HirFhir)
             .with_warn_policy(warn_policy.clone()),
-        Some(&input_path),
+        (!no_package).then_some(input_path.as_path()),
     );
     let config = match code_pack {
         Some(pack) if command.locale.is_some() => locale_base.with_resolved_locale_pack(pack),
@@ -213,6 +224,7 @@ pub fn cmd_emit_fhir(
     _command: EmitCommand,
     _warn_policy: &radix::module::driver::WarnPolicy,
     _kernel: faber_cli::package::KernelPolicy,
+    _no_package: bool,
 ) {
     faber_cli::package::target_gate::exit_target_not_in_this_build(Target::HirFhir);
 }
@@ -340,6 +352,7 @@ pub(super) fn config_with_library_bindings(
 /// maps. Any such diagnostic clears the compiled output, preventing partial bindings from escaping.
 fn compile_wgsl_with_library_bindings(
     command: &EmitCommand,
+    input: &[String],
     code_pack: Option<&radix::module::locale::LocalePack>,
     locale_base: &radix::module::driver::Config,
 ) -> radix::CompileResult {
@@ -353,7 +366,7 @@ fn compile_wgsl_with_library_bindings(
         merged
     };
     let mut result = radix::services::compile_cli_input_with_library_bindings(
-        &command.input,
+        input,
         command.package,
         command.target,
         code_pack,
@@ -376,18 +389,63 @@ fn compile_regular_single_file_emit(
     threads: Option<u32>,
     code_pack: Option<&radix::module::locale::LocalePack>,
     locale_base: &radix::module::Config,
+    no_package: bool,
 ) -> radix::CompileResult {
+    // Under `--no-package`, stage a path-backed source file into an isolated per-invocation
+    // temporary directory so the CLI input compiler cannot discover sibling modules or ancestor
+    // manifests.
+    let mut isolated_scratch = None;
+    let mut staged_input = None;
+    let mut staged_pair = None;
+    if no_package
+        && let Some(first) = command.input.first()
+        && !first.is_empty()
+        && first != "-"
+    {
+        let scratch = match tempfile::Builder::new()
+            .prefix("faber-emit-single-")
+            .tempdir()
+        {
+            Ok(dir) => dir,
+            Err(error) => {
+                return radix::CompileResult {
+                    output: None,
+                    diagnostics: vec![
+                        radix::module::diagnostics::Diagnostic::io_error(Path::new(first), &error)
+                            .with_code("IO001")
+                            .with_arg("issue", "source_stage_failed"),
+                    ],
+                };
+            }
+        };
+        let staged =
+            match faber_cli::package::stage_no_package_source(Path::new(first), scratch.path()) {
+                Ok(path) => path,
+                Err(diag) => {
+                    drop(scratch);
+                    return radix::CompileResult {
+                        output: None,
+                        diagnostics: vec![*diag],
+                    };
+                }
+            };
+        staged_input = Some(vec![staged.display().to_string()]);
+        staged_pair = Some((staged, std::path::PathBuf::from(first)));
+        isolated_scratch = Some(scratch);
+    }
+    let effective_input: &[String] = staged_input.as_deref().unwrap_or(&command.input);
+
     // A fixed count bakes into the emitted host targets; the dispatch has
     // already refused `--threads` for every other target. Without the flag the
     // target keeps its existing worker policy, so this lane is unchanged.
     let host_worker_count = threads
         .and_then(std::num::NonZeroU32::new)
         .map(radix::module::driver::HostWorkerCount::Fixed);
-    let result = if command.target == radix::module::codegen::Target::MirWgsl {
-        compile_wgsl_with_library_bindings(command, code_pack, locale_base)
+    let mut result = if command.target == radix::module::codegen::Target::MirWgsl {
+        compile_wgsl_with_library_bindings(command, effective_input, code_pack, locale_base)
     } else if let Some(host_worker_count) = host_worker_count {
         radix::services::compile_cli_input_with_host_workers(
-            &command.input,
+            effective_input,
             command.package,
             command.target,
             code_pack,
@@ -398,7 +456,7 @@ fn compile_regular_single_file_emit(
         )
     } else {
         radix::services::compile_cli_input_with_locale_pack(
-            &command.input,
+            effective_input,
             command.package,
             command.target,
             code_pack,
@@ -407,7 +465,23 @@ fn compile_regular_single_file_emit(
             Some(locale_base),
         )
     };
-    retry_single_file_via_package_analysis(PackageAnalysisRetry::from(command), code_pack, result)
+    if let Some((staged, original)) = staged_pair.as_ref() {
+        faber_cli::package::remap_staged_diagnostic_paths(
+            &mut result.diagnostics,
+            staged,
+            original,
+        );
+    }
+    drop(isolated_scratch);
+    if no_package {
+        result
+    } else {
+        retry_single_file_via_package_analysis(
+            PackageAnalysisRetry::from(command),
+            code_pack,
+            result,
+        )
+    }
 }
 
 /// Build the single-file emitter's locale-loader base without reading source.
@@ -446,6 +520,7 @@ pub fn cmd_emit_with_locale(
     linter: bool,
     warn_policy: &radix::module::driver::WarnPolicy,
     kernel: faber_cli::package::KernelPolicy,
+    no_package: bool,
 ) {
     if command.target == radix::Target::MirEvm && (format || linter) {
         eprintln!("error: evm emits binary bytecode; format and linter options are unsupported");
@@ -462,17 +537,22 @@ pub fn cmd_emit_with_locale(
     // config hands the compile lane the product's pack sources — the embedded
     // reader packs serve a declared frontmatter locale on an installed binary
     // with no workspace `locale/` tree.
-    let input_path = command
-        .input
-        .first()
-        .filter(|first| !first.is_empty() && first.as_str() != "-")
-        .map(Path::new);
+    let input_path = if no_package {
+        None
+    } else {
+        command
+            .input
+            .first()
+            .filter(|first| !first.is_empty() && first.as_str() != "-")
+            .map(Path::new)
+    };
     let locale_base = kernel.apply(
         emit_locale_base().with_warn_policy(warn_policy.clone()),
         input_path,
     );
+    let locale_input: &[String] = if no_package { &[] } else { &command.input };
     let code_pack = match faber_cli::package::locale_pack_for_emit_with_diagnostic(
-        &command.input,
+        locale_input,
         command.locale.as_deref(),
     ) {
         Ok(pack) => pack,
@@ -481,7 +561,7 @@ pub fn cmd_emit_with_locale(
     let diagnostic_pack = match command.diagnostics_locale.as_deref() {
         Some(locale) => {
             match faber_cli::package::locale_pack_for_emit_with_diagnostic(
-                &command.input,
+                locale_input,
                 Some(locale),
             ) {
                 Ok(pack) => pack,
@@ -507,7 +587,13 @@ pub fn cmd_emit_with_locale(
             diagnostics: vec![diagnostic],
         }
     } else {
-        compile_regular_single_file_emit(&command, threads, code_pack.as_ref(), &locale_base)
+        compile_regular_single_file_emit(
+            &command,
+            threads,
+            code_pack.as_ref(),
+            &locale_base,
+            no_package,
+        )
     };
 
     faber_cli::postprocess::print_diagnostics(

@@ -102,6 +102,23 @@ pub(super) fn cmd_run(args: &RunArgs) {
     // Package discovery and execution require absolute inputs; resolve the
     // caller-relative path before any route selection or package handoff.
     let input_path = package::absolutize_path(&args.path);
+    if args.routing.no_package {
+        if input_path.is_dir()
+            || input_path
+                .file_name()
+                .is_some_and(|name| name == "faber.toml")
+            || input_path
+                .extension()
+                .and_then(std::ffi::OsStr::to_str)
+                .is_some_and(|ext| ext == "scena" || ext == "fmir")
+            || super::archive::is_zip_archive(&input_path)
+        {
+            eprintln!(
+                "error: `run --no-package` requires a single source file, not a package directory, manifest, archive, or image"
+            );
+            exit_status::exit_usage();
+        }
+    }
     if let Some(message) = fmir_image_input_error(&input_path) {
         eprintln!("error: {message}");
         exit_status::exit_usage();
@@ -109,14 +126,16 @@ pub(super) fn cmd_run(args: &RunArgs) {
     if let Some(message) = locale_without_package_error(
         args.source.locale.as_deref(),
         &[args.path.display().to_string()],
-        false,
+        args.routing.package,
     ) {
         eprintln!("error: {message}");
         exit_status::exit_usage();
     }
-    // Resolve and validate the package's transfer policy at the CLI boundary. Dispatch still uses
-    // its existing path; the resolved value is the configuration building block for streaming.
-    let stream_chunk_bytes =
+    // Resolve and validate the package's transfer policy at the CLI boundary. Under `--no-package`,
+    // skip manifest discovery and use only the CLI value.
+    let stream_chunk_bytes = if args.routing.no_package {
+        args.stream_chunk_bytes.and_then(std::num::NonZeroU64::new)
+    } else {
         match package::resolve_stream_chunk_bytes(args.stream_chunk_bytes, &input_path) {
             Ok(bytes) => bytes,
             Err(diagnostic) => {
@@ -133,7 +152,8 @@ pub(super) fn cmd_run(args: &RunArgs) {
                 );
                 std::process::exit(status);
             }
-        };
+        }
+    };
 
     // Explicit compiled targets own dispatch and do not return. Name them before handing off.
     match args.target {
@@ -154,6 +174,7 @@ pub(super) fn cmd_run(args: &RunArgs) {
             args.source.locale.as_deref(),
             args.diagnostics.diagnostics_locale.as_deref(),
             args.kernel.device_mode.to_compiler(),
+            args.routing.no_package,
         )
         .ok()
         .and_then(|(_, pack)| pack),
@@ -197,6 +218,10 @@ pub(super) fn cmd_run(args: &RunArgs) {
         safe: args.kernel.safe,
         deterministic: args.kernel.deterministic,
     };
+    let host_routing = package::HostRunRouting {
+        package: args.routing.package,
+        no_package: args.routing.no_package,
+    };
     // `Some` names an interpreter landing that is refused before execution; `None` is the oracle
     // (`--device interpreter`), or a failure the interpreter route reports itself.
     let fallback = match args.target {
@@ -209,6 +234,7 @@ pub(super) fn cmd_run(args: &RunArgs) {
             args.diagnostics.diagnostics_locale.as_deref(),
             kernel,
             emitted_workers,
+            host_routing,
             &args.args,
             diagnostic_mode,
         ),
@@ -218,6 +244,7 @@ pub(super) fn cmd_run(args: &RunArgs) {
             args.diagnostics.diagnostics_locale.as_deref(),
             kernel,
             emitted_workers,
+            host_routing,
             &args.args,
             diagnostic_mode,
         ),
@@ -227,6 +254,7 @@ pub(super) fn cmd_run(args: &RunArgs) {
             args.diagnostics.diagnostics_locale.as_deref(),
             kernel,
             emitted_workers,
+            host_routing,
             &args.args,
             diagnostic_mode,
         ),
@@ -237,6 +265,7 @@ pub(super) fn cmd_run(args: &RunArgs) {
             args.diagnostics.diagnostics_locale.as_deref(),
             kernel,
             emitted_workers,
+            host_routing,
             &args.args,
             diagnostic_mode,
         ),
@@ -254,6 +283,7 @@ pub(super) fn cmd_run(args: &RunArgs) {
             args.diagnostics.diagnostics_locale.as_deref(),
             kernel,
             emitted_workers,
+            host_routing,
             &args.args,
             diagnostic_mode,
         ),
@@ -289,12 +319,21 @@ pub(super) fn cmd_run(args: &RunArgs) {
                     args.source.locale.as_deref(),
                     args.diagnostics.diagnostics_locale.as_deref(),
                     kernel.device_mode,
+                    args.routing.no_package,
                 )
                 .ok()
-                .map(|(config, pack)| (kernel.apply(config, Some(&input_path)), pack)),
+                .map(|(config, pack)| {
+                    let path_for_manifest =
+                        (!args.routing.no_package).then_some(input_path.as_path());
+                    (kernel.apply(config, path_for_manifest), pack)
+                }),
                 selection,
                 cpu_device_shape(&args, workers),
-                package_prep_reason(&input_path, args.source.locale.as_deref()).is_some(),
+                !args.routing.no_package
+                    && (args.routing.package
+                        || package_prep_reason(&input_path, args.source.locale.as_deref())
+                            .is_some()),
+                host_routing,
                 &args.args,
                 diagnostic_mode,
             );
@@ -359,6 +398,7 @@ pub(super) fn cmd_run(args: &RunArgs) {
                 safe: args.kernel.safe,
                 deterministic: args.kernel.deterministic,
                 stream_chunk_bytes,
+                no_package: args.routing.no_package,
             },
             selection,
             cpu_device_shape(&args, workers),
@@ -366,6 +406,7 @@ pub(super) fn cmd_run(args: &RunArgs) {
             args.stats_file.as_ref(),
             diagnostic_mode,
             "interpreter",
+            args.routing,
         );
     }
     #[cfg(not(feature = "interpreter"))]
@@ -405,10 +446,13 @@ fn default_engine_route(
     diagnostic_mode: radix::services::DiagnosticMode,
 ) -> Option<faber_cli::engine_route::HostFallback> {
     use faber_cli::engine_route::HostFallback;
-    let stream_chunk_bytes =
+    let stream_chunk_bytes = if args.routing.no_package {
+        args.stream_chunk_bytes.and_then(std::num::NonZeroU64::new)
+    } else {
         package::resolve_stream_chunk_bytes(args.stream_chunk_bytes, input_path)
             .ok()
-            .flatten();
+            .flatten()
+    };
     // Route-resolution failures stay with the interpreter path so its normal reporting owns them.
     let Ok((selection, workers)) = resolve_route_options(args, input_path) else {
         return None;
@@ -441,6 +485,7 @@ fn default_engine_route(
                 safe: args.kernel.safe,
                 deterministic: args.kernel.deterministic,
                 stream_chunk_bytes,
+                no_package: args.routing.no_package,
             },
         ) {
             Ok(pair) => pair,
@@ -574,7 +619,14 @@ fn default_engine_route(
             config: &config,
             selection,
             shape: cpu_device_shape(args, workers),
-            package_prep: package_prep_reason(input_path, args.source.locale.as_deref()),
+            package_prep: if args.routing.no_package {
+                None
+            } else if args.routing.package {
+                package_prep_reason(input_path, args.source.locale.as_deref())
+                    .or(Some(faber_cli::engine_route::HostFallback::FileImports))
+            } else {
+                package_prep_reason(input_path, args.source.locale.as_deref())
+            },
             rendering: &rendering,
             stats: stats_requested,
             #[cfg(feature = "device-runtime")]
@@ -585,11 +637,16 @@ fn default_engine_route(
             safe: args.kernel.safe,
             deterministic: args.kernel.deterministic,
         };
+        let host_routing = package::HostRunRouting {
+            package: args.routing.package,
+            no_package: args.routing.no_package,
+        };
         match package::run_default_engine_or_decline(
             input_path,
             args.source.locale.as_deref(),
             args.diagnostics.diagnostics_locale.as_deref(),
             kernel,
+            host_routing,
             &args.args,
             args.debug,
             Some(&routing),
@@ -685,6 +742,7 @@ fn interpret_path(
     stats_file: Option<&std::path::PathBuf>,
     diagnostic_mode: radix::services::DiagnosticMode,
     host_engine: &str,
+    routing: crate::cli::PackageRoutingArgs,
 ) {
     let stats_requested = stats || stats_file.is_some();
     if super::archive::is_zip_archive(path) {
@@ -848,7 +906,12 @@ fn interpret_path(
         return;
     }
 
-    if is_package_interpret_input_with_locale(path, locale) {
+    let package_shaped = if routing.no_package {
+        false
+    } else {
+        routing.package || is_package_interpret_input_with_locale(path, locale)
+    };
+    if package_shaped {
         let (config, diagnostics_locale_pack) =
             match runner_package_config(path, locale, diagnostics_locale, device_mode, switches) {
                 Ok(config) => config,
@@ -1127,12 +1190,17 @@ fn script_package_config(
     ),
     Box<Diagnostic>,
 > {
-    analysis_config(input, locale, diagnostics_locale, device_mode).map(
-        |(config, diagnostics_locale_pack)| {
-            let config = switches.apply(config, input);
-            (config, diagnostics_locale_pack)
-        },
+    analysis_config(
+        input,
+        locale,
+        diagnostics_locale,
+        device_mode,
+        switches.no_package,
     )
+    .map(|(config, diagnostics_locale_pack)| {
+        let config = switches.apply(config, input);
+        (config, diagnostics_locale_pack)
+    })
 }
 
 /// The TypeScript target identity configures analysis, not source emission; this configuration is
@@ -1188,12 +1256,21 @@ fn enforce_run_warn_policy(
     let Some(target) = radix::module::codegen::Target::from_spelling(target_spelling) else {
         return;
     };
-    let Ok((config, diagnostics_locale_pack)) = package::config_with_locale(
-        target,
-        check_path,
-        args.source.locale.as_deref(),
-        args.diagnostics.diagnostics_locale.as_deref(),
-    ) else {
+    let Ok((config, diagnostics_locale_pack)) = (if args.routing.no_package {
+        single_file_run_config(
+            target,
+            args.source.locale.as_deref(),
+            args.diagnostics.diagnostics_locale.as_deref(),
+            args.kernel.device_mode.to_compiler(),
+        )
+    } else {
+        package::config_with_locale(
+            target,
+            check_path,
+            args.source.locale.as_deref(),
+            args.diagnostics.diagnostics_locale.as_deref(),
+        )
+    }) else {
         return;
     };
     let kernel = package::KernelPolicy {
@@ -1202,13 +1279,24 @@ fn enforce_run_warn_policy(
         deterministic: args.kernel.deterministic,
     };
     let config = kernel
-        .apply(config, Some(input_path))
+        .apply(config, (!args.routing.no_package).then_some(check_path))
         .with_warn_policy(warn_policy.clone());
-    let mut diagnostics = radix::program::analyze::check_package(
-        &config,
-        check_path,
-        &package::faber_analysis_seams(),
-    );
+    let mut diagnostics = if args.routing.no_package {
+        let Ok(source) = std::fs::read_to_string(check_path) else {
+            return;
+        };
+        let name = check_path.display().to_string();
+        radix::services::check_diagnostics_for_source_with_config(
+            &name, &source, false, None, None, &config,
+        )
+        .diagnostics
+    } else {
+        radix::program::analyze::check_package(
+            &config,
+            check_path,
+            &package::faber_analysis_seams(),
+        )
+    };
     diagnostics = radix::services::normalize_locale002_notes(diagnostics);
     diagnostics = faber_cli::postprocess::drop_declared_locale002_notes(diagnostics);
     radix::module::apply_warn_policy(&mut diagnostics, warn_policy);
@@ -1234,8 +1322,8 @@ fn enforce_run_warn_policy(
     }
 }
 
-fn analysis_config(
-    input: &Path,
+fn single_file_run_config(
+    target: radix::module::Target,
     locale: Option<&str>,
     diagnostics_locale: Option<&str>,
     device_mode: radix::module::driver::DeviceMode,
@@ -1246,18 +1334,36 @@ fn analysis_config(
     ),
     Box<Diagnostic>,
 > {
-    package::config_with_locale(
-        radix::module::Target::HirTypeScript,
-        input,
-        locale,
-        diagnostics_locale,
+    let (config, diag_pack) =
+        package::no_package_config_with_locale(target, locale, diagnostics_locale)?;
+    Ok((config.with_device_mode(device_mode), diag_pack))
+}
+
+fn analysis_config(
+    input: &Path,
+    locale: Option<&str>,
+    diagnostics_locale: Option<&str>,
+    device_mode: radix::module::driver::DeviceMode,
+    no_package: bool,
+) -> Result<
+    (
+        radix::module::driver::Config,
+        Option<radix::module::locale::LocalePack>,
+    ),
+    Box<Diagnostic>,
+> {
+    let target = radix::module::Target::HirTypeScript;
+    if no_package {
+        return single_file_run_config(target, locale, diagnostics_locale, device_mode);
+    }
+    package::config_with_locale(target, input, locale, diagnostics_locale).map(
+        |(config, diagnostics_locale_pack)| {
+            (
+                config.with_device_mode(device_mode),
+                diagnostics_locale_pack,
+            )
+        },
     )
-    .map(|(config, diagnostics_locale_pack)| {
-        (
-            config.with_device_mode(device_mode),
-            diagnostics_locale_pack,
-        )
-    })
 }
 
 #[cfg(feature = "interpreter")]
@@ -1270,6 +1376,7 @@ fn runner_analysis_config(
     locale: Option<&str>,
     diagnostics_locale: Option<&str>,
     device_mode: radix::module::driver::DeviceMode,
+    no_package: bool,
 ) -> Result<
     (
         radix::module::driver::Config,
@@ -1277,18 +1384,18 @@ fn runner_analysis_config(
     ),
     Box<Diagnostic>,
 > {
-    package::config_with_locale(
-        radix::module::Target::MirStepper,
-        input,
-        locale,
-        diagnostics_locale,
+    let target = radix::module::Target::MirStepper;
+    if no_package {
+        return single_file_run_config(target, locale, diagnostics_locale, device_mode);
+    }
+    package::config_with_locale(target, input, locale, diagnostics_locale).map(
+        |(config, diagnostics_locale_pack)| {
+            (
+                config.with_device_mode(device_mode),
+                diagnostics_locale_pack,
+            )
+        },
     )
-    .map(|(config, diagnostics_locale_pack)| {
-        (
-            config.with_device_mode(device_mode),
-            diagnostics_locale_pack,
-        )
-    })
 }
 
 #[cfg(feature = "interpreter")]
@@ -1306,21 +1413,27 @@ fn runner_package_config(
     ),
     Box<Diagnostic>,
 > {
-    runner_analysis_config(input, locale, diagnostics_locale, device_mode).map(
-        |(config, diagnostics_locale_pack)| {
-            let config = switches.apply(config, input);
-            (config, diagnostics_locale_pack)
-        },
+    runner_analysis_config(
+        input,
+        locale,
+        diagnostics_locale,
+        device_mode,
+        switches.no_package,
     )
+    .map(|(config, diagnostics_locale_pack)| {
+        let config = switches.apply(config, input);
+        (config, diagnostics_locale_pack)
+    })
 }
 
 /// The kernel switches of `faber run`: `--safe`, `--deterministic` and the optional streaming
-/// chunk size, each also resolved against its `[device]` package setting.
+/// chunk size, each also resolved against its `[device]` package setting unless `--no-package` is set.
 #[derive(Debug, Clone, Copy)]
 struct KernelSwitches {
     safe: bool,
     deterministic: bool,
     stream_chunk_bytes: Option<std::num::NonZeroU64>,
+    no_package: bool,
 }
 
 impl KernelSwitches {
@@ -1332,12 +1445,22 @@ impl KernelSwitches {
     ) -> radix::module::driver::Config {
         let mut config = config;
         config.stream_chunk_bytes = self.stream_chunk_bytes;
-        let config = if package::resolve_safe_kernels(self.safe, input) {
+        let safe = if self.no_package {
+            self.safe
+        } else {
+            package::resolve_safe_kernels(self.safe, input)
+        };
+        let deterministic = if self.no_package {
+            self.deterministic
+        } else {
+            package::resolve_deterministic_kernels(self.deterministic, input)
+        };
+        let config = if safe {
             config.with_safe_kernels()
         } else {
             config
         };
-        if package::resolve_deterministic_kernels(self.deterministic, input) {
+        if deterministic {
             config.with_deterministic_kernels()
         } else {
             config
@@ -1441,6 +1564,17 @@ fn resolve_emitted_host_workers(
         );
         std::process::exit(status);
     };
+    if args.routing.no_package {
+        if args.threads.is_some() && matches!(args.device, Some(package::DeviceChoice::Interpreter))
+        {
+            eprintln!("error: `--threads` cannot be used with `--device interpreter`");
+            exit_status::exit_usage();
+        }
+        return args.threads.and_then(std::num::NonZeroU32::new).map_or(
+            radix::module::driver::HostWorkerCount::RuntimeDefault,
+            radix::module::driver::HostWorkerCount::Fixed,
+        );
+    }
     let selection = match package::resolve_device_selection(args.device, input_path) {
         Ok(selection) => selection,
         Err(diagnostic) => fail(diagnostic),
@@ -1476,8 +1610,26 @@ fn resolve_route_options(
     args: &RunArgs,
     input_path: &Path,
 ) -> Result<(DeviceSelection, Option<std::num::NonZeroU32>), Box<Diagnostic>> {
-    let selection = package::resolve_device_selection(args.device, input_path)?;
-    let workers = package::resolve_cpu_threads(args.threads, selection, input_path)?;
+    let (selection, workers) = if args.routing.no_package {
+        let selection = args
+            .device
+            .map_or(DeviceSelection::Auto, package::DeviceChoice::selection);
+        let workers = if let Some(threads) = args.threads {
+            if selection != DeviceSelection::Cpu {
+                return Err(Box::new(Diagnostic::error(
+                    "`--threads` requires `--device cpu`",
+                )));
+            }
+            std::num::NonZeroU32::new(threads)
+        } else {
+            None
+        };
+        (selection, workers)
+    } else {
+        let selection = package::resolve_device_selection(args.device, input_path)?;
+        let workers = package::resolve_cpu_threads(args.threads, selection, input_path)?;
+        (selection, workers)
+    };
     ensure_partitions_cpu_route(args.partitions, selection)?;
     Ok((selection, workers))
 }

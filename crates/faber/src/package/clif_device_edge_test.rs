@@ -370,3 +370,26 @@ fn resolved_edge_views_read_through_get_flatten_and_materialize() {
     // SAFETY: entry obeys the runtime ABI and does not retain its arena.
     assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);
 }
+
+#[test]
+fn test_partitions_propagate_to_admitted_cpu_session() {
+    let path = std::path::Path::new("case.fab");
+    let one = super::open_case_cpu_session(
+        path,
+        std::num::NonZeroU32::new(2),
+        std::num::NonZeroU32::new(1).expect("nonzero"),
+        false,
+    )
+    .expect("admit 1-partition CPU case session");
+    assert_eq!(one.partition_count, 1);
+
+    let two = super::open_case_cpu_session(
+        path,
+        std::num::NonZeroU32::new(2),
+        std::num::NonZeroU32::new(2).expect("nonzero"),
+        true,
+    )
+    .expect("admit 2-partition CPU case session");
+    assert_eq!(two.partition_count, 2);
+    assert!(two.deterministic_kernels);
+}

@@ -112,7 +112,7 @@ mod span_a2_hw_test;
 /// Display target capabilities reported by the current binary.
 pub(crate) mod targets;
 #[cfg(feature = "run")]
-mod test;
+pub(crate) mod test;
 #[cfg(all(test, feature = "hir-faber"))]
 #[path = "type_range_format_test.rs"]
 mod type_range_format_test;
@@ -519,7 +519,7 @@ fn dispatch(command: Command) {
             reject_reader_locale_without_package(
                 args.source.locale.as_deref(),
                 std::slice::from_ref(&args.input),
-                args.package,
+                args.routing.package,
             );
             let target_explicit = args.target.is_some();
             validate_deny_codes(&args.diagnostics.deny);
@@ -533,7 +533,7 @@ fn dispatch(command: Command) {
                     input: args.input,
                     out_dir,
                     out_dir_explicit,
-                    package: args.package,
+                    package: args.routing.package,
                     release: args.release,
                     threads: args.threads,
                     target: args
@@ -551,6 +551,7 @@ fn dispatch(command: Command) {
                 args.linter,
                 args.kernel.safe,
                 args.kernel.deterministic,
+                args.routing.no_package,
             );
         }
         Command::Corpus(args) => cmd_corpus(&args),
@@ -576,11 +577,7 @@ fn dispatch(command: Command) {
         }
         Command::Cost(args) => {
             validate_deny_codes(&args.diagnostics.deny);
-            reject_reader_locale_without_package(
-                args.source.locale.as_deref(),
-                &args.input,
-                args.package,
-            );
+            reject_reader_locale_without_package(args.source.locale.as_deref(), &args.input, false);
             cmd_cost(&args);
         }
         Command::Check(args) => cmd_check(args),
@@ -617,11 +614,12 @@ fn dispatch(command: Command) {
             reject_mixed_stdin(&args.input, "emit");
             validate_deny_codes(&args.diagnostics.deny);
             let fhir_package_input = args.target == crate::cli::FaberCliTarget::HirFhir
-                && is_fhir_package_input(&args.input, args.package);
+                && !args.routing.no_package
+                && is_fhir_package_input(&args.input, args.routing.package);
             let warn_policy = args.diagnostics.warn_policy();
             let emit_command = EmitCommand {
                 input: args.input,
-                package: args.package,
+                package: args.routing.package,
                 target: args.target.to_radix(),
                 reflection: args.reflection,
                 output: args.output,
@@ -650,6 +648,24 @@ fn dispatch(command: Command) {
                 safe: args.kernel.safe,
                 deterministic: args.kernel.deterministic,
             };
+            if args.routing.no_package {
+                if emit_command.input.len() > 1 {
+                    eprintln!("error: `emit --no-package` accepts at most one input file");
+                    exit_status::exit_usage();
+                }
+                if let Some(first) = emit_command.input.first()
+                    && !first.is_empty()
+                    && first != "-"
+                {
+                    let path = std::path::Path::new(first);
+                    if path.is_dir() || path.file_name().is_some_and(|name| name == "faber.toml") {
+                        eprintln!(
+                            "error: `emit --no-package` requires a single source file, not a directory or manifest"
+                        );
+                        exit_status::exit_usage();
+                    }
+                }
+            }
             if emit_command.target == radix::module::codegen::Target::HirFhir {
                 if fhir_package_input {
                     eprintln!(
@@ -657,19 +673,28 @@ fn dispatch(command: Command) {
                     );
                     exit_status::exit_usage();
                 }
-                emit::cmd_emit_fhir(emit_command, &warn_policy, kernel);
+                emit::cmd_emit_fhir(emit_command, &warn_policy, kernel, args.routing.no_package);
             } else if emit::is_faber_emit(args.target) {
                 if emit_command.package {
                     eprintln!("error: package Faber emit is not supported; use single-file input");
                     exit_status::exit_usage();
                 }
                 configure_embedded_library_fallback_if_needed(true);
-                emit::cmd_emit_faber(emit_command, args.format, args.linter, &warn_policy, kernel);
-            } else if package::use_package_compiler_for_emit_from_args(
-                emit_command.target,
-                &emit_command.input,
-                args.package,
-            ) {
+                emit::cmd_emit_faber(
+                    emit_command,
+                    args.format,
+                    args.linter,
+                    &warn_policy,
+                    kernel,
+                    args.routing.no_package,
+                );
+            } else if !args.routing.no_package
+                && package::use_package_compiler_for_emit_from_args(
+                    emit_command.target,
+                    &emit_command.input,
+                    args.routing.package,
+                )
+            {
                 reject_reader_locale_without_package(
                     emit_command.locale.as_deref(),
                     &emit_command.input,
@@ -697,6 +722,7 @@ fn dispatch(command: Command) {
                     args.linter,
                     &warn_policy,
                     kernel,
+                    args.routing.no_package,
                 );
             }
         }
@@ -780,7 +806,11 @@ fn dispatch(command: Command) {
 /// `faber_cli::package`; this function neither lowers nor executes a program itself.
 fn cmd_check(args: crate::cli::CheckArgs) {
     reject_mixed_stdin(&args.input, "check");
-    reject_reader_locale_without_package(args.source.locale.as_deref(), &args.input, args.package);
+    reject_reader_locale_without_package(
+        args.source.locale.as_deref(),
+        &args.input,
+        args.routing.package,
+    );
     validate_deny_codes(&args.diagnostics.deny);
     let check_target = args.target.map(crate::cli::FaberCliTarget::to_radix);
     if check_target.is_some() {
@@ -791,14 +821,35 @@ fn cmd_check(args: crate::cli::CheckArgs) {
             exit_status::exit_usage();
         }
     }
-    let package_shaped = args.package
-        || package::should_treat_as_package_from_args(&args.input)
-        || verify_input_is_package_shaped(&args.input, args.package);
-    if args.lower && !package_shaped {
+    let stdin_input = args.input.is_empty() || args.input[0] == "-";
+    if args.routing.no_package && args.input.len() > 1 {
+        eprintln!("error: `check --no-package` accepts at most one input file");
+        exit_status::exit_usage();
+    }
+    if args.routing.no_package
+        && !stdin_input
+        && (std::path::Path::new(&args.input[0]).is_dir()
+            || std::path::Path::new(&args.input[0])
+                .file_name()
+                .is_some_and(|name| name == "faber.toml"))
+    {
+        eprintln!(
+            "error: `check --no-package` requires a single source file, not a directory or manifest"
+        );
+        exit_status::exit_usage();
+    }
+    let package_shaped = if args.routing.no_package {
+        false
+    } else {
+        args.routing.package
+            || package::should_treat_as_package_from_args(&args.input)
+            || verify_input_is_package_shaped(&args.input, args.routing.package)
+    };
+    if args.lower && stdin_input {
         eprintln!("error: `check --lower` needs a file or package path, not stdin");
         exit_status::exit_usage();
     }
-    if args.device.is_some() && !package_shaped {
+    if args.device.is_some() && stdin_input {
         eprintln!("error: `check --device` needs a file or package path, not stdin");
         exit_status::exit_usage();
     }
@@ -811,7 +862,7 @@ fn cmd_check(args: crate::cli::CheckArgs) {
         // AIR advice is computed from one source, not a linked graph. Keep plain files on that
         // adapter even though ordinary checking can discover them as packages; otherwise advice
         // would be silently omitted by the package route.
-        let input_is_plain_file = if args.package {
+        let input_is_plain_file = if args.routing.package {
             false
         } else if package_shaped {
             !args.input.is_empty() && std::path::Path::new(&args.input[0]).is_file()
@@ -827,7 +878,7 @@ fn cmd_check(args: crate::cli::CheckArgs) {
             &CheckCommand {
                 device_mode: kernel.device_mode,
                 input: args.input,
-                package: args.package,
+                package: args.routing.package,
                 permissive: args.permissive,
                 deny_warnings: args.diagnostics.deny_warnings,
                 deny_codes: args.diagnostics.deny,
@@ -839,13 +890,19 @@ fn cmd_check(args: crate::cli::CheckArgs) {
             true,
             args.json,
             kernel,
+            args.routing.no_package,
         );
-    } else if package_shaped {
-        package::cmd_check_package(
+    } else if package_shaped || args.lower || args.device.is_some() {
+        let refusal_step: package::CheckTargetRefusalStep = if args.routing.no_package {
+            check_target_refusals_no_package
+        } else {
+            check_target_refusals
+        };
+        package::cmd_check_package_with_routing(
             &CheckCommand {
                 device_mode: kernel.device_mode,
                 input: args.input,
-                package: args.package,
+                package: args.routing.package,
                 permissive: args.permissive,
                 deny_warnings: args.diagnostics.deny_warnings,
                 deny_codes: args.diagnostics.deny,
@@ -863,27 +920,46 @@ fn cmd_check(args: crate::cli::CheckArgs) {
                 partitions: args.partitions,
             }),
             check_target,
-            Some(check_target_refusals as package::CheckTargetRefusalStep),
+            Some(refusal_step),
             kernel,
+            args.routing.no_package,
         );
     } else {
+        let check_command = CheckCommand {
+            device_mode: kernel.device_mode,
+            input: args.input,
+            package: args.routing.package,
+            permissive: args.permissive,
+            deny_warnings: args.diagnostics.deny_warnings,
+            deny_codes: args.diagnostics.deny,
+            diagnostic_mode: diagnostic_mode(args.diagnostics.no_diagnostics),
+            diagnostics_locale_pack: None,
+            locale: args.source.locale,
+            diagnostics_locale: args.diagnostics.diagnostics_locale,
+        };
         cmd_check_file(
-            &CheckCommand {
-                device_mode: kernel.device_mode,
-                input: args.input,
-                package: args.package,
-                permissive: args.permissive,
-                deny_warnings: args.diagnostics.deny_warnings,
-                deny_codes: args.diagnostics.deny,
-                diagnostic_mode: diagnostic_mode(args.diagnostics.no_diagnostics),
-                diagnostics_locale_pack: None,
-                locale: args.source.locale,
-                diagnostics_locale: args.diagnostics.diagnostics_locale,
-            },
+            &check_command,
             false,
             false,
             kernel,
+            args.routing.no_package,
         );
+        if let Some(target) = check_target {
+            if stdin_input {
+                eprintln!("error: `check --target` needs a file or package path, not stdin");
+                exit_status::exit_usage();
+            }
+            let input_path =
+                package::absolutize_path(std::path::Path::new(&check_command.input[0]));
+            check_target_refusals_with_routing(
+                target,
+                &check_command,
+                &input_path,
+                None,
+                kernel,
+                args.routing.no_package,
+            );
+        }
     }
 }
 
@@ -910,6 +986,27 @@ pub(crate) fn check_target_refusals(
     locale_pack: Option<&radix::module::locale::LocalePack>,
     kernel: package::KernelPolicy,
 ) {
+    check_target_refusals_with_routing(target, command, input_path, locale_pack, kernel, false);
+}
+
+fn check_target_refusals_no_package(
+    target: radix::module::codegen::Target,
+    command: &CheckCommand,
+    input_path: &std::path::Path,
+    locale_pack: Option<&radix::module::locale::LocalePack>,
+    kernel: package::KernelPolicy,
+) {
+    check_target_refusals_with_routing(target, command, input_path, locale_pack, kernel, true);
+}
+
+fn check_target_refusals_with_routing(
+    target: radix::module::codegen::Target,
+    command: &CheckCommand,
+    input_path: &std::path::Path,
+    locale_pack: Option<&radix::module::locale::LocalePack>,
+    kernel: package::KernelPolicy,
+    no_package: bool,
+) {
     use radix::module::codegen::{OutputMode, Target};
     // A target this build lacks is refused before any routing, from the same
     // single decision point `faber build` refuses it at (target_gate), so the
@@ -925,7 +1022,8 @@ pub(crate) fn check_target_refusals(
         );
         exit_status::exit_usage();
     }
-    let result = if package::use_package_compiler_from_args(target, &command.input, command.package)
+    let result = if !no_package
+        && package::use_package_compiler_from_args(target, &command.input, command.package)
     {
         // Package lane. metal-text takes its merged-consumer compile (the
         // package planner has no artifact plan for it); everything else the
@@ -1013,12 +1111,21 @@ pub(crate) fn check_target_refusals(
         // including its package-analysis retry, so a lone file whose
         // `comptime` reaches an import does not over-refuse where emit
         // re-emits through the linked import closure.
-        let (config, code_pack) = match package::config_with_locale(
-            target,
-            input_path,
-            command.locale.as_deref(),
-            command.diagnostics_locale.as_deref(),
-        ) {
+        let resolved = if no_package {
+            package::no_package_config_with_locale(
+                target,
+                command.locale.as_deref(),
+                command.diagnostics_locale.as_deref(),
+            )
+        } else {
+            package::config_with_locale(
+                target,
+                input_path,
+                command.locale.as_deref(),
+                command.diagnostics_locale.as_deref(),
+            )
+        };
+        let (config, code_pack) = match resolved {
             Ok((config, pack)) => (
                 kernel.apply(
                     config.with_target_explicit(true).with_warn_policy(
@@ -1027,7 +1134,7 @@ pub(crate) fn check_target_refusals(
                             deny_codes: command.deny_codes.clone(),
                         },
                     ),
-                    Some(input_path),
+                    (!no_package).then_some(input_path),
                 ),
                 pack,
             ),
@@ -1035,20 +1142,38 @@ pub(crate) fn check_target_refusals(
                 package::fail_with_diagnostic(&package::attach_path_diagnostic_context(diag))
             }
         };
-        let result = radix::module::Compiler::new(config).compile(input_path);
-        // The retry rebuilds its own config from this shape, exactly as emit
-        // hands its command over — as the emit-command view the retry reads,
-        // not a full emit command.
-        emit::retry_single_file_via_package_analysis(
-            emit::PackageAnalysisRetry {
-                input: &command.input,
-                target,
-                output_mode: OutputMode::Application,
-                module_name: None,
-            },
-            code_pack.as_ref(),
-            result,
-        )
+        let result = if no_package {
+            let source = match std::fs::read_to_string(input_path) {
+                Ok(source) => source,
+                Err(error) => {
+                    let diag = radix::module::diagnostics::Diagnostic::io_error(input_path, &error)
+                        .with_code("IO001")
+                        .with_arg("issue", "source_read_failed");
+                    package::fail_with_diagnostic(&diag);
+                }
+            };
+            radix::module::Compiler::new(config)
+                .compile_str(&input_path.display().to_string(), &source)
+        } else {
+            radix::module::Compiler::new(config).compile(input_path)
+        };
+        if no_package {
+            result
+        } else {
+            // The retry rebuilds its own config from this shape, exactly as emit
+            // hands its command over — as the emit-command view the retry reads,
+            // not a full emit command.
+            emit::retry_single_file_via_package_analysis(
+                emit::PackageAnalysisRetry {
+                    input: &command.input,
+                    target,
+                    output_mode: OutputMode::Application,
+                    module_name: None,
+                },
+                code_pack.as_ref(),
+                result,
+            )
+        }
     };
 
     faber_cli::postprocess::print_diagnostics(
@@ -1379,7 +1504,13 @@ fn single_file_locale_config(input: &[String]) -> radix::module::Config {
 /// success. Diagnostics go to stderr, advice to stdout, and `ok` goes to stderr only when both the
 /// service success flag and post-policy diagnostics allow it. Errors exit with `DATA_ERROR`;
 /// advisory-output write errors use `CANT_CREATE`.
-fn cmd_check_file(command: &CheckCommand, air: bool, json: bool, kernel: package::KernelPolicy) {
+fn cmd_check_file(
+    command: &CheckCommand,
+    air: bool,
+    json: bool,
+    kernel: package::KernelPolicy,
+    no_package: bool,
+) {
     if command.package {
         // This adapter cannot load a package graph. Refuse an explicit package request instead of
         // checking just its first file and presenting that as package-wide success.
@@ -1390,13 +1521,18 @@ fn cmd_check_file(command: &CheckCommand, air: bool, json: bool, kernel: package
     refuse_test_only_source(&name, &source);
     configure_embedded_library_fallback_if_needed(true);
     let (locale_config, diagnostics_locale_pack, input_path) =
-        if command.input.is_empty() || command.input[0] == "-" {
-            let config = package::default_config_with_locale(package::product_locale_base().target)
-                .unwrap_or_else(|diagnostic| {
+        if no_package || command.input.is_empty() || command.input[0] == "-" {
+            match package::no_package_config_with_locale(
+                package::product_locale_base().target,
+                command.locale.as_deref(),
+                command.diagnostics_locale.as_deref(),
+            ) {
+                Ok((config, diag_pack)) => (config, diag_pack, None),
+                Err(diagnostic) => {
                     eprintln!("{}", radix::module::diagnostics::render_plain(&diagnostic));
                     exit_status::exit_for_diagnostic(&diagnostic);
-                });
-            (config, None, None)
+                }
+            }
         } else {
             let path = package::absolutize_path(std::path::Path::new(&command.input[0]));
             match package::config_with_locale(

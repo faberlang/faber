@@ -261,6 +261,7 @@ pub fn cmd_build(
     linter: bool,
     safe: bool,
     deterministic: bool,
+    no_package: bool,
 ) {
     if let Some(message) = locale_without_package_error(
         command.locale.as_deref(),
@@ -281,7 +282,22 @@ pub fn cmd_build(
     }
 
     let raw_input_path = PathBuf::from(&command.input);
-    let target = resolve_build_target(&command, &raw_input_path);
+    if no_package
+        && (raw_input_path.is_dir()
+            || raw_input_path
+                .file_name()
+                .is_some_and(|name| name == MANIFEST_FILE))
+    {
+        eprintln!(
+            "error: `build --no-package` requires a single source file, not a package directory or manifest"
+        );
+        crate::exit_status::exit_usage();
+    }
+    let target = if no_package {
+        command.target
+    } else {
+        resolve_build_target(&command, &raw_input_path)
+    };
     if !super::target_gate::target_compiled_in(target) {
         super::target_gate::exit_target_not_in_this_build(target);
     }
@@ -298,9 +314,13 @@ pub fn cmd_build(
         crate::exit_status::exit_usage();
     }
     let host_worker_count = if emitted_host_target(target) {
-        let workers = match super::resolve_emitted_host_threads(command.threads, &raw_input_path) {
-            Ok(workers) => workers,
-            Err(diag) => fail_with_diagnostic(&diag),
+        let workers = if no_package {
+            command.threads.and_then(std::num::NonZeroU32::new)
+        } else {
+            match super::resolve_emitted_host_threads(command.threads, &raw_input_path) {
+                Ok(workers) => workers,
+                Err(diag) => fail_with_diagnostic(&diag),
+            }
         };
         Some(workers.map_or(
             radix::module::driver::HostWorkerCount::RuntimeDefault,
@@ -315,12 +335,13 @@ pub fn cmd_build(
         }
         None
     };
-    let is_package = use_package_compiler_for_build_with_locale(
-        target,
-        &raw_input_path,
-        command.package,
-        command.locale.as_deref(),
-    );
+    let is_package = !no_package
+        && use_package_compiler_for_build_with_locale(
+            target,
+            &raw_input_path,
+            command.package,
+            command.locale.as_deref(),
+        );
     let input_path = if is_package {
         super::absolutize_path(&raw_input_path)
     } else {
@@ -330,8 +351,16 @@ pub fn cmd_build(
         deny_all_warnings: command.deny_warnings,
         deny_codes: command.deny_codes,
     };
-    let safe = super::resolve_safe_kernels(safe, &input_path);
-    let deterministic = super::resolve_deterministic_kernels(deterministic, &input_path);
+    let safe = if no_package {
+        safe
+    } else {
+        super::resolve_safe_kernels(safe, &input_path)
+    };
+    let deterministic = if no_package {
+        deterministic
+    } else {
+        super::resolve_deterministic_kernels(deterministic, &input_path)
+    };
     let (config, locale_pack) = if is_package {
         match config_with_locale(
             target,
@@ -346,12 +375,21 @@ pub fn cmd_build(
             }
         }
     } else if command.locale.is_some() || command.diagnostics_locale.is_some() {
-        match super::locale::single_file_build_config_with_locale(
-            target,
-            &input_path,
-            command.locale.as_deref(),
-            command.diagnostics_locale.as_deref(),
-        ) {
+        let resolved = if no_package {
+            super::locale::no_package_config_with_locale(
+                target,
+                command.locale.as_deref(),
+                command.diagnostics_locale.as_deref(),
+            )
+        } else {
+            super::locale::single_file_build_config_with_locale(
+                target,
+                &input_path,
+                command.locale.as_deref(),
+                command.diagnostics_locale.as_deref(),
+            )
+        };
+        match resolved {
             Ok((config, locale_pack)) => (config.with_warn_policy(warn_policy), locale_pack),
             Err(diag) => {
                 let diag = super::attach_path_diagnostic_context(diag);
@@ -704,6 +742,30 @@ pub fn cmd_build(
         let compiler = radix::module::Compiler::new(config.clone());
         match stdin_source.as_deref() {
             Some(source) => compiler.compile_str("<stdin>", source),
+            None if no_package => {
+                let scratch = tempfile::Builder::new()
+                    .prefix("faber-build-single-")
+                    .tempdir()
+                    .unwrap_or_else(|error| {
+                        eprintln!("error: could not create build scratch directory: {error}");
+                        crate::exit_status::exit_cant_create();
+                    });
+                let staged = match super::stage_no_package_source(&input_path, scratch.path()) {
+                    Ok(staged) => staged,
+                    Err(diag) => {
+                        drop(scratch);
+                        fail_with_diagnostic(&diag);
+                    }
+                };
+                let mut compiled = compiler.compile(&staged);
+                super::remap_staged_diagnostic_paths(
+                    &mut compiled.diagnostics,
+                    &staged,
+                    &input_path,
+                );
+                drop(scratch);
+                compiled
+            }
             None => compiler.compile(&input_path),
         }
     };
@@ -1364,6 +1426,33 @@ pub fn cmd_check_package(
     refusal_step: Option<CheckTargetRefusalStep>,
     kernel: KernelPolicy,
 ) {
+    cmd_check_package_with_routing(
+        command,
+        complexity_budget,
+        kernel_complexity_budget,
+        lower,
+        device,
+        check_target,
+        refusal_step,
+        kernel,
+        false,
+    );
+}
+
+/// Package and isolated single-file (`--no-package`) checking with optional lowering and device
+/// advice probes.
+#[allow(clippy::too_many_arguments)]
+pub fn cmd_check_package_with_routing(
+    command: &radix::services::CheckCommand,
+    complexity_budget: Option<u32>,
+    kernel_complexity_budget: Option<u32>,
+    lower: bool,
+    device: Option<DeviceAdviceRequest>,
+    check_target: Option<Target>,
+    refusal_step: Option<CheckTargetRefusalStep>,
+    kernel: KernelPolicy,
+    no_package: bool,
+) {
     if command.input.is_empty() || command.input[0] == "-" {
         eprintln!("error: package checking requires a path input");
         crate::exit_status::exit_usage();
@@ -1376,13 +1465,18 @@ pub fn cmd_check_package(
     // Analysis must use the selected target too: MIR-backed packages can otherwise fail
     // target qualification under an unrelated default. Read the manifest before applying
     // the CLI override so an invalid package configuration never becomes invisible.
-    let manifest_target = match manifest_build_target_for_input(&input_path) {
-        Ok(target) => target,
-        Err(diag) => fail_with_diagnostic(&diag),
-    };
-    let declared_manifest_target = match super::manifest_declared_build_target(&input_path) {
-        Ok(declared) => declared,
-        Err(diag) => fail_with_diagnostic(&diag),
+    let (manifest_target, declared_manifest_target) = if no_package {
+        (None, None)
+    } else {
+        let manifest_target = match manifest_build_target_for_input(&input_path) {
+            Ok(target) => target,
+            Err(diag) => fail_with_diagnostic(&diag),
+        };
+        let declared_manifest_target = match super::manifest_declared_build_target(&input_path) {
+            Ok(declared) => declared,
+            Err(diag) => fail_with_diagnostic(&diag),
+        };
+        (manifest_target, declared_manifest_target)
     };
     let target_explicit = check_target.is_some() || declared_manifest_target.is_some();
     // Only declarations or explicit flags request a backend probe; an implicit analysis
@@ -1415,12 +1509,21 @@ pub fn cmd_check_package(
     }
     let check_target = check_target.or(manifest_target).unwrap_or(Target::HirRust);
 
-    let (config, locale_pack) = match config_with_locale(
-        check_target,
-        &input_path,
-        command.locale.as_deref(),
-        command.diagnostics_locale.as_deref(),
-    ) {
+    let config_result = if no_package {
+        super::no_package_config_with_locale(
+            check_target,
+            command.locale.as_deref(),
+            command.diagnostics_locale.as_deref(),
+        )
+    } else {
+        config_with_locale(
+            check_target,
+            &input_path,
+            command.locale.as_deref(),
+            command.diagnostics_locale.as_deref(),
+        )
+    };
+    let (config, locale_pack) = match config_result {
         Ok((config, pack)) => {
             let config = config
                 .with_target_explicit(target_explicit)
@@ -1432,7 +1535,11 @@ pub fn cmd_check_package(
                 });
             // Each CLI flag beats its manifest `[check]` key, which beats the baked
             // default; the two budgets never borrow each other's layers.
-            let check = super::manifest::manifest_check_section(&input_path);
+            let check = if no_package {
+                None
+            } else {
+                super::manifest::manifest_check_section(&input_path)
+            };
             let budget = complexity_budget.or_else(|| check.as_ref()?.complexity_budget);
             let kernel_budget =
                 kernel_complexity_budget.or_else(|| check.as_ref()?.kernel_complexity_budget);
@@ -1444,18 +1551,46 @@ pub fn cmd_check_package(
                 Some(budget) => config.with_kernel_complexity_budget(budget),
                 None => config,
             };
-            (kernel.apply(config, Some(&input_path)), pack)
+            let manifest_input = (!no_package).then_some(input_path.as_path());
+            (kernel.apply(config, manifest_input), pack)
         }
         Err(diag) => {
             let diag = super::attach_path_diagnostic_context(diag);
             fail_with_diagnostic(&diag)
         }
     };
+    let mut isolated_scratch = if no_package {
+        Some(
+            tempfile::Builder::new()
+                .prefix("faber-check-single-")
+                .tempdir()
+                .unwrap_or_else(|error| {
+                    eprintln!("error: could not create check scratch directory: {error}");
+                    crate::exit_status::exit_cant_create();
+                }),
+        )
+    } else {
+        None
+    };
+    let effective_input = if let Some(scratch) = isolated_scratch.as_ref() {
+        match super::stage_no_package_source(&input_path, scratch.path()) {
+            Ok(staged) => staged,
+            Err(diag) => {
+                drop(isolated_scratch);
+                fail_with_diagnostic(&diag);
+            }
+        }
+    } else {
+        input_path.clone()
+    };
     let mut diagnostics = radix::program::analyze::check_package(
         &config,
-        &input_path,
+        &effective_input,
         &super::faber_analysis_seams(),
     );
+    if no_package {
+        super::remap_staged_diagnostic_paths(&mut diagnostics, &effective_input, &input_path);
+    }
     diagnostics = radix::services::normalize_locale002_notes(diagnostics);
     diagnostics = crate::postprocess::drop_declared_locale002_notes(diagnostics);
     radix::module::apply_warn_policy(&mut diagnostics, &config.warn_policy);
@@ -1521,20 +1656,26 @@ pub fn cmd_check_package(
     // accepted analysis is not itself a MIR validation token or a target capability proof.
     if fatal_errors == 0 && lower {
         #[cfg(not(feature = "run"))]
-        exit_runner_feature_unavailable();
+        {
+            drop(isolated_scratch);
+            exit_runner_feature_unavailable();
+        }
         #[cfg(feature = "run")]
         lower_checked_package(
             &config,
+            &effective_input,
             &input_path,
+            no_package,
             command.diagnostic_mode,
             locale_pack.as_ref(),
+            &mut isolated_scratch,
         );
     }
 
     if fatal_errors == 0 && advice_target.is_some() {
         print_region_report(
             &config,
-            &input_path,
+            &effective_input,
             command.diagnostic_mode,
             json,
             locale_pack.as_ref(),
@@ -1546,7 +1687,7 @@ pub fn cmd_check_package(
     {
         print_device_advice(
             &config,
-            &input_path,
+            &effective_input,
             device,
             partitions,
             json,
@@ -1554,6 +1695,8 @@ pub fn cmd_check_package(
             locale_pack.as_ref(),
         );
     }
+
+    drop(isolated_scratch);
 
     if fatal_errors == 0
         && let (Some(target), Some(step)) = (refusal_target, refusal_step)
@@ -1591,12 +1734,15 @@ pub const CHECKS_BUT_DOES_NOT_LOWER: &str = "checks but does not lower";
 #[cfg(feature = "run")]
 fn lower_checked_package(
     config: &radix::module::Config,
-    input_path: &Path,
+    effective_input: &Path,
+    display_input: &Path,
+    no_package: bool,
     mode: DiagnosticMode,
     locale_pack: Option<&radix::module::locale::LocalePack>,
+    isolated_scratch: &mut Option<tempfile::TempDir>,
 ) {
     let mut diagnostics = Vec::new();
-    for unit in lowering_units(config, input_path) {
+    for unit in lowering_units(config, effective_input) {
         if let Err(errors) = super::mir::with_check_lowered_package_mir(config, &unit.path, |_| ())
         {
             diagnostics.extend(errors);
@@ -1605,7 +1751,11 @@ fn lower_checked_package(
     if diagnostics.is_empty() {
         return;
     }
-    exit_does_not_lower(&diagnostics, input_path, mode, locale_pack);
+    if no_package {
+        super::remap_staged_diagnostic_paths(&mut diagnostics, effective_input, display_input);
+    }
+    drop(isolated_scratch.take());
+    exit_does_not_lower(&diagnostics, display_input, mode, locale_pack);
 }
 
 /// Report a failed MIR/device probe with [`CHECKS_BUT_DOES_NOT_LOWER`] and terminate.
