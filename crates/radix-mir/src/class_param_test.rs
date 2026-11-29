@@ -180,7 +180,8 @@ fn applied_class_field_lookup_resolves_each_size_application_without_touching_de
         def_id,
         FxHashMap::from_iter([(data, declared_data), (meta, meta_declared)]),
     )]);
-    materialize_applied_class_fields(&mut types, &params, &fields);
+    materialize_applied_class_fields(&mut types, &params, &fields)
+        .expect("materialization converges");
     let f32_data = MirType::semantic(types.find_equal(&Type::Tensor(f32_ty, shape_2_3)).unwrap());
     let i32_data = MirType::semantic(types.find_equal(&Type::Tensor(i32_ty, shape_4)).unwrap());
 
@@ -288,7 +289,8 @@ fn applied_class_field_lookup_fails_closed_on_unusable_application_metadata() {
         ),
     ]);
     let count = types.type_count();
-    materialize_applied_class_fields(&mut types, &params, &fields);
+    materialize_applied_class_fields(&mut types, &params, &fields)
+        .expect("materialization converges");
     assert_eq!(types.type_count(), count);
     let mut validation = MirValidationContext::new(&types);
     validation.struct_type_params = params;
@@ -382,7 +384,8 @@ fn materialize_applied_class_fields_processes_nested_generic_field_applications(
             ]),
         ),
     ]);
-    materialize_applied_class_fields(&mut types, &params, &fields);
+    materialize_applied_class_fields(&mut types, &params, &fields)
+        .expect("materialization converges");
 
     let mid_f32_ty = types
         .find_equal(&mid_f32)
@@ -925,4 +928,129 @@ fn class_param_use_whole_escape_writes_mutable_tensor_fields_only() {
     let field_alias_info = field_alias_uses.get(&param).expect("class use recorded");
     assert!(field_alias_info.used_fields.contains(&mutable));
     assert!(field_alias_info.written_fields.is_empty());
+}
+
+#[test]
+fn materialize_applied_class_fields_refuses_a_recursive_generic_field_graph() {
+    let mut types = TypeTable::new();
+    let i32_ty = types.sized_numeric(Primitive::Numerus, radix_types::NumericWidth::I32);
+    let mut interner = Interner::new();
+    let t_param = interner.intern("T");
+    let next = interner.intern("next");
+
+    // rec<T> { next: rec<iuncta<T, T>> }: every substitution interns a structurally larger
+    // application of the same genus, so the fixed-point closure never empties.
+    let rec_def = DefId(31);
+    let rec_struct = types.intern(Type::Struct(rec_def));
+    let element_param = types.intern(Type::Param(t_param));
+    let pair_param = types.intern(Type::Tuple(vec![element_param, element_param]));
+    let declared_next = MirType::semantic(types.intern(Type::Applied(
+        rec_struct,
+        vec![AppliedArg::Type(pair_param)],
+    )));
+
+    let concrete_pair = types.intern(Type::Tuple(vec![i32_ty, i32_ty]));
+    types.intern(Type::Applied(
+        rec_struct,
+        vec![AppliedArg::Type(concrete_pair)],
+    ));
+
+    let params = FxHashMap::from_iter([(rec_def, vec![t_param])]);
+    let fields = FxHashMap::from_iter([(rec_def, FxHashMap::from_iter([(next, declared_next)]))]);
+
+    let error = materialize_applied_class_fields(&mut types, &params, &fields)
+        .expect_err("a recursive applied-class field graph must be refused, not looped");
+    assert_eq!(error.limit, MAX_APPLIED_CLASS_FIELD_MATERIALIZATIONS);
+    assert_eq!(error.application.0, rec_def);
+    assert_eq!(
+        error.issue(),
+        "invalid_mir_applied_class_field_materialization_limit_exceeded"
+    );
+}
+
+#[test]
+fn materialize_applied_class_fields_refuses_a_mutually_recursive_field_graph() {
+    let mut types = TypeTable::new();
+    let i32_ty = types.sized_numeric(Primitive::Numerus, radix_types::NumericWidth::I32);
+    let mut interner = Interner::new();
+    let t_param = interner.intern("T");
+    let left = interner.intern("left");
+    let right = interner.intern("right");
+
+    // left<T> { left: right<iuncta<T, T>> } and right<T> { right: left<iuncta<T, T>> }:
+    // the two genera grow through each other, so neither closure terminates on its own.
+    let left_def = DefId(32);
+    let right_def = DefId(33);
+    let left_struct = types.intern(Type::Struct(left_def));
+    let right_struct = types.intern(Type::Struct(right_def));
+    let element_param = types.intern(Type::Param(t_param));
+    let pair_param = types.intern(Type::Tuple(vec![element_param, element_param]));
+    let declared_left_field = MirType::semantic(types.intern(Type::Applied(
+        right_struct,
+        vec![AppliedArg::Type(pair_param)],
+    )));
+    let declared_right_field = MirType::semantic(types.intern(Type::Applied(
+        left_struct,
+        vec![AppliedArg::Type(pair_param)],
+    )));
+
+    let concrete_pair = types.intern(Type::Tuple(vec![i32_ty, i32_ty]));
+    types.intern(Type::Applied(
+        left_struct,
+        vec![AppliedArg::Type(concrete_pair)],
+    ));
+
+    let params = FxHashMap::from_iter([(left_def, vec![t_param]), (right_def, vec![t_param])]);
+    let fields = FxHashMap::from_iter([
+        (
+            left_def,
+            FxHashMap::from_iter([(left, declared_left_field)]),
+        ),
+        (
+            right_def,
+            FxHashMap::from_iter([(right, declared_right_field)]),
+        ),
+    ]);
+
+    let error = materialize_applied_class_fields(&mut types, &params, &fields)
+        .expect_err("a mutually recursive applied-class field graph must be refused, not looped");
+    assert_eq!(error.limit, MAX_APPLIED_CLASS_FIELD_MATERIALIZATIONS);
+    assert_eq!(
+        error.issue(),
+        "invalid_mir_applied_class_field_materialization_limit_exceeded"
+    );
+}
+
+#[test]
+fn materialize_applied_class_fields_limits_each_application_in_a_batch() {
+    for count in [
+        MAX_APPLIED_CLASS_FIELD_MATERIALIZATIONS,
+        MAX_APPLIED_CLASS_FIELD_MATERIALIZATIONS + 1,
+    ] {
+        let mut types = TypeTable::new();
+        for n in 0..count {
+            let base = types.intern(Type::Struct(DefId(1000 + n as u32)));
+            types.intern(Type::Applied(base, vec![]));
+            if n == 0 {
+                let alias = types.intern(Type::Alias(DefId(2000), base));
+                types.intern(Type::Applied(alias, vec![]));
+            }
+        }
+        let result = materialize_applied_class_fields(
+            &mut types,
+            &FxHashMap::default(),
+            &FxHashMap::default(),
+        );
+        if count == MAX_APPLIED_CLASS_FIELD_MATERIALIZATIONS {
+            assert!(result.is_ok());
+        } else {
+            let error =
+                result.expect_err("the 65th application must be refused even in a single batch");
+            assert_eq!(
+                error.application.0,
+                DefId(1000 + MAX_APPLIED_CLASS_FIELD_MATERIALIZATIONS as u32)
+            );
+            assert_eq!(error.limit, MAX_APPLIED_CLASS_FIELD_MATERIALIZATIONS);
+        }
+    }
 }

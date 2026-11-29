@@ -324,17 +324,33 @@ pub(super) fn range_length(source: &HirExpression) -> Option<u64> {
         Some(step) => super::integer_range::const_int_value(step)?,
         None => 1,
     };
+    literal_range_length(
+        start,
+        end,
+        step,
+        matches!(kind, radix_hir::HirRangeKind::Inclusive),
+        *implied_start,
+    )
+}
+
+fn literal_range_length(
+    start: i128,
+    end: i128,
+    step: i128,
+    inclusive: bool,
+    implied_start: bool,
+) -> Option<u64> {
     if step <= 0 {
         return None;
     }
-    if *implied_start && end < start {
+    if implied_start && end < start {
         return Some(0);
     }
     // Bounds may span the full signed domain even when a large step makes
     // their iteration count small enough to prove. Compute distance unsigned.
     let distance = start.abs_diff(end);
     let step = step as u128;
-    let count = if matches!(kind, radix_hir::HirRangeKind::Inclusive) {
+    let count = if inclusive {
         (distance / step).checked_add(1)?
     } else {
         let quotient = distance / step;
@@ -487,6 +503,10 @@ fn all_same_immutable_path(checker: &TypeChecker<'_>, sources: &[HirExpression])
             && !checker.path_binding_is_mutable(source)
     })
 }
+
+#[cfg(test)]
+#[path = "lockstep_length_test.rs"]
+mod length_tests;
 
 #[cfg(test)]
 #[path = "lockstep_range_test.rs"]

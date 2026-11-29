@@ -999,11 +999,20 @@ fn build_lowering_validation<'a>(
     let mut maps = LoweringContextMaps::collect(unit);
     // Specialized applied parameters retain their arguments, while field declarations remain
     // generic. Materialize their field types before layouts and immutable MIR consumers see them.
+    // A recursive generic genus field never closes the substitution closure: refuse by name.
     radix_mir::class_param::materialize_applied_class_fields(
         &mut types,
         &maps.validation.struct_type_params,
         &maps.validation.struct_fields,
-    );
+    )
+    .map_err(|error| {
+        vec![MirError {
+            message: error.message(),
+            issue: error.issue().to_owned(),
+            span: Span::default(),
+            definition_span: None,
+        }]
+    })?;
     // Transfer the module-owned route map exactly once rather than dropping it with the rest of the
     // walk.
     let imported_device_routes = maps.take_imported_device_routes();
@@ -3924,6 +3933,10 @@ mod aggregate_tests;
 #[cfg(test)]
 #[path = "lower/not_yet_issue_test.rs"]
 mod not_yet_issue_test;
+
+#[cfg(test)]
+#[path = "lower/package_instantiate_test.rs"]
+mod package_instantiate_test;
 
 #[cfg(test)]
 #[path = "lower/ref_param_arg_test.rs"]

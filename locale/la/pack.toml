@@ -6755,3 +6755,8 @@ help = "scribe `i32` (vel aliam latitudinem integram expressam)"
 [diagnostics.WARN040.issues.nucleum_untyped_int_literal]
 message = "hoc expresse in nucleo signa"
 help = "scribe `i32` (vel aliam latitudinem integram expressam)"
+
+# MIR-lowering refusal row; the producer message lives in `MaterializationLimitError`.
+[diagnostics.PKG001.issues.invalid_mir_applied_class_field_materialization_limit_exceeded]
+message = "MIR invalidum: terminus materiei camporum classis applicatae exceditur (64)"
+help = "graphus camporum classis applicatae non clauditur: campus classis genericae classem suam ad compositum ex parametris ipsius classis aedificatum adhibet, ita unaquaeque substitutio applicationem maiorem internaret; genus campi scribe ut applicationes admissae finitae maneant"

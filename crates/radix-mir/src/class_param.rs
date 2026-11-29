@@ -24,18 +24,64 @@ use radix_types::{AppliedArg, MirCollectionOp, Type, TypeTable};
 
 /// Materialize field types for class applications already present in the type table.
 ///
+/// Upper bound on distinct applied-class applications whose fields one pass sequence
+/// materializes. It matches the generic monomorphization limit
+/// (`MAX_MONOMORPHIZATIONS` in `radix-mir-lower`, `MAX_FIELD_WALK_MONOMORPHIZATIONS` in
+/// `radix-semantic`): a well-formed program's reachable applications are finite and the
+/// sibling passes refuse at the same scale.
+pub const MAX_APPLIED_CLASS_FIELD_MATERIALIZATIONS: usize = 64;
+
+/// Why applied-class field materialization refused the unit.
+///
+/// The fixed-point closure terminates only when the distinct `(def, args)` applications
+/// reachable through field substitution are finite. A cyclic applied-class field graph —
+/// a generic genus whose field applies its own genus to a compound built from its own
+/// parameters — interns a structurally larger application every pass, so the closure never
+/// empties and the loop would intern without bound. The bound refuses such programs with a
+/// named diagnostic instead of looping.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MaterializationLimitError {
+    /// The first application still unmaterialized when the limit was hit.
+    pub application: (DefId, Vec<AppliedArg>),
+    /// The application limit that was exceeded.
+    pub limit: usize,
+}
+
+impl MaterializationLimitError {
+    /// The producer message, restated by the `en` and `la` locale pack issue rows.
+    pub fn message(&self) -> String {
+        format!(
+            "invalid MIR: applied class field materialization limit exceeded ({})",
+            self.limit
+        )
+    }
+
+    /// Stable machine-readable issue; prose never identifies this refusal.
+    pub fn issue(&self) -> &'static str {
+        "invalid_mir_applied_class_field_materialization_limit_exceeded"
+    }
+}
+
+/// Materialize field types for class applications already present in the type table.
+///
 /// Run after specialization and shape finalization, before constructing immutable validation
 /// contexts or layouts. Declaration metadata remains unchanged. Unbound templates are ignored;
 /// their concrete applications are handled when they are specialized. Substituting an
 /// application's fields can intern further applications (an `Outer<f32>` field of type
 /// `Inner<T>` materializes `Inner<f32>`), so the table is rescanned after each pass until no
 /// unprocessed application remains: every application reachable from the table has its fields
-/// interned, and each distinct application is substituted at most once.
+/// interned, and each distinct application is substituted at most once. At most
+/// [`MAX_APPLIED_CLASS_FIELD_MATERIALIZATIONS`] distinct applications are substituted; a
+/// reachable application past that bound is refused, including growing recursive generic
+/// genus fields; the pass reports [`MaterializationLimitError`] instead of looping.
+///
+/// # Errors
+/// Returns [`MaterializationLimitError`] when the reachable-application bound is exceeded.
 pub fn materialize_applied_class_fields(
     types: &mut TypeTable,
     params: &FxHashMap<DefId, Vec<Symbol>>,
     fields: &FxHashMap<DefId, FxHashMap<Symbol, MirType>>,
-) {
+) -> Result<(), MaterializationLimitError> {
     let index = ExistingTypeIndex::build(types);
     let mut materialized: FxHashSet<(DefId, Vec<AppliedArg>)> = FxHashSet::default();
     loop {
@@ -58,9 +104,18 @@ pub fn materialize_applied_class_fields(
             .filter(|application| !materialized.contains(application))
             .collect();
         if pending.is_empty() {
-            return;
+            return Ok(());
         }
         for (def, args) in pending {
+            if materialized.contains(&(def, args.clone())) {
+                continue;
+            }
+            if materialized.len() >= MAX_APPLIED_CLASS_FIELD_MATERIALIZATIONS {
+                return Err(MaterializationLimitError {
+                    application: (def, args),
+                    limit: MAX_APPLIED_CLASS_FIELD_MATERIALIZATIONS,
+                });
+            }
             materialized.insert((def, args.clone()));
             let (Some(params), Some(fields)) = (params.get(&def), fields.get(&def)) else {
                 continue;

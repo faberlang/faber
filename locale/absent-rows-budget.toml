@@ -89,10 +89,13 @@
 # SEM008.issues.param_float_invalid_format, SEM011.issues.ldexp_exponent_must_be_integer;
 # message + help each); en/la carry them, translated packs budget the absent translation.
 # 2026-11-29: -2 each for the removed SEM008 itera series conversion refusal.
+# 2026-11-29: +2 each for PKG001.issues.invalid_mir_applied_class_field_materialization_
+# limit_exceeded (message + help); en/la carry it, translated packs budget the absent
+# translation.
 [budget]
-ar = 935
-hi = 936
-"th-TH" = 936
-vi = 937
-"zh-Hans" = 942
-"zh-Hant" = 944
+ar = 937
+hi = 938
+"th-TH" = 938
+vi = 939
+"zh-Hans" = 944
+"zh-Hant" = 946

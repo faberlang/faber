@@ -7331,3 +7331,11 @@ help = "write `i32` (or another explicit integer width)"
 [diagnostics.WARN040.issues.nucleum_untyped_int_literal]
 message = "type this explicitly in a kernel"
 help = "write `i32` (or another explicit integer width)"
+
+# MIR-lowering refusal row. An issue'd PKG001 diagnostic renders its message
+# only through its own issue row, so a refusal whose message the corpus oracle
+# reads from stderr needs one. The row's args: none; it restates the producer
+# message of `MaterializationLimitError`.
+[diagnostics.PKG001.issues.invalid_mir_applied_class_field_materialization_limit_exceeded]
+message = "invalid MIR: applied class field materialization limit exceeded (64)"
+help = "the applied-class field graph does not close: a generic class field applies its own class to a compound built from that class's own parameters, so each substitution pass would intern a larger application; rewrite the field type so the reachable applications stay finite"
