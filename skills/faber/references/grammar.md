@@ -89,7 +89,7 @@ Stream formats: `text` (whitespace rule below), `json` (one document, compared b
 ### Test sections (`+++ faber test`)
 
 - A file may hold one test section beside its program, either order. A file whose only Faber section is the tests is a **test-only file** (start it with the `+++ faber test` marker, or a `+++ toml` header followed by it): `faber test` runs it, `faber run`/`faber check` refuse it by name (`PKG001 test_only_source`), `faber build` skips it, and nothing may import it (`test_only_import_forbidden`). Importing a file brings only its program section, never its tests.
-- The tests see the program section's `@ public` top-level items in scope by name (an implicit self-import; calling a private top-level helper is `SEM001 test_section_module_private`; a test-authored helper that shares an export's name wins). For `@ private` members of classes declared in the same file, a co-located `+++ faber test` section counts as part of the defining module and may read, write, call, construct, and `from`-update them.
+- The tests see the program section's `@ public` top-level items in scope by name (an implicit self-import in the `let { … }` member form; calling a private top-level helper is `SEM001 test_section_module_private`; a test-authored helper or import binding that shares an export's name wins). For `@ private` members of classes declared in the same file, a co-located `+++ faber test` section counts as part of the defining module and may read, write, call, construct, and `from`-update them.
 - Standalone single files work: `faber test file.fab` analyzes the file's directory as a package, so the self-import and sibling imports link in-package instead of hitting the runner's provider-route refusal. `--no-package` keeps the bare route (imports there are refused by name on the JIT).
 - Stream sections describe `faber run` of the program; test results are pass/fail and never compared against a stream section. A trap case's contract is its exit status plus a pinned code/class (`stderr_contains`); its `text stderr` section documents the reference wording and does not judge it.
 - `.proba` files keep working during the transition; prefer test sections or test-only `.fab` files for new tests.
@@ -425,9 +425,11 @@ unknown_library_module`. The `la` pack only projects member names (for example `
 `write_partial`, `write_file`, `write_bytes`);
 `lib/norma/locale/la/pack.toml` lists them.
 
-Selective imports (`const` member list after the import path) bind exported
+Selective imports (`let { … }` member list after the import path) bind exported
 members as ordinary immutable locals: the imported file interface supplies the
-complete type, and the bindings are never re-exports.
+complete type, and the bindings are never re-exports. The bare `const` member
+list is the retired migration-window tail: it still binds, warns
+`WARN037 import_binding_retired`, and `faber format` rewrites it.
 
 ## Types
 

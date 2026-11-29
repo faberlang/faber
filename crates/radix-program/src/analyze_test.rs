@@ -1036,3 +1036,232 @@ fn package_analysis_explicit_target_bindings_do_not_inherit_inactive_stage_roles
     );
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// The co-located test section constructs the file's own `@ public` class
+/// through the implicit self-import, and no retired `const`-form binding
+/// warning (WARN037) fires for the synthesized line.
+#[test]
+fn colocated_test_constructs_own_public_class_without_retired_import_warning() {
+    let dir = temp_root("own-class-constructs");
+    let main = dir.join("main.fab");
+    fs::write(
+        &main,
+        r#"+++ toml
+locale = "en"
+
++++ faber
+@ public
+class Box {
+    let int v
+}
+
+@ public
+fn make() → Box {
+    return Box { v = 5 }
+}
+
+main {
+    print make().v
+}
+
++++ faber test
+test "local class constructs in test scope" {
+    let Box b ← Box { v = 1 }
+    assert b.v ≡ 1
+    assert make().v ≡ 5
+}
+"#,
+    )
+    .expect("write main");
+    let analyzed =
+        crate::analyze::analyze_package_for_tests(&Config::default(), &main, None, &test_seams())
+            .expect("own public class must construct in the test section");
+    assert!(
+        !analyzed
+            .diagnostics
+            .iter()
+            .any(radix_module::Diagnostic::is_error),
+        "expected no errors for the co-located test section, got {:?}",
+        analyzed.diagnostics
+    );
+    assert!(
+        !analyzed
+            .diagnostics
+            .iter()
+            .any(|d| d.issue() == Some("import_binding_retired")),
+        "the synthesized self-import must use the canonical let {{ … }} form, got {:?}",
+        analyzed.diagnostics
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A member import authored inside a test section binds sibling values and
+/// types like the same import at module scope.
+#[test]
+fn colocated_test_member_import_binds_sibling_values_and_types() {
+    let dir = temp_root("member-import-binds");
+    let main = dir.join("main.fab");
+    fs::write(
+        &main,
+        r#"+++ toml
+locale = "en"
+
++++ faber
+@ public
+fn clamp(int x) → int {
+    return x
+}
+
+main {
+    print clamp(12)
+}
+
++++ faber test
+import from "./helpers" let { double, Box }
+
+test "member import binds values and types" {
+    assert double(4) ≡ 8
+    let Box b ← Box { v = 2 }
+    assert b.v ≡ 2
+    assert clamp(3) ≡ 3
+}
+"#,
+    )
+    .expect("write main");
+    fs::write(
+        dir.join("helpers.fab"),
+        r#"+++ toml
+locale = "en"
+
++++ faber
+@ public
+fn double(int x) → int {
+    return x * 2
+}
+
+@ public
+class Box {
+    let int v
+}
+"#,
+    )
+    .expect("write helpers");
+    let analyzed =
+        crate::analyze::analyze_package_for_tests(&Config::default(), &main, None, &test_seams())
+            .expect("a test-section member import must bind its sibling members");
+    assert!(
+        !analyzed
+            .diagnostics
+            .iter()
+            .any(radix_module::Diagnostic::is_error),
+        "expected no errors for the member-importing test section, got {:?}",
+        analyzed.diagnostics
+    );
+    assert!(
+        !analyzed
+            .diagnostics
+            .iter()
+            .any(|d| d.issue() == Some("import_binding_retired")),
+        "the synthesized self-import must use the canonical let {{ … }} form, got {:?}",
+        analyzed.diagnostics
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// An authored import inside the test section that overlaps an exported name
+/// binds once: the self-import line leaves the authored binding's name out,
+/// so no duplicate-definition (SEM005) fires and the test still runs.
+#[test]
+fn colocated_test_authored_import_overlapping_export_binds_once() {
+    let dir = temp_root("authored-import-overlap");
+    let main = dir.join("main.fab");
+    fs::write(
+        &main,
+        r#"+++ toml
+locale = "en"
+
++++ faber
+@ public
+fn clamp(int x) → int {
+    return x
+}
+
+main {
+    print clamp(12)
+}
+
++++ faber test
+import from "./main" let { clamp }
+
+test "authored import overlaps the self-import" {
+    assert clamp(2) ≡ 2
+}
+"#,
+    )
+    .expect("write main");
+    let analyzed =
+        crate::analyze::analyze_package_for_tests(&Config::default(), &main, None, &test_seams())
+            .expect("an authored import overlapping an export must bind once");
+    assert!(
+        !analyzed
+            .diagnostics
+            .iter()
+            .any(radix_module::Diagnostic::is_error),
+        "expected no duplicate-definition error for the overlapping import, got {:?}",
+        analyzed.diagnostics
+    );
+    assert!(
+        !analyzed
+            .diagnostics
+            .iter()
+            .any(|d| d.issue() == Some("import_binding_retired")),
+        "the synthesized self-import must use the canonical let {{ … }} form, got {:?}",
+        analyzed.diagnostics
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A test section reaching a module-private top-level item of its own program
+/// section is refused with the dedicated `test_section_module_private` issue,
+/// not a bare unknown identifier.
+#[test]
+fn colocated_test_reaching_module_private_fn_is_refused() {
+    let dir = temp_root("test-section-private-reach");
+    let main = dir.join("main.fab");
+    fs::write(
+        &main,
+        r#"+++ toml
+locale = "en"
+
++++ faber
+@ public
+fn value() → int {
+    return secret()
+}
+
+fn secret() → int {
+    return 7
+}
+
+main {
+    print value()
+}
+
++++ faber test
+test "private reach is refused" {
+    assert secret() ≡ 7
+}
+"#,
+    )
+    .expect("write main");
+    let err =
+        crate::analyze::analyze_package_for_tests(&Config::default(), &main, None, &test_seams())
+            .err()
+            .expect("a test section reaching a module-private fn must be refused");
+    assert!(
+        err.iter()
+            .any(|d| d.issue() == Some("test_section_module_private")),
+        "expected test_section_module_private, got {err:?}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}

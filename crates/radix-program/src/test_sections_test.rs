@@ -43,7 +43,21 @@ fn self_import_renders_canonical_latin_without_a_pack() {
         None,
     )
     .expect("public names make an import");
-    assert_eq!(line, "importa ex \"./metrics\" fixum clamp, double");
+    assert_eq!(line, "importa ex \"./metrics\" sit { clamp, double }");
+}
+
+#[test]
+fn self_import_renders_the_reader_pack_spelling() {
+    let pack = crate::test_support::test_locale_pack(Path::new("/pkg"), Some("en"))
+        .expect("load the workspace en pack")
+        .expect("english pack is present");
+    let line = self_import_source_line(
+        "./metrics",
+        &["clamp".to_owned(), "double".to_owned()],
+        Some(&pack),
+    )
+    .expect("public names make an import");
+    assert_eq!(line, "import from \"./metrics\" let { clamp, double }");
 }
 
 #[test]

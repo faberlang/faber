@@ -10,7 +10,7 @@
 //! self-import: the tests see the program section's `@ public` items in scope by
 //! name, exactly as a sibling test file that wrote the selective import itself.
 //! [`self_import_source_line`] renders that import as real source text —
-//! `<import> <from> "./<stem>" <const> <every public top-level name>` in the
+//! `<import> <from> "./<stem>" <let> { <every public top-level name> }` in the
 //! file's own reader spellings — appended to the test section before parsing, so
 //! interface installation, private-access checking, and MIR linking run through
 //! the same machinery an authored import uses. It is not extra access: names that
@@ -71,9 +71,9 @@ pub fn self_import_path(file: &Path) -> Option<String> {
 ///
 /// `exported` lists the program section's public top-level names (already
 /// spelling-normalized); the line binds each one under its own name, mirroring
-/// `<import> <from> "./<stem>" <const> a, b, …`. Keyword spellings come from the
-/// file's reader `pack` so an English file gets `import from … const` and a
-/// Latin one `importa ex … fixum`; a missing pack or row falls back to the
+/// `<import> <from> "./<stem>" <let> { a, b, … }`. Keyword spellings come from the
+/// file's reader `pack` so an English file gets `import from … let { … }` and a
+/// Latin one `importa ex … sit { … }`; a missing pack or row falls back to the
 /// canonical Latin spelling, which every reader accepts. Returns `None` when
 /// there is nothing to import (no public names, or no program section beside
 /// the tests). The caller decides where the line goes; the loader appends it
@@ -113,11 +113,11 @@ pub fn self_import_source_line(
         return None;
     }
     Some(format!(
-        "{} {} \"{}\" {} {}",
+        "{} {} \"{}\" {} {{ {} }}",
         spelling("importa"),
         spelling("ex"),
         path_specifier,
-        spelling("fixum"),
+        spelling("sit"),
         names.join(", "),
     ))
 }

@@ -60,7 +60,7 @@ use radix_module::driver::{
 use radix_module::lexer::{Interner, Span};
 use radix_module::program::{provider_unit_for_peeled_target, provider_unit_for_target};
 use radix_module::semantic::passes::visibility_annotation::VisibilityTier;
-use radix_module::syntax::{ImportDecl, ImportKind, StmtKind};
+use radix_module::syntax::{ImportDecl, ImportKind, Program, StmtKind};
 
 use crate::discovery::{PackageSpec, discover_build_layout, discover_package};
 use crate::frontmatter::manifest_path_for_spec;
@@ -1823,11 +1823,18 @@ fn load_package_with_session(
                     if !test_only && let Some(specifier) = self_import_path(&canonical) {
                         let test_declared =
                             program_declaration_surface(&unit.program, &unit.interner);
+                        // Authored imports bind names of their own: a member the
+                        // test section imports selectively, or a module alias,
+                        // owns that spelling, and the self-import line leaves it
+                        // out so the authored binding wins instead of colliding
+                        // as a duplicate definition.
+                        let test_imported = import_bound_names(&unit.program, &unit.interner);
                         let exported = program_export_surface(&loaded.program, &loaded.interner)
                             .into_iter()
                             .filter(|(name, tier)| {
                                 *tier == VisibilityTier::Publica
                                     && !test_declared.contains_key(name)
+                                    && !test_imported.contains(name)
                             })
                             .map(|(name, _)| name)
                             .collect::<Vec<_>>();
@@ -2670,6 +2677,42 @@ fn namespace_declarations_for_file(
         );
     }
     Ok(declarations)
+}
+
+/// Names one program's import statements bind locally in that unit.
+///
+/// Selective members are caller-owned value locals (`alias` wins over the
+/// member spelling), and named imports bind their module namespace under the
+/// alias or parsed name; both spellings are names the importing unit owns. A
+/// wildcard tail is retired syntax and contributes nothing. The symbols must
+/// belong to `interner`.
+fn import_bound_names(program: &Program, interner: &Interner) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    for stmt in &program.statements {
+        let StmtKind::Import(decl) = &stmt.kind else {
+            continue;
+        };
+        match &decl.kind {
+            ImportKind::Named { name, alias, .. } => {
+                names.insert(
+                    interner
+                        .resolve(alias.as_ref().unwrap_or(name).name)
+                        .to_owned(),
+                );
+            }
+            ImportKind::Selective { members } => {
+                for member in members {
+                    names.insert(
+                        interner
+                            .resolve(member.alias.as_ref().unwrap_or(&member.name).name)
+                            .to_owned(),
+                    );
+                }
+            }
+            ImportKind::Wildcard { .. } => {}
+        }
+    }
+    names
 }
 
 /// Return the contract-table key for an import using its own parse's interner.
