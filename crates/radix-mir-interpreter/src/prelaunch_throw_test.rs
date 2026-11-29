@@ -149,12 +149,47 @@ fn sermo_kernel_handler_prelaunch_throw_is_the_error_terminal() {
     let Value::Sermo(sermo) = opened else {
         panic!("sermo_open did not return a conversation");
     };
-    let conversation = Rc::clone(&sermo.borrow().conversation);
-    let terminal = conversation.borrow().producer_terminal.clone();
     assert_eq!(
-        terminal,
-        Some(SermoTerminal::Error(Value::Str("prelaunch-denied".into())))
+        runner.sermo_finish(&sermo, Span::default()).unwrap(),
+        SermoTerminal::Error(Value::Str("prelaunch-denied".into()))
     );
+    // Finishing twice must preserve the same caller-visible terminal.
+    assert_eq!(
+        runner.sermo_finish(&sermo, Span::default()).unwrap(),
+        SermoTerminal::Error(Value::Str("prelaunch-denied".into()))
+    );
+}
+
+#[test]
+fn sermo_kernel_prelaunch_throw_fails_materialization_with_payload() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let program = prelaunch_program(&mut types, &mut interner);
+    let mut context = MirValidationContext::new(&types);
+    context
+        .ad_routes
+        .insert("prelaunch:serve".to_owned(), DefId(70));
+    let mut host = BufferHost::default();
+    let dispatcher = Rc::new(RefCell::new(PrelaunchDispatcher {
+        kernel: MirFunctionId(0),
+        prelaunch: MirFunctionId(1),
+    }));
+    let mut runner = Runner::new(&program, &context, &types, &interner, &mut host);
+    runner.kernel_policy = RunnerKernelPolicy::Dispatch;
+    runner.kernel_dispatcher = Some(dispatcher as kernel_dispatch::ResidencyHook);
+    runner.push_frame(MirFunctionId(3), MirBlockId(0));
+
+    let Value::Sermo(sermo) = runner
+        .sermo_open("prelaunch:serve".to_owned(), Span::default())
+        .unwrap()
+    else {
+        panic!("sermo_open did not return a conversation");
+    };
+    let error = runner.sermo_items(&sermo, Span::default()).unwrap_err();
+    assert_eq!(error.code, "runner_conversion");
+    assert_eq!(error.issue, "runner_channel_reply_conversion_failed");
+    let payload = error.message;
+    assert_eq!(payload, "prelaunch-denied");
 }
 
 #[test]
