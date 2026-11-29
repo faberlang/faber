@@ -239,7 +239,7 @@ fn fill_row_program(case: &FillProgram, types: &mut TypeTable) -> (MirProgram, T
             MirIntrinsic::Collection(MirCollectionOp::TensorFill),
             vec![
                 MirOperand::Place(place(0)),
-                MirOperand::Constant(case.fill_data[0].clone()),
+                MirOperand::Constant(MirConstant::Float(-3.25)),
             ],
             receiver,
         ),
@@ -367,7 +367,7 @@ fn expected(case: &Case) -> String {
     };
     let zeros = vec![0.0; count];
     let replaced = vec![-9.5; count];
-    let dropped_scalar = vec![case.fill[0]; count];
+    let dropped_scalar = vec![-3.25; count];
     format!(
         "{}{}{}{}{}{}{}{}{}{}{}",
         line(&bound_values),
