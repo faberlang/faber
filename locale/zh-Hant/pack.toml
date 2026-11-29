@@ -919,6 +919,10 @@ help = "用 `{replacement}` 取代 `{glyph}`"
 message = "內積運算子 `{glyph}` 已停用；請使用 `{replacement}`"
 help = "用 `{replacement}`（U+22C5 DOT OPERATOR）取代 `{glyph}`（U+00B7 MIDDLE DOT）"
 
+[diagnostics.PARSE030.issues.ordering_glyph_retired]
+message = "排序運算子 `{glyph}` 已停用；請使用 `{replacement}`"
+help = "用 `{replacement}` 取代 `{glyph}`"
+
 [diagnostics.PARSE030.issues.neq_glyph_retired]
 message = "`{glyph}` 是已廢棄的運算子；`≡` 的否定寫作 `{replacement}`"
 help = "用 `{replacement}` 取代 `{glyph}`；每個否定符號的橫線數與其所否定的符號相同（`≡`/`≢`、`≅`/`≇`、`≈`/`≉`）"

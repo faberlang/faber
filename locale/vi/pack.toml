@@ -911,6 +911,10 @@ help = "viết `{replacement}` thay cho `{glyph}`"
 message = "toán tử tích trong `{glyph}` đã ngừng dùng; dùng `{replacement}`"
 help = "viết `{replacement}` (U+22C5 DOT OPERATOR) thay cho `{glyph}` (U+00B7 MIDDLE DOT)"
 
+[diagnostics.PARSE030.issues.ordering_glyph_retired]
+message = "toán tử thứ tự `{glyph}` đã ngừng dùng; dùng `{replacement}`"
+help = "viết `{replacement}` thay cho `{glyph}`"
+
 [diagnostics.PARSE030.issues.neq_glyph_retired]
 message = "`{glyph}` là toán tử đã bị loại bỏ; phủ định của `≡` được viết là `{replacement}`"
 help = "viết `{replacement}` thay cho `{glyph}`; mỗi ký hiệu phủ định có cùng số gạch ngang với ký hiệu mà nó phủ định (`≡`/`≢`, `≅`/`≇`, `≈`/`≉`)"

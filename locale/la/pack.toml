@@ -1141,6 +1141,10 @@ help = "scribe `{replacement}` pro `{glyph}`"
 message = "`{glyph}` signum producti interioris retractum est; utere `{replacement}`"
 help = "scribe `{replacement}` (U+22C5 DOT OPERATOR) pro `{glyph}` (U+00B7 MIDDLE DOT)"
 
+[diagnostics.PARSE030.issues.ordering_glyph_retired]
+message = "`{glyph}` signum ordinis retractum est; utere `{replacement}`"
+help = "scribe `{replacement}` pro `{glyph}`"
+
 [diagnostics.PARSE030.issues.neq_glyph_retired]
 message = "`{glyph}` signum retractum est; negatio `≡` scribitur `{replacement}`"
 help = "scribe `{replacement}` pro `{glyph}`; omne signum negationis easdem lineas habet quas signum negatum (`≡`/`≢`, `≅`/`≇`, `≈`/`≉`)"

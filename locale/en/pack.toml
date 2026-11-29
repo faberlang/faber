@@ -1485,6 +1485,10 @@ help = "write `{replacement}` for `{glyph}`"
 message = "`{glyph}` is a retired inner-product operator; use `{replacement}`"
 help = "write `{replacement}` (U+22C5 DOT OPERATOR) instead of `{glyph}` (U+00B7 MIDDLE DOT)"
 
+[diagnostics.PARSE030.issues.ordering_glyph_retired]
+message = "`{glyph}` is a retired ordering operator; use `{replacement}`"
+help = "write `{replacement}` instead of `{glyph}`"
+
 [diagnostics.PARSE030.issues.neq_glyph_retired]
 message = "`{glyph}` is a retired operator; the negation of `≡` is spelled `{replacement}`"
 help = "write `{replacement}` for `{glyph}`; every negation glyph has the same number of lines as the glyph it negates (`≡`/`≢`, `≅`/`≇`, `≈`/`≉`)"

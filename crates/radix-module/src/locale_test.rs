@@ -4204,6 +4204,32 @@ fn retired_fragment_help_names_localized_kernel_and_function() {
 }
 
 #[test]
+fn retired_ordering_templates_render_both_glyphs_in_all_owned_packs() {
+    for locale in ["en", "la", "ar", "hi", "vi", "th-TH", "zh-Hans", "zh-Hant"] {
+        let pack = owned_pack(locale);
+        assert_issue_template(&pack, "PARSE030", "ordering_glyph_retired");
+        for (glyph, replacement) in [("≤", "≼"), ("≥", "≽")] {
+            let diagnostic = diagnostic_with_code(
+                "PARSE030",
+                vec![
+                    diagnostic_arg("issue", "ordering_glyph_retired"),
+                    diagnostic_arg("glyph", glyph),
+                    diagnostic_arg("replacement", replacement),
+                ],
+            );
+            let rendered = pack
+                .render_diagnostic_text(&diagnostic)
+                .expect("template renders")
+                .expect("issue exists");
+            for text in [&rendered.message, rendered.help.as_ref().expect("migration help")] {
+                assert!(text.contains(glyph), "{locale}: missing glyph");
+                assert!(text.contains(replacement), "{locale}: missing replacement");
+            }
+        }
+    }
+}
+
+#[test]
 fn retired_extrema_templates_render_both_glyphs_in_all_installed_packs() {
     for locale in ["en", "la", "ar", "hi", "vi", "th-TH", "zh-Hans", "zh-Hant"] {
         let pack = owned_pack(locale);
