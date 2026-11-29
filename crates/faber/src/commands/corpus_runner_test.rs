@@ -1480,6 +1480,28 @@ fn an_empty_text_section_expects_an_exactly_empty_stream_on_both_streams() {
     );
 }
 
+#[test]
+fn manifest_backed_euler_suites_discover_named_cases() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus");
+    for (suite, expected) in [
+        (
+            "behavior/euler-identifier",
+            &["en/main.fab", "la/main.fab", "ar-unbound/main.fab"][..],
+        ),
+        ("reference/operator-group/math-atom", &["math-atom.fab"][..]),
+    ] {
+        let path = root.join(suite);
+        assert!(path.join("corpus.toml").is_file(), "{suite}: manifest");
+        let loaded =
+            super::load_suite(&path, "clif-jit").unwrap_or_else(|error| panic!("{suite}: {error}"));
+        let ids: Vec<_> = loaded.cases.iter().map(|case| case.id.as_str()).collect();
+        assert!(!ids.is_empty(), "{suite}: no cases discovered");
+        for id in expected {
+            assert!(ids.contains(id), "{suite}: missing {id}; got {ids:?}");
+        }
+    }
+}
+
 /// A minimal suite directory — `corpus.toml` with no `[targets]` tables plus one
 /// single-file case — for `load_suite` probes. Returns the tempdir holding it.
 fn targetless_suite(manifest_extra: &str) -> tempfile::TempDir {
