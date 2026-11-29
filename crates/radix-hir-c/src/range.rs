@@ -258,11 +258,15 @@ impl Emitter<'_> {
         &mut self,
         out: &mut String,
         sources: &[(&HirExpression, Option<(DefId, Symbol)>)],
+        coordinates: &[(DefId, Symbol)],
         mutable: bool,
-        body: impl FnOnce(&mut Self, &mut String, &Axis, &str) -> Result<(), CodegenError>,
+        body: impl FnOnce(&mut Self, &mut String, &str) -> Result<(), CodegenError>,
     ) -> Result<(), CodegenError> {
         if sources.len() < 2 {
             return Err(not_yet("range lockstep reduction without companions"));
+        }
+        if coordinates.len() > 1 {
+            return Err(not_yet("range lockstep reduction with several coordinates"));
         }
         self.support.need(Helper::Trap);
         self.support.need(Helper::Types);
@@ -272,21 +276,79 @@ impl Emitter<'_> {
         let base = self.depth;
         self.line(out, "{");
         self.depth = base + 1;
-        let mut axes = Vec::with_capacity(sources.len());
-        for (source, _) in sources {
-            let axis = self.range_axis(out, source)?;
-            axis.lockstep_length()?;
-            axes.push(axis);
+        // A companion may be an aligned integer list or tensor instead of a
+        // range; the walk still needs one range axis to drive the shared member
+        // index, and list/tensor members are taken in flat order.
+        enum Walk {
+            Range(Axis),
+            List(String),
+            Tensor { name: String, marker: String },
         }
-        let lengths = axes
+        let mut held = Vec::with_capacity(sources.len());
+        for (source, _) in sources {
+            let is_range = matches!(source.kind, HirExpressionKind::Intervallum { .. })
+                || source
+                    .ty
+                    .map(|ty| classify(self.type_view(), ty))
+                    .transpose()?
+                    == Some(Ty::Range);
+            if is_range {
+                let axis = self.range_axis(out, source)?;
+                // Validate support before emitting the rest of the sources.
+                axis.lockstep_length()?;
+                held.push(Walk::Range(axis));
+            } else {
+                let value = self.expr(source)?;
+                match value.value {
+                    Value::List(elem) => {
+                        if elem.ty() != Ty::Int {
+                            return Err(not_yet(
+                                "lockstep list reduction outside integer elements",
+                            ));
+                        }
+                        let name = format!("faber_t{}", self.temps);
+                        self.temps += 1;
+                        self.line(
+                            out,
+                            &format!("faber_list_i64 *const {name} = {};", value.text),
+                        );
+                        held.push(Walk::List(name));
+                    }
+                    Value::Tensor(elem) => {
+                        if elem.ty() != Ty::Int {
+                            return Err(not_yet(
+                                "lockstep tensor reduction outside integer elements",
+                            ));
+                        }
+                        self.support.need(Helper::Tensor(elem.family()));
+                        let name = format!("faber_t{}", self.temps);
+                        self.temps += 1;
+                        let marker = elem.marker();
+                        self.line(
+                            out,
+                            &format!("faber_tensor_{marker} {name} = {};", value.text),
+                        );
+                        held.push(Walk::Tensor { name, marker });
+                    }
+                    _ => {
+                        return Err(not_yet("lockstep source that is not a list or range"));
+                    }
+                }
+            }
+        }
+        let lengths = held
             .iter()
-            .map(|axis| {
+            .map(|walk| {
                 let name = format!("faber_t{}", self.temps);
                 self.temps += 1;
-                self.line(
-                    out,
-                    &format!("const faber_i128 {name} = {};", axis.lockstep_length()?),
-                );
+                let count = match walk {
+                    Walk::Range(axis) => axis.lockstep_length()?,
+                    Walk::List(list) => format!("{list}->len"),
+                    Walk::Tensor { name, marker } => {
+                        format!("faber_tensor_{marker}_length({name})")
+                    }
+                };
+                self.line(out, &format!("const faber_i128 {name} = {count};"));
                 Ok(name)
             })
             .collect::<Result<Vec<_>, CodegenError>>()?;
@@ -313,26 +375,111 @@ impl Emitter<'_> {
             ),
         );
         self.depth = base + 2;
-        for (axis, (_, binding)) in axes.iter().zip(sources) {
-            self.line(out, &axis.lockstep_counter(&index));
-            let Some((id, name)) = binding else { continue };
-            let local = self.range_binder(out, axis, *id, *name, mutable)?;
-            self.locals.insert(*id, local);
-            if mutable {
-                self.mutable_defs.insert(*id);
+        for (walk, (_, binding)) in held.iter().zip(sources) {
+            match walk {
+                Walk::Range(axis) => {
+                    self.line(out, &axis.lockstep_counter(&index));
+                    let Some((id, name)) = binding else { continue };
+                    let local = self.range_binder(out, axis, *id, *name, mutable)?;
+                    self.locals.insert(*id, local);
+                    if mutable {
+                        self.mutable_defs.insert(*id);
+                    }
+                }
+                Walk::List(list) => {
+                    let Some((id, name)) = binding else { continue };
+                    let Some(kind) = self.names.binding_kind(*id) else {
+                        return Err(unsupported(
+                            "loop binding the name catalog does not classify",
+                        ));
+                    };
+                    let raw = self.names.resolve_symbol(*name);
+                    let c_name = self.scope.claim(&prefixed_binding_name(kind, raw));
+                    self.need_class(Ty::Int);
+                    let declaration = self.declare(Ty::Int, &c_name, mutable)?;
+                    self.line(out, &format!("{declaration} = {list}->items[{index}];"));
+                    self.locals.insert(
+                        *id,
+                        Local {
+                            name: c_name,
+                            ty: Ty::Int,
+                            constant: None,
+                        },
+                    );
+                    if mutable {
+                        self.mutable_defs.insert(*id);
+                    }
+                }
+                Walk::Tensor { name, marker } => {
+                    let Some((id, sym)) = binding else { continue };
+                    let Some(kind) = self.names.binding_kind(*id) else {
+                        return Err(unsupported(
+                            "loop binding the name catalog does not classify",
+                        ));
+                    };
+                    let raw = self.names.resolve_symbol(*sym);
+                    let c_name = self.scope.claim(&prefixed_binding_name(kind, raw));
+                    self.need_class(Ty::Int);
+                    let declaration = self.declare(Ty::Int, &c_name, mutable)?;
+                    self.line(
+                        out,
+                        &format!("{declaration} = faber_tensor_{marker}_flat_at({name}, {index});"),
+                    );
+                    self.locals.insert(
+                        *id,
+                        Local {
+                            name: c_name,
+                            ty: Ty::Int,
+                            constant: None,
+                        },
+                    );
+                    if mutable {
+                        self.mutable_defs.insert(*id);
+                    }
+                }
             }
         }
-        let primary = &axes[0];
-        let value = if primary.narrow.is_some() || primary.native {
-            primary.counter.clone()
-        } else if primary.fits {
-            format!("(int64_t){}", primary.counter)
-        } else {
+        if let Some((position, position_name)) = coordinates.first() {
+            let Some(kind) = self.names.binding_kind(*position) else {
+                return Err(unsupported(
+                    "loop coordinate the name catalog does not classify",
+                ));
+            };
+            let raw = self.names.resolve_symbol(*position_name);
+            let c_name = self.scope.claim(&prefixed_binding_name(kind, raw));
+            let declaration = self.declare(Ty::Int, &c_name, false)?;
             self.support.need(Helper::StoreI64);
-            format!("faber_store_i64({}, \"range binding\")", primary.counter)
+            self.line(
+                out,
+                &format!("{declaration} = faber_store_i64({index}, \"loop coordinate\");"),
+            );
+            self.locals.insert(
+                *position,
+                Local {
+                    name: c_name,
+                    ty: Ty::Int,
+                    constant: None,
+                },
+            );
+        }
+        let value = match &held[0] {
+            Walk::List(list) => format!("{list}->items[{index}]"),
+            Walk::Tensor { name, marker } => {
+                format!("faber_tensor_{marker}_flat_at({name}, {index})")
+            }
+            Walk::Range(primary) => {
+                if primary.narrow.is_some() || primary.native {
+                    primary.counter.clone()
+                } else if primary.fits {
+                    format!("(int64_t){}", primary.counter)
+                } else {
+                    self.support.need(Helper::StoreI64);
+                    format!("faber_store_i64({}, \"range binding\")", primary.counter)
+                }
+            }
         };
         self.loops += 1;
-        body(self, out, primary, &value)?;
+        body(self, out, &value)?;
         self.loops -= 1;
         self.depth = base + 1;
         self.line(out, "}");
@@ -349,6 +496,7 @@ impl Emitter<'_> {
         binding: (DefId, Symbol),
         source: &HirExpression,
         lockstep: &[radix_hir::HirReductionLockstep],
+        coordinates: &[(DefId, Symbol)],
         mutable: bool,
         body: impl FnOnce(&mut Self, &mut String) -> Result<(), CodegenError>,
     ) -> Result<(), CodegenError> {
@@ -362,7 +510,7 @@ impl Emitter<'_> {
                     .map(|extra| (&extra.source, Some(extra.binding))),
             )
             .collect::<Vec<_>>();
-        self.range_lockstep_walk(out, &sources, mutable, |emitter, out, _, _| {
+        self.range_lockstep_walk(out, &sources, coordinates, mutable, |emitter, out, _| {
             body(emitter, out)
         })
     }
@@ -374,6 +522,7 @@ impl Emitter<'_> {
         out: &mut String,
         source: &HirExpression,
         lockstep: &[radix_hir::HirReductionLockstep],
+        coordinates: &[(DefId, Symbol)],
         mutable: bool,
         body: impl FnOnce(&mut Self, &mut String, &str) -> Result<(), CodegenError>,
     ) -> Result<(), CodegenError> {
@@ -387,9 +536,13 @@ impl Emitter<'_> {
                     .map(|extra| (&extra.source, Some(extra.binding))),
             )
             .collect::<Vec<_>>();
-        self.range_lockstep_walk(out, &sources, mutable, |emitter, out, _, value| {
-            body(emitter, out, value)
-        })
+        self.range_lockstep_walk(
+            out,
+            &sources,
+            coordinates,
+            mutable,
+            |emitter, out, value| body(emitter, out, value),
+        )
     }
 
     /// Emit one range loop by using the range-product machinery with one axis/binder.

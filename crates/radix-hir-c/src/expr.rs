@@ -4593,7 +4593,10 @@ impl Emitter<'_> {
         else {
             return Err(not_yet("reduction outside the C range-sum subset"));
         };
-        let range_led = matches!(source.kind, HirExpressionKind::Intervallum { .. });
+        let range_led = matches!(source.kind, HirExpressionKind::Intervallum { .. })
+            || lockstep
+                .iter()
+                .any(|extra| matches!(extra.source.kind, HirExpressionKind::Intervallum { .. }));
         if !matches!(
             op,
             radix_hir::HirReductionOp::Sum
@@ -4606,7 +4609,8 @@ impl Emitter<'_> {
                 | radix_hir::HirReductionOp::First
         ) || !coordinates.is_empty()
             || (!lockstep.is_empty() && !range_led)
-            || !walk_coordinates.is_empty()
+            || walk_coordinates.len() > 1
+            || (lockstep.is_empty() && !walk_coordinates.is_empty())
             || group.is_some()
             || *filum
             || identity.is_some()
@@ -4651,6 +4655,7 @@ impl Emitter<'_> {
                     &mut text,
                     source,
                     lockstep,
+                    walk_coordinates,
                     *mutable,
                     |emitter, out, value| {
                         emitter.line(out, &format!("int64_t {candidate} = (int64_t)({value});"));
@@ -4689,6 +4694,7 @@ impl Emitter<'_> {
                 binding,
                 source,
                 lockstep,
+                walk_coordinates,
                 *mutable,
                 |emitter, out| {
                     let local = emitter
@@ -4753,6 +4759,7 @@ impl Emitter<'_> {
                     binding,
                     source,
                     lockstep,
+                    walk_coordinates,
                     *mutable,
                     |emitter, out| {
                         let value = emitter.expr(term)?;
@@ -4773,6 +4780,7 @@ impl Emitter<'_> {
                     &mut text,
                     source,
                     lockstep,
+                    walk_coordinates,
                     *mutable,
                     |emitter, out, value| {
                         update(emitter, out, value);
@@ -4808,6 +4816,7 @@ impl Emitter<'_> {
                     &mut text,
                     source,
                     lockstep,
+                    walk_coordinates,
                     *mutable,
                     |emitter, out, _value| {
                         emitter.line(
@@ -4849,6 +4858,7 @@ impl Emitter<'_> {
                 binding,
                 source,
                 lockstep,
+                walk_coordinates,
                 *mutable,
                 |emitter, out| {
                     let value = emitter.expr(term)?;
@@ -4895,6 +4905,7 @@ impl Emitter<'_> {
                 binding,
                 source,
                 lockstep,
+                walk_coordinates,
                 *mutable,
                 |emitter, out| {
                     let value = emitter.expr(term)?;
@@ -4916,6 +4927,7 @@ impl Emitter<'_> {
                 &mut text,
                 source,
                 lockstep,
+                walk_coordinates,
                 *mutable,
                 |emitter, out, value| {
                     emitter.line(

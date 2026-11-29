@@ -675,7 +675,7 @@ fn range_reductions_refuse_nonrange_lockstep() {
     use radix_module::driver::{AnalyzeRequest, Config, Session, analyze_source};
 
     let source = crate::test_support::inline(
-        "main { let tensor<int, [2]> xs ← [1, 2] ↦ tensor<int, [2]>\n print reduce via sum from xs let i { return i }\n print reduce via sum from 1 … 2 let j { return j } }",
+        "main { let tensor<int, [2]> xs ← [1, 2] ↦ tensor<int, [2]>\n print true\n print reduce via sum from xs let i { return i }\n print reduce via sum from 1 … 2 let j { return j } }",
     );
     let session = Session::new(
         Config::default()
@@ -690,7 +690,7 @@ fn range_reductions_refuse_nonrange_lockstep() {
     )
     .expect("analyze list reduction");
     let mut hir = analyzed.hir.clone();
-    let S::Expr(print) = &mut hir.entry.as_mut().unwrap().statements[1].kind else {
+    let S::Expr(print) = &mut hir.entry.as_mut().unwrap().statements[2].kind else {
         panic!("print")
     };
     let E::Scribe(_, args) = &mut print.kind else {
@@ -718,17 +718,14 @@ fn range_reductions_refuse_nonrange_lockstep() {
     );
 
     let mut mixed_hir = analyzed.hir.clone();
-    let S::Expr(range_print) = &mixed_hir.entry.as_ref().unwrap().statements[2].kind else {
-        panic!("range reduction")
+    let S::Expr(bool_print) = &mut mixed_hir.entry.as_mut().unwrap().statements[1].kind else {
+        panic!("boolean")
     };
-    let E::Scribe(_, range_args) = &range_print.kind else {
+    let E::Scribe(_, bool_args) = &mut bool_print.kind else {
         panic!("scribe")
     };
-    let E::Reduction { source, .. } = &range_args[0].kind else {
-        panic!("reduction")
-    };
-    let range_source = (**source).clone();
-    let S::Expr(list_print) = &mut mixed_hir.entry.as_mut().unwrap().statements[1].kind else {
+    let boolean = bool_args[0].clone();
+    let S::Expr(list_print) = &mut mixed_hir.entry.as_mut().unwrap().statements[2].kind else {
         panic!("list reduction")
     };
     let E::Scribe(_, list_args) = &mut list_print.kind else {
@@ -741,50 +738,53 @@ fn range_reductions_refuse_nonrange_lockstep() {
         panic!("reduction")
     };
     lockstep.push(HirReductionLockstep {
-        source: range_source,
+        source: boolean.clone(),
         binding: binding.unwrap(),
     });
     let err = crate::CCodegen::new(&mixed_hir, &analyzed.interner)
         .generate(&mixed_hir, &analyzed.types, &analyzed.interner)
-        .expect_err("range companion on a non-range primary remains refused");
+        .expect_err("non-iterable companion on a non-range primary remains refused");
     assert!(
         err.args.iter().any(|arg| arg.name == "construct"
             && arg.value == "reduction outside the C range-sum subset")
     );
 
-    let mut range_hir = analyzed.hir.clone();
-    let S::Expr(list_print) = &range_hir.entry.as_ref().unwrap().statements[1].kind else {
-        panic!("list reduction")
-    };
-    let E::Scribe(_, list_args) = &list_print.kind else {
-        panic!("scribe")
-    };
-    let E::Reduction { source, .. } = &list_args[0].kind else {
-        panic!("reduction")
-    };
-    let list_source = (**source).clone();
-    let S::Expr(range_print) = &mut range_hir.entry.as_mut().unwrap().statements[2].kind else {
+    // A plain un-threaded tensor reduction is not in the C subset, so the
+    // range-led refusal is checked on a source that stops at the planted head.
+    let bare = analyze_source(
+        &session,
+        "range-led-companion.fab",
+        &crate::test_support::inline(
+            "main { print true\n print reduce via sum from 1 … 2 let j { return j } }",
+        ),
+        AnalyzeRequest::default(),
+    )
+    .expect("analyze range reduction");
+    let mut bare_hir = bare.hir.clone();
+    let S::Expr(bare_print) = &mut bare_hir.entry.as_mut().unwrap().statements[1].kind else {
         panic!("range reduction")
     };
-    let E::Scribe(_, range_args) = &mut range_print.kind else {
+    let E::Scribe(_, bare_args) = &mut bare_print.kind else {
         panic!("scribe")
     };
     let E::Reduction {
-        binding, lockstep, ..
-    } = &mut range_args[0].kind
+        binding: bare_binding,
+        lockstep: bare_lockstep,
+        ..
+    } = &mut bare_args[0].kind
     else {
         panic!("reduction")
     };
-    lockstep.push(HirReductionLockstep {
-        source: list_source,
-        binding: binding.unwrap(),
+    bare_lockstep.push(HirReductionLockstep {
+        source: boolean,
+        binding: bare_binding.unwrap(),
     });
-    let err = crate::CCodegen::new(&range_hir, &analyzed.interner)
-        .generate(&range_hir, &analyzed.types, &analyzed.interner)
-        .expect_err("non-range companion remains refused for a range-led reduction");
+    let err = crate::CCodegen::new(&bare_hir, &bare.interner)
+        .generate(&bare_hir, &bare.types, &bare.interner)
+        .expect_err("non-iterable companion remains refused for a range-led reduction");
     assert!(
         err.args.iter().any(|arg| arg.name == "construct"
-            && arg.value == "range loop over a value that is not a range")
+            && arg.value == "lockstep source that is not a list or range")
     );
 }
 
@@ -1119,6 +1119,47 @@ fn implied_lockstep_reductions_exclusive_source() {
         .unwrap()
         .code;
     assert_eq!(crate::test_support::run_c_code(&code), "6\n0\nverum\n");
+}
+
+#[test]
+fn mixed_source_lockstep_reductions_execute_both_orders() {
+    use radix_codegen_shared::Codegen;
+    use radix_module::driver::{AnalyzeRequest, Config, Session, analyze_source};
+    let source = "main {\n let tensor<int, [3]> xs ← [1, 2, 3] ↦ tensor<int, [3]>\n print reduce via sum from xs with exclusive 3 let i with j { return i + j }\n print reduce via sum exclusive 3 with xs let j with i { return i + j }\n print reduce via max from xs with exclusive 3 let i with j { return i - j }\n print reduce via count from xs with exclusive 3 let i with j { return i ≻ j }\n print reduce via first from xs with exclusive 3 let i with j { return i ≻ 1 }\n}";
+    let session = Session::new(
+        Config::default()
+            .with_dev_locale_root()
+            .with_target(radix_module::codegen::Target::HirFaber),
+    );
+    let analyzed = analyze_source(
+        &session,
+        "lockstep-mixed.fab",
+        source,
+        AnalyzeRequest::default(),
+    )
+    .unwrap();
+    let code = crate::CCodegen::new(&analyzed.hir, &analyzed.interner)
+        .generate(&analyzed.hir, &analyzed.types, &analyzed.interner)
+        .unwrap()
+        .code;
+    assert_eq!(crate::test_support::run_c_code(&code), "9\n9\n1\n3\n2\n");
+
+    // A static length mismatch between the tensor and its range companion is
+    // refused by the admission law before any target sees the head.
+    let mismatch = "main {\n let tensor<int, [2]> ys ← [1, 2] ↦ tensor<int, [2]>\n print reduce via sum from ys with exclusive 3 let i with j { return i + j }\n}";
+    let mismatched = analyze_source(
+        &session,
+        "lockstep-mismatch.fab",
+        mismatch,
+        AnalyzeRequest::default(),
+    );
+    assert!(
+        mismatched
+            .err()
+            .and_then(|diagnostics| diagnostics.first().cloned())
+            .is_some_and(|diagnostic| diagnostic.issue() == Some("itera_lockstep_length_mismatch")),
+        "static mismatch keeps its named admission refusal"
+    );
 }
 
 #[test]
