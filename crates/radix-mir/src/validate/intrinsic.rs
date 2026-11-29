@@ -3277,16 +3277,24 @@ impl Validator<'_, '_> {
                     .first()
                     .and_then(|arg| self.validate_operand(scope, arg, span))
                 {
-                    let is_u32_ids = matches!(
+                    // IDs are signed or unsigned 32-bit tensor storage, matching
+                    // the gather contract; negative values are out of range.
+                    let is_integer_ids = matches!(
                         self.type_kind(ids_ty),
                         Type::Tensor(element, _)
                             if matches!(
                                 self.context.types.get(*element),
-                                Type::SizedNumeric(Primitive::Numerus, NumericWidth::U32)
+                                Type::SizedNumeric(
+                                    Primitive::Numerus,
+                                    NumericWidth::U32 | NumericWidth::I32
+                                )
                             )
                     );
-                    if !is_u32_ids {
-                        self.error(span, "tensor scatter-add ids is not a tensor<u32, [n]>");
+                    if !is_integer_ids {
+                        self.error(
+                            span,
+                            "tensor scatter-add ids is not a tensor<i32 | u32, [n]>",
+                        );
                     } else if self
                         .static_tensor_rank(ids_ty)
                         .is_some_and(|rank| rank != 1)

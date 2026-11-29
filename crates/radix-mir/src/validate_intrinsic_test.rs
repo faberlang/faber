@@ -820,6 +820,145 @@ fn gather_accepts_signed_ids_and_rejects_non_rank_one_ids() {
     );
 }
 
+/// A `TensorScatterAdd` program taking `[ids, updates]` and returning a
+/// rank-2 destination, mirroring the gather fixture with the operands swapped.
+fn scatter_add_program_with_ids(types: &mut TypeTable, ids_ty: MirType) -> MirProgram {
+    let updates_ty = tensor_mty(types, &[2, 3]);
+    let return_ty = tensor_mty(types, &[2, 3]);
+    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    MirProgram {
+        functions: vec![MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: vec![],
+            locals: vec![
+                MirLocal {
+                    id: MirLocalId(0),
+                    ty: ids_ty,
+                    name: None,
+                    mutable: false,
+                    span: Span::default(),
+                },
+                MirLocal {
+                    id: MirLocalId(1),
+                    ty: updates_ty,
+                    name: None,
+                    mutable: false,
+                    span: Span::default(),
+                },
+                MirLocal {
+                    id: MirLocalId(2),
+                    ty: return_ty,
+                    name: None,
+                    mutable: false,
+                    span: Span::default(),
+                },
+            ],
+            temps: vec![],
+            blocks: vec![MirBlock {
+                id: MirBlockId(0),
+                statements: vec![MirStatement {
+                    kind: MirStatementKind::RuntimeCall {
+                        destination: Some(MirPlace {
+                            base: MirPlaceBase::Local(MirLocalId(2)),
+                            projections: vec![],
+                        }),
+                        call: MirRuntimeCall {
+                            intrinsic: MirIntrinsic::Collection(MirCollectionOp::TensorScatterAdd),
+                            args: vec![
+                                MirOperand::Place(MirPlace {
+                                    base: MirPlaceBase::Local(MirLocalId(0)),
+                                    projections: vec![],
+                                }),
+                                MirOperand::Place(MirPlace {
+                                    base: MirPlaceBase::Local(MirLocalId(1)),
+                                    projections: vec![],
+                                }),
+                            ],
+                            return_ty,
+                        },
+                    },
+                    span: Span::default(),
+                }],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(None),
+                    span: Span::default(),
+                },
+                span: Span::default(),
+            }],
+            return_ty: vacuum,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            shader_stage: None,
+            span: Span::default(),
+        }],
+    }
+}
+
+#[test]
+fn scatter_add_accepts_signed_and_unsigned_ids() {
+    for width in [
+        radix_types::NumericWidth::I32,
+        radix_types::NumericWidth::U32,
+    ] {
+        let mut types = TypeTable::new();
+        let ids = gather_ids_mty(&mut types, width, &[2]);
+        let program = scatter_add_program_with_ids(&mut types, ids);
+        let errors = validate(&program, &types);
+        assert!(
+            errors.is_empty(),
+            "expected {width:?} scatter-add ids to validate, got: {errors:?}"
+        );
+    }
+}
+
+#[test]
+fn scatter_add_rejects_a_list_ids_operand() {
+    let mut types = TypeTable::new();
+    let ids = array_mty(&mut types);
+    let program = scatter_add_program_with_ids(&mut types, ids);
+    let errors = validate(&program, &types);
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.contains("scatter-add ids is not a tensor<i32 | u32, [n]>")),
+        "expected the scatter-add ids tensor error, got: {errors:?}"
+    );
+}
+
+#[test]
+fn scatter_add_rejects_float_ids_tensor() {
+    let mut types = TypeTable::new();
+    let element = types.sized_numeric(Primitive::Fractus, radix_types::NumericWidth::F32);
+    let dim = types.intern_index(IndexExpr::Literal(2));
+    let shape = types.intern_index(IndexExpr::Tuple(vec![dim]));
+    let ids = MirType::semantic(types.tensor_with_shape(element, shape));
+    let program = scatter_add_program_with_ids(&mut types, ids);
+    let errors = validate(&program, &types);
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.contains("scatter-add ids is not a tensor<i32 | u32, [n]>")),
+        "expected the scatter-add ids tensor error, got: {errors:?}"
+    );
+}
+
+#[test]
+fn scatter_add_rejects_non_rank_one_ids() {
+    let mut types = TypeTable::new();
+    let rank2 = gather_ids_mty(&mut types, radix_types::NumericWidth::U32, &[2, 1]);
+    let program = scatter_add_program_with_ids(&mut types, rank2);
+    let errors = validate(&program, &types);
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.contains("scatter-add ids must be a rank-1 tensor")),
+        "expected the scatter-add ids rank error, got: {errors:?}"
+    );
+}
+
 // ── Rounding intrinsics: float-family receivers ──────────────────────
 // The registry deliberately maps sized-float receivers (f32/f64) to the
 // `Fractus` receiver slot for the rounding helpers; MIR validation must
