@@ -518,6 +518,7 @@ fn run_clif_jit_on_device_with(
                 eprintln!("{}", admitted.receipt);
             }
             admitted.deterministic_kernels = config.deterministic_kernels;
+            admitted.stream_chunk_bytes = config.stream_chunk_bytes;
             match run_bound_clif_jit_on_device(
                 &input_path,
                 admitted,

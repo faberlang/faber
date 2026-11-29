@@ -388,7 +388,11 @@ pub(super) fn cmd_run(args: &RunArgs) {
                 .map(|(config, pack)| {
                     let path_for_manifest =
                         (!args.routing.no_package).then_some(input_path.as_path());
-                    (kernel.apply(config, path_for_manifest), pack)
+                    let mut config = kernel.apply(config, path_for_manifest);
+                    // The device route reads its streaming chunk size from here, not from the
+                    // host runner's switch set.
+                    config.stream_chunk_bytes = stream_chunk_bytes;
+                    (config, pack)
                 }),
                 selection,
                 cpu_device_shape(&args, workers),

@@ -1128,7 +1128,7 @@ pub(crate) struct AdmittedDeviceSession {
     /// Off, they are checked within the tolerance bound.
     pub(crate) deterministic_kernels: bool,
     /// Configured stream backing limit; `None` keeps streaming admission off.
-    stream_chunk_bytes: Option<std::num::NonZeroU64>,
+    pub(crate) stream_chunk_bytes: Option<std::num::NonZeroU64>,
 }
 
 #[cfg(all(feature = "run", feature = "device-runtime"))]
