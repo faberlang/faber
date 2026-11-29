@@ -239,6 +239,8 @@ fn non_sum_product_nested_reductions_remain_refused_in_term_bodies() {
         "reducta via minima ante k",
         "reducta via numeratio ante k",
         "reducta via prima ante k sit j { redde j ≻ 0 }",
+        "reducta via omnia ante k sit j { redde j ≻ 0 }",
+        "reducta via quilibet ante k sit j { redde j ≻ 0 }",
     ] {
         let program =
             format!("incipit {{ nota reducta via summa usque 1 sit k {{ redde {inner} }} }}");
