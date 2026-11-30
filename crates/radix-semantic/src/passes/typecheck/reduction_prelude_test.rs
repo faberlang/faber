@@ -710,3 +710,114 @@ fn carried_source_shaped_typecheck_building_block() {
         1
     );
 }
+
+#[test]
+fn carried_body_exit_laws_building_block() {
+    let mut types = TypeTable::new();
+    let resolver = Resolver::new();
+    let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
+    let stmt = |id, kind| HirStatement {
+        id: HirId(id),
+        kind,
+        span: span(),
+    };
+    let closure = expr(
+        10,
+        HirExpressionKind::Clausura(
+            vec![],
+            None,
+            None,
+            Box::new(expr(
+                11,
+                HirExpressionKind::Block(HirBlock::simple(
+                    vec![
+                        stmt(12, HirStatementKind::Siste),
+                        stmt(13, HirStatementKind::Redde(None)),
+                    ],
+                    None,
+                    span(),
+                )),
+            )),
+        ),
+    );
+    let walk = expr(
+        1,
+        HirExpressionKind::Block(HirBlock::simple(
+            vec![
+                stmt(2, HirStatementKind::Perge),
+                stmt(3, HirStatementKind::Siste),
+                stmt(4, HirStatementKind::Redde(Some(path(5, BINDER)))),
+                stmt(6, HirStatementKind::Expr(closure)),
+                stmt(7, HirStatementKind::Rumpe),
+                stmt(8, HirStatementKind::Redde(None)),
+                stmt(
+                    9,
+                    HirStatementKind::Expr(expr(
+                        14,
+                        HirExpressionKind::Yield(Box::new(path(15, BINDER))),
+                    )),
+                ),
+                stmt(
+                    16,
+                    HirStatementKind::Expr(expr(
+                        17,
+                        HirExpressionKind::Trap(Box::new(HirBlock::simple(vec![], None, span()))),
+                    )),
+                ),
+            ],
+            None,
+            span(),
+        )),
+    );
+    check_carried_body_laws(&mut checker, &walk);
+    for issue in [
+        "reducta_stop_in_closure",
+        "reducta_body_forbids_rumpe",
+        "reducta_carry_bare_return",
+        "reducta_body_forbids_cede",
+        "reducta_body_forbids_cape",
+    ] {
+        assert_eq!(
+            checker
+                .errors
+                .iter()
+                .filter(|e| e.issue() == Some(issue))
+                .count(),
+            1,
+            "{issue}: {:?}",
+            checker.errors
+        );
+    }
+    assert_eq!(checker.errors.len(), 5, "{:?}", checker.errors);
+
+    let mut types = TypeTable::new();
+    let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
+    let empty = expr(
+        30,
+        HirExpressionKind::Block(HirBlock::simple(vec![], None, span())),
+    );
+    check_carried_body_laws(&mut checker, &empty);
+    assert!(!has_error(&checker), "{:?}", checker.errors);
+
+    let nested = expr(
+        31,
+        HirExpressionKind::CarriedReduction {
+            init: Box::new(path(32, BINDER)),
+            carry: (OTHER, NAME),
+            walk: Box::new(expr(
+                33,
+                HirExpressionKind::Block(HirBlock::simple(
+                    vec![stmt(34, HirStatementKind::Rumpe)],
+                    None,
+                    span(),
+                )),
+            )),
+        },
+    );
+    check_carried_body_laws(&mut checker, &nested);
+    assert!(
+        !has_error(&checker),
+        "nested reduction owns its exits: {:?}",
+        checker.errors
+    );
+}

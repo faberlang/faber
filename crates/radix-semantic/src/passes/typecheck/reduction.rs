@@ -1751,6 +1751,87 @@ struct ReductionBodyState {
     valued_redde: usize,
 }
 
+/// Structural exit checks for a source-shaped carried walk. Kept separate from
+/// term-body effects: a carried body can have zero or several valued returns.
+/// Nested carried reductions own their exits; closures own their returns but
+/// cannot stop the surrounding reduction.
+struct CarriedBodyState<'a, 'b> {
+    checker: &'a mut TypeChecker<'b>,
+    closure_depth: usize,
+}
+
+#[allow(dead_code)]
+fn check_carried_body_laws(checker: &mut TypeChecker<'_>, walk: &HirExpression) {
+    use radix_hir::visit::HirVisitor;
+    CarriedBodyState {
+        checker,
+        closure_depth: 0,
+    }
+    .visit_expr(walk);
+}
+
+impl radix_hir::visit::HirVisitor for CarriedBodyState<'_, '_> {
+    fn visit_stmt(&mut self, stmt: &HirStatement) {
+        let issue = match &stmt.kind {
+            HirStatementKind::Rumpe if self.closure_depth == 0 => {
+                Some(ISSUE_REDUCTA_BODY_FORBIDS_RUMPE)
+            }
+            HirStatementKind::Redde(None) if self.closure_depth == 0 => {
+                Some("reducta_carry_bare_return")
+            }
+            HirStatementKind::Siste if self.closure_depth > 0 => Some("reducta_stop_in_closure"),
+            _ => None,
+        };
+        if let Some(issue) = issue {
+            self.checker
+                .error_issue(SemanticErrorKind::TypeMismatch, issue, stmt.span);
+        }
+        radix_hir::visit::walk_stmt(self, stmt);
+    }
+
+    fn visit_expr(&mut self, expr: &HirExpression) {
+        match &expr.kind {
+            HirExpressionKind::CarriedReduction { .. }
+            | HirExpressionKind::CarriedReduce { .. } => return,
+            HirExpressionKind::Clausura(..) => {
+                self.closure_depth += 1;
+                radix_hir::visit::walk_expr(self, expr);
+                self.closure_depth -= 1;
+                return;
+            }
+            HirExpressionKind::Cede(_) | HirExpressionKind::Yield(_) if self.closure_depth == 0 => {
+                self.checker.error_issue(
+                    SemanticErrorKind::TypeMismatch,
+                    ISSUE_REDUCTA_BODY_FORBIDS_CEDE,
+                    expr.span,
+                );
+            }
+            HirExpressionKind::Trap(_) | HirExpressionKind::CallDefault { .. }
+                if self.closure_depth == 0 =>
+            {
+                self.checker.error_issue(
+                    SemanticErrorKind::TypeMismatch,
+                    ISSUE_REDUCTA_BODY_FORBIDS_CAPE,
+                    expr.span,
+                );
+            }
+            _ => {}
+        }
+        radix_hir::visit::walk_expr(self, expr);
+    }
+
+    fn visit_cape(&mut self, cape: &HirCape) {
+        if self.closure_depth == 0 {
+            self.checker.error_issue(
+                SemanticErrorKind::TypeMismatch,
+                ISSUE_REDUCTA_BODY_FORBIDS_CAPE,
+                cape.span,
+            );
+        }
+        radix_hir::visit::walk_cape(self, cape);
+    }
+}
+
 /// Type the source-shaped carried reduction once its lowering and body laws are ready.
 /// Kept unreachable until the carried walk has its own body-law validation.
 #[allow(dead_code)]
