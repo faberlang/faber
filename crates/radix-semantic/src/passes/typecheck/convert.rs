@@ -2141,10 +2141,10 @@ impl TypeChecker<'_> {
         match self.types.get(target_resolved) {
             Type::BoundedAscii { capacity } => {
                 let capacity = *capacity;
-                if let PrimitiveConversionFamily::Number =
-                    self.primitive_conversion_family(source_ty)
-                {
-                } else {
+                if !matches!(
+                    self.primitive_conversion_family(source_ty),
+                    PrimitiveConversionFamily::Number
+                ) {
                     self.invalid_conversion(ISSUE_UNSUPPORTED_CONVERSION, span);
                     return Some(self.error_type);
                 }
@@ -2457,7 +2457,7 @@ impl TypeChecker<'_> {
     }
 
     /// The scalar family of a type for the refusing rows (see
-    /// `PrimitiveConversioFamily`); a byte list reads as the bytes family
+    /// `PrimitiveConversionFamily`); a byte list reads as the bytes family
     /// and everything off the scalar map is `Other`.
     fn primitive_conversion_family(&self, ty: TypeId) -> PrimitiveConversionFamily {
         match self.types.get(self.resolve_inferred_type(ty)) {
@@ -2638,11 +2638,7 @@ impl TypeChecker<'_> {
                     Type::Primitive(Primitive::Instant) | Type::SizedInstant(_)
                 )
         };
-        if is_scalar(source_family, source) && is_scalar(target_family, target) {
-            return true;
-        }
-
-        false
+        is_scalar(source_family, source) && is_scalar(target_family, target)
     }
 
     /// Specialized conversion rules for these types are handled earlier.
