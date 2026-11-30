@@ -287,6 +287,17 @@ main {
         return k + 1
     }
 
+    print "empty reduction bodies are not evaluated"
+    print reduce via sum exclusive negative_bound let k {
+        return 1 / (k - k)
+    }
+    print reduce via product inclusive negative_bound let k {
+        return 1 / (k - k)
+    }
+    print reduce via sum inclusive 0 let k {
+        return 1 / (k + 1)
+    }
+
     print "dynamic reduction bodies"
     print reduce via sum exclusive zero_bound let k {
         return k + 1
@@ -415,6 +426,10 @@ empty reduction body identities
 0
 none
 none
+empty reduction bodies are not evaluated
+0
+1
+1
 dynamic reduction bodies
 0
 1
