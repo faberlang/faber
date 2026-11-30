@@ -319,8 +319,12 @@ fn range_reduction_arg_extrema_remain_positional_refusals() {
     use crate::test_support::assert_rejects_with_issue_la;
 
     for op in ["argmaxima", "argminima"] {
-        let program = format!("incipit {{ nota reducta via {op} ex 0 ‥ 4 sit k {{ redde k }} }}");
-        assert_rejects_with_issue_la(&program, "reducta_range_source_positional");
+        for source in ["ex 0 ‥ 4", "ante -2"] {
+            for body in ["", " sit k { redde k }"] {
+                let program = format!("incipit {{ nota reducta via {op} {source}{body} }}");
+                assert_rejects_with_issue_la(&program, "reducta_range_source_positional");
+            }
+        }
     }
 }
 

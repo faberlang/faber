@@ -1,0 +1,43 @@
++++ toml
+locale = "en"
+term = "reducta-range-sugar-en"
+kind = "concept"
+category = "reduction"
+grammar = ["reducta_expr", "reducta_body", "implied_range"]
+canonical = false
+summary = "First range reductions evaluate entry expressions even when the walk is empty."
+syntax = "reduce via first exclusive <end> step <step>"
+related = ["reduce", "exclusive", "inclusive"]
+
++++ faber
+fn empty_bound() → int {
+    print "bound"
+    return -2
+}
+
+fn stride() → int {
+    print "step"
+    return 2
+}
+
+main {
+    print reduce via first exclusive empty_bound() step stride()
+    print reduce via first inclusive empty_bound() step stride() let k { return k ≻ 0 }
+    print reduce via first from 5 … 0 step stride()
+    print reduce via first from 5 … 0 step stride() let k { return k ≺ 4 }
+    print reduce via first from 5 … 0 step stride() let k { return k ≺ 0 }
+}
+
++++ text stdout
+bound
+step
+none
+bound
+step
+none
+step
+5
+step
+3
+step
+none
