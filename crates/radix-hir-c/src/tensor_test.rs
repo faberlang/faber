@@ -92,6 +92,23 @@ main {
 }
 
 #[test]
+fn boolean_tensor_equality_distinct_operands_keeps_the_shared_equality_refusal() {
+    for op in ["≡", "≢"] {
+        let source = format!(
+            "+++ toml\nlocale = \"la\"\n+++ faber\nincipit {{\n    sit lista<bivalens> x ← [verum, falsum]\n    sit lista<bivalens> y ← [falsum, verum]\n    sit tensor<bivalens, [2]> a ← x ↦ tensor<bivalens, [2]>\n    sit tensor<bivalens, [2]> b ← y ↦ tensor<bivalens, [2]>\n    nota a {op} b\n}}\n"
+        );
+        assert_eq!(
+            rejected_shaped_lift(
+                "tensor_bool_equality_distinct.fab",
+                &source,
+                radix_codegen_shared::tensor_lift_gate::EQUALITY_ISSUE,
+            ),
+            op
+        );
+    }
+}
+
+#[test]
 fn boolean_tensor_equality_keeps_the_shared_equality_refusal() {
     for op in ["≡", "≢"] {
         let source = format!(
