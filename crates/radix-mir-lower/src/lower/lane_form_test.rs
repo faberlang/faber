@@ -709,3 +709,61 @@ fn contraction_recognition_declines_carried_fields_and_keeps_supported_loops() {
         "the contraction specialization must not fall back to an ordinary loop"
     );
 }
+
+#[test]
+fn grid_reduction_lockstep_is_not_dropped_by_conversion_routes() {
+    let fixture = GridReductionFixture::new();
+    for converted in [false, true] {
+        let mut reduction = if converted {
+            fixture.reduction_with_conversion()
+        } else {
+            fixture.reduction(Vec::new(), None)
+        };
+        if let HirExpressionKind::Reduction { source, lockstep, .. } = &mut reduction.kind {
+            lockstep
+                .push(radix_hir::HirReductionLockstep { source: *source.clone(), binding: (DefId(99), Symbol(19)) });
+        } else {
+            panic!("expected reduction");
+        }
+        let identity = fixture.literal(HirId(7));
+        let mut builder = fixture.bound_builder();
+        assert!(
+            builder
+                .lower_grid_reduce_coalesce(&reduction, &identity, &identity, MirFilumForm::Grid)
+                .is_none()
+        );
+        assert_eq!(builder.errors.len(), 1);
+        assert_eq!(builder.errors[0].issue, "reducta_lockstep_unsupported");
+        assert!(
+            builder
+                .blocks
+                .iter()
+                .all(|block| block.statements.is_empty()),
+            "the refused coalesce route must not emit statements"
+        );
+
+        let mut builder = fixture.bound_builder();
+        builder.device.lane = Some(LaneRegion {
+            id: reduction.id,
+            lane: MirLocalId(100),
+            coordinate_locals: None,
+            source_local: None,
+            source_field: None,
+            returned_grid_reduction: false,
+        });
+        assert!(
+            builder
+                .visit_conversio_expr(&reduction, fixture.result_ty, &[], None, Some(store_site()), &reduction)
+                .is_none()
+        );
+        assert_eq!(builder.errors.len(), 1);
+        assert_eq!(builder.errors[0].issue, "reducta_lockstep_unsupported");
+        assert!(
+            builder
+                .blocks
+                .iter()
+                .all(|block| block.statements.is_empty()),
+            "the refused store route must not emit statements"
+        );
+    }
+}

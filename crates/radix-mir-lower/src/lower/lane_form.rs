@@ -304,6 +304,7 @@ impl FunctionBuilder<'_> {
         let HirExpressionKind::Reduction {
             op,
             source: tensor,
+            lockstep,
             coordinates,
             filum: true,
             binding,
@@ -317,6 +318,9 @@ impl FunctionBuilder<'_> {
         else {
             return None;
         };
+        if !lockstep.is_empty() {
+            return None;
+        }
         let conversion = match reduction_conversion_fields(prelude, raw_binding.as_ref()) {
             Ok(conversion) => conversion,
             Err(()) => return None,
@@ -372,6 +376,7 @@ impl FunctionBuilder<'_> {
         let HirExpressionKind::Reduction {
             op,
             source,
+            lockstep,
             coordinates,
             filum: true,
             binding,
@@ -384,6 +389,15 @@ impl FunctionBuilder<'_> {
         else {
             return None;
         };
+        if !lockstep.is_empty() {
+            self.errors.push(MirError {
+                message: "unsupported MIR lowering: lockstep reduction sources have no lowering".into(),
+                issue: "reducta_lockstep_unsupported".into(),
+                span: reduction.span,
+                definition_span: None,
+            });
+            return None;
+        }
         let conversion = match reduction_conversion_fields(prelude, raw_binding.as_ref()) {
             Ok(conversion) => conversion,
             Err(()) => {
