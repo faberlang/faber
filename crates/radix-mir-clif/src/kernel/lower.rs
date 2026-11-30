@@ -4474,8 +4474,14 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
     fn store_tensor_cell(&mut self, binding: &TensorBinding, index: Value, value: Value) {
         let total = self.total_elements(binding);
         self.bounds_guard(index, total);
-        let address = self.cell_address_scratch(binding, index);
-        match binding.codec {
+        let base = self.binding_scratch_ptr(binding.binding);
+        self.store_cell_at(base, binding.codec, index, value);
+    }
+
+    /// Store through a preselected base after the caller has proved the index in bounds.
+    fn store_cell_at(&mut self, base: Value, codec: CellCodec, index: Value, value: Value) {
+        let address = self.cell_address(base, codec, index);
+        match codec {
             CellCodec::F16 => {
                 let bits = self.f16_bits(value);
                 let cell = self.builder.ins().ireduce(types::I16, bits);
@@ -4498,7 +4504,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                     .store(MemFlagsData::new(), value, address, 0);
             }
             CellCodec::I32 | CellCodec::U32 | CellCodec::I8 | CellCodec::U8 => {
-                self.checked_int_store(binding.codec, value, address);
+                self.checked_int_store(codec, value, address);
             }
         }
     }
@@ -4537,12 +4543,6 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             base = self.builder.ins().select(in_stripe, scratch_or_read, base);
         }
         self.cell_address(base, binding.codec, index)
-    }
-
-    /// Address of cell `index` in the write target's scratch.
-    fn cell_address_scratch(&mut self, binding: &TensorBinding, index: Value) -> Value {
-        let scratch = self.binding_scratch_ptr(binding.binding);
-        self.cell_address(scratch, binding.codec, index)
     }
 
     fn cell_address(&mut self, base: Value, codec: CellCodec, index: Value) -> Value {

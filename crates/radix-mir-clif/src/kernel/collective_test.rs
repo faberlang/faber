@@ -1014,6 +1014,23 @@ fn rectangular_transpose_copies_all_cells_and_checks_descriptor_sizes() {
 }
 
 #[test]
+fn rectangular_transpose_additional_shapes_preserve_flat_order() {
+    let input: Vec<f32> = (0..15).map(|i| i as f32).collect();
+    let (status, output) = run_shaped(Probe::Transpose, &input, 15, &[3, 5]);
+    assert_eq!(status[0], abi::STATUS_OK);
+    assert_eq!(
+        output,
+        [
+            0.0, 5.0, 10.0, 1.0, 6.0, 11.0, 2.0, 7.0, 12.0, 3.0, 8.0, 13.0, 4.0, 9.0, 14.0
+        ]
+    );
+
+    let (status, output) = run_shaped(Probe::Transpose, &input[..5], 5, &[1, 5]);
+    assert_eq!(status[0], abi::STATUS_OK);
+    assert_eq!(output, input[..5]);
+}
+
+#[test]
 fn unary_tensor_exp_keeps_wide_intermediates_and_checks_overflow() {
     let input = [-4.44_f32, 2.0, -1.0, 1.0];
     let (status, unary) = run(Probe::UnaryExp, &input, 4);
