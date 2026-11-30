@@ -667,6 +667,36 @@ fn complex_list_collection_operations_refuse_by_name() {
         .unwrap()
         .clone();
     let error = runner
+        .convert_to_set(packed.clone(), Span::default())
+        .unwrap_err();
+    assert_eq!(error.code, "runner_internal");
+    assert_eq!(
+        error.issue,
+        "runner_complex_list_set_conversion_unsupported"
+    );
+    let error = runner
+        .convert_to_queue_stack(packed.clone(), list, element, &[], Span::default())
+        .unwrap_err();
+    assert_eq!(error.code, "runner_internal");
+    assert_eq!(
+        error.issue,
+        "runner_complex_list_queue_stack_conversion_unsupported"
+    );
+    let boxed_ints = Value::Array(Rc::new(RefCell::new(vec![Value::Int(7)])));
+    assert!(matches!(
+        runner
+            .convert_to_set(boxed_ints.clone(), Span::default())
+            .unwrap(),
+        Value::Set(_)
+    ));
+    let boxed_complex = Value::Array(Rc::new(RefCell::new(vec![Value::Complex(1.0, 2.0)])));
+    let copied = runner
+        .convert_to_queue_stack(boxed_complex, list, element, &[], Span::default())
+        .unwrap();
+    assert!(
+        matches!(copied, Value::Array(cell) if *cell.borrow() == vec![Value::Complex(1.0, 2.0)])
+    );
+    let error = runner
         .convert_to_bounded_array(
             packed.clone(),
             list,

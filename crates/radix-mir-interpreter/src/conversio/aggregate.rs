@@ -774,6 +774,13 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 }
             }
             Value::Set(cell) => out.extend(cell.borrow().iter().cloned()),
+            Value::ComplexList(_) => {
+                return Err(RunnerError::internal_with_issue(
+                    span,
+                    "packed complex list conversion to set is not implemented",
+                    "runner_complex_list_set_conversion_unsupported",
+                ));
+            }
             other => {
                 return Err(RunnerError::internal(
                     span,
@@ -813,6 +820,11 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 )?;
                 Ok(Value::Array(Rc::new(RefCell::new(items))))
             }
+            Value::ComplexList(_) => Err(RunnerError::internal_with_issue(
+                span,
+                "packed complex list conversion to queue/stack is not implemented",
+                "runner_complex_list_queue_stack_conversion_unsupported",
+            )),
             other => Err(RunnerError::not_yet(
                 span,
                 &format!("runtime conversio to queue/stack from {other:?}"),
