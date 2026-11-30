@@ -54,6 +54,16 @@ fn generic_arg_type(arg: &radix_syntax::GenericArgExpr) -> &radix_syntax::TypeEx
 }
 
 #[test]
+fn policy_generic_argument_rejects_glyphs() {
+    for source in [
+        "functio f(Heap<numerus, via ∑> x) → vacuum {}",
+        "incipit { sit Heap<numerus, via ∑> x ← empty }",
+    ] {
+        parse_errors_include_issue(source, ParseErrorKind::Expected, "expected_identifier");
+    }
+}
+
+#[test]
 fn rejects_postfix_array_param_type() {
     let result = parse_program_la("functio sum(numerus[] items) → numerus { redde 0 }");
     assert!(
