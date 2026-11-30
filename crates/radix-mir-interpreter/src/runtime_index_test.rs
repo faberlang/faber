@@ -474,6 +474,8 @@ fn complex_list_collection_operations_refuse_by_name() {
     let element = types.complex(component);
     let list = types.array(element);
     let capacity = types.intern_index(IndexExpr::Literal(1));
+    let tensor = types.tensor_with_shape(element, capacity);
+    let cursor = types.cursor(element);
     let context = MirValidationContext::new(&types);
     let mut program = MirProgram::new();
     program.functions.push(MirFunction {
@@ -682,6 +684,16 @@ fn complex_list_collection_operations_refuse_by_name() {
         error.issue,
         "runner_complex_list_queue_stack_conversion_unsupported"
     );
+    for (target, issue) in [
+        (tensor, "runner_complex_list_tensor_conversion_unsupported"),
+        (cursor, "runner_complex_list_cursor_conversion_unsupported"),
+    ] {
+        let error = runner
+            .convert_to_eager_sequence(packed.clone(), list, target, &[], None, Span::default())
+            .unwrap_err();
+        assert_eq!(error.code, "runner_internal");
+        assert_eq!(error.issue, issue);
+    }
     let boxed_ints = Value::Array(Rc::new(RefCell::new(vec![Value::Int(7)])));
     assert!(matches!(
         runner
@@ -690,6 +702,19 @@ fn complex_list_collection_operations_refuse_by_name() {
         Value::Set(_)
     ));
     let boxed_complex = Value::Array(Rc::new(RefCell::new(vec![Value::Complex(1.0, 2.0)])));
+    let cursor_copy = runner
+        .convert_to_eager_sequence(
+            boxed_complex.clone(),
+            list,
+            cursor,
+            &[],
+            None,
+            Span::default(),
+        )
+        .unwrap();
+    assert!(
+        matches!(cursor_copy, Value::Array(cell) if *cell.borrow() == vec![Value::Complex(1.0, 2.0)])
+    );
     let copied = runner
         .convert_to_queue_stack(boxed_complex, list, element, &[], Span::default())
         .unwrap();

@@ -866,6 +866,11 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                         &cell, source_ty, target_ty, element, recovery, span,
                     )
                 }
+                Value::ComplexList(_) => Err(RunnerError::internal_with_issue(
+                    span,
+                    "packed complex list conversion to tensor is not implemented",
+                    "runner_complex_list_tensor_conversion_unsupported",
+                )),
                 // A register matrix converts like its flat cell list: the
                 // row-major data flattened, element-converted when the
                 // declared element differs, and built at the target shape.
@@ -908,6 +913,11 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 Value::Array(cell) => {
                     Ok(Value::Array(Rc::new(RefCell::new(cell.borrow().clone()))))
                 }
+                Value::ComplexList(_) => Err(RunnerError::internal_with_issue(
+                    span,
+                    "packed complex list conversion to cursor is not implemented",
+                    "runner_complex_list_cursor_conversion_unsupported",
+                )),
                 Value::Tensor(cell) => {
                     let values = self.tensor_logical_values(&cell, span)?;
                     Ok(Value::Array(Rc::new(RefCell::new(values))))
