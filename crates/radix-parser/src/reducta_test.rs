@@ -856,3 +856,11 @@ fn retired_lockstep_and_reduction() {
     parse_ok_en("reduce via sum from (a and b) let x { return x }");
     parse_ok_en("reduce via sum from a with b let x with y { return x }");
 }
+
+#[test]
+fn reduction_via_rejects_operator_glyph() {
+    assert_parse_error_issue_la(
+        "functio t(tensor<numerus, [4]> xs) → numerus { reducta via ∑ ex xs }",
+        "reducta_unknown_operator",
+    );
+}

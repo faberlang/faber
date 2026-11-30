@@ -170,3 +170,21 @@ fn scan_order_rejects_a_declared_policy_parameter_and_glyph() {
         );
     }
 }
+
+#[test]
+fn scan_via_rejects_operator_glyph() {
+    let source = "functio t(tensor<numerus, [4]> xs) → tensor<numerus, [4]> { redde scan via ∑ ex xs apud [i] filum lane sit value { redde value } }";
+    let result = parse_program_la(source);
+    assert!(
+        result
+            .errors
+            .iter()
+            .any(|error| error.kind == crate::ParseErrorKind::Expected
+                && error
+                    .args
+                    .iter()
+                    .any(|arg| arg.name == "issue" && arg.value == "expected_keyword")),
+        "{:?}",
+        result.errors
+    );
+}

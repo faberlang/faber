@@ -333,3 +333,10 @@ fn conversion_via_stays_attached_around_generic_calls() {
         assert_eq!(via_name(&result, inner).as_deref(), inner_hint);
     }
 }
+
+#[test]
+fn scalar_conversion_via_rejects_operator_glyph() {
+    for source in ["sit _ x ← value ↦ i32 via ∑", "x ↤ value via ∑"] {
+        assert_parse_error_issue_la(source, "conversio_via_missing_hint");
+    }
+}

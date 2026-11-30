@@ -124,3 +124,11 @@ fn sort_words_and_list_method_remain_contextual_identifiers() {
         );
     }
 }
+
+#[test]
+fn sort_via_rejects_operator_glyph() {
+    assert_parse_error_issue_la(
+        "functio t(lista<numerus> xs) → lista<numerus> { ordinata via ∑ ex xs }",
+        "sort_unknown_direction",
+    );
+}
