@@ -1,0 +1,79 @@
++++ toml
+locale = "en"
+term = "range-head-sugar-en"
+kind = "concept"
+category = "loop"
+grammar = ["itera_stmt", "itera_clause", "implied_range", "range_expr"]
+canonical = false
+summary = "Aligned implied ranges are ascending and explicit ranges keep their own direction."
+syntax = "for exclusive <end> with inclusive <end> let <left> with <right> { ... }"
+related = ["for", "exclusive", "inclusive"]
+
++++ faber
+main {
+    print "empty"
+
+    for exclusive -3 with inclusive -1 let i with j {
+        print i, j
+    }
+
+    print "exclusive"
+
+    for exclusive 3 with exclusive 3 let i with j {
+        print i, j
+    }
+
+    print "inclusive"
+
+    for inclusive 2 with inclusive 2 let i with j {
+        print i, j
+    }
+
+    print "stepped"
+
+    for exclusive 6 step 2 with exclusive 6 step 2 let i with j {
+        print i, j
+    }
+
+    print "opposite directions"
+
+    for range 3 ‥ 0 with exclusive 3 let i with j {
+        print i, j
+    }
+
+    print "continue and break"
+
+    for exclusive 5 with 5 ‥ 0 let i with j {
+        if i == 1 {
+            continue
+        }
+
+        if i == 3 {
+            break
+        }
+
+        print i, j
+    }
+}
+
++++ text stdout
+empty
+exclusive
+0 0
+1 1
+2 2
+inclusive
+0 0
+1 1
+2 2
+stepped
+0 0
+2 2
+4 4
+opposite directions
+3 0
+2 1
+1 2
+continue and break
+0 5
+2 3
