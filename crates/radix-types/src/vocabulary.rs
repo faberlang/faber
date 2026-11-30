@@ -414,6 +414,13 @@ pub enum MirCollectionOp {
     /// `[receiver, start, end]`, both bounds clamped to the receiver's
     /// length (`start` to `end`, `end` to the length).
     Slice,
+    /// Checked, read-only, source-bound zero-copy byte view
+    /// (`sectio<magnitudo N>(off)`): operands `[receiver, offset]`, where the receiver is a
+    /// byte list. The static length `N` stays in the result type (`ref list<b8, size N>`), so
+    /// no watermark or allocation describes it at run time. Failable: an offset below zero or
+    /// a window past the receiver's end takes the alternate exit instead of clamping. The
+    /// result aliases the receiver's own storage; no byte copy is made.
+    ByteView,
     /// First `n` elements of a `lista` (`prima`), as a new list; counts above its length
     /// take the whole list, and zero yields an empty list.
     Take,

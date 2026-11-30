@@ -101,6 +101,8 @@ mod control;
 mod control_test;
 #[cfg(test)]
 mod device_copy_into_test;
+#[cfg(test)]
+mod dump_test;
 /// Index-literal resolution helpers shared with `radix-kir-lower`.
 pub mod figura;
 #[cfg(test)]

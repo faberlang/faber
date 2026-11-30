@@ -99,6 +99,7 @@ const fn collection_arity(op: MirCollectionOp) -> CollectionArity {
         | MirCollectionOp::Take
         | MirCollectionOp::TakeLast
         | MirCollectionOp::DropFirst
+        | MirCollectionOp::ByteView
         | MirCollectionOp::StartsWith
         | MirCollectionOp::EndsWith
         | MirCollectionOp::Split
@@ -291,6 +292,9 @@ impl Validator<'_, '_> {
             }
             MirCollectionOp::Slice => {
                 self.validate_collection_slice(scope, first_arg_ty, call, span);
+            }
+            MirCollectionOp::ByteView => {
+                self.validate_collection_byte_view(scope, first_arg_ty, call, span);
             }
             MirCollectionOp::StartsWith | MirCollectionOp::EndsWith => {
                 self.validate_text_predicate(scope, first_arg_ty, call, span);
@@ -984,6 +988,55 @@ impl Validator<'_, '_> {
                     "slice index is not numerus",
                 );
             }
+        }
+    }
+
+    /// Check the checked byte view: `[byte_list, offset]`, a runtime `numerus` offset.
+    ///
+    /// The receiver is the byte list the window stays bound to; only that list (packed
+    /// `octeti` or a list of `b8`) has the addressable byte storage the view aliases, so
+    /// a view over a scalar or a wider element type is refused here. The static window
+    /// length belongs to the result type, so it has no operand and no independent arity.
+    /// Whether the window fits is a run-time bounds question for the target's
+    /// alternate-exit edge, not a static MIR invariant.
+    fn validate_collection_byte_view(
+        &mut self,
+        scope: &FunctionScope<'_, '_>,
+        first_arg_ty: Option<MirType>,
+        call: &MirRuntimeCall,
+        span: Span,
+    ) {
+        if let Some(receiver_ty) = first_arg_ty {
+            if !self.is_byte_list(receiver_ty) {
+                self.error(span, "byte view receiver is not a byte list");
+            }
+        }
+        if let Some(offset_ty) = call
+            .args
+            .get(1)
+            .and_then(|arg| self.validate_operand(scope, arg, span))
+        {
+            self.require_exact(
+                offset_ty,
+                self.primitive(Primitive::Numerus),
+                span,
+                "byte view offset is not numerus",
+            );
+        }
+    }
+
+    /// The byte-list receiver contract: a packed byte buffer (`octeti`, bounded or not),
+    /// or a list whose element is the `b8` bit type.
+    fn is_byte_list(&self, ty: MirType) -> bool {
+        match self.type_kind(ty) {
+            Type::Primitive(Primitive::Octeti) | Type::BoundedOcteti { .. } => true,
+            Type::Array(element)
+            | Type::BoundedArray { element, .. }
+            | Type::RangedArray { element, .. } => matches!(
+                self.type_kind(MirType::semantic(*element)),
+                Type::Bits(radix_types::BitsWidth::B8)
+            ),
+            _ => false,
         }
     }
 

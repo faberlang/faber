@@ -775,3 +775,81 @@ fn collection_variable_arity_diagnostics_preserve_exact_issue_identities() {
         );
     }
 }
+
+#[test]
+fn byte_view_accepts_only_a_byte_list_receiver_with_a_numerus_offset() {
+    let mut types = TypeTable::new();
+    let byte = types.bits(radix_types::BitsWidth::B8);
+    let number = types.primitive(Primitive::Numerus);
+    let size = types.intern_index(radix_types::IndexExpr::Literal(4));
+    let packed = MirType::semantic(types.primitive(Primitive::Octeti));
+    let bounded_packed = MirType::semantic(types.bounded_octeti(size));
+    let bytes = MirType::semantic(types.array(byte));
+    let bounded_bytes = types.bounded_array(byte, size);
+    let words = MirType::semantic(types.array(number));
+    let scalar = MirType::semantic(number);
+    let view = MirType::semantic(
+        types.reference(radix_types::SemanticMutability::Immutable, bounded_bytes),
+    );
+
+    let byte_view = |receiver: u32, return_ty: MirType, destination: u32| {
+        runtime(
+            MirIntrinsic::Collection(crate::MirCollectionOp::ByteView),
+            vec![place(receiver), place(9)],
+            return_ty,
+            Some(destination),
+        )
+    };
+
+    let accepted = program(
+        &types,
+        vec![
+            local(0, packed),
+            local(1, bounded_packed),
+            local(2, bytes),
+            local(3, view),
+            local(9, MirType::semantic(number)),
+        ],
+        vec![
+            byte_view(0, view, 3),
+            byte_view(1, view, 3),
+            byte_view(2, view, 3),
+        ],
+    );
+    assert!(
+        issues(&accepted, &types).is_empty(),
+        "packed bytes and list<b8>, bounded or not, are byte lists"
+    );
+
+    let rejected = program(
+        &types,
+        vec![
+            local(0, words),
+            local(1, scalar),
+            local(2, view),
+            local(9, MirType::semantic(number)),
+        ],
+        vec![byte_view(0, view, 2), byte_view(1, view, 2)],
+    );
+    assert_eq!(
+        issues(&rejected, &types),
+        [
+            "mir_validation_byte_view_receiver_is_not_a_byte_list",
+            "mir_validation_byte_view_receiver_is_not_a_byte_list",
+        ]
+    );
+
+    let bad_offset = program(
+        &types,
+        vec![
+            local(0, bytes),
+            local(1, view),
+            local(9, MirType::semantic(types.primitive(Primitive::Bivalens))),
+        ],
+        vec![byte_view(0, view, 1)],
+    );
+    assert_eq!(
+        issues(&bad_offset, &types),
+        ["mir_validation_byte_view_offset_is_not_numerus"]
+    );
+}

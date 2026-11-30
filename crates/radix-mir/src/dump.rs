@@ -832,7 +832,7 @@ fn tensor_math2_dump_name(function: radix_types::MirBinaryMathFunction) -> &'sta
 ///
 /// These are current inspection spellings, including mixed hyphens/underscores, not locale surface
 /// names. Keep the match exhaustive so new operations cannot disappear behind a fallback label.
-fn collection_op(op: MirCollectionOp) -> &'static str {
+pub(crate) fn collection_op(op: MirCollectionOp) -> &'static str {
     match op {
         MirCollectionOp::ArrayAdd => "array_add",
         MirCollectionOp::ArraySub => "array_sub",
@@ -874,6 +874,7 @@ fn collection_op(op: MirCollectionOp) -> &'static str {
         MirCollectionOp::IsSubset => "is_subset",
         MirCollectionOp::IsSuperset => "is_superset",
         MirCollectionOp::Slice => "slice",
+        MirCollectionOp::ByteView => "byte_view",
         MirCollectionOp::Take => "take",
         MirCollectionOp::TakeLast => "take_last",
         MirCollectionOp::DropFirst => "drop_first",
