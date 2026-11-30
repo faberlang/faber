@@ -230,6 +230,13 @@ functio k(f32 x) → f32 {
 }
 ";
     assert_entry_composes(source, "k", &["helper"], &[MirBinOp::Add]);
+    let (analysis, lowered) =
+        lower(source).unwrap_or_else(|errors| panic!("host effect must remain legal: {errors:?}"));
+    let noisy = source_id(&analysis, "noisy");
+    let host = named_function(&lowered.functions, &analysis, "host");
+    assert!(host.blocks.iter().any(|block| block.statements.iter().any(|statement| {
+        matches!(&statement.kind, MirStatementKind::Call { callee: MirCallee::Definition { source, .. }, .. } if *source == noisy)
+    })), "host MIR must retain the effectful helper call: {host:#?}");
 }
 
 #[test]
