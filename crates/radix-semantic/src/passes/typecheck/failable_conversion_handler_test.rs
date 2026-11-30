@@ -355,3 +355,25 @@ fn tensor_narrowing_is_accepted_under_a_declared_text_channel() {
         "}\n",
     ));
 }
+
+// A kernel lane body is outside the main frame, so a run-time index narrowing
+// needs its own handler; it takes the inline `⊥` default the same way a host
+// helper does (no kernel exemption from D17.8).
+
+const KERNEL_FILL: &str = concat!(
+    "@ nucleum\n",
+    "@ publica\n",
+    "functio fill<magnitudo R, magnitudo K>(varia tensor<u32, [R, K]> w) → vacuum {\n",
+    "    itera ex w apud [r, c] filum lane sit old {\n",
+    "        w[[r, c]] ← (r * K + c + 1) ↦ u32",
+);
+
+#[test]
+fn a_kernel_lane_narrowing_with_an_inline_default_is_accepted() {
+    assert_accepts_la(&format!("{KERNEL_FILL} ⊥ 0\n    }}\n}}\n"));
+}
+
+#[test]
+fn a_kernel_lane_narrowing_without_a_handler_is_rejected() {
+    assert_rejects_with_issue_la(&format!("{KERNEL_FILL}\n    }}\n}}\n"), ISSUE);
+}
