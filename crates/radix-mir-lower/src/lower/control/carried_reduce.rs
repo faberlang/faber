@@ -60,14 +60,10 @@ fn collect_carried_innermost_loop_ids(expr: &HirExpression, levels: usize, out: 
 
 /// Find the inner loop expression emitted at the end of an outer nested loop's body block.
 fn last_expr_stmt(block: &radix_hir::HirBlock) -> Option<&HirExpression> {
-    block
-        .statements
-        .iter()
-        .rev()
-        .find_map(|stmt| match &stmt.kind {
-            HirStatementKind::Expr(inner) => Some(inner),
-            _ => None,
-        })
+    match &block.statements.last()?.kind {
+        HirStatementKind::Expr(inner) => Some(inner),
+        _ => None,
+    }
 }
 
 impl FunctionBuilder<'_> {

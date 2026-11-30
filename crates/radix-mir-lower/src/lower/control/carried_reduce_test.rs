@@ -534,3 +534,94 @@ fn carried_reduce_device_fold_builder_rejects_missing_nest() {
             .all(|block| block.statements.is_empty())
     );
 }
+
+/// An earlier loop expression is not the nested loop when another statement follows it.
+#[test]
+fn carried_reduce_device_fold_builder_rejects_nonfinal_nested_loop() {
+    let types = TypeTable::new();
+    let numerus = types.primitive(Primitive::Numerus);
+    let vacuum = types.primitive(Primitive::Vacuum);
+    let range = || HirExpression {
+        id: HirId(960),
+        kind: HirExpressionKind::Intervallum {
+            start: Box::new(int_lit(961, 0, numerus)),
+            end: Box::new(int_lit(962, 2, numerus)),
+            step: None,
+            kind: HirRangeKind::Exclusive,
+            implied_start: false,
+        },
+        ty: None,
+        span: Span::default(),
+    };
+    let make_loop = |id, body| HirExpression {
+        id: HirId(id),
+        kind: HirExpressionKind::Itera {
+            mode: HirIteraMode::Ab,
+            coordinates: vec![],
+            filum: None,
+            binding: DefId(id),
+            binding_name: Symbol(id),
+            binding_ty: Some(numerus),
+            mutable: false,
+            iter: Box::new(range()),
+            body,
+        },
+        ty: Some(vacuum),
+        span: Span::default(),
+    };
+    let inner = make_loop(963, HirBlock::simple(vec![], None, Span::default()));
+    let outer = make_loop(
+        964,
+        HirBlock::simple(
+            vec![
+                HirStatement { id: HirId(965), kind: HirStatementKind::Expr(inner), span: Span::default() },
+                HirStatement { id: HirId(966), kind: HirStatementKind::Tacet, span: Span::default() },
+            ],
+            None,
+            Span::default(),
+        ),
+    );
+    let carried = HirExpression {
+        id: HirId(967),
+        kind: HirExpressionKind::CarriedReduce {
+            init: Box::new(int_lit(968, 0, numerus)),
+            carry: (DefId(967), Symbol(967)),
+            state_ty: Some(numerus),
+            levels: 2,
+            nest: Box::new(outer),
+        },
+        ty: Some(numerus),
+        span: Span::default(),
+    };
+    let mut builder = FunctionBuilder::new(&types);
+    builder.device.role = Some(MirDeviceRole::Kernel);
+    builder.context.kernel_lowering = KernelLowering::Device;
+    let entry = builder.fresh_block(Span::default());
+    builder.switch_to(entry);
+    assert!(builder.lower_carried_reduce_fold(&carried).is_none());
+    assert_eq!(builder.errors.len(), 1);
+    assert_eq!(
+        builder.errors[0].issue,
+        MirError::validation(Span::default(), "carried reduction nest has no innermost loop").issue
+    );
+    assert!(builder.storage.locals.is_empty());
+}
+
+#[test]
+fn carried_reduce_nested_loop_lookup_accepts_final_expression_after_prelude() {
+    let types = TypeTable::new();
+    let numerus = types.primitive(Primitive::Numerus);
+    let block = HirBlock::simple(
+        vec![
+            HirStatement { id: HirId(970), kind: HirStatementKind::Tacet, span: Span::default() },
+            HirStatement {
+                id: HirId(971),
+                kind: HirStatementKind::Expr(int_lit(972, 1, numerus)),
+                span: Span::default(),
+            },
+        ],
+        None,
+        Span::default(),
+    );
+    assert_eq!(super::last_expr_stmt(&block).map(|expr| expr.id), Some(HirId(972)));
+}
