@@ -6992,6 +6992,31 @@ fn dynamic_ranged_gather_corpus_lowers_to_mir() {
 }
 
 #[test]
+fn dynamic_ranged_gather_operand_without_cli_does_not_bind() {
+    let case = include_str!("../../../../corpus/behavior/dynamic-ranged-tensor-gather/main.fab");
+    let source = case
+        .split("+++ faber\n")
+        .nth(1)
+        .unwrap()
+        .split("+++ text stdout")
+        .next()
+        .unwrap();
+    let annotation = "@ cli { name = \"dynamic-ranged-tensor-gather\" }\n";
+    assert_eq!(source.matches(annotation).count(), 1);
+    let source = source.replace(annotation, "");
+    let session = Session::new(Config::default().with_target(Target::MirClif));
+    let Err(errors) = crate::driver::analyze_source(&session, "gather.fab", &source, AnalyzeRequest::default()) else {
+        panic!("an operand without a CLI root must not create an argument record");
+    };
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.code.as_deref() == Some("SEM004") && error.issue() == Some("type_has_no_field")),
+        "expected the missing args.n field, got {errors:?}"
+    );
+}
+
+#[test]
 fn dynamic_trapping_gather_corpus_cli_analyzes() {
     let case = include_str!("../../../../corpus/behavior/dynamic-trapping-tensor-gather/main.fab");
     let source = case
