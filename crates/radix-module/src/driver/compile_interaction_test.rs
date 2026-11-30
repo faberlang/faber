@@ -1999,3 +1999,25 @@ fn analyze_source_with_declared_locale_reports_no_other_locale() {
         "a declared locale is never second-guessed: {diagnostics:?}"
     );
 }
+
+#[test]
+fn euler_and_math_atom_runtime_sources_analyze() {
+    for (locale, source) in [
+        (
+            "en",
+            include_str!("../../../../corpus/behavior/euler-identifier/en-runtime/main.fab"),
+        ),
+        (
+            "la",
+            include_str!("../../../../corpus/behavior/euler-identifier/la-runtime/main.fab"),
+        ),
+        (
+            "en",
+            include_str!("../../../../corpus/reference/operator-group/math-atom/math-atom.fab"),
+        ),
+    ] {
+        let session = session_with_installed_pack(locale);
+        let result = crate::program::analyze_prepared_program_name(&session, "main.fab", source);
+        assert!(result.is_ok(), "{locale}: {:?}", result.err());
+    }
+}
