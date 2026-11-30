@@ -1465,3 +1465,21 @@ fn bounded_projected_spread_elements_require_marker() {
     assert_eq!(issue(errors[0]), Some("explicit_value_needs_marker"));
     assert_eq!(crate::semantic_spec(errors[0].kind).code, "SEM067");
 }
+
+#[test]
+fn bounded_index_element_store_requires_marker() {
+    for rhs in ["a", "copy a", "[3]"] {
+        let source = format!(
+            "main {{\n    let list<int, size 4> a ← [1]\n    mut list<list<int, size 4>> values ← [[2]]\n    values[0] ← {rhs}\n    print values[0][0]\n}}\n"
+        );
+        let result = analyze(&source);
+        let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
+        if rhs == "a" {
+            assert_eq!(errors.len(), 1, "{rhs}: {:?}", result.diagnostics);
+            assert_eq!(issue(errors[0]), Some("explicit_value_needs_marker"));
+            assert_eq!(crate::semantic_spec(errors[0].kind).code, "SEM067");
+        } else {
+            assert!(errors.is_empty(), "{rhs}: {:?}", result.diagnostics);
+        }
+    }
+}
