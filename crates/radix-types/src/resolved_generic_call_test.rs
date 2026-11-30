@@ -1,4 +1,7 @@
-use crate::{DefId, ResolvedGenericCall, find_resolved_generic_call};
+use crate::{
+    DefId, GenericBindingSource, GenericPolicyArg, GenericWitness, ResolvedGenericBinding,
+    ResolvedGenericCall, TypeId, find_resolved_generic_call,
+};
 use radix_lexer::Span;
 
 fn row(start: u32, end: u32, callee: Option<DefId>) -> ResolvedGenericCall {
@@ -7,6 +10,44 @@ fn row(start: u32, end: u32, callee: Option<DefId>) -> ResolvedGenericCall {
         callee,
         bindings: Vec::new(),
     }
+}
+
+#[test]
+fn resolved_generic_call_policy_argument_preserves_forwarding_and_other_sorts() {
+    let mut interner = radix_lexer::Interner::new();
+    let direction = interner.intern("direction");
+    let layout = interner.intern("layout");
+    let payload = interner.intern("payload");
+    let descending = interner.intern("descendens");
+    let forwarded = interner.intern("Dir");
+    let mut call = row(0, 10, None);
+    call.bindings = vec![
+        ResolvedGenericBinding {
+            name: direction,
+            source: GenericBindingSource::Explicit,
+            witness: GenericWitness::Via(GenericPolicyArg::Param(forwarded)),
+        },
+        ResolvedGenericBinding {
+            name: layout,
+            source: GenericBindingSource::Defaulted,
+            witness: GenericWitness::Via(GenericPolicyArg::Policy(descending)),
+        },
+        ResolvedGenericBinding {
+            name: payload,
+            source: GenericBindingSource::Inferred,
+            witness: GenericWitness::Typus(TypeId(0)),
+        },
+    ];
+    assert_eq!(
+        call.policy_argument(&interner, "direction"),
+        Some(GenericPolicyArg::Param(forwarded))
+    );
+    assert_eq!(
+        call.policy_argument(&interner, "layout"),
+        Some(GenericPolicyArg::Policy(descending))
+    );
+    assert_eq!(call.policy_argument(&interner, "payload"), None);
+    assert_eq!(call.policy_argument(&interner, "missing"), None);
 }
 
 #[test]

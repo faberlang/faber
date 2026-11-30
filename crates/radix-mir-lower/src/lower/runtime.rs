@@ -1391,18 +1391,13 @@ impl FunctionBuilder<'_> {
         let Some(interner) = self.context.interner else {
             return Ok(fallback.to_owned());
         };
-        if let Some(row) = self.call_resolved_generic_row(None, span)
-            && let Some(binding) = row
-                .bindings
-                .iter()
-                .find(|binding| interner.resolve(binding.name) == parameter)
+        if let Some(policy) = self
+            .call_resolved_generic_row(None, span)
+            .and_then(|row| row.policy_argument(interner, parameter))
         {
-            return match binding.witness {
-                radix_types::GenericWitness::Via(radix_types::GenericPolicyArg::Policy(symbol)) => {
-                    Ok(interner.resolve(symbol).to_owned())
-                }
-                radix_types::GenericWitness::Via(radix_types::GenericPolicyArg::Param(symbol)) => Err(symbol),
-                _ => Ok(fallback.to_owned()),
+            return match policy {
+                radix_types::GenericPolicyArg::Policy(symbol) => Ok(interner.resolve(symbol).to_owned()),
+                radix_types::GenericPolicyArg::Param(symbol) => Err(symbol),
             };
         }
         Ok(fallback.to_owned())

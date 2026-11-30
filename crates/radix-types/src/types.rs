@@ -4290,6 +4290,24 @@ pub struct ResolvedGenericCall {
     pub bindings: Vec<ResolvedGenericBinding>,
 }
 
+impl ResolvedGenericCall {
+    /// Find a named policy witness without conflating a forwarded parameter with a word.
+    pub fn policy_argument(
+        &self,
+        interner: &radix_lexer::Interner,
+        parameter: &str,
+    ) -> Option<GenericPolicyArg> {
+        let binding = self
+            .bindings
+            .iter()
+            .find(|binding| interner.resolve(binding.name) == parameter)?;
+        match binding.witness {
+            GenericWitness::Via(policy) => Some(policy),
+            _ => None,
+        }
+    }
+}
+
 /// Find the generic binding row associated with a call span and optional callee.
 ///
 /// Rows are searched newest first. A row beginning at the call start wins over
