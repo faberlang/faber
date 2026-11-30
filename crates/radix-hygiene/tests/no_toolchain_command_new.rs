@@ -33,6 +33,13 @@ use radix_hygiene::{ScanConfig, collect_production_files, scan_command_new};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+fn workspace_from(start: &Path) -> Option<PathBuf> {
+    start
+        .ancestors()
+        .find(|dir| dir.join("crates/radix-hygiene/Cargo.toml").is_file())
+        .map(Path::to_path_buf)
+}
+
 fn workspace() -> PathBuf {
     radix_hygiene::workspace_root().expect("locate the workspace for the ratchet")
 }
@@ -48,6 +55,37 @@ fn workspace_root_tracks_manifest_dir() {
             .iter()
             .any(|path| path == &root.join("crates/radix-hir/src"))
     );
+}
+
+#[test]
+fn workspace_discovery_from_nested_directory() {
+    let root = workspace();
+    assert_eq!(
+        workspace_from(&root.join("crates/radix-hygiene/tests")),
+        Some(root)
+    );
+    assert_eq!(workspace_from(Path::new("/")), None);
+}
+
+#[test]
+fn workspace_root_ignores_stale_manifest_dir() {
+    let root = workspace();
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "emit_crates_do_not_spawn_toolchains"])
+        .current_dir(root.join("crates/radix-hygiene/tests"))
+        .env(
+            "CARGO_MANIFEST_DIR",
+            root.join("stale/crates/radix-hygiene"),
+        )
+        .output()
+        .expect("run the workspace scan test from the test directory");
+    assert!(
+        output.status.success(),
+        "child test failed:\n{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
 }
 
 #[test]
@@ -154,11 +192,21 @@ fn workspace_uses_runtime_manifest_directory() {
 #[test]
 fn workspace_root_is_the_current_checkout() {
     let root = workspace();
+    assert_eq!(
+        root,
+        workspace_from(&std::env::current_dir().unwrap()).unwrap()
+    );
     let manifest =
         fs::read_to_string(root.join("Cargo.toml")).expect("read the current workspace manifest");
     assert!(manifest.contains("[workspace]"));
     assert!(root.join("crates/radix-hygiene/Cargo.toml").is_file());
-    let (roots, _) = scanned_roots(&root);
+    let (roots, count) = scanned_roots(&root);
+    assert!(count > 0);
+    assert!(
+        roots
+            .iter()
+            .any(|path| path == &root.join("crates/radix-hir/src"))
+    );
     assert!(
         roots
             .iter()
