@@ -502,3 +502,57 @@ incipit {
     );
     accepts(&fixture);
 }
+
+#[test]
+fn scoped_policy_call_membership_and_forwarding() {
+    let declaration = "functio inner<via W ∈ [par, impar]>(numerus x) → numerus { redde x }\n";
+    for (call, issue) in [
+        (
+            "incipit { sit numerus y ← inner<via summa>(1) }",
+            Some("policy_arg_outside_domain"),
+        ),
+        (
+            "incipit { sit numerus y ← inner<via alia>(1) }",
+            Some("policy_arg_outside_domain"),
+        ),
+        ("incipit { sit numerus y ← inner<via par>(1) }", None),
+        (
+            "functio outer<via V ∈ [par]>(numerus x) → numerus { redde inner<via V>(x) }",
+            None,
+        ),
+        (
+            "functio outer<via V ∈ [par, impar, alia]>(numerus x) → numerus { redde inner<via V>(x) }",
+            Some("policy_domain_not_subset"),
+        ),
+        (
+            "functio outer<via V>(numerus x) → numerus { redde inner<via V>(x) }",
+            Some("policy_domain_not_subset"),
+        ),
+    ] {
+        let source = format!("{declaration}{call}\n");
+        let fixture = crate::test_support::analyze_source_la(&source);
+        if let Some(issue) = issue {
+            rejects_with_issue(&fixture, issue);
+        } else {
+            accepts(&fixture);
+        }
+    }
+}
+
+#[test]
+fn scoped_policy_subset_is_directional_and_scope_is_restored() {
+    let fixture = crate::test_support::analyze_source_la(
+        r"functio narrow<via W ∈ [par]>(numerus x) → numerus { redde x }
+functio wide<via V ∈ [par, impar]>(numerus x) → numerus { redde narrow<via V>(x) }
+incipit { }",
+    );
+    rejects_with_issue(&fixture, "policy_domain_not_subset");
+
+    let fixture = crate::test_support::analyze_source_la(
+        r"functio inner<via W ∈ [par, impar]>(numerus x) → numerus { redde x }
+functio first<via V ∈ [par]>(numerus x) → numerus { redde inner<via V>(x) }
+functio second<via V>(numerus x) → numerus { redde inner<via V>(x) }
+incipit { }",
+    );
+    rejects_with_issue(&fixture, "policy_domain_not_subset");
+}

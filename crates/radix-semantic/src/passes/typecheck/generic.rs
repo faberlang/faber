@@ -892,8 +892,8 @@ impl TypeChecker<'_> {
         }
         // Validate each explicit `via` argument: reject forwarding a non-policy
         // generic parameter (`T` or `size N`) as a wrong-sort argument, admit
-        // enclosing `via V` parameters, and require concrete names to belong to
-        // the active locale's recognized compile-time policy vocabulary.
+        // enclosing `via V` parameters subject to domain inclusion, and check
+        // concrete names against a domain or the active locale vocabulary.
         for (param, policy_ty) in via.iter().zip(policy_args.iter()) {
             let Some(name) = self.explicit_policy_of(*policy_ty) else {
                 continue;
@@ -911,15 +911,35 @@ impl TypeChecker<'_> {
                     return Some(self.reject_explicit_args(args));
                 }
                 if self.is_policy_param_symbol(sym) {
+                    if let Some(target) = &param.domain
+                        && !self
+                            .fn_scope
+                            .generics
+                            .policy_domains
+                            .get(&sym)
+                            .is_some_and(|source| source.is_subset_of(target))
+                    {
+                        self.invalid_operand_types_with_args(
+                            "policy_domain_not_subset",
+                            span,
+                            &[("policy", name)],
+                        );
+                        return Some(self.reject_explicit_args(args));
+                    }
                     continue;
                 }
-                if param
-                    .domain
-                    .as_ref()
-                    .is_some_and(|domain| domain.contains(sym))
-                {
-                    continue;
+            }
+            if let Some(domain) = &param.domain {
+                let member = self.interner.and_then(|interner| interner.lookup(&name));
+                if !member.is_some_and(|sym| domain.contains(sym)) {
+                    self.invalid_operand_types_with_args(
+                        "policy_arg_outside_domain",
+                        span,
+                        &[("policy", name)],
+                    );
+                    return Some(self.reject_explicit_args(args));
                 }
+                continue;
             }
             if !is_valid_concrete_policy_name(&name, self.config.locale_pack) {
                 self.invalid_operand_types_with_args(
@@ -2327,11 +2347,16 @@ impl TypeChecker<'_> {
                                 return None;
                             };
                             if let radix_types::GenericPolicyArg::Policy(member) = policy {
-                                let in_domain = param
-                                    .domain
-                                    .as_ref()
-                                    .is_some_and(|domain| domain.contains(member));
-                                if !in_domain {
+                                if let Some(domain) = &param.domain {
+                                    if !domain.contains(member) {
+                                        self.invalid_operand_types_with_args(
+                                            "policy_arg_outside_domain",
+                                            span,
+                                            &[],
+                                        );
+                                        return None;
+                                    }
+                                } else {
                                     let invalid = self
                                         .interner
                                         .map(|interner| interner.resolve(member).to_owned())

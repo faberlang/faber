@@ -910,6 +910,7 @@ impl SizeParamContext {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct GenericParamContext {
     pub(crate) kinds: FxHashMap<Symbol, GenericParamKind>,
+    pub(crate) policy_domains: FxHashMap<Symbol, radix_types::PolicyDomain>,
     pub(crate) genus_params: FxHashSet<Symbol>,
     pub(crate) numeric_params: FxHashMap<Symbol, NumericParamKind>,
 }

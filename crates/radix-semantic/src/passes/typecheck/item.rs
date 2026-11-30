@@ -75,6 +75,22 @@ impl TypeChecker<'_> {
                     .iter()
                     .map(|param| (param.name, param.kind))
                     .collect(),
+                policy_domains: func
+                    .type_params
+                    .iter()
+                    .filter_map(|param| {
+                        let members = match param.domain.as_ref()? {
+                            radix_hir::HirTypeParamDomain::Named { members, .. }
+                            | radix_hir::HirTypeParamDomain::Members(members) => members,
+                        };
+                        Some((
+                            param.name,
+                            radix_types::PolicyDomain {
+                                members: members.clone(),
+                            },
+                        ))
+                    })
+                    .collect(),
                 genus_params: genus_type_params.iter().map(|param| param.name).collect(),
                 numeric_params,
             },

@@ -3177,6 +3177,10 @@ help = "use compatible operand types"
 message = "membrum dominii consilii iteratur"
 help = "unumquodque membrum consilii semel enumera"
 
+[diagnostics.SEM011.issues.policy_domain_not_subset]
+message = "dominium consilii transmissi non est pars dominii declarati"
+help = "circumscribe consilium transmissum ad membra dominii destinati"
+
 [diagnostics.SEM011.issues.policy_arg_outside_domain]
 message = "argumentum consilii extra dominium declaratum iacet"
 help = "membrum dominii parametri consilii elige"

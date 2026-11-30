@@ -3636,6 +3636,10 @@ help = "use compatible operand types"
 message = "policy domain contains a duplicate member"
 help = "list each policy member only once"
 
+[diagnostics.SEM011.issues.policy_domain_not_subset]
+message = "forwarded policy domain is not a subset of the declared domain"
+help = "bound the forwarded policy to members admitted by the target domain"
+
 [diagnostics.SEM011.issues.policy_arg_outside_domain]
 message = "policy argument is outside the declared domain"
 help = "choose a member of the policy parameter domain"
