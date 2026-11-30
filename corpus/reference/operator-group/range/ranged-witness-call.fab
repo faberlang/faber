@@ -1,0 +1,27 @@
++++ toml
+term = "witness-ended call argument"
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "type_annotation", "expression"]
+category = "arithmetic"
+canonical = false
+summary = "A call checks a trapping argument against a size inferred from a sibling tensor."
+syntax = "fetch(1, table)"
+related = ["trapping<W, lo ‥ hi>"]
+locale = "en"
+
++++ faber
+fn fetch<size A>(trapping<i32, 0 ‥ A> row, tensor<f32, [A]> table) → i32 {
+    return row
+}
+
+fn use_table<size N>(tensor<f32, [N]> table) → i32 {
+    return fetch(1, table)
+}
+
+main {
+    let tensor<f32, [4]> table ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [4]>
+    print use_table(table)
+}
+
++++ text stdout
+1
