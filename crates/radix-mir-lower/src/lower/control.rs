@@ -298,6 +298,12 @@ struct RangeIteraLowering<'a> {
     kind: HirRangeKind,
     filter: Option<&'a HirExpression>,
     body: Option<&'a HirBlock>,
+    /// Binder-conversion prelude for a range reduction: one initialized local per
+    /// statement, run per iteration between the binder copy and the filter, whose
+    /// last local rebinds the authored binder from the raw counter. `binding` then
+    /// names that raw counter binder, and the authored binder stays unbound until
+    /// the prelude installs it at the leaf.
+    prelude: Option<&'a [HirStatement]>,
     /// Fold each counter value directly when the reduction has no authored term body.
     fold_counter: bool,
     /// Enclosing `Itera` HIR id when this range walk came from a loop expression.
@@ -682,6 +688,7 @@ impl FunctionBuilder<'_> {
                         kind: *kind,
                         filter: None,
                         body: Some(body),
+                        prelude: None,
                         fold_counter: false,
                         hir_id: Some(expr.id),
                         span: expr.span,

@@ -1241,13 +1241,22 @@ impl HirExpressionLoweringVisitor for FunctionBuilder<'_> {
                 .push(MirError::not_yet(expr.span, "parameterized reduction operator"));
             return None;
         }
-        if let HirExpressionKind::Reduction { prelude, raw_binding, .. } = &expr.kind {
-            if !prelude.is_empty() || raw_binding.is_some() {
+        // A well-formed binder conversion (nonempty prelude with its raw binder) lowers
+        // on the sequential fold and the range walk. A half-shaped one refuses by name
+        // before any lowering runs, as it always has.
+        let conversion = match &expr.kind {
+            HirExpressionKind::Reduction { prelude, raw_binding: Some(raw), .. } if !prelude.is_empty() => {
+                Some((prelude.as_slice(), raw))
+            }
+            HirExpressionKind::Reduction { prelude, raw_binding, .. }
+                if !prelude.is_empty() || raw_binding.is_some() =>
+            {
                 self.errors
                     .push(MirError::not_yet(expr.span, "reduction binder conversion prelude"));
                 return None;
             }
-        }
+            _ => None,
+        };
         self.lower_reduction_expr(
             op,
             source,
@@ -1259,6 +1268,7 @@ impl HirExpressionLoweringVisitor for FunctionBuilder<'_> {
             filter,
             body,
             identity,
+            conversion,
             expr,
         )
     }

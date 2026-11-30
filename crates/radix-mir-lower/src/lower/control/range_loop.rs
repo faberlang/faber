@@ -167,7 +167,18 @@ impl FunctionBuilder<'_> {
             builder.with_first_reduction_element(index, |builder| match (binder, range.body) {
                 (Some(binder), Some(body)) => {
                     builder.copy_range_binder(binder, index, index_ty, range.span);
-                    if let Some(filter) = range.filter {
+                    // A binder-conversion prelude runs once per iteration, after the raw
+                    // counter lands in the binder copy and before the filter reads the
+                    // converted binder: each statement initializes one local, and the
+                    // last local is the authored binder the filter and term see.
+                    if let Some(prelude) = range.prelude {
+                        for stmt in prelude {
+                            builder.visit_stmt(stmt);
+                        }
+                    }
+                    if builder.current_is_open()
+                        && let Some(filter) = range.filter
+                    {
                         let cond = builder.lower_expr_value(filter)?;
                         if builder.current_is_open() {
                             let body_eval_id = builder.fresh_block(body.span);

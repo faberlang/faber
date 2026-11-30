@@ -71,6 +71,7 @@ impl FunctionBuilder<'_> {
         filter: Option<&HirExpression>,
         body: Option<&HirBlock>,
         identity: Option<&HirExpression>,
+        conversion: Option<(&[HirStatement], &(DefId, Symbol))>,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
         use radix_hir::HirReductionOp as Op;
@@ -85,16 +86,37 @@ impl FunctionBuilder<'_> {
             });
             return None;
         }
+        // A binder conversion lowers on the sequential tensor fold and the range walk, whose
+        // per-iteration leaves bind the raw element, run the prelude locals, and expose the
+        // converted binder to the filter and term. The filum/lane node forms refuse it by
+        // name. The checker pairs a nonempty prelude with a term body; a shaped conversion
+        // without one is malformed metadata and refuses.
+        let conversion = match conversion {
+            None => None,
+            Some((prelude, raw)) if !prelude.is_empty() && body.is_some() => Some((prelude, raw)),
+            Some(_) => {
+                self.errors.push(MirError::unsupported(
+                    expr.span,
+                    "reduction binder conversion without a term body",
+                ));
+                return None;
+            }
+        };
         // A written range is walked by the range loop; the checker refused every clause a
         // range cannot carry (coordinates, groups, lanes, positional operators).
         if matches!(source.kind, radix_hir::HirExpressionKind::Intervallum { .. }) {
-            return self.lower_range_reduction_expr(op, source, binding, filter, body, identity, expr);
+            return self.lower_range_reduction_expr(op, source, binding, filter, body, identity, conversion, expr);
         }
         // A grouped reduction a device runs as a whole-grid collective.
         let grouped_grid_op = matches!(op, Op::Sum | Op::Count | Op::Max | Op::Min);
         // A grouped reduction selected as the kernel's lane region takes the grid form even
         // without a `thread lane` term: its term is then the element itself.
         if group.is_some() && !filum && grouped_grid_op && self.is_device_lowering() && self.is_lane_region(expr) {
+            if conversion.is_some() {
+                self.errors
+                    .push(MirError::not_yet(expr.span, "reduction binder conversion prelude"));
+                return None;
+            }
             return self.lower_filum_reduce_expr(
                 &FilumReduceLowering {
                     op,
@@ -114,6 +136,11 @@ impl FunctionBuilder<'_> {
         // Device lane regions need reduction nodes; host kernels keep sequential folds.
         // Outside grid regions, only ungrouped sums select the declared recipe.
         if filum && self.is_device_lowering() && (group.is_none() || grouped_grid_op) {
+            if conversion.is_some() {
+                self.errors
+                    .push(MirError::not_yet(expr.span, "reduction binder conversion prelude"));
+                return None;
+            }
             let form = if self.is_lane_region(expr) {
                 MirFilumForm::Grid
             } else if self.device.lane.is_some() {
@@ -156,7 +183,7 @@ impl FunctionBuilder<'_> {
                 self.normalized_type(self.types.peel_access_marker(source.ty?).1),
                 Type::Tensor(..)
             )
-            && (self.is_host_kernel_lowering() || self.is_device_lowering())
+            && (self.is_device_lowering() || (self.is_host_kernel_lowering() && conversion.is_none()))
             && matches!(
                 self.normalized_type(expr.ty?),
                 Type::Primitive(Primitive::Fractus)
@@ -168,6 +195,11 @@ impl FunctionBuilder<'_> {
             // Float sums use the runtime reduction recipe only where a host-kernel or device
             // reduction consumer exists. Ordinary host functions keep the portable sequential
             // fold below, including explicit term bodies; integer sums do too.
+            if conversion.is_some() {
+                self.errors
+                    .push(MirError::not_yet(expr.span, "reduction binder conversion prelude"));
+                return None;
+            }
             let form = if self.is_device_lowering() {
                 MirFilumForm::Declared
             } else {
@@ -455,17 +487,24 @@ impl FunctionBuilder<'_> {
                 coordinate_locals.push(local);
             }
             let element_local = builder.next_local_id();
+            // With a binder conversion the raw element local carries the raw binder's
+            // definition; the prelude locals installed at the walk's leaf rebind the
+            // authored binder to the converted value before the filter and body run.
+            let (raw_id, raw_name) = match conversion {
+                Some((_, (raw_id, raw_name))) => (Some(*raw_id), Some(*raw_name)),
+                None => (binding.map(|(id, _)| *id), binding.map(|(_, name)| *name)),
+            };
             builder.storage.locals.push(MirLocalDecl {
                 id: element_local,
-                name: binding.map(|(_, name)| *name),
+                name: raw_name,
                 ty: MirType::semantic(element),
                 mutable: true,
                 span: expr.span,
             });
-            if let Some((id, _)) = binding {
+            if let Some(id) = raw_id {
                 builder
                     .bindings
-                    .insert(*id, LocalBinding { local: element_local, ty: MirType::semantic(element) });
+                    .insert(id, LocalBinding { local: element_local, ty: MirType::semantic(element) });
             }
             let fold = ReductionFoldContext {
                 op,
@@ -493,6 +532,7 @@ impl FunctionBuilder<'_> {
                     dimensions.as_deref(),
                     filter,
                     body,
+                    conversion.map(|(prelude, _)| prelude),
                     0,
                     after,
                     expr.span,
@@ -599,6 +639,7 @@ impl FunctionBuilder<'_> {
         filter: Option<&HirExpression>,
         body: Option<&HirBlock>,
         identity: Option<&HirExpression>,
+        conversion: Option<(&[HirStatement], &(DefId, Symbol))>,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
         use radix_hir::HirReductionOp as Op;
@@ -618,6 +659,9 @@ impl FunctionBuilder<'_> {
             }
         };
         let result_ty = MirType::semantic(expr.ty?);
+        // With a binder conversion the walk's binder copy names the raw element
+        // the conversion converts from, like the sequential fold's element local.
+        let name = conversion.map_or(name, |(_, raw)| Some(raw.1));
         let term = if matches!(op, Op::First | Op::Count) && body.is_none() {
             self.types.primitive(Primitive::Bivalens)
         } else if let Some(body) = body {
@@ -702,7 +746,10 @@ impl FunctionBuilder<'_> {
         };
         let lowered = self.with_return_target(super::super::ReturnTarget::ReductionFold(Box::new(fold)), |builder| {
             builder.lower_range_itera(&RangeIteraLowering {
-                binding,
+                // With a binder conversion the counter copy carries the raw binder's
+                // definition; the prelude locals in the walk's leaf rebind the authored
+                // binder before the filter and term run.
+                binding: conversion.map_or(binding, |(_, raw)| Some(raw.0)),
                 name,
                 mutable: false,
                 start,
@@ -713,6 +760,7 @@ impl FunctionBuilder<'_> {
                 kind: *kind,
                 filter,
                 body,
+                prelude: conversion.map(|(prelude, _)| prelude),
                 fold_counter: body.is_none(),
                 hir_id: None,
                 span: expr.span,
@@ -897,6 +945,7 @@ impl FunctionBuilder<'_> {
         dimensions: Option<&[i64]>,
         filter: Option<&HirExpression>,
         body: Option<&HirBlock>,
+        prelude: Option<&[HirStatement]>,
         axis: usize,
         continuation: MirBlockId,
         span: Span,
@@ -949,6 +998,7 @@ impl FunctionBuilder<'_> {
                 dimensions,
                 filter,
                 body,
+                prelude,
                 axis + 1,
                 increment,
                 span,
@@ -1038,6 +1088,18 @@ impl FunctionBuilder<'_> {
                     span,
                 );
                 self.assign(MirPlace::local(element_local), value, element_ty, span);
+            }
+            // The binder-conversion prelude runs once per iteration, after the raw
+            // element lands in its local and before the filter reads the converted
+            // binder: each statement initializes one local, and the last local is the
+            // authored binder the filter and term see.
+            if let Some(prelude) = prelude {
+                for stmt in prelude {
+                    self.visit_stmt(stmt);
+                }
+                if !self.current_is_open() {
+                    return None;
+                }
             }
             if let Some(filter) = filter {
                 let cond = self.lower_expr_value(filter)?;

@@ -745,6 +745,7 @@ fn range_reduction_evaluates_bounds_and_step_before_explicit_identity() {
             None,
             Some(&body),
             Some(&identity),
+            None,
             &expression,
         )
         .expect("range reduction lowers");
@@ -835,6 +836,7 @@ fn bodyless_range_reduction_folds_the_counter_without_a_source_binder() {
             &[],
             None,
             false,
+            None,
             None,
             None,
             None,
@@ -1475,6 +1477,7 @@ fn host_kernel_bodyless_matrix_sum_uses_sequential_fold() {
         None,
         None,
         None,
+        None,
         &result,
     );
 
@@ -1654,6 +1657,7 @@ fn lockstep_reduction_refuses_by_name_without_lowering_the_source() {
         &[],
         None,
         false,
+        None,
         None,
         None,
         None,
@@ -2229,6 +2233,7 @@ fn implied_product_and_reduction_validate_step_before_admission() {
                             None,
                             None,
                             None,
+                            None,
                             &expression,
                         )
                         .expect("reduction lowers");
@@ -2325,6 +2330,7 @@ fn a_bodyless_implied_reduction_over_a_negative_bound_walks_ascending() {
             None,
             None,
             None,
+            None,
             &reduction,
         )
         .expect("bodyless implied range reduction lowers");
@@ -2389,6 +2395,7 @@ fn an_empty_bodyless_implied_reduction_validates_its_step() {
             &[],
             None,
             false,
+            None,
             None,
             None,
             None,
@@ -3133,6 +3140,7 @@ fn range_first_lowering_builds_optional_counter_for_both_forms() {
                     filter_present.then_some(&filter),
                     body_present.then_some(&body),
                     None,
+                    None,
                     &result,
                 )
                 .expect("first range lowering");
@@ -3275,6 +3283,7 @@ fn nested_range_keeps_the_enclosing_first_element() {
             kind: HirRangeKind::Exclusive,
             filter: None,
             body: Some(&body),
+            prelude: None,
             fold_counter: false,
             hir_id: None,
             span: Span::default(),
@@ -3544,6 +3553,7 @@ fn range_reduction_filter_return_does_not_lower_the_term() {
                 Some(&filter),
                 Some(&body),
                 None,
+                None,
                 &expr,
             )
             .expect("range reduction lowers despite a terminating filter");
@@ -3615,6 +3625,7 @@ fn bodyless_range_count_folds_true_boolean_predicate() {
             None,
             None,
             None,
+            None,
             &expr,
         )
         .expect("bodyless range count lowers");
@@ -3673,7 +3684,7 @@ fn bodyless_implied_range_reductions_lower_for_negative_and_zero_bounds() {
             let entry = builder.fresh_block(Span::default());
             builder.switch_to(entry);
             let lowered = builder
-                .lower_reduction_expr(op, &source, &[], &[], None, false, None, None, None, None, &expr)
+                .lower_reduction_expr(op, &source, &[], &[], None, false, None, None, None, None, None, &expr)
                 .unwrap_or_else(|| panic!("bodyless implied range {op:?} ({kind:?}) should lower"));
             assert!(
                 builder.errors.is_empty(),
@@ -3743,6 +3754,7 @@ fn range_facts_use_guard_ceilings_for_widened_coordinate_starts() {
             kind: HirRangeKind::Exclusive,
             filter: None,
             body: Some(&body),
+            prelude: None,
             fold_counter: false,
             hir_id: None,
             span: Span::default(),
@@ -3776,4 +3788,430 @@ fn range_facts_use_guard_ceilings_for_widened_coordinate_starts() {
     assert!(!facts.ascending_walk());
 
     let _ = interval;
+}
+
+/// A range reduction whose binder carries a conversion tail lowers on the range walk:
+/// the counter copy binds the raw binder, and the per-iteration prelude initializes the
+/// converted binder (typed by its conversion target) before the term body runs.
+#[test]
+fn range_reduction_binder_conversion_lowers_the_prelude_leaf() {
+    let mut types = TypeTable::new();
+    let integer = types.primitive(Primitive::Numerus);
+    let float = types.primitive(Primitive::Fractus);
+    let interval = types.intervallum(integer);
+
+    let raw_def = DefId(51);
+    let raw_name = Symbol(21);
+    let converted_binding = (BINDER, ITEM);
+    let source = HirExpression {
+        id: HirId(1),
+        kind: HirExpressionKind::Intervallum {
+            start: Box::new(int_literal(0, integer, HirId(2))),
+            end: Box::new(int_literal(4, integer, HirId(3))),
+            step: None,
+            kind: HirRangeKind::Exclusive,
+            implied_start: true,
+        },
+        ty: Some(interval),
+        span: Span::default(),
+    };
+    let prelude = vec![HirStatement {
+        id: HirId(4),
+        kind: HirStatementKind::Local(radix_hir::HirLocal {
+            def_id: converted_binding.0,
+            name: converted_binding.1,
+            ty: Some(float),
+            init: Some(HirExpression {
+                id: HirId(5),
+                kind: HirExpressionKind::Conversio {
+                    source: Box::new(HirExpression {
+                        id: HirId(6),
+                        kind: HirExpressionKind::Path(raw_def),
+                        ty: Some(integer),
+                        span: Span::default(),
+                    }),
+                    target: radix_hir::HirConversioTarget::Type(float),
+                    params: Vec::new(),
+                    recovery: None,
+                    route: None,
+                    implicit: None,
+                },
+                ty: Some(float),
+                span: Span::default(),
+            }),
+            mutable: false,
+            is_await: false,
+            runtime_provided: false,
+            await_store: None,
+            size: radix_hir::HirLocalSize::None,
+        }),
+        span: Span::default(),
+    }];
+    let body = HirBlock::simple(
+        vec![HirStatement {
+            id: HirId(7),
+            kind: HirStatementKind::Redde(Some(HirExpression {
+                id: HirId(8),
+                kind: HirExpressionKind::Path(converted_binding.0),
+                ty: Some(float),
+                span: Span::default(),
+            })),
+            span: Span::default(),
+        }],
+        None,
+        Span::default(),
+    );
+    let expr = HirExpression { id: HirId(9), kind: HirExpressionKind::Vacua, ty: Some(float), span: Span::default() };
+    let mut builder = FunctionBuilder::new(&types);
+    let entry = builder.fresh_block(Span::default());
+    builder.switch_to(entry);
+    let lowered = builder
+        .lower_reduction_expr(
+            radix_hir::HirReductionOp::Sum,
+            &source,
+            &[],
+            &[],
+            None,
+            false,
+            Some(&converted_binding),
+            None,
+            Some(&body),
+            None,
+            Some((prelude.as_slice(), &(raw_def, raw_name))),
+            &expr,
+        )
+        .expect("conversion range reduction lowers");
+    assert!(builder.errors.is_empty(), "lowering errors: {:?}", builder.errors);
+    assert!(matches!(lowered, MirOperand::Temp(_)));
+    // The raw binder keeps the counter carrier; the converted binder local is a float.
+    assert!(
+        builder
+            .storage
+            .locals
+            .iter()
+            .any(|local| local.name == Some(raw_name) && local.ty == MirType::semantic(integer)),
+        "raw binder local keeps the counter carrier: {:?}",
+        builder.storage.locals
+    );
+    assert!(
+        builder
+            .storage
+            .locals
+            .iter()
+            .any(|local| local.name == Some(converted_binding.1) && local.ty == MirType::semantic(float)),
+        "converted binder local carries the float target: {:?}",
+        builder.storage.locals
+    );
+    // The term body sees the converted binder: the redde fold reads the float
+    // local the prelude initialized, not the raw counter local.
+    let converted_local = builder
+        .storage
+        .locals
+        .iter()
+        .find(|local| local.name == Some(converted_binding.1) && local.ty == MirType::semantic(float))
+        .map(|local| local.id)
+        .expect("converted binder local");
+    assert!(
+        builder.blocks.iter().any(|block| {
+            block
+                .statements
+                .iter()
+                .any(|stmt| radix_mir::read_analysis::statement_reads_local(stmt, converted_local))
+        }),
+        "the fold must read the converted binder local: {:?}",
+        converted_local
+    );
+}
+
+#[test]
+fn range_reduction_fallible_binder_conversion_keeps_recovery() {
+    let mut types = TypeTable::new();
+    let integer = types.primitive(Primitive::Numerus);
+    let narrow = types.sized_numeric(Primitive::Numerus, radix_types::NumericWidth::U8);
+    let interval = types.intervallum(integer);
+
+    let raw_def = DefId(51);
+    let raw_name = Symbol(21);
+    let converted_binding = (BINDER, ITEM);
+    let source = HirExpression {
+        id: HirId(1),
+        kind: HirExpressionKind::Intervallum {
+            start: Box::new(int_literal(0, integer, HirId(2))),
+            end: Box::new(int_literal(4, integer, HirId(3))),
+            step: None,
+            kind: HirRangeKind::Exclusive,
+            implied_start: true,
+        },
+        ty: Some(interval),
+        span: Span::default(),
+    };
+    let prelude = vec![HirStatement {
+        id: HirId(4),
+        kind: HirStatementKind::Local(radix_hir::HirLocal {
+            def_id: converted_binding.0,
+            name: converted_binding.1,
+            ty: Some(narrow),
+            init: Some(HirExpression {
+                id: HirId(5),
+                kind: HirExpressionKind::Conversio {
+                    source: Box::new(HirExpression {
+                        id: HirId(6),
+                        kind: HirExpressionKind::Path(raw_def),
+                        ty: Some(integer),
+                        span: Span::default(),
+                    }),
+                    target: radix_hir::HirConversioTarget::Type(narrow),
+                    params: Vec::new(),
+                    recovery: Some(Box::new(int_literal(7, narrow, HirId(10)))),
+                    route: None,
+                    implicit: None,
+                },
+                ty: Some(narrow),
+                span: Span::default(),
+            }),
+            mutable: false,
+            is_await: false,
+            runtime_provided: false,
+            await_store: None,
+            size: radix_hir::HirLocalSize::None,
+        }),
+        span: Span::default(),
+    }];
+    let body = HirBlock::simple(
+        vec![HirStatement {
+            id: HirId(7),
+            kind: HirStatementKind::Redde(Some(HirExpression {
+                id: HirId(8),
+                kind: HirExpressionKind::Path(converted_binding.0),
+                ty: Some(narrow),
+                span: Span::default(),
+            })),
+            span: Span::default(),
+        }],
+        None,
+        Span::default(),
+    );
+    let expr = HirExpression { id: HirId(9), kind: HirExpressionKind::Vacua, ty: Some(narrow), span: Span::default() };
+    let mut builder = FunctionBuilder::new(&types);
+    let entry = builder.fresh_block(Span::default());
+    builder.switch_to(entry);
+    let lowered = builder
+        .lower_reduction_expr(
+            radix_hir::HirReductionOp::Sum,
+            &source,
+            &[],
+            &[],
+            None,
+            false,
+            Some(&converted_binding),
+            None,
+            Some(&body),
+            None,
+            Some((prelude.as_slice(), &(raw_def, raw_name))),
+            &expr,
+        )
+        .expect("conversion range reduction lowers");
+    assert!(builder.errors.is_empty(), "lowering errors: {:?}", builder.errors);
+    assert!(matches!(lowered, MirOperand::Temp(_)));
+    assert!(
+        builder
+            .blocks
+            .iter()
+            .flat_map(|block| &block.statements)
+            .any(|stmt| {
+                matches!(&stmt.kind, MirStatementKind::RuntimeCall { call, .. }
+            if matches!(&call.intrinsic, MirIntrinsic::Convert(conversion)
+                if conversion.target_ty == MirType::semantic(narrow) && conversion.recovery.is_some()))
+            }),
+        "the loop conversion must retain its failure recovery"
+    );
+}
+
+#[test]
+fn host_kernel_tensor_float_binder_conversion_uses_sequential_fold() {
+    let mut types = TypeTable::new();
+    let integer = types.primitive(Primitive::Numerus);
+    types.array(integer);
+    types.option(integer);
+    let float = types.primitive(Primitive::Fractus);
+
+    let raw_def = DefId(51);
+    let raw_name = Symbol(21);
+    let converted_binding = (BINDER, ITEM);
+    let dim = types.intern_index(IndexExpr::Literal(4));
+    let shape = types.intern_index(IndexExpr::Tuple(vec![dim]));
+    let tensor = types.tensor_with_shape(integer, shape);
+    let source_def = DefId(52);
+    let source = HirExpression {
+        id: HirId(1),
+        kind: HirExpressionKind::Path(source_def),
+        ty: Some(tensor),
+        span: Span::default(),
+    };
+    let prelude = vec![HirStatement {
+        id: HirId(4),
+        kind: HirStatementKind::Local(radix_hir::HirLocal {
+            def_id: converted_binding.0,
+            name: converted_binding.1,
+            ty: Some(float),
+            init: Some(HirExpression {
+                id: HirId(5),
+                kind: HirExpressionKind::Conversio {
+                    source: Box::new(HirExpression {
+                        id: HirId(6),
+                        kind: HirExpressionKind::Path(raw_def),
+                        ty: Some(integer),
+                        span: Span::default(),
+                    }),
+                    target: radix_hir::HirConversioTarget::Type(float),
+                    params: Vec::new(),
+                    recovery: None,
+                    route: None,
+                    implicit: None,
+                },
+                ty: Some(float),
+                span: Span::default(),
+            }),
+            mutable: false,
+            is_await: false,
+            runtime_provided: false,
+            await_store: None,
+            size: radix_hir::HirLocalSize::None,
+        }),
+        span: Span::default(),
+    }];
+    let body = HirBlock::simple(
+        vec![HirStatement {
+            id: HirId(7),
+            kind: HirStatementKind::Redde(Some(HirExpression {
+                id: HirId(8),
+                kind: HirExpressionKind::Path(converted_binding.0),
+                ty: Some(float),
+                span: Span::default(),
+            })),
+            span: Span::default(),
+        }],
+        None,
+        Span::default(),
+    );
+    let expr = HirExpression { id: HirId(9), kind: HirExpressionKind::Vacua, ty: Some(float), span: Span::default() };
+    let mut builder = FunctionBuilder::new(&types);
+    builder.context.kernel_lowering = KernelLowering::Host;
+    builder.add_test_binding(source_def, MirType::semantic(tensor), false);
+    let entry = builder.fresh_block(Span::default());
+    builder.switch_to(entry);
+    let lowered = builder.lower_reduction_expr(
+        radix_hir::HirReductionOp::Sum,
+        &source,
+        &[],
+        &[],
+        None,
+        false,
+        Some(&converted_binding),
+        None,
+        Some(&body),
+        None,
+        Some((prelude.as_slice(), &(raw_def, raw_name))),
+        &expr,
+    );
+    assert!(lowered.is_some(), "lowering errors: {:?}", builder.errors);
+    let lowered = lowered.unwrap();
+    assert!(builder.errors.is_empty(), "lowering errors: {:?}", builder.errors);
+    assert!(matches!(lowered, MirOperand::Temp(_)));
+    let mut device = FunctionBuilder::new(&types);
+    device.context.kernel_lowering = KernelLowering::Device;
+    device.device.role = Some(MirDeviceRole::Kernel);
+    device.add_test_binding(source_def, MirType::semantic(tensor), false);
+    let entry = device.fresh_block(Span::default());
+    device.switch_to(entry);
+    assert!(
+        device
+            .lower_reduction_expr(
+                radix_hir::HirReductionOp::Sum,
+                &source,
+                &[],
+                &[],
+                None,
+                false,
+                Some(&converted_binding),
+                None,
+                Some(&body),
+                None,
+                Some((prelude.as_slice(), &(raw_def, raw_name))),
+                &expr,
+            )
+            .is_none()
+    );
+    assert!(
+        device.errors.iter().any(|error| error
+            .issue
+            .contains("reduction_binder_conversion_prelude_not_yet")),
+        "device reduction nodes must retain their conversion refusal: {:?}",
+        device.errors
+    );
+}
+
+/// Conversion metadata without the term body it feeds is malformed: the range walk
+/// refuses it by name instead of silently binding nothing.
+#[test]
+fn range_reduction_binder_conversion_without_a_body_is_refused() {
+    let mut types = TypeTable::new();
+    let integer = types.primitive(Primitive::Numerus);
+    let interval = types.intervallum(integer);
+
+    let raw = (DefId(51), Symbol(21));
+    let prelude = vec![HirStatement {
+        id: HirId(4),
+        kind: HirStatementKind::Local(radix_hir::HirLocal {
+            def_id: BINDER,
+            name: ITEM,
+            ty: Some(integer),
+            init: Some(int_literal(0, integer, HirId(5))),
+            mutable: false,
+            is_await: false,
+            runtime_provided: false,
+            await_store: None,
+            size: radix_hir::HirLocalSize::None,
+        }),
+        span: Span::default(),
+    }];
+    let source = HirExpression {
+        id: HirId(1),
+        kind: HirExpressionKind::Intervallum {
+            start: Box::new(int_literal(0, integer, HirId(2))),
+            end: Box::new(int_literal(4, integer, HirId(3))),
+            step: None,
+            kind: HirRangeKind::Exclusive,
+            implied_start: true,
+        },
+        ty: Some(interval),
+        span: Span::default(),
+    };
+    let expr = HirExpression { id: HirId(9), kind: HirExpressionKind::Vacua, ty: Some(integer), span: Span::default() };
+    let mut builder = FunctionBuilder::new(&types);
+    let entry = builder.fresh_block(Span::default());
+    builder.switch_to(entry);
+    let lowered = builder.lower_reduction_expr(
+        radix_hir::HirReductionOp::Sum,
+        &source,
+        &[],
+        &[],
+        None,
+        false,
+        None,
+        None,
+        None,
+        None,
+        Some((prelude.as_slice(), &raw)),
+        &expr,
+    );
+    assert!(lowered.is_none(), "a conversion without a term body must not lower");
+    assert_eq!(builder.errors.len(), 1, "one named refusal: {:?}", builder.errors);
+    assert!(
+        builder.errors[0]
+            .issue
+            .contains("reduction_binder_conversion_without_a_term_body"),
+        "refusal names the missing term body: {:?}",
+        builder.errors[0]
+    );
 }
