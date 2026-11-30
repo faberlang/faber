@@ -556,3 +556,54 @@ incipit { }",
     );
     rejects_with_issue(&fixture, "policy_domain_not_subset");
 }
+
+#[test]
+fn bare_policy_hole_in_applied_type_requires_via() {
+    for source in [
+        "genus Capsa<via V> { varia numerus x }\nfunctio f(Capsa<_> c) → numerus { redde 0 }",
+        "genus Capsa<via V> { varia numerus x }\nincipit { sit Capsa<_> c ← vacua }",
+    ] {
+        let fixture = crate::test_support::analyze_source_la(source);
+        assert!(
+            fixture.result.diagnostics.iter().any(|diagnostic| {
+                crate::semantic_spec(diagnostic.kind).code == "SEM008"
+                    && diagnostic.issue() == Some("policy_hole_requires_via")
+            }),
+            "expected SEM008:policy_hole_requires_via, got {:?}",
+            fixture.result.diagnostics
+        );
+    }
+
+    let type_hole = crate::test_support::analyze_source_la(
+        "genus Capsa<T, via V> { varia T x }\nincipit { sit Capsa<_, via summa> c ← Capsa<numerus, via summa> { x = 1 } }",
+    );
+    rejects_with_issue(&type_hole, "initializer_annotation_mismatch");
+    assert!(
+        !type_hole
+            .result
+            .diagnostics
+            .iter()
+            .any(|diagnostic| { diagnostic.issue() == Some("policy_hole_requires_via") })
+    );
+
+    let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+    config.locale_pack = Some(
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .expect("English locale pack"),
+    );
+    let source = "class Box<via V> { mut int value }\nfn use_box(Box<_> box) → int { return 0 }";
+    let fixture = crate::test_support::analyze_source_with_config(source, config);
+    let diagnostic = fixture
+        .result
+        .diagnostics
+        .iter()
+        .find(|diagnostic| {
+            crate::semantic_spec(diagnostic.kind).code == "SEM008"
+                && diagnostic.issue() == Some("policy_hole_requires_via")
+        })
+        .expect("English policy-hole diagnostic");
+    assert_eq!(
+        &source[diagnostic.span.start as usize..diagnostic.span.end as usize],
+        "_"
+    );
+}

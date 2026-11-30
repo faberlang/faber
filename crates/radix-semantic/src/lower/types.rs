@@ -949,6 +949,16 @@ impl Lowerer<'_> {
                         GenericArgExpr::Via { name, .. } => {
                             AppliedArg::Via(self.lower_generic_policy_arg(name))
                         }
+                        GenericArgExpr::Type(ty) if matches!(ty.kind, TypeExprKind::Infer) => {
+                            self.push_error(
+                                crate::SemanticErrorKind::LoweringError,
+                                vec![DiagnosticArg::new("issue", "policy_hole_requires_via")],
+                                ty.span,
+                            );
+                            AppliedArg::Via(radix_types::GenericPolicyArg::Policy(
+                                self.interner.intern(""),
+                            ))
+                        }
                         _ => {
                             self.error("generic_argument_kind_mismatch");
                             AppliedArg::Via(radix_types::GenericPolicyArg::Policy(
