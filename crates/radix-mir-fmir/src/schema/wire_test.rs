@@ -217,3 +217,87 @@ fn session_input_slot_round_trips_with_its_cadence() {
         assert_eq!(decoded.cadence, cadence);
     }
 }
+
+#[test]
+fn scatter_add_standalone_facts_round_trip_and_reject_invalid() {
+    use super::{WireScatterAddFacts, WireScatterExtent};
+    use radix_kir_lower::kernel_plan::{PlanDim, ScatterAddPlan};
+    use radix_mir::MirScalarLayout;
+
+    for extent in [PlanDim::Literal(0), PlanDim::Literal(3), PlanDim::Runtime] {
+        let plan = ScatterAddPlan {
+            id_count: extent,
+            update_rows: extent,
+            update_cols: PlanDim::Literal(5),
+            result_rows: PlanDim::Runtime,
+            result_cols: PlanDim::Literal(5),
+            ids_layout: MirScalarLayout::U32,
+            element_layout: MirScalarLayout::F32,
+        };
+        let facts = WireScatterAddFacts::from(plan);
+        let bytes = postcard::to_allocvec(&facts).unwrap();
+        let decoded: WireScatterAddFacts = postcard::from_bytes(&bytes).unwrap();
+        assert_eq!(ScatterAddPlan::try_from(decoded).unwrap(), plan);
+        let text = serde_json::to_string(&facts).unwrap();
+        let decoded: WireScatterAddFacts = serde_json::from_str(&text).unwrap();
+        assert_eq!(ScatterAddPlan::try_from(decoded).unwrap(), plan);
+    }
+
+    let facts = WireScatterAddFacts {
+        id_count: WireScatterExtent::Literal(3),
+        update_rows: WireScatterExtent::Literal(3),
+        update_cols: WireScatterExtent::Literal(5),
+        result_rows: WireScatterExtent::Literal(11),
+        result_cols: WireScatterExtent::Literal(5),
+        ids_layout: MirScalarLayout::U32,
+        element_layout: MirScalarLayout::F32,
+    };
+    for element_layout in [
+        MirScalarLayout::F16,
+        MirScalarLayout::Bf16,
+        MirScalarLayout::F32,
+        MirScalarLayout::F64,
+    ] {
+        assert!(
+            ScatterAddPlan::try_from(WireScatterAddFacts {
+                element_layout,
+                ..facts
+            })
+            .is_ok()
+        );
+    }
+    let mut object = serde_json::to_value(facts).unwrap();
+    object
+        .as_object_mut()
+        .unwrap()
+        .insert("unexpected".into(), true.into());
+    assert!(serde_json::from_value::<WireScatterAddFacts>(object).is_err());
+    for invalid in [
+        WireScatterAddFacts {
+            update_rows: WireScatterExtent::Runtime,
+            ..facts
+        },
+        WireScatterAddFacts {
+            result_cols: WireScatterExtent::Literal(6),
+            ..facts
+        },
+        WireScatterAddFacts {
+            result_rows: WireScatterExtent::Literal(0),
+            ..facts
+        },
+        WireScatterAddFacts {
+            ids_layout: MirScalarLayout::I32,
+            ..facts
+        },
+        WireScatterAddFacts {
+            ids_layout: MirScalarLayout::F32,
+            ..facts
+        },
+        WireScatterAddFacts {
+            element_layout: MirScalarLayout::U32,
+            ..facts
+        },
+    ] {
+        assert!(ScatterAddPlan::try_from(invalid).is_err());
+    }
+}

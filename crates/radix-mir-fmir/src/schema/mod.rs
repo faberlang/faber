@@ -31,6 +31,7 @@ mod host_execution;
 mod host_execution_project;
 mod image;
 mod requirements;
+mod scatter;
 mod validate;
 mod wire;
 
@@ -46,6 +47,7 @@ pub use host_execution::*;
 pub use host_execution_project::*;
 pub use image::*;
 pub use requirements::*;
+pub use scatter::*;
 pub(crate) use validate::*;
 pub use wire::*;
 
