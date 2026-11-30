@@ -102,6 +102,8 @@ fn u64_corpus_neighbors_execute_clif_jit() {
         "operator-group/u64-mut-call-writeback/u64-mut-call-writeback.fab",
         "operator-group/numerus/wrapping-store-rule.fab",
         "smoke/sinistrata/u64-shift-high-bit.fab",
+        "../behavior/exact-integer/value-form-sinistrata-and-divisa-in-range-stores-pass/main.fab",
+        "../behavior/numerus-faults/runner-shifts-numerus-by-exact-width-in-range/main.fab",
         "../behavior/saturating-word/saturating-word-shifts-saturate-at-the-store/main.fab",
     ];
 
