@@ -225,6 +225,24 @@ impl DiagnosticsArgs {
     }
 }
 
+/// Native routine provider selection.
+#[derive(Debug, Clone, Copy, Eq, PartialEq, ValueEnum)]
+pub enum Providers {
+    /// Allow native routines when supported.
+    Auto,
+    /// Use KIR implementations only.
+    None,
+}
+
+impl Providers {
+    pub fn choice(self) -> faber_cli::package::ProvidersChoice {
+        match self {
+            Self::Auto => faber_cli::package::ProvidersChoice::Auto,
+            Self::None => faber_cli::package::ProvidersChoice::None,
+        }
+    }
+}
+
 /// Shared kernel admission and lowering policy (`--device-mode`, `--safe`, `--deterministic`).
 #[derive(clap::Args, Debug, Default, Clone)]
 pub struct KernelPolicyArgs {
@@ -245,6 +263,10 @@ pub struct KernelPolicyArgs {
     /// in `faber.toml` sets it for the package.
     #[arg(long)]
     pub deterministic: bool,
+
+    /// Select native routine providers; overrides [device] providers.
+    #[arg(long, value_enum)]
+    pub providers: Option<Providers>,
 }
 
 impl KernelPolicyArgs {
@@ -254,7 +276,11 @@ impl KernelPolicyArgs {
         config: radix::module::driver::Config,
         input_path: &std::path::Path,
     ) -> radix::module::driver::Config {
-        let config = config.with_device_mode(self.device_mode.to_compiler());
+        let mut config = config.with_device_mode(self.device_mode.to_compiler());
+        config.providers_none = faber_cli::package::resolve_providers(
+            self.providers.map(Providers::choice),
+            input_path,
+        ) == faber_cli::package::ProvidersChoice::None;
         let config = if faber_cli::package::resolve_safe_kernels(self.safe, input_path) {
             config.with_safe_kernels()
         } else {

@@ -682,7 +682,9 @@ main {
         KernelSwitches {
             safe: args.kernel.safe,
             deterministic: args.kernel.deterministic,
+            providers: None,
             stream_chunk_bytes: Some(chunk),
+            no_package: false,
         },
     )
     .expect("command package configuration");
@@ -1182,7 +1184,9 @@ fn the_safe_flag_lowers_kernels_to_the_default_tier() {
         KernelSwitches {
             safe: false,
             deterministic: false,
+            providers: None,
             stream_chunk_bytes: None,
+            no_package: false,
         },
     )
     .expect("config")
@@ -1196,7 +1200,9 @@ fn the_safe_flag_lowers_kernels_to_the_default_tier() {
         KernelSwitches {
             safe: true,
             deterministic: false,
+            providers: None,
             stream_chunk_bytes: None,
+            no_package: false,
         },
     )
     .expect("config")
@@ -1215,7 +1221,9 @@ fn the_manifest_device_safe_key_lowers_kernels_to_the_default_tier() {
         KernelSwitches {
             safe: false,
             deterministic: false,
+            providers: None,
             stream_chunk_bytes: None,
+            no_package: false,
         },
     )
     .expect("config")
@@ -1231,7 +1239,9 @@ fn the_manifest_device_safe_key_lowers_kernels_to_the_default_tier() {
         KernelSwitches {
             safe: false,
             deterministic: false,
+            providers: None,
             stream_chunk_bytes: None,
+            no_package: false,
         },
     )
     .expect("config")
@@ -1251,7 +1261,9 @@ fn the_safe_flag_can_only_lower_a_tier_never_raise_one() {
         KernelSwitches {
             safe: true,
             deterministic: false,
+            providers: None,
             stream_chunk_bytes: None,
+            no_package: false,
         },
     )
     .expect("config")
@@ -1265,7 +1277,9 @@ fn the_deterministic_flag_and_manifest_key_make_kernels_deterministic() {
     let switches = |deterministic| KernelSwitches {
         safe: false,
         deterministic,
+        providers: None,
         stream_chunk_bytes: None,
+        no_package: false,
     };
     let config = |dir: &std::path::Path, deterministic| {
         script_package_config(
@@ -1326,7 +1340,9 @@ fn run_single_file_under(
         KernelSwitches {
             safe: false,
             deterministic: false,
+            providers: None,
             stream_chunk_bytes: None,
+            no_package: false,
         },
     )
     .expect("single-file config")
@@ -1730,7 +1746,9 @@ fn device_mode_source_run_config_retains_selected_policy() {
                 KernelSwitches {
                     safe: false,
                     deterministic: false,
+                    providers: None,
                     stream_chunk_bytes: None,
+                    no_package: false,
                 },
             )
             .expect("source config")
@@ -2058,4 +2076,31 @@ main {
         result.is_err(),
         "out-of-bounds array field read must fail on CPU device"
     );
+}
+
+#[test]
+fn native_providers_flag_overrides_manifest_and_no_package_ignores_it() {
+    let dir = safe_package("providers-none", "[device]\nproviders = \"none\"\n");
+    let switches = |providers, no_package| KernelSwitches {
+        safe: false,
+        deterministic: false,
+        providers,
+        stream_chunk_bytes: None,
+        no_package,
+    };
+    let config = |providers, no_package| {
+        script_package_config(
+            &dir,
+            None,
+            None,
+            radix::module::driver::DeviceMode::Explicit,
+            switches(providers, no_package),
+        )
+        .expect("config")
+        .0
+    };
+    assert!(config(None, false).providers_none);
+    assert!(!config(Some(package::ProvidersChoice::Auto), false).providers_none);
+    assert!(!config(None, true).providers_none);
+    assert!(config(Some(package::ProvidersChoice::None), true).providers_none);
 }

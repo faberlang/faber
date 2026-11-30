@@ -6370,6 +6370,10 @@ help = "scribe numerum integrum aut chordam post '='"
 [diagnostics.PKG001]
 message = "pactum non aedificatum"
 
+[diagnostics.PKG001.issues.package_device_providers_invalid]
+message = "valor device.providers `{value}` non sustinetur"
+help = "scribe auto aut none"
+
 [diagnostics.PKG001.issues.package_device_steps_retired]
 message = "clavis steps in tabula device abolita est"
 help = "clavem steps remove"

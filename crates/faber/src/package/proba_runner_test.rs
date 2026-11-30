@@ -980,6 +980,7 @@ test "cpu" {
                     lowered,
                     workers: None,
                     deterministic_kernels: false,
+                    providers_none: false,
                     partitions: std::num::NonZeroU32::MIN,
                 }
             } else {

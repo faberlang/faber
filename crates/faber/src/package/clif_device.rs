@@ -518,6 +518,7 @@ fn run_clif_jit_on_device_with(
                 eprintln!("{}", admitted.receipt);
             }
             admitted.deterministic_kernels = config.deterministic_kernels;
+            admitted.providers_none = config.providers_none;
             admitted.stream_chunk_bytes = config.stream_chunk_bytes;
             match run_bound_clif_jit_on_device(
                 &input_path,
@@ -1253,6 +1254,8 @@ pub enum CaseDeviceSession<'a, 'mir> {
         workers: Option<std::num::NonZeroU32>,
         /// Enforce deterministic kernel lowering (`--deterministic` or manifest default).
         deterministic_kernels: bool,
+        /// Disable native routine providers.
+        providers_none: bool,
         /// Logical CPU partition count (default 1).
         partitions: std::num::NonZeroU32,
     },
@@ -1314,13 +1317,21 @@ fn emit_test_case(
             lowered,
             workers,
             deterministic_kernels,
+            providers_none,
             partitions,
-        } if has_kernels && crate::package::mir::lowered_declares_kernels(lowered) => {
-            Some((input, lowered, workers, *deterministic_kernels, *partitions))
-        }
+        } if has_kernels && crate::package::mir::lowered_declares_kernels(lowered) => Some((
+            input,
+            lowered,
+            workers,
+            *deterministic_kernels,
+            *providers_none,
+            *partitions,
+        )),
         _ => None,
     };
-    let Some((input, lowered, workers, deterministic_kernels, partitions)) = session_kernels else {
+    let Some((input, lowered, workers, deterministic_kernels, providers_none, partitions)) =
+        session_kernels
+    else {
         // Host tensors over the bridge with no session; a kernel call stays a named refusal.
         install_host_tensors_with_record_specs(
             validated,
@@ -1345,7 +1356,13 @@ fn emit_test_case(
             .collect::<Vec<_>>()
             .join("; ")
     };
-    let admitted = open_case_cpu_session(input, *workers, partitions, deterministic_kernels)?;
+    let admitted = open_case_cpu_session(
+        input,
+        *workers,
+        partitions,
+        deterministic_kernels,
+        providers_none,
+    )?;
     let dispatcher = crate::package::mir::session_dispatcher(input, admitted, lowered, validated)
         .map_err(diagnostics_text)?;
     let targets = dispatcher
@@ -1393,6 +1410,7 @@ pub(crate) fn open_case_cpu_session(
     workers: Option<std::num::NonZeroU32>,
     partitions: std::num::NonZeroU32,
     deterministic_kernels: bool,
+    providers_none: bool,
 ) -> Result<crate::package::mir::AdmittedDeviceSession, String> {
     let diagnostics_text = |diagnostics: Vec<Diagnostic>| {
         diagnostics
@@ -1411,6 +1429,7 @@ pub(crate) fn open_case_cpu_session(
         crate::package::mir::open_device_session(input, DeviceSelection::Cpu, &mut registry, shape)
             .map_err(diagnostics_text)?;
     admitted.deterministic_kernels = deterministic_kernels;
+    admitted.providers_none = providers_none;
     Ok(admitted)
 }
 

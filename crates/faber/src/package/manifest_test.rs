@@ -536,3 +536,25 @@ fn product_wasm_manifest_parses_and_validates_package_relative_source() {
     let err = read_manifest(&manifest_path).expect_err("unknown wasm field fails deserialization");
     assert_eq!(err.issue(), Some("invalid_package_manifest"));
 }
+
+#[test]
+fn native_provider_values_are_validated() {
+    let path = Path::new("faber.toml");
+    assert_eq!(manifest_device_providers(None, path).unwrap(), None);
+    assert_eq!(
+        manifest_device_providers(Some("auto"), path).unwrap(),
+        Some(ProvidersChoice::Auto)
+    );
+    assert_eq!(
+        manifest_device_providers(Some("none"), path).unwrap(),
+        Some(ProvidersChoice::None)
+    );
+    let manifest = manifest_with_target_tables("\n[device]\nproviders = \"maybe\"\n");
+    let error = validate_manifest(&manifest, path).unwrap_err();
+    assert_eq!(error.issue(), Some("package_device_providers_invalid"));
+    assert!(
+        error
+            .args
+            .contains(&DiagnosticArg::new("key", "device.providers"))
+    );
+}

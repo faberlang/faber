@@ -199,6 +199,11 @@ pub struct ManifestDevice {
     #[serde(default)]
     pub device: Option<String>,
 
+    /// Native routine providers: `auto` or `none`, distinct from `[dispatch] providers`
+    /// and the `[library] provider` import prefix.
+    #[serde(default)]
+    pub providers: Option<String>,
+
     /// Retired spelling of `device`, retained only for a targeted rename diagnostic.
     /// `None` means the key was absent. Direct deserialization accepts a raw value of any
     /// TOML type; `read_manifest` rejects its presence before returning a manifest.
@@ -601,6 +606,44 @@ pub fn manifest_device_choice(
             )),
         }
     }
+}
+
+/// Native routine provider policy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProvidersChoice {
+    Auto,
+    None,
+}
+
+/// Validate the native routine provider policy.
+pub fn manifest_device_providers(
+    value: Option<&str>,
+    path: &Path,
+) -> Result<Option<ProvidersChoice>, Box<Diagnostic>> {
+    match value.map(str::trim) {
+        None => Ok(None),
+        Some("auto") => Ok(Some(ProvidersChoice::Auto)),
+        Some("none") => Ok(Some(ProvidersChoice::None)),
+        Some(value) => Err(Box::new(
+            crate::package_diagnostic_error(format!("unsupported device.providers '{value}'"))
+                .with_file(path.display().to_string())
+                .with_arg("issue", "package_device_providers_invalid")
+                .with_arg("key", "device.providers")
+                .with_arg("value", value.to_owned()),
+        )),
+    }
+}
+
+/// Resolve CLI over manifest, defaulting to automatic providers.
+#[must_use]
+pub fn resolve_providers(cli: Option<ProvidersChoice>, input: &Path) -> ProvidersChoice {
+    cli.or_else(|| {
+        let (manifest, path) = input_manifest(input).ok().flatten()?;
+        manifest_device_providers(manifest.device.providers.as_deref(), &path)
+            .ok()
+            .flatten()
+    })
+    .unwrap_or(ProvidersChoice::Auto)
 }
 
 /// Resolve a device request: CLI `--device` > manifest `[device] device` > `auto`.
@@ -1090,6 +1133,7 @@ pub(crate) fn validate_manifest(
     // does not make an invalid package configuration valid.
     #[cfg(feature = "run")]
     manifest_device_choice(manifest.device.device.as_deref(), path)?;
+    manifest_device_providers(manifest.device.providers.as_deref(), path)?;
     // Worker defaults must be well formed even when the selected route will not use them.
     #[cfg(feature = "run")]
     manifest_device_threads(&manifest.device, path)?;

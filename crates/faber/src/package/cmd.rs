@@ -1343,6 +1343,8 @@ pub struct KernelPolicy {
     pub safe: bool,
     /// Require deterministic kernel lowering (merged with manifest `[kernel].deterministic`).
     pub deterministic: bool,
+    /// Native routine provider override.
+    pub providers: Option<super::ProvidersChoice>,
 }
 
 impl KernelPolicy {
@@ -1360,7 +1362,11 @@ impl KernelPolicy {
             Some(path) => super::resolve_deterministic_kernels(self.deterministic, path),
             None => self.deterministic,
         };
-        let config = config.with_device_mode(self.device_mode);
+        let mut config = config.with_device_mode(self.device_mode);
+        config.providers_none = match input_path {
+            Some(path) => super::resolve_providers(self.providers, path),
+            None => self.providers.unwrap_or(super::ProvidersChoice::Auto),
+        } == super::ProvidersChoice::None;
         let config = if safe {
             config.with_safe_kernels()
         } else {
@@ -2644,6 +2650,7 @@ fn metal_text_kir_library_with_determinism(
             metadata: &lowered.device_function_metadata,
         },
         super::device::KirSelection {
+            providers_none: false,
             determinism,
             device: kir_device,
             spanned: false,

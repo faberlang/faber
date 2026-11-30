@@ -46,6 +46,11 @@ pub(super) fn manifest_device_config(
     }
     let manifest = super::super::read_manifest(&layout.manifest_path)
         .map_err(|diagnostic| vec![*diagnostic])?;
+    super::super::manifest::manifest_device_providers(
+        manifest.device.providers.as_deref(),
+        &layout.manifest_path,
+    )
+    .map_err(|diagnostic| vec![*diagnostic])?;
     let inputs = super::super::manifest_device_inputs(&manifest.device.inputs);
     // Image selection describes a portable device payload, not the in-process CPU or
     // reference route. Filtering the request must not discard explicitly supplied inputs.

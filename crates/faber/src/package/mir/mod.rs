@@ -871,6 +871,7 @@ pub(crate) fn run_package_on_opened_cluster<H: radix_mir_values::Host + ?Sized>(
         trace_kernels: false,
         device,
         deterministic_kernels: false,
+        providers_none: false,
         stream_chunk_bytes: None,
         min_budget_bytes,
         partition_count,
@@ -891,6 +892,7 @@ fn run_package_with_admitted_session<H: radix_mir_values::Host + ?Sized>(
     collect_stats: bool,
 ) -> Result<DeviceSessionRun, DeviceSessionFailure> {
     admitted.deterministic_kernels = config.deterministic_kernels;
+    admitted.providers_none = config.providers_none;
     admitted.stream_chunk_bytes = config.stream_chunk_bytes;
     let receipt = admitted.receipt.clone();
     // WHY: taken here, before the preparation call, so the closure can read
@@ -1115,6 +1117,7 @@ pub(crate) struct AdmittedDeviceSession {
     /// or `[device] deterministic = true`): bit-reproducible on this target.
     /// Off, they are checked within the tolerance bound.
     pub(crate) deterministic_kernels: bool,
+    pub(crate) providers_none: bool,
     /// Configured stream backing limit; `None` keeps streaming admission off.
     pub(crate) stream_chunk_bytes: Option<std::num::NonZeroU64>,
 }
@@ -1206,6 +1209,7 @@ pub(crate) fn open_device_session(
         trace_kernels: false,
         device,
         deterministic_kernels: false,
+        providers_none: false,
         stream_chunk_bytes: None,
         min_budget_bytes,
         partition_count,
@@ -1470,6 +1474,7 @@ pub(crate) fn session_dispatcher(
         backend,
         device,
         deterministic_kernels,
+        providers_none,
         stream_chunk_bytes,
         min_budget_bytes,
         partition_count,
@@ -1653,6 +1658,7 @@ on the CPU device",
                     metadata: &lowered.device_function_metadata,
                 },
                 super::device::KirSelection {
+                    providers_none,
                     determinism: if deterministic_kernels {
                         radix_kir::Determinism::Deterministic
                     } else {
@@ -1765,6 +1771,7 @@ on the CPU device",
                 metadata: &lowered.device_function_metadata,
             },
             super::device::KirSelection {
+                providers_none,
                 determinism,
                 device,
                 // User lane kernels launch through KIR on Metal and CUDA
@@ -1814,7 +1821,13 @@ on the CPU device",
         feature = "device",
         any(feature = "mir-metal", feature = "kir-amdgcn", feature = "kir-ptx")
     )))]
-    drop((device, emissions, gpu_library, deterministic_kernels));
+    drop((
+        device,
+        emissions,
+        gpu_library,
+        deterministic_kernels,
+        providers_none,
+    ));
     let image_kernel_count = u64::try_from(units.len()).unwrap_or(u64::MAX);
     let dispatcher_start = Instant::now();
     // Tensor records bind as typed row bytes, so their layout must come from the matching

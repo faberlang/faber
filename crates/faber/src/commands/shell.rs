@@ -418,6 +418,7 @@ fn execute_shell_clif(
         device_mode: crate::cli::DeviceMode::default().to_compiler(),
         safe: false,
         deterministic: false,
+        providers: None,
     };
     let host_routing = package::HostRunRouting {
         package: false,

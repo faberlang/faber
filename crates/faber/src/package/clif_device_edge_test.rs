@@ -379,6 +379,7 @@ fn test_partitions_propagate_to_admitted_cpu_session() {
         std::num::NonZeroU32::new(2),
         std::num::NonZeroU32::new(1).expect("nonzero"),
         false,
+        false,
     )
     .expect("admit 1-partition CPU case session");
     assert_eq!(one.partition_count, 1);
@@ -388,6 +389,7 @@ fn test_partitions_propagate_to_admitted_cpu_session() {
         std::num::NonZeroU32::new(2),
         std::num::NonZeroU32::new(2).expect("nonzero"),
         true,
+        false,
     )
     .expect("admit 2-partition CPU case session");
     assert_eq!(two.partition_count, 2);

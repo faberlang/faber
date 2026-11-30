@@ -299,6 +299,7 @@ pub(super) fn cmd_test(args: &TestArgs) {
             device_mode: args.kernel.device_mode.to_compiler(),
             safe: args.kernel.safe,
             deterministic: args.kernel.deterministic,
+            providers: args.kernel.providers.map(crate::cli::Providers::choice),
         };
         (
             kernel.apply(config.with_warn_policy(warn_policy), None),
@@ -545,6 +546,7 @@ fn run_source_with_options(
             lowered: &lowered,
             workers: options.cpu_workers,
             deterministic_kernels: session.config.deterministic_kernels,
+            providers_none: session.config.providers_none,
             partitions: options.cpu_partitions.unwrap_or(std::num::NonZeroU32::MIN),
         }
     } else {
@@ -900,6 +902,7 @@ fn run_package_test_unit_with_options(
                         lowered,
                         workers: options.cpu_workers,
                         deterministic_kernels: config.deterministic_kernels,
+                        providers_none: config.providers_none,
                         partitions: options.cpu_partitions.unwrap_or(std::num::NonZeroU32::MIN),
                     },
                 )

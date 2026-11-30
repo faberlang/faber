@@ -217,6 +217,7 @@ pub(super) fn cmd_run(args: &RunArgs) {
         device_mode: args.kernel.device_mode.to_compiler(),
         safe: args.kernel.safe,
         deterministic: args.kernel.deterministic,
+        providers: args.kernel.providers.map(crate::cli::Providers::choice),
     };
     let host_routing = package::HostRunRouting {
         package: args.routing.package,
@@ -465,6 +466,7 @@ pub(super) fn cmd_run(args: &RunArgs) {
             KernelSwitches {
                 safe: args.kernel.safe,
                 deterministic: args.kernel.deterministic,
+                providers: args.kernel.providers.map(crate::cli::Providers::choice),
                 stream_chunk_bytes,
                 no_package: args.routing.no_package,
             },
@@ -552,6 +554,7 @@ fn default_engine_route(
             KernelSwitches {
                 safe: args.kernel.safe,
                 deterministic: args.kernel.deterministic,
+                providers: args.kernel.providers.map(crate::cli::Providers::choice),
                 stream_chunk_bytes,
                 no_package: args.routing.no_package,
             },
@@ -704,6 +707,7 @@ fn default_engine_route(
             device_mode: args.kernel.device_mode.to_compiler(),
             safe: args.kernel.safe,
             deterministic: args.kernel.deterministic,
+            providers: args.kernel.providers.map(crate::cli::Providers::choice),
         };
         let host_routing = package::HostRunRouting {
             package: args.routing.package,
@@ -1346,6 +1350,7 @@ fn enforce_run_warn_policy(
         device_mode: args.kernel.device_mode.to_compiler(),
         safe: args.kernel.safe,
         deterministic: args.kernel.deterministic,
+        providers: args.kernel.providers.map(crate::cli::Providers::choice),
     };
     let config = kernel
         .apply(config, (!args.routing.no_package).then_some(check_path))
@@ -1501,6 +1506,7 @@ fn runner_package_config(
 struct KernelSwitches {
     safe: bool,
     deterministic: bool,
+    providers: Option<package::ProvidersChoice>,
     stream_chunk_bytes: Option<std::num::NonZeroU64>,
     no_package: bool,
 }
@@ -1514,6 +1520,11 @@ impl KernelSwitches {
     ) -> radix::module::driver::Config {
         let mut config = config;
         config.stream_chunk_bytes = self.stream_chunk_bytes;
+        config.providers_none = if self.no_package {
+            self.providers.unwrap_or(package::ProvidersChoice::Auto)
+        } else {
+            package::resolve_providers(self.providers, input)
+        } == package::ProvidersChoice::None;
         let safe = if self.no_package {
             self.safe
         } else {

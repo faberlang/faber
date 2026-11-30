@@ -223,6 +223,8 @@ pub struct Config {
     /// kernel is checked within the tolerance bound instead. No environment
     /// variable sets it.
     pub deterministic_kernels: bool,
+    /// Disable native routine providers.
+    pub providers_none: bool,
 
     /// Configured maximum backing size for chunked device streaming; absent means disabled.
     pub stream_chunk_bytes: Option<std::num::NonZeroU64>,
@@ -346,6 +348,7 @@ impl Default for Config {
             kernel_complexity_budget: None,
             deny_kernel_tiers: false,
             deterministic_kernels: false,
+            providers_none: false,
             stream_chunk_bytes: None,
             normalize_kernel_heads: false,
             keep_authored_constants: false,

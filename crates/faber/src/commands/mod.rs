@@ -669,6 +669,7 @@ fn dispatch(command: Command) {
                 device_mode: args.kernel.device_mode.to_compiler(),
                 safe: args.kernel.safe,
                 deterministic: args.kernel.deterministic,
+                providers: args.kernel.providers.map(crate::cli::Providers::choice),
             };
             if args.routing.no_package {
                 if emit_command.input.len() > 1 {
@@ -879,6 +880,7 @@ fn cmd_check(args: crate::cli::CheckArgs) {
         device_mode: args.kernel.device_mode.to_compiler(),
         safe: args.kernel.safe,
         deterministic: args.kernel.deterministic,
+        providers: args.kernel.providers.map(crate::cli::Providers::choice),
     };
     if args.air {
         // AIR advice is computed from one source, not a linked graph. Keep plain files on that
