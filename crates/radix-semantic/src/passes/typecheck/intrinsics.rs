@@ -486,6 +486,17 @@ pub(super) fn is_float_same_as_receiver_method(
         .is_some_and(|entry| matches!(entry.return_kind, IntrinsicReturnKind::SameAsReceiver))
 }
 
+/// Diagnostic identity for a rejected tensor policy word, including the staged
+/// attention signature. Attention remains unavailable to method lookup until its
+/// checking and lowering are connected.
+fn tensor_policy_invalid_issue(method: &str) -> &'static str {
+    match method {
+        "rope" => "rope_policy_invalid",
+        "attention" => "attention_policy_unknown",
+        _ => "softmax_policy_invalid",
+    }
+}
+
 /// Validate explicit `<via Word>` arguments on the tensor policy rows.
 ///
 /// `rope` accepts the layout words `interleaved` and `half`; `softmax` accepts
@@ -550,10 +561,7 @@ fn reject_tensor_policy_args(
             continue;
         }
         if !entry.admits_via_word(word) {
-            let issue = match entry.faber_name {
-                "rope" => "rope_policy_invalid",
-                _ => "softmax_policy_invalid",
-            };
+            let issue = tensor_policy_invalid_issue(entry.faber_name);
             checker.invalid_operand_types(issue, span);
             checker.typecheck_call_arg_exprs(args);
             return true;
@@ -2944,3 +2952,7 @@ fn const_local_projection_root(
         }
     }
 }
+
+#[cfg(test)]
+#[path = "intrinsics_attention_test.rs"]
+mod attention_policy_tests;
