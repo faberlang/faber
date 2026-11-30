@@ -672,3 +672,41 @@ fn reduction_prelude_range_rejects_cached_forward_and_self_references() {
         assert!(has_undefined(&checker), "{:?}", checker.errors);
     }
 }
+
+#[test]
+fn carried_source_shaped_typecheck_building_block() {
+    let mut types = TypeTable::new();
+    let resolver = Resolver::new();
+    let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
+    let mut init = expr(1, HirExpressionKind::Literal(HirLiteral::Int(0)));
+    let mut walk = expr(2, HirExpressionKind::Block(term_body(path(3, BINDER))));
+    let ty =
+        check_carried_reduction_expr(&mut checker, &mut init, (BINDER, NAME), &mut walk, span());
+    assert!(!has_error(&checker), "{:?}", checker.errors);
+    assert_eq!(checker.resolve_inferred_type(ty), checker.number_type());
+
+    let mut init = expr(4, HirExpressionKind::Literal(HirLiteral::Int(0)));
+    let value = expr(5, HirExpressionKind::Literal(HirLiteral::Bool(true)));
+    let mut walk = expr(6, HirExpressionKind::Block(term_body(value)));
+    check_carried_reduction_expr(&mut checker, &mut init, (BINDER, NAME), &mut walk, span());
+    assert!(
+        has_issue(&checker, "reducta_carry_term_type_mismatch"),
+        "{:?}",
+        checker.errors
+    );
+
+    let mut init = expr(7, HirExpressionKind::Literal(HirLiteral::Int(0)));
+    let mut walk = expr(
+        8,
+        HirExpressionKind::Block(HirBlock::simple(vec![], None, span())),
+    );
+    check_carried_reduction_expr(&mut checker, &mut init, (BINDER, NAME), &mut walk, span());
+    assert_eq!(
+        checker
+            .errors
+            .iter()
+            .filter(|e| e.issue() == Some("reducta_carry_term_type_mismatch"))
+            .count(),
+        1
+    );
+}

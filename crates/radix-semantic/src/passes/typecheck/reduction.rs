@@ -1751,6 +1751,27 @@ struct ReductionBodyState {
     valued_redde: usize,
 }
 
+/// Type the source-shaped carried reduction once its lowering and body laws are ready.
+/// Kept unreachable until the carried walk has its own body-law validation.
+#[allow(dead_code)]
+pub(super) fn check_carried_reduction_expr(
+    checker: &mut TypeChecker<'_>,
+    init: &mut HirExpression,
+    carry: (DefId, Symbol),
+    walk: &mut HirExpression,
+    span: Span,
+) -> TypeId {
+    let state = checker.check_expr(init);
+    checker.push_scope();
+    checker.insert_binding_with_scalar(carry.0, state, false, false);
+    let (_, term) = checker.with_inferred_return(|checker| checker.check_expr(walk));
+    checker.pop_scope();
+    if let Some(term) = term {
+        checker.unify_carrier_assign(term, state, span, "reducta_carry_term_type_mismatch");
+    }
+    state
+}
+
 /// Typecheck a carried-state reduction `reduce <head> with <init> as <carry> { ... }`.
 ///
 /// The carried state type comes from a concrete expected destination type when

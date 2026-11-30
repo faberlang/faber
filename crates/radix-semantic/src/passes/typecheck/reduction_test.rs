@@ -528,3 +528,31 @@ fn lockstep_tensor_shared_coordinate_is_in_scope() {
     );
     assert!(result.success(), "{:?}", result.diagnostics);
 }
+
+#[test]
+fn carried_lockstep_length_refusals() {
+    for (source, issue) in [
+        (
+            r#"fn fold() → int {
+    return reduce from [1, 2] with [10, 20, 30] carry 0 as acc let x with y {
+        return acc + x * y
+    }
+}"#,
+            "itera_lockstep_length_mismatch",
+        ),
+        (
+            r#"fn fold(int n, int m) → int {
+    return reduce range 0 ‥ n with 0 ‥ m carry 0 as acc let x with y {
+        return acc + x + y
+    }
+}"#,
+            "itera_lockstep_length_unproven",
+        ),
+    ] {
+        let diagnostics = analyze_en_kernel(source);
+        assert!(
+            diagnostics.iter().any(|error| error.issue() == Some(issue)),
+            "expected {issue}: {diagnostics:?}"
+        );
+    }
+}

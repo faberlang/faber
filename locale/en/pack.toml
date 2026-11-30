@@ -6387,6 +6387,10 @@ message = "a reduction body must not write or call effects outside its own value
 help = "keep the term pure: write only locals the body declares, and call only helpers that write nothing"
 
 
+[diagnostics.SEM010.issues.reducta_carry_term_type_mismatch]
+message = "carried reduction term does not match the initial state type"
+help = "return a value compatible with the initial state"
+
 [diagnostics.SEM010.issues.reducta_carry_check_pending]
 message = "carried-state reduction checking is not implemented"
 help = "this carried reduction is refused until semantic checking is available"
