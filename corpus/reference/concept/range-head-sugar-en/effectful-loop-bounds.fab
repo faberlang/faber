@@ -1,0 +1,123 @@
++++ toml
+locale = "en"
+term = "range-head-sugar-en"
+kind = "concept"
+category = "loop"
+grammar = ["itera_stmt", "itera_clause", "implied_range", "range_expr"]
+canonical = false
+summary = "Loop range bounds call once in source order, even on empty walks."
+syntax = "for exclusive <end> let <item> { … }"
+related = ["itera", "exclusive", "inclusive"]
+
++++ faber
+fn low() → int {
+    print "low"
+    return 2
+}
+
+fn high() → int {
+    print "high"
+    return 2
+}
+
+fn zero_bound() → int {
+    print "zero"
+    return 0
+}
+
+fn below() → int {
+    print "below"
+    return -3
+}
+
+fn stride() → int {
+    print "stride"
+    return 2
+}
+
+main {
+    print "single"
+
+    for exclusive low() let i {
+        print i
+    }
+
+    print "product"
+
+    for exclusive low() + 0, inclusive high() + 0 let i, j {
+        print i, j
+    }
+
+    print "zero walk"
+
+    for exclusive zero_bound() let i {
+        print i
+    }
+
+    for inclusive zero_bound() let i {
+        print i
+    }
+
+    print "negative walk"
+
+    for exclusive below() let i {
+        print i
+    }
+
+    for inclusive below() let i {
+        print i
+    }
+
+    print "stepped zero walk"
+
+    for exclusive zero_bound() step stride() let i {
+        print i
+    }
+
+    print "product zero walk"
+
+    for exclusive zero_bound(), exclusive low() let i, j {
+        print i, j
+    }
+
+    print "explicit descending"
+
+    for range 2 ‥ below() let i {
+        print i
+    }
+}
+
++++ text stdout
+single
+low
+0
+1
+product
+low
+high
+0 0
+0 1
+0 2
+1 0
+1 1
+1 2
+zero walk
+zero
+zero
+0
+negative walk
+below
+below
+stepped zero walk
+zero
+stride
+product zero walk
+zero
+low
+explicit descending
+below
+2
+1
+0
+-1
+-2
