@@ -8,7 +8,7 @@
 //! HIR-to-MIR lowering, validation and the Cranelift JIT.
 //!
 //! The semantic coordinator calls [`check`] after typechecking and ordinary constant folding in
-//! [`crate::passes::statica`]. Queries borrow resolved HIR and its matching `TypeTable`;
+//! [`crate::passes::statics`]. Queries borrow resolved HIR and its matching `TypeTable`;
 //! diagnostics and spelled call chains also require the matching `Interner`. Definition IDs must
 //! be unique within the module, and type IDs and symbols must address those companion arenas.
 //! Receiver aliases must terminate. These queries do not validate arena membership, repair missing

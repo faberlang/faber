@@ -679,7 +679,7 @@ fn apply_type_modifiers(
 /// is not copied into the diagnostic identity. Arithmetic reasons retain a
 /// separate named argument rather than being flattened into localized text.
 pub(super) fn type_lower_error_from_message(message: &str) -> TypeLowerError {
-    if let Some(reason) = crate::figura::figura_arithmetic_reason(message) {
+    if let Some(reason) = crate::shape::figura_arithmetic_reason(message) {
         return TypeLowerError::IssueWithArg {
             issue: ISSUE_FIGURA_ARITHMETIC_INVALID,
             name: "reason",

@@ -1273,7 +1273,7 @@ fn provider_const_values(provider: &crate::driver::CarriedProviderUnit) -> Vec<(
             let HirItemKind::Constant(konst) = &item.kind else {
                 return None;
             };
-            let value = crate::semantic::passes::statica::export_value(
+            let value = crate::semantic::passes::statics::export_value(
                 &konst.value,
                 konst.ty.or(konst.value.ty),
                 &unit.types,

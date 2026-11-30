@@ -165,8 +165,8 @@ fn the_new_variants_are_appended_so_every_earlier_index_is_unchanged() {
 #[test]
 fn sermo_variants_append_without_shifting_the_existing_wire_indices() {
     let index = |value: MirSermoOp| postcard::to_allocvec(&value).expect("postcard")[0];
-    assert_eq!(index(MirSermoOp::ViewMeus), 0);
-    assert_eq!(index(MirSermoOp::ViewTuus), 1);
+    assert_eq!(index(MirSermoOp::SendView), 0);
+    assert_eq!(index(MirSermoOp::ReceiveView), 1);
     assert_eq!(index(MirSermoOp::Send), 2);
     assert_eq!(index(MirSermoOp::Flush), 3);
     assert_eq!(index(MirSermoOp::Finish), 4);

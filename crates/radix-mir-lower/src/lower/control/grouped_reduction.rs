@@ -382,7 +382,7 @@ impl FunctionBuilder<'_> {
             group: group_payload,
         };
         args.extend(group_args);
-        let call = self.runtime_call_value(MirIntrinsic::FilumReduce(declaration), args, result_mir_ty, expr.span);
+        let call = self.runtime_call_value(MirIntrinsic::ThreadReduce(declaration), args, result_mir_ty, expr.span);
         let result = self.materialize_operand_place(call, result_mir_ty, expr.span);
         Some(MirOperand::Place(result))
     }
@@ -774,7 +774,7 @@ impl FunctionBuilder<'_> {
             term_ty,
             group,
         };
-        let call = self.runtime_call_value(MirIntrinsic::FilumReduce(declaration), args, result_mir_ty, span);
+        let call = self.runtime_call_value(MirIntrinsic::ThreadReduce(declaration), args, result_mir_ty, span);
         let result = self.materialize_operand_place(call, result_mir_ty, span);
         Some(MirOperand::Place(result))
     }

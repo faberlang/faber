@@ -1484,7 +1484,7 @@ impl FunctionLower<'_, '_> {
                 let letters = self.call_runtime(&abi::TEXT_CHARS, &[text])?;
                 self.define_result(destination, letters, Rep::List)
             }
-            MirIntrinsic::Sermo(MirSermoOp::ViewMeus | MirSermoOp::ViewTuus) => {
+            MirIntrinsic::Channel(MirSermoOp::SendView | MirSermoOp::ReceiveView) => {
                 let ([handle], Some(destination)) = (call.args.as_slice(), destination) else {
                     return Err(Decline::new("sermo directional view shape"));
                 };
@@ -1494,7 +1494,7 @@ impl FunctionLower<'_, '_> {
                 }
                 self.define_result(destination, Some(handle), Rep::Record)
             }
-            MirIntrinsic::Sermo(MirSermoOp::DrainCursor) => {
+            MirIntrinsic::Channel(MirSermoOp::DrainCursor) => {
                 let ([cursor], Some(destination)) = (call.args.as_slice(), destination) else {
                     return Err(Decline::new("cursor drain shape"));
                 };
@@ -1509,19 +1509,19 @@ impl FunctionLower<'_, '_> {
             }
             // Storage markers do not release process-global conversations or implement resource
             // cleanup.
-            MirIntrinsic::Sermo(MirSermoOp::ReleaseStorage) => {
+            MirIntrinsic::Channel(MirSermoOp::ReleaseStorage) => {
                 if destination.is_some() || call.args.len() != 1 {
                     return Err(Decline::new("release storage marker shape"));
                 }
                 Ok(())
             }
-            MirIntrinsic::Sermo(MirSermoOp::Cursor { .. }) => {
+            MirIntrinsic::Channel(MirSermoOp::Cursor { .. }) => {
                 let Some(destination) = destination else {
                     return Err(Decline::new("sermo cursor without destination"));
                 };
                 self.runtime_sermo_cursor(destination, call)
             }
-            MirIntrinsic::Sermo(MirSermoOp::Receive { frame }) => {
+            MirIntrinsic::Channel(MirSermoOp::Receive { frame }) => {
                 let Some(destination) = destination else {
                     return Err(Decline::new("sermo receive without destination"));
                 };
@@ -1529,7 +1529,7 @@ impl FunctionLower<'_, '_> {
             }
             // Send is a marker with no payload crossing; flush keeps an open send half open;
             // Finish maps the shared conversation terminal to the status enum for either view.
-            MirIntrinsic::Sermo(MirSermoOp::Send) => {
+            MirIntrinsic::Channel(MirSermoOp::Send) => {
                 let ([handle, _payload], None) = (call.args.as_slice(), destination) else {
                     return Err(Decline::new("sermo send shape"));
                 };
@@ -1540,7 +1540,7 @@ impl FunctionLower<'_, '_> {
                 self.call_runtime(&abi::SERMO_SEND, &[handle])?;
                 Ok(())
             }
-            MirIntrinsic::Sermo(MirSermoOp::Flush) => {
+            MirIntrinsic::Channel(MirSermoOp::Flush) => {
                 let ([handle], None) = (call.args.as_slice(), destination) else {
                     return Err(Decline::new("sermo flush shape"));
                 };
@@ -1555,7 +1555,7 @@ impl FunctionLower<'_, '_> {
                 self.trap_if(closed, trap_text::SERMO_FLUSH_AFTER_CLOSED_SEND_HALF)?;
                 Ok(())
             }
-            MirIntrinsic::Sermo(MirSermoOp::Finish) => {
+            MirIntrinsic::Channel(MirSermoOp::Finish) => {
                 let ([handle], Some(destination)) = (call.args.as_slice(), destination) else {
                     return Err(Decline::new("sermo finish shape"));
                 };
@@ -1570,7 +1570,7 @@ impl FunctionLower<'_, '_> {
             // The close family shares one handle argument and one mailbox: the runtime keeps the
             // error the conversation ended with, the flag reads it without clearing and the error
             // accessor takes it (mirroring the runner's `close` recovery sequence).
-            MirIntrinsic::Sermo(MirSermoOp::Close) => {
+            MirIntrinsic::Channel(MirSermoOp::Close) => {
                 let ([handle], Some(destination)) = (call.args.as_slice(), destination) else {
                     return Err(Decline::new("sermo close shape"));
                 };
@@ -1581,7 +1581,7 @@ impl FunctionLower<'_, '_> {
                 let closed = self.call_runtime(&abi::SERMO_CLOSE, &[handle])?;
                 self.define_result(destination, closed, Rep::Bool)
             }
-            MirIntrinsic::Sermo(MirSermoOp::CloseFailed) => {
+            MirIntrinsic::Channel(MirSermoOp::CloseFailed) => {
                 let ([handle], Some(destination)) = (call.args.as_slice(), destination) else {
                     return Err(Decline::new("sermo close-failed shape"));
                 };
@@ -1592,7 +1592,7 @@ impl FunctionLower<'_, '_> {
                 let failed = self.call_runtime(&abi::SERMO_CLOSE_FAILED, &[handle])?;
                 self.define_result(destination, failed, Rep::Bool)
             }
-            MirIntrinsic::Sermo(MirSermoOp::CloseError) => {
+            MirIntrinsic::Channel(MirSermoOp::CloseError) => {
                 let ([handle], Some(destination)) = (call.args.as_slice(), destination) else {
                     return Err(Decline::new("sermo close-error shape"));
                 };
@@ -1603,8 +1603,8 @@ impl FunctionLower<'_, '_> {
                 let message = self.call_runtime(&abi::SERMO_CLOSE_ERROR, &[handle])?;
                 self.define_result(destination, message, Rep::Text)
             }
-            MirIntrinsic::SermoOpen => self.runtime_sermo_open(destination, call),
-            MirIntrinsic::SermoSetOpener => self.runtime_sermo_set_opener(call),
+            MirIntrinsic::ChannelOpen => self.runtime_sermo_open(destination, call),
+            MirIntrinsic::ChannelSetOpener => self.runtime_sermo_set_opener(call),
             MirIntrinsic::Collection(
                 op @ (MirCollectionOp::TensorCreate
                 | MirCollectionOp::TensorFlatten
@@ -1692,10 +1692,10 @@ impl FunctionLower<'_, '_> {
                 };
                 self.tensor_lift(destination, lift, call, &call.args)
             }
-            MirIntrinsic::TensorLimes(MirEdgePolicy::Builtin(policy)) => {
+            MirIntrinsic::TensorEdgePolicy(MirEdgePolicy::Builtin(policy)) => {
                 self.tensor_limes_builtin(destination, *policy, &call.args)
             }
-            MirIntrinsic::TensorLimes(MirEdgePolicy::Custom {
+            MirIntrinsic::TensorEdgePolicy(MirEdgePolicy::Custom {
                 remap, transform, ..
             }) => self.tensor_limes_custom(destination, *remap, *transform, &call.args),
             MirIntrinsic::TensorLift(op @ (MirLiftOp::WholeEq | MirLiftOp::WholeNotEq)) => {
@@ -1777,7 +1777,7 @@ impl FunctionLower<'_, '_> {
                 self.define_result(destination, Some(result), Rep::Bool)
             }
             MirIntrinsic::Duplicate => self.runtime_duplicate(destination, call),
-            MirIntrinsic::Cede => self.runtime_cede(destination, call),
+            MirIntrinsic::Suspend => self.runtime_cede(destination, call),
             MirIntrinsic::CursorStream(stream) => {
                 let Some(destination) = destination else {
                     return Err(Decline::new("cursor stream without destination"));

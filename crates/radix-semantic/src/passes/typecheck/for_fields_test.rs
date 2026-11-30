@@ -1506,7 +1506,7 @@ fn itera_campi_template_snapshot_rewrites_all_symbol_fields() {
 }
 
 mod reduction_prelude_freshen_test {
-    use super::super::itera_campi::freshen_defs;
+    use super::super::for_fields::freshen_defs;
     use super::super::*;
     use radix_hir::{HirLocalSize, HirReductionOp};
 

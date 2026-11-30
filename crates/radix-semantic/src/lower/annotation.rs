@@ -230,7 +230,7 @@ impl Lowerer<'_> {
                 self.unit_annotation(AnnotationFamily::Conversion, annotation.span)
             }
             // `@ ad '<route>'` carries one route string; `HirAnnotation::ad_route`
-            // reads it. Validation and route collection belong to `passes::ad_routes`.
+            // reads it. Validation and route collection belong to `passes::routes`.
             AnnotationKind::Route(ad) => {
                 let mut lowered = HirAnnotation::with_fields(
                     self.intern_annotation_family(AnnotationFamily::Route),

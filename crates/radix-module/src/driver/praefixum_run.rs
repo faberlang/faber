@@ -93,7 +93,7 @@ pub(super) fn evaluation_items(
     span: Span,
 ) -> Result<Vec<HirItem>, SemanticError> {
     let (function, id) = evaluation_function(unit, def_id, span)?;
-    let reached = semantic::passes::praefixum::reached_functions(&unit.hir, &unit.types, def_id);
+    let reached = semantic::passes::comptime::reached_functions(&unit.hir, &unit.types, def_id);
     // Lower only what the body needs: the synthetic function, the functions
     // it reaches, and every declaration. Statics still awaiting evaluation
     // are unread by this body (dependency order) and would not lower.
@@ -170,7 +170,7 @@ fn evaluation_function(
     .flatten()
     .ok_or_else(|| invalid("praefixum_unsupported", span))?;
     let symbol = unit.interner.intern("praefixum_evaluatio");
-    let id = radix_hir::HirId(semantic::passes::statica::max_hir_id(&unit.hir) + 1);
+    let id = radix_hir::HirId(semantic::passes::statics::max_hir_id(&unit.hir) + 1);
     Ok((
         HirFunction {
             name: symbol,

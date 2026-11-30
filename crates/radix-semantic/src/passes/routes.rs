@@ -317,5 +317,5 @@ pub fn route_exports(
 }
 
 #[cfg(test)]
-#[path = "ad_routes_test.rs"]
+#[path = "routes_test.rs"]
 mod tests;

@@ -82,10 +82,10 @@ pub struct LoweredProgram {
 pub mod annotation;
 /// Declaration lowering: top-level declarations into `HirItem`s.
 pub(crate) mod decl;
+/// Compile-time initializer and `insere` file-embed lowering.
+mod embed;
 /// Expression lowering: parser expressions into HIR expression nodes.
 mod expr;
-/// Compile-time initializer and `insere` file-embed lowering.
-mod insere;
 /// Shared literal mapping for expression and pattern lowering.
 mod literal;
 /// Pattern lowering for `discerne` arms and binding-sensitive forms.
@@ -1634,7 +1634,7 @@ fn prune_mixed_local_variant_paths(
 /// original prose is not retained. In particular, the literal mapper's
 /// `"malformed integer literal"` message has no dedicated arm here.
 fn lowering_issue_args_from_message(message: &str) -> Vec<DiagnosticArg> {
-    if let Some(reason) = crate::figura::figura_arithmetic_reason(message) {
+    if let Some(reason) = crate::shape::figura_arithmetic_reason(message) {
         return vec![
             DiagnosticArg::new("issue", "figura_arithmetic_invalid"),
             DiagnosticArg::new("reason", reason),
@@ -1657,7 +1657,7 @@ fn lowering_issue_args_from_message(message: &str) -> Vec<DiagnosticArg> {
         crate::numeric_width::WidthLowerIssue::RANGED_LIST_BOUND_NEGATIVE => {
             issue_args(crate::numeric_width::WidthLowerIssue::RANGED_LIST_BOUND_NEGATIVE)
         }
-        crate::figura::FIGURA_LIFT_SHAPE_MSG => issue_args("size_shape_outside_call_args"),
+        crate::shape::FIGURA_LIFT_SHAPE_MSG => issue_args("size_shape_outside_call_args"),
         crate::VECTOR_WIDTH_SINGLE_DIM_MSG => issue_args("vector_width_single_dim"),
         crate::MATRIX_SHAPE_TWO_DIM_MSG => issue_args("matrix_shape_two_dim"),
         crate::ATOMIC_ELEMENT_MSG => issue_args("atomic_element"),
@@ -1748,11 +1748,11 @@ mod import_clause_retired_test;
 #[path = "dotted_receiver_test.rs"]
 mod dotted_receiver_test;
 #[cfg(test)]
+#[path = "for_conversion_test.rs"]
+mod for_conversion_test;
+#[cfg(test)]
 #[path = "implied_range_test.rs"]
 mod implied_range_test;
-#[cfg(test)]
-#[path = "itera_conversio_test.rs"]
-mod itera_conversio_test;
 #[cfg(test)]
 #[path = "radical_glyph_test.rs"]
 mod radical_glyph_test;

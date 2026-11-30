@@ -661,7 +661,7 @@ fn filum_declaration_launch_facts(
             let MirStatementKind::RuntimeCall {
                 call:
                     MirRuntimeCall {
-                        intrinsic: MirIntrinsic::FilumReduce(thread),
+                        intrinsic: MirIntrinsic::ThreadReduce(thread),
                         args,
                         ..
                     },

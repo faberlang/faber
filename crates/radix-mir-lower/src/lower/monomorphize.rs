@@ -2542,7 +2542,7 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
                 return false;
             };
             if let MirStatementKind::RuntimeCall { call, .. } = &mut statement.kind {
-                call.intrinsic = MirIntrinsic::TensorLimes(dispatch);
+                call.intrinsic = MirIntrinsic::TensorEdgePolicy(dispatch);
             }
         }
         true
@@ -3325,7 +3325,7 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
             MirConstant::String(_) => Primitive::String,
             MirConstant::Ascii(_) => Primitive::Ascii,
             MirConstant::Nil => Primitive::None,
-            MirConstant::Octeti(_) => Primitive::Bytes,
+            MirConstant::Bytes(_) => Primitive::Bytes,
             MirConstant::Regex { .. } => Primitive::Regex,
             MirConstant::Function(id) => {
                 return self
@@ -4241,7 +4241,7 @@ impl ShapeFinalizer<'_> {
         if let MirIntrinsic::Convert(conversion) = &mut call.intrinsic {
             self.finalize_type_in_place(&mut conversion.source_ty)
                 && self.finalize_type_in_place(&mut conversion.target_ty)
-        } else if let MirIntrinsic::FilumReduce(filum) = &mut call.intrinsic {
+        } else if let MirIntrinsic::ThreadReduce(filum) = &mut call.intrinsic {
             self.finalize_filum_reduce(call.return_ty, filum, statement_span)
         } else {
             true
@@ -4350,7 +4350,7 @@ fn static_scalar_operand_value(operand: &MirOperand) -> Option<u64> {
             | MirConstant::String(_)
             | MirConstant::Ascii(_)
             | MirConstant::Nil
-            | MirConstant::Octeti(_)
+            | MirConstant::Bytes(_)
             | MirConstant::Regex { .. }
             | MirConstant::Function(_)
             | MirConstant::ShapeSize { .. } => None,
@@ -4515,7 +4515,7 @@ fn is_deferred_limes_placeholder(statement: &MirStatement, destination: MirTempI
                 && place.projections.is_empty()
                 && matches!(
                     &call.intrinsic,
-                    MirIntrinsic::TensorLimes(MirEdgePolicy::Builtin(MirBuiltinEdgePolicy::Clamp))
+                    MirIntrinsic::TensorEdgePolicy(MirEdgePolicy::Builtin(MirBuiltinEdgePolicy::Clamp))
                 )
     )
 }

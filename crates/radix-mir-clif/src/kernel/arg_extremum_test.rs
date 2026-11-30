@@ -110,7 +110,7 @@ fn arg_extremum_jit(op: radix_mir::MirReduceOp) -> LaneKernelJit {
         kind: MirStatementKind::RuntimeCall {
             destination: Some(MirPlace::temp(MirTempId(1))),
             call: MirRuntimeCall {
-                intrinsic: MirIntrinsic::FilumReduce(reduction),
+                intrinsic: MirIntrinsic::ThreadReduce(reduction),
                 args: vec![
                     MirOperand::Place(local(0)),
                     MirOperand::Temp(MirTempId(0)),

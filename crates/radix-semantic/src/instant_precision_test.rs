@@ -4,7 +4,7 @@
 //! correct `InstansPrecision` variant and that precision assignability rules
 //! between ranks behave as expected.
 
-use super::instans_precision::{
+use super::instant_precision::{
     InstansPrecision, InstansPrecisionError, InstansPrecisionRank, is_instans_assignable,
 };
 use crate::{Primitive, TypeTable};

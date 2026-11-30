@@ -305,7 +305,8 @@ pub enum MirKernelResourceKind {
     /// `element_ty` is the struct type. Reflection uses a raw-byte layout placeholder and this
     /// size, so scalar-only consumers must refuse it. Field packing requires the separately
     /// resolved struct layout; this resource does not contain a field table.
-    GenusParam {
+    #[serde(rename = "GenusParam")]
+    StructParam {
         /// Resolved struct size in bytes; reflection requires it to fit a `u16` cell width.
         size_bytes: u32,
     },
@@ -355,7 +356,7 @@ impl MirKernelResourceKind {
             Self::StorageBuffer => "storage-buffer",
             Self::RuntimeExtent => "runtime-extent",
             Self::TensorAxisExtent { .. } => "tensor-axis-extent",
-            Self::GenusParam { .. } => "genus-param",
+            Self::StructParam { .. } => "genus-param",
             Self::PartialsScratch { .. } => "partials-scratch",
             Self::PrefixScratch { .. } => "prefix-scratch",
             Self::TensorElementCount { .. } => "tensor-element-count",
@@ -566,7 +567,7 @@ pub fn reflect_kernel_resource(
     resource: &MirKernelResource,
     validation: &MirValidationContext<'_>,
 ) -> Result<MirKernelResourceReflection, MirAbiError> {
-    if let MirKernelResourceKind::GenusParam { size_bytes } = resource.kind {
+    if let MirKernelResourceKind::StructParam { size_bytes } = resource.kind {
         // The size comes from signature synthesis, not scalar layout. Keep a raw-byte placeholder
         // so record packing uses the separate field table rather than mistaking the cell for U8.
         let element_byte_width = u16::try_from(size_bytes)

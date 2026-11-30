@@ -645,7 +645,7 @@ fn collect_aliases(
                     && let MirPlaceBase::Temp(dst_temp) = dst.base
                     && matches!(
                         call.intrinsic,
-                        MirIntrinsic::TensorLimes(_)
+                        MirIntrinsic::TensorEdgePolicy(_)
                             | MirIntrinsic::Collection(MirCollectionOp::TensorShift)
                     )
                     && let Some(arg) = call.args.first()
@@ -879,7 +879,7 @@ impl MirVisitor for UsageCollector<'_> {
                         && matches!(dst.base, MirPlaceBase::Temp(_))
                         && matches!(
                             call.intrinsic,
-                            MirIntrinsic::TensorLimes(_)
+                            MirIntrinsic::TensorEdgePolicy(_)
                                 | MirIntrinsic::Collection(MirCollectionOp::TensorShift)
                         )
                 });

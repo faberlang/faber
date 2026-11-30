@@ -1331,7 +1331,7 @@ fn analyze_package_spec_with_deadline(
 /// an empty site list; the earlier analysis is responsible for rejecting cycles.
 #[cfg(feature = "mir-clif")]
 pub(crate) fn holds_deferred_praefixum(analysis: &AnalyzedModule) -> bool {
-    radix_module::semantic::passes::praefixum::evaluation_order(&analysis.hir, &analysis.types)
+    radix_module::semantic::passes::comptime::evaluation_order(&analysis.hir, &analysis.types)
         .is_ok_and(|sites| !sites.is_empty())
 }
 
@@ -1399,7 +1399,7 @@ fn program_route_table(
         else {
             continue;
         };
-        let routes = match radix_module::semantic::passes::ad_routes::route_exports(
+        let routes = match radix_module::semantic::passes::routes::route_exports(
             &analysis.hir,
             &analysis.types,
             &analysis.interner,

@@ -507,7 +507,7 @@ fn constant(value: &MirConstant) -> String {
         MirConstant::Bool(value) => format!("const bool {value}"),
         MirConstant::Nil => "const nil".to_owned(),
         MirConstant::Unit => "const unit".to_owned(),
-        MirConstant::Octeti(bytes) => format!("const octeti [{}]", bytes.len()),
+        MirConstant::Bytes(bytes) => format!("const octeti [{}]", bytes.len()),
         MirConstant::Regex { pattern, .. } => format!("const regex sym#{}", pattern.0),
         MirConstant::Function(id) => format!("const function {}", function_id(*id)),
         MirConstant::ShapeSize { shape, axis } => {
@@ -538,13 +538,13 @@ fn intrinsic(value: &MirIntrinsic) -> String {
         MirIntrinsic::Abort => "abort".to_owned(),
         MirIntrinsic::Complex(op) => op.name().to_owned(),
         MirIntrinsic::Provider(provider) => provider_intrinsic(provider),
-        MirIntrinsic::SermoOpen => "sermo_open".to_owned(),
-        MirIntrinsic::SermoSetOpener => "sermo_set_opener".to_owned(),
-        MirIntrinsic::Sermo(op) => format!("sermo_{}", op.spelling()),
+        MirIntrinsic::ChannelOpen => "sermo_open".to_owned(),
+        MirIntrinsic::ChannelSetOpener => "sermo_set_opener".to_owned(),
+        MirIntrinsic::Channel(op) => format!("sermo_{}", op.spelling()),
 
         MirIntrinsic::ReadLine => "read_line".to_owned(),
         MirIntrinsic::ReadAll => "read_all".to_owned(),
-        MirIntrinsic::Cede => "cede".to_owned(),
+        MirIntrinsic::Suspend => "cede".to_owned(),
         MirIntrinsic::EligibilityScope(op) => match op {
             crate::MirEligibilityScopeOp::Enter => "eligibility_scope enter".to_owned(),
             crate::MirEligibilityScopeOp::Exit => "eligibility_scope exit".to_owned(),
@@ -567,11 +567,11 @@ fn intrinsic(value: &MirIntrinsic) -> String {
         MirIntrinsic::TensorShapeSize(expression) => {
             format!("tensor_shape_size {expression:?}")
         }
-        MirIntrinsic::TensorLimes(policy) => format!("tensor_limes {}", edge_policy(policy)),
+        MirIntrinsic::TensorEdgePolicy(policy) => format!("tensor_limes {}", edge_policy(policy)),
         // Optional metadata is abbreviated, not a round-trip encoding: an absent term-binder name
         // is rendered as 0, indistinguishable from symbol ID 0. The captured flat term body and
         // binder/result locals are omitted; the scan below uses 0 axes for absent grouping.
-        MirIntrinsic::FilumReduce(op) => format!(
+        MirIntrinsic::ThreadReduce(op) => format!(
             "filum_reduce op={} form={} lane_width={} term_binder={} coordinates={}{}{}",
             op.op.name(),
             op.form.name(),
@@ -688,10 +688,10 @@ fn option_chain_link(link: &MirOptionChainLink) -> String {
 /// Retain the MIR diagnostic operation's label rather than choosing localized output text.
 fn diagnostic_kind(kind: MirDiagnosticKind) -> &'static str {
     match kind {
-        MirDiagnosticKind::Nota => "nota",
-        MirDiagnosticKind::Vide => "vide",
-        MirDiagnosticKind::Mone => "mone",
-        MirDiagnosticKind::Scribe => "scribe",
+        MirDiagnosticKind::Print => "nota",
+        MirDiagnosticKind::Debug => "vide",
+        MirDiagnosticKind::Warn => "mone",
+        MirDiagnosticKind::Write => "scribe",
     }
 }
 

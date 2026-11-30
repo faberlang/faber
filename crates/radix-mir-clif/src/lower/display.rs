@@ -525,8 +525,8 @@ impl FunctionLower<'_, '_> {
     pub(super) fn print(&mut self, kind: MirDiagnosticKind, argument: &MirOperand) -> Lowered<()> {
         self.device_barrier()?;
         let stream = match kind {
-            MirDiagnosticKind::Nota | MirDiagnosticKind::Scribe => 0,
-            MirDiagnosticKind::Vide | MirDiagnosticKind::Mone => 1,
+            MirDiagnosticKind::Print | MirDiagnosticKind::Write => 0,
+            MirDiagnosticKind::Debug | MirDiagnosticKind::Warn => 1,
         };
         let stream = self.builder.ins().iconst(types::I32, stream);
         let (value, rep) = self.scalar_wide(argument)?;

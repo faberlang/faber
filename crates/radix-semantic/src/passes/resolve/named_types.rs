@@ -459,7 +459,7 @@ fn lower_primitive_named_type(
     };
     if matches!(prim, Primitive::Instant) {
         let mut error = None;
-        let ty = crate::instans_precision::lower_sized_instans(
+        let ty = crate::instant_precision::lower_sized_instans(
             &type_params,
             interner,
             types,

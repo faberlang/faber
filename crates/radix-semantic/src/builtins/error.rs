@@ -153,5 +153,5 @@ pub fn inject_hir_item(
 }
 
 #[cfg(test)]
-#[path = "erratum_test.rs"]
+#[path = "error_test.rs"]
 mod erratum_test;

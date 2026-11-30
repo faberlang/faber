@@ -406,7 +406,7 @@ fn nested_genus_cycles_and_missing_facts_are_refused() {
     let mut t = Types::new();
     let inner = t.table.intern(Type::Struct(DefId(8)));
     assert_eq!(refusal(&t, &[inner]), StructLayoutRefusal::UnknownFields);
-    assert_eq!(refusal(&t, &[t.genus]), StructLayoutRefusal::NestedGenus);
+    assert_eq!(refusal(&t, &[t.genus]), StructLayoutRefusal::NestedClass);
 
     let mut nested = Types::new();
     let f = nested.f32();
@@ -523,7 +523,7 @@ fn refuses_text() {
 #[test]
 fn refuses_empty_genus() {
     let t = Types::new();
-    assert_eq!(refusal(&t, &[]), StructLayoutRefusal::EmptyGenus);
+    assert_eq!(refusal(&t, &[]), StructLayoutRefusal::EmptyClass);
 }
 
 #[test]
@@ -552,7 +552,7 @@ fn refuses_non_genus_and_missing_facts() {
     let ctx = MirValidationContext::new(&t.table);
     assert_eq!(
         resolve_struct_layout(MirType::semantic(f), &ctx),
-        Err(StructLayoutRefusal::NotAGenus)
+        Err(StructLayoutRefusal::NotAClass)
     );
     assert_eq!(
         resolve_struct_layout(MirType::semantic(t.genus), &ctx),
@@ -564,13 +564,13 @@ fn refuses_non_genus_and_missing_facts() {
 fn refusal_reasons_are_lowercase_and_distinct() {
     use StructLayoutRefusal as R;
     let all = [
-        R::NotAGenus,
+        R::NotAClass,
         R::UnknownFields,
-        R::OpaqueGenus,
-        R::EmptyGenus,
+        R::OpaqueClass,
+        R::EmptyClass,
         R::Bool,
         R::F64,
-        R::NestedGenus,
+        R::NestedClass,
         R::Generic,
         R::Tuple,
         R::Record,
@@ -766,13 +766,13 @@ fn empty_and_schema_broken_records_are_refused() {
     let empty = record_of(&mut t, &mut interner, &[]);
     assert_eq!(
         record_refusal(&t, &interner, empty),
-        StructLayoutRefusal::EmptyGenus
+        StructLayoutRefusal::EmptyClass
     );
     // An empty nested record field is refused too.
     let outer = record_of(&mut t, &mut interner, &[("hole", empty), ("x", f)]);
     assert_eq!(
         record_refusal(&t, &interner, outer),
-        StructLayoutRefusal::EmptyGenus
+        StructLayoutRefusal::EmptyClass
     );
     // A record leaf the schema cannot establish (an unresolved tensor shape) is
     // refused as a schema failure.

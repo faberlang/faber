@@ -56,7 +56,7 @@ fn printing_function(id: u32, source: u32, unit: MirType) -> MirFunction {
         kind: MirStatementKind::RuntimeCall {
             destination: None,
             call: MirRuntimeCall {
-                intrinsic: MirIntrinsic::Diagnostic(MirDiagnosticKind::Nota),
+                intrinsic: MirIntrinsic::Diagnostic(MirDiagnosticKind::Print),
                 args: Vec::new(),
                 return_ty: unit,
             },

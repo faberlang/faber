@@ -1,6 +1,21 @@
 //! Focused checks for target-neutral kernel signatures, resource reflection, and launch contracts.
 
 use super::*;
+
+#[test]
+fn struct_parameter_retains_reflection_and_wire_spelling() {
+    let kind = MirKernelResourceKind::StructParam { size_bytes: 16 };
+    assert_eq!(kind.spelling(), "genus-param");
+    let encoded = serde_json::to_value(kind).expect("encode");
+    assert_eq!(
+        encoded,
+        serde_json::json!({"GenusParam": {"size_bytes": 16}})
+    );
+    assert_eq!(
+        serde_json::from_value::<MirKernelResourceKind>(encoded).expect("decode"),
+        kind
+    );
+}
 use crate::{
     MirBlock, MirBlockId, MirCollectionOp, MirConstant, MirFunction, MirFunctionId, MirIntrinsic,
     MirLayoutKind, MirLocal, MirLocalId, MirOperand, MirParam, MirParamMode, MirPlace,
@@ -2900,7 +2915,7 @@ fn an_optional_grid_reduce_result_uses_its_scalar_payload_layout() {
         kind: MirStatementKind::RuntimeCall {
             destination: Some(MirPlace::local(MirLocalId(1))),
             call: MirRuntimeCall {
-                intrinsic: MirIntrinsic::FilumReduce(crate::MirFilumReduceOp {
+                intrinsic: MirIntrinsic::ThreadReduce(crate::MirFilumReduceOp {
                     op: crate::MirReduceOp::ArgMax,
                     form: crate::MirFilumForm::Grid,
                     filum_binder: None,
@@ -2946,7 +2961,7 @@ fn rank_two_arg_grid_signature_uses_two_coordinate_cells() {
         kind: MirStatementKind::RuntimeCall {
             destination: Some(MirPlace::local(MirLocalId(1))),
             call: MirRuntimeCall {
-                intrinsic: MirIntrinsic::FilumReduce(crate::MirFilumReduceOp {
+                intrinsic: MirIntrinsic::ThreadReduce(crate::MirFilumReduceOp {
                     op: crate::MirReduceOp::ArgMax,
                     form: crate::MirFilumForm::Grid,
                     filum_binder: None,
@@ -3019,7 +3034,7 @@ fn an_optional_sized_scalar_grid_result_is_refused_by_the_kernel_cell_predicate(
         kind: MirStatementKind::RuntimeCall {
             destination: Some(MirPlace::local(MirLocalId(1))),
             call: MirRuntimeCall {
-                intrinsic: MirIntrinsic::FilumReduce(crate::MirFilumReduceOp {
+                intrinsic: MirIntrinsic::ThreadReduce(crate::MirFilumReduceOp {
                     op: crate::MirReduceOp::ArgMax,
                     form: crate::MirFilumForm::Grid,
                     filum_binder: None,
@@ -3065,7 +3080,7 @@ fn an_optional_non_scalar_grid_result_is_refused_by_name() {
         kind: MirStatementKind::RuntimeCall {
             destination: Some(MirPlace::local(MirLocalId(1))),
             call: MirRuntimeCall {
-                intrinsic: MirIntrinsic::FilumReduce(crate::MirFilumReduceOp {
+                intrinsic: MirIntrinsic::ThreadReduce(crate::MirFilumReduceOp {
                     op: crate::MirReduceOp::Max,
                     form: crate::MirFilumForm::Grid,
                     filum_binder: None,

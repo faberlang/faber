@@ -874,7 +874,7 @@ impl TypeChecker<'_> {
             {
                 self.error_issue(
                     SemanticErrorKind::TypeMismatch,
-                    super::itera_campi::ISSUE_ITERA_CAMPI_TEMPLATE_CALL_UNRESOLVED,
+                    super::for_fields::ISSUE_ITERA_CAMPI_TEMPLATE_CALL_UNRESOLVED,
                     receiver.span,
                 );
                 self.typecheck_call_arg_exprs(args);
@@ -1592,7 +1592,7 @@ impl TypeChecker<'_> {
                 self.typecheck_call_arg_exprs(args);
                 self.error_issue(
                     SemanticErrorKind::TypeMismatch,
-                    super::sermo_route::ISSUE_AD_HANDLER_SEND_CLOSED,
+                    super::channel_route::ISSUE_AD_HANDLER_SEND_CLOSED,
                     span,
                 );
                 Some(self.error_type)
@@ -1804,9 +1804,11 @@ impl TypeChecker<'_> {
     ) -> Option<TypeId> {
         let view = match return_kind {
             radix_intrinsics::NamespaceReturnKind::ReceiveView => {
-                super::sermo_route::SermoView::Tuus
+                super::channel_route::SermoView::Tuus
             }
-            radix_intrinsics::NamespaceReturnKind::SendView => super::sermo_route::SermoView::Meus,
+            radix_intrinsics::NamespaceReturnKind::SendView => {
+                super::channel_route::SermoView::Meus
+            }
             radix_intrinsics::NamespaceReturnKind::GenericType => return None,
         };
         let payload = self.typed_sermo_view_payload(receiver_ty, view, explicit_type_args, span)?;
@@ -1814,10 +1816,10 @@ impl TypeChecker<'_> {
             return Some(self.error_type);
         }
         let view_def = match view {
-            super::sermo_route::SermoView::Tuus => {
+            super::channel_route::SermoView::Tuus => {
                 crate::builtins::frame_types::tuus_def_id(self.resolver)
             }
-            super::sermo_route::SermoView::Meus => {
+            super::channel_route::SermoView::Meus => {
                 crate::builtins::frame_types::meus_def_id(self.resolver)
             }
         };
@@ -1826,12 +1828,12 @@ impl TypeChecker<'_> {
             return Some(self.error_type);
         };
         Some(match view {
-            super::sermo_route::SermoView::Tuus => {
+            super::channel_route::SermoView::Tuus => {
                 crate::builtins::frame_types::directional_view_payload_type_id(
                     self.types, view_def, payload,
                 )
             }
-            super::sermo_route::SermoView::Meus => {
+            super::channel_route::SermoView::Meus => {
                 crate::builtins::frame_types::closed_meus_type_id(self.types, view_def, payload)
             }
         })
@@ -2251,7 +2253,7 @@ impl TypeChecker<'_> {
         {
             self.error_issue(
                 SemanticErrorKind::TypeMismatch,
-                super::itera_campi::ISSUE_ITERA_CAMPI_TEMPLATE_CALL_UNRESOLVED,
+                super::for_fields::ISSUE_ITERA_CAMPI_TEMPLATE_CALL_UNRESOLVED,
                 span,
             );
             self.typecheck_call_arg_exprs(args);
@@ -2873,7 +2875,7 @@ impl TypeChecker<'_> {
                 self.check_expr(item);
                 self.error_issue(
                     SemanticErrorKind::TypeMismatch,
-                    super::sermo_route::ISSUE_AD_HANDLER_SEND_CLOSED,
+                    super::channel_route::ISSUE_AD_HANDLER_SEND_CLOSED,
                     span,
                 );
                 return self.error_type;

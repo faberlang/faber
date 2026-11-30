@@ -27,8 +27,8 @@ impl FunctionBuilder<'_> {
         }?;
         let op = if Some(receiver_def) == self.context.frozen.channels.sermo {
             match method_name {
-                "meus" => radix_mir::MirSermoOp::ViewMeus,
-                "tuus" => radix_mir::MirSermoOp::ViewTuus,
+                "meus" => radix_mir::MirSermoOp::SendView,
+                "tuus" => radix_mir::MirSermoOp::ReceiveView,
                 "close" if args.is_empty() => return self.lower_sermo_close(receiver, expr),
                 "resource_id" if args.len() == 1 => {
                     return self.lower_sermo_resource_id(receiver, &args[0], expr);
@@ -56,7 +56,7 @@ impl FunctionBuilder<'_> {
         lowered_args.push(self.lower_expr_value(receiver)?);
         lowered_args.extend(self.lower_hir_call_args(args)?);
         let return_ty = self.expr_ty(expr)?;
-        Some(self.runtime_call_value(MirIntrinsic::Sermo(op), lowered_args, return_ty, expr.span))
+        Some(self.runtime_call_value(MirIntrinsic::Channel(op), lowered_args, return_ty, expr.span))
     }
 
     /// Lower a sink write, making failures of checked collection/contract writes panic locally.
@@ -89,7 +89,7 @@ impl FunctionBuilder<'_> {
             let view = self.lower_expr_value(sink)?;
             let item = self.lower_expr_value(item)?;
             return Some(self.runtime_call_value(
-                MirIntrinsic::Sermo(radix_mir::MirSermoOp::Send),
+                MirIntrinsic::Channel(radix_mir::MirSermoOp::Send),
                 vec![view, item],
                 vacuum,
                 span,
@@ -256,7 +256,7 @@ impl FunctionBuilder<'_> {
         let sermo = self.lower_expr_value(receiver)?;
         let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bool));
         let textus = MirType::semantic(self.types.primitive(Primitive::String));
-        let sermo_op = |op| MirIntrinsic::Sermo(op);
+        let sermo_op = |op| MirIntrinsic::Channel(op);
         let closed =
             self.runtime_call_value(sermo_op(radix_mir::MirSermoOp::Close), vec![sermo.clone()], bool_ty, span);
         let failed =
@@ -291,7 +291,7 @@ impl FunctionBuilder<'_> {
         let id_ty = self.expr_ty(expr)?;
         let bivalens = MirType::semantic(self.types.primitive(Primitive::Bool));
         let textus = MirType::semantic(self.types.primitive(Primitive::String));
-        let sermo_op = |op| MirIntrinsic::Sermo(op);
+        let sermo_op = |op| MirIntrinsic::Channel(op);
         let id = self.runtime_call_value(sermo_op(radix_mir::MirSermoOp::ResourceId), args, id_ty, span);
         let failed = self.runtime_call_value(
             sermo_op(radix_mir::MirSermoOp::ResourceIdFailed),
@@ -326,7 +326,7 @@ impl FunctionBuilder<'_> {
     ) -> Option<MirOperand> {
         let return_ty = self.expr_ty(expr)?;
         let route_operand = MirOperand::Constant(MirConstant::String(route));
-        let sermo = self.runtime_call_value(MirIntrinsic::SermoOpen, vec![route_operand], return_ty, expr.span);
+        let sermo = self.runtime_call_value(MirIntrinsic::ChannelOpen, vec![route_operand], return_ty, expr.span);
         let Some(opener) = opener else {
             return Some(sermo);
         };
@@ -351,7 +351,7 @@ impl FunctionBuilder<'_> {
         );
         self.runtime_call_to_place(
             None,
-            MirIntrinsic::SermoSetOpener,
+            MirIntrinsic::ChannelSetOpener,
             vec![sermo.clone(), opener_valor],
             MirType::semantic(self.types.primitive(Primitive::Void)),
             expr.span,

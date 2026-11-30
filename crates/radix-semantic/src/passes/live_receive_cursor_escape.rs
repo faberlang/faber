@@ -16,7 +16,7 @@
 //! before linting and output qualification. Inputs remain unchanged, no side
 //! table is exported, and no files, processes, or runtime cursors are created.
 
-use crate::live_tuus_cursor::{collect_live_tuus_cursor_locals, tuus_cursor_method_payload};
+use crate::live_receive_cursor::{collect_live_tuus_cursor_locals, tuus_cursor_method_payload};
 use crate::{Resolver, SemanticError, SemanticErrorKind, TypeId, TypeTable};
 use handroll::FxHashMap;
 use radix_hir::visit::{HirVisitor, walk_expr, walk_stmt};

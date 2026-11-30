@@ -214,7 +214,7 @@ fn compile_with_width(probe: Probe, wide: bool) -> LaneKernelJit {
         Probe::LiftScalar { op } => Some(MirIntrinsic::TensorLift(op)),
         Probe::LiftPair { op } => Some(MirIntrinsic::TensorLift(op)),
         Probe::CollectionSum => Some(MirIntrinsic::Collection(MirCollectionOp::Sum)),
-        Probe::DeclaredSum => Some(MirIntrinsic::FilumReduce(MirFilumReduceOp {
+        Probe::DeclaredSum => Some(MirIntrinsic::ThreadReduce(MirFilumReduceOp {
             op: MirReduceOp::Sum,
             form: MirFilumForm::Declared,
             filum_binder: None,

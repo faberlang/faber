@@ -122,7 +122,7 @@ impl FunctionBuilder<'_> {
             Type::Primitive(Primitive::String | Primitive::Ascii) => {
                 Some(MirOperand::Constant(MirConstant::String(self.context.empty_textus)))
             }
-            Type::Primitive(Primitive::Bytes) => Some(MirOperand::Constant(MirConstant::Octeti(Vec::new()))),
+            Type::Primitive(Primitive::Bytes) => Some(MirOperand::Constant(MirConstant::Bytes(Vec::new()))),
             Type::Primitive(Primitive::Regex) => {
                 self.errors
                     .push(MirError::not_yet(span, "regex type zero-init before MIR lowering completed"));

@@ -86,7 +86,7 @@ fn imported_grouped_reduction_keeps_its_declared_types_after_the_merge() {
                     else {
                         continue;
                     };
-                    let radix_mir::MirIntrinsic::FilumReduce(reduction) = &call.intrinsic else {
+                    let radix_mir::MirIntrinsic::ThreadReduce(reduction) = &call.intrinsic else {
                         continue;
                     };
                     let Some(group) = &reduction.group else {

@@ -173,7 +173,7 @@ fn dump_program_renders_runtime_calls_and_branches() {
                         kind: MirStatementKind::RuntimeCall {
                             destination: None,
                             call: MirRuntimeCall {
-                                intrinsic: MirIntrinsic::Diagnostic(MirDiagnosticKind::Scribe),
+                                intrinsic: MirIntrinsic::Diagnostic(MirDiagnosticKind::Write),
                                 args: vec![MirOperand::Constant(MirConstant::String(Symbol(9)))],
                                 return_ty: vacuum,
                             },
@@ -433,7 +433,7 @@ fn dump_program_renders_structured_runtime_intrinsics() {
                         kind: MirStatementKind::RuntimeCall {
                             destination: None,
                             call: MirRuntimeCall {
-                                intrinsic: MirIntrinsic::Diagnostic(MirDiagnosticKind::Mone),
+                                intrinsic: MirIntrinsic::Diagnostic(MirDiagnosticKind::Warn),
                                 args: vec![MirOperand::Constant(MirConstant::String(Symbol(20)))],
                                 return_ty: vacuum,
                             },

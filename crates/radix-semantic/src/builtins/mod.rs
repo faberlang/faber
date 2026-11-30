@@ -21,15 +21,15 @@
 //! errors.
 
 /// Error-channel carrier identity and generic payload-struct injection.
-pub mod erratum;
+pub mod error;
 /// Built-in fault-union prelude identity, embedded-source reader, and per-family declaration injection.
 pub mod faults;
-/// Captured-template identity, conservative usage scan, and fixed struct declaration.
-pub mod forma;
 /// Frame stream identities, conversation type helpers, and conditional HIR shells.
 pub mod frame_types;
 /// GPU callable symbols and ordered intrinsic identity metadata for MIR lowering.
 pub mod gpu;
+/// Captured-template identity, conservative usage scan, and fixed struct declaration.
+pub mod template;
 /// Capture-outcome enum identity, contextual variants, and generic declaration injection.
 pub mod trapped;
 
@@ -74,9 +74,9 @@ pub fn register_for_analysis(
 }
 
 fn register_core(resolver: &mut Resolver, types: &mut TypeTable, interner: &mut Interner) {
-    forma::register(resolver, types, interner);
+    template::register(resolver, types, interner);
     gpu::register(resolver, types, interner);
-    erratum::register(resolver, types, interner);
+    error::register(resolver, types, interner);
     trapped::register(resolver, types, interner);
     register_builtin_conversion_rows(resolver, types);
 }
@@ -155,10 +155,10 @@ pub fn inject_hir_items(
     interner: &mut Interner,
     locale_pack: Option<&crate::locale::LocalePack>,
 ) {
-    if forma::program_uses_forma(program, resolver) {
-        forma::inject_hir_item(items, resolver, types, interner);
+    if template::program_uses_forma(program, resolver) {
+        template::inject_hir_item(items, resolver, types, interner);
     }
-    erratum::inject_hir_item(items, resolver, types, interner);
+    error::inject_hir_item(items, resolver, types, interner);
     trapped::inject_hir_item(items, resolver, types, interner);
     faults::inject_hir_items(items, program, resolver, types, interner);
     // Imported interface installation may register these identities so its
@@ -179,16 +179,16 @@ pub fn inject_hir_items(
 /// declaration was injected.
 #[must_use]
 pub fn forma_def_id(resolver: &Resolver) -> Option<DefId> {
-    forma::def_id(resolver)
+    template::def_id(resolver)
 }
 
 /// Return whether a parsed program references captured `forma` templates.
 ///
-/// Delegates to [`forma::program_uses_forma`]: literals and non-member identifier spellings
+/// Delegates to [`template::program_uses_forma`]: literals and non-member identifier spellings
 /// count, and an incomplete walk conservatively returns `true` once registration exists.
 /// `false` also covers missing builtin metadata. Syntax and resolver must share an interner;
 /// this read-only spelling scan emits no diagnostic and does not prove resolved use.
 #[must_use]
 pub fn program_uses_forma(program: &radix_syntax::Program, resolver: &Resolver) -> bool {
-    forma::program_uses_forma(program, resolver)
+    template::program_uses_forma(program, resolver)
 }

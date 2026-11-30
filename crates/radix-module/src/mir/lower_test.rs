@@ -3711,7 +3711,7 @@ fn generic_tensor_edge_resolves_builtin_and_custom_policies_in_mir_instances() {
         .flat_map(|block| block.statements.iter())
         .filter_map(|statement| match &statement.kind {
             MirStatementKind::RuntimeCall { call, .. } => match &call.intrinsic {
-                MirIntrinsic::TensorLimes(policy) => Some(policy),
+                MirIntrinsic::TensorEdgePolicy(policy) => Some(policy),
                 _ => None,
             },
             _ => None,
@@ -6708,7 +6708,7 @@ main {
         .flat_map(|block| &block.statements)
         .filter_map(|statement| match &statement.kind {
             MirStatementKind::RuntimeCall { call, .. } => match &call.intrinsic {
-                MirIntrinsic::FilumReduce(filum) => filum.group.as_ref().map(|g| g.dimensions.clone()),
+                MirIntrinsic::ThreadReduce(filum) => filum.group.as_ref().map(|g| g.dimensions.clone()),
                 _ => None,
             },
             _ => None,

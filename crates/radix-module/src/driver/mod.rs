@@ -3346,7 +3346,7 @@ struct SemanticAnalysisInput<'a> {
     body: &'a str,
     diagnostics: &'a mut Vec<Diagnostic>,
     /// Driver-resolved embed bytes or rejections; semantic analysis performs no embed I/O.
-    insere_files: semantic::insere::InsereFiles,
+    insere_files: semantic::embed::InsereFiles,
     /// The pack already selected for lexing, or `None` for a pack-free read.
     /// Used for type-spelling registration and HIR lowering so they match the
     /// input locale, not the output locale.

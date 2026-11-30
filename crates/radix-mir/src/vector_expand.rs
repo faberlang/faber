@@ -349,7 +349,7 @@ fn expand_site(
         MirVectorOp::Cross => cross(&mut head, lhs, rhs, shape.element, site.return_ty),
         MirVectorOp::Norm => norm_lanes(&mut head, lhs, shape.width, shape.element),
         MirVectorOp::Count => MirOperand::Constant(MirConstant::Int(i64::from(shape.width))),
-        MirVectorOp::Crea => crea(&mut head, shape.width, shape.element, site.return_ty, types),
+        MirVectorOp::Create => crea(&mut head, shape.width, shape.element, site.return_ty, types),
         MirVectorOp::Swizzle(lanes) => swizzle(&mut head, lhs, lanes, site.return_ty),
         MirVectorOp::Normalized => {
             let split = NormalizedSplit {

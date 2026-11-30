@@ -2066,7 +2066,7 @@ pub(super) fn rewrite_statement_type_id(
                     // A source-local id can name a different carrier after linking.
                     rewrite_type_id(&mut check.ty, rewrites);
                 }
-                MirIntrinsic::FilumReduce(reduction) => {
+                MirIntrinsic::ThreadReduce(reduction) => {
                     // A reduction declares its term, grouped result element and
                     // key types beside the call, and carries its term body inline.
                     // A kernel in an imported module that kept source-local ids
@@ -2180,7 +2180,7 @@ fn rewrite_function_struct_defs(function: &mut MirFunction, struct_remap: &HashM
                     }
                 }
                 MirStatementKind::RuntimeCall { call, .. } => match &mut call.intrinsic {
-                    MirIntrinsic::TensorLimes(radix_mir::MirEdgePolicy::Custom {
+                    MirIntrinsic::TensorEdgePolicy(radix_mir::MirEdgePolicy::Custom {
                         policy_def,
                         ..
                     }) => {
@@ -2188,7 +2188,7 @@ fn rewrite_function_struct_defs(function: &mut MirFunction, struct_remap: &HashM
                             *policy_def = *rewritten;
                         }
                     }
-                    MirIntrinsic::Sermo(
+                    MirIntrinsic::Channel(
                         radix_mir::MirSermoOp::Receive { frame }
                         | radix_mir::MirSermoOp::Cursor { frame },
                     ) => {
@@ -3359,8 +3359,10 @@ pub(super) fn shift_runtime_call_ids(call: &mut MirRuntimeCall, offset: u32) {
     for arg in &mut call.args {
         shift_operand_ids(arg, offset);
     }
-    if let MirIntrinsic::TensorLimes(radix_mir::MirEdgePolicy::Custom {
-        remap, transform, ..
+    if let MirIntrinsic::TensorEdgePolicy(radix_mir::MirEdgePolicy::Custom {
+        remap,
+        transform,
+        ..
     }) = &mut call.intrinsic
     {
         shift_function_id(remap, offset);

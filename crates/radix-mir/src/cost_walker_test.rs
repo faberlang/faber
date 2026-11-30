@@ -264,19 +264,19 @@ fn walker_emits_one_site_per_basis_family() {
     assert!(!cast.hot);
 
     let bytes = by_span(&sites, 200);
-    assert_eq!(bytes.family, CostFamily::OctetiWindowUnpack);
+    assert_eq!(bytes.family, CostFamily::BytesWindowUnpack);
     assert_eq!(bytes.tag, CostTag::Class(CostClass::C0));
 
     let text_number = by_span(&sites, 300);
-    assert_eq!(text_number.family, CostFamily::TextusToNumerus);
+    assert_eq!(text_number.family, CostFamily::StringToInt);
     assert_eq!(text_number.tag, CostTag::Class(CostClass::C1));
 
     let number_text = by_span(&sites, 400);
-    assert_eq!(number_text.family, CostFamily::NumerusToTextus);
+    assert_eq!(number_text.family, CostFamily::IntToString);
     assert_eq!(number_text.tag, CostTag::Class(CostClass::C1));
 
     let genus = by_span(&sites, 500);
-    assert_eq!(genus.family, CostFamily::GenusRecordExtraction);
+    assert_eq!(genus.family, CostFamily::ClassRecordExtraction);
     assert_eq!(genus.tag, CostTag::Class(CostClass::C1));
 
     let list_tensor = by_span(&sites, 600);
@@ -285,15 +285,15 @@ fn walker_emits_one_site_per_basis_family() {
     assert_eq!(list_tensor.element_count, None);
 
     let regex = by_span(&sites, 700);
-    assert_eq!(regex.family, CostFamily::TextusToRegex);
+    assert_eq!(regex.family, CostFamily::StringToRegex);
     assert_eq!(regex.tag, CostTag::Class(CostClass::C2));
 
     let value_json = by_span(&sites, 800);
-    assert_eq!(value_json.family, CostFamily::ValorJson);
+    assert_eq!(value_json.family, CostFamily::ValueJson);
     assert_eq!(value_json.tag, CostTag::Class(CostClass::C3));
 
     let foldable = by_span(&sites, 900);
-    assert_eq!(foldable.family, CostFamily::TextusToNumerus);
+    assert_eq!(foldable.family, CostFamily::StringToInt);
     assert_eq!(foldable.tag, CostTag::F);
     assert_eq!(foldable.kind, CostSiteKind::Convert);
 
@@ -432,7 +432,7 @@ fn walker_folds_constant_operand_and_literal_fed_local() {
     );
     assert_eq!(by_span(&sites, 10).tag, CostTag::F);
     assert_eq!(by_span(&sites, 20).tag, CostTag::F);
-    assert_eq!(by_span(&sites, 10).family, CostFamily::TextusToNumerus);
+    assert_eq!(by_span(&sites, 10).family, CostFamily::StringToInt);
 }
 
 #[test]

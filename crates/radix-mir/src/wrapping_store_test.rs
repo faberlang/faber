@@ -129,7 +129,7 @@ fn nota(operand: MirOperand) -> MirStatement {
         kind: MirStatementKind::RuntimeCall {
             destination: None,
             call: MirRuntimeCall {
-                intrinsic: MirIntrinsic::Diagnostic(crate::MirDiagnosticKind::Nota),
+                intrinsic: MirIntrinsic::Diagnostic(crate::MirDiagnosticKind::Print),
                 args: vec![operand],
                 return_ty: MirType::semantic(TypeId(0)),
             },

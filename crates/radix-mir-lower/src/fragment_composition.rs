@@ -1933,7 +1933,7 @@ impl Alpha {
     fn intrinsic(&mut self, intrinsic: &MirIntrinsic, ids: &mut IdGen) -> MirIntrinsic {
         match intrinsic {
             MirIntrinsic::Convert(conversion) => MirIntrinsic::Convert(self.conversion(conversion, ids)),
-            MirIntrinsic::FilumReduce(filum) => MirIntrinsic::FilumReduce(self.filum_reduce(filum, ids)),
+            MirIntrinsic::ThreadReduce(filum) => MirIntrinsic::ThreadReduce(self.filum_reduce(filum, ids)),
             other => other.clone(),
         }
     }

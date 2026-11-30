@@ -299,7 +299,7 @@ fn device_safe_rejects_runtime_calls_with_policy_gap() {
             kind: MirStatementKind::RuntimeCall {
                 destination: None,
                 call: MirRuntimeCall {
-                    intrinsic: MirIntrinsic::Diagnostic(MirDiagnosticKind::Scribe),
+                    intrinsic: MirIntrinsic::Diagnostic(MirDiagnosticKind::Write),
                     args: vec![MirOperand::Constant(MirConstant::String(crate::lexer::Symbol(0)))],
                     return_ty: vacuum_ty,
                 },

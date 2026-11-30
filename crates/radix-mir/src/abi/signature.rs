@@ -129,7 +129,7 @@ fn require_valid_class_meta(
     let applied = crate::class_param::applied_class_of_type(param_ty, validation)
         .is_some_and(|applied| applied.args.is_some());
     let refusal = if validation.opaque_structs.contains(&def_id) {
-        Some(crate::StructLayoutRefusal::OpaqueGenus)
+        Some(crate::StructLayoutRefusal::OpaqueClass)
     } else if !applied
         && validation
             .struct_type_params
@@ -144,7 +144,7 @@ fn require_valid_class_meta(
         .get(&def_id)
         .is_none_or(Vec::is_empty)
     {
-        Some(crate::StructLayoutRefusal::EmptyGenus)
+        Some(crate::StructLayoutRefusal::EmptyClass)
     } else {
         None
     };
@@ -407,7 +407,7 @@ pub fn grid_reduce_node(function: &MirFunction) -> Option<(&crate::MirFilumReduc
             let MirStatementKind::RuntimeCall { call, .. } = &statement.kind else {
                 return None;
             };
-            let crate::MirIntrinsic::FilumReduce(thread) = &call.intrinsic else {
+            let crate::MirIntrinsic::ThreadReduce(thread) = &call.intrinsic else {
                 return None;
             };
             if thread.form != crate::MirFilumForm::Grid {
@@ -470,7 +470,7 @@ fn grid_reduce_capture_tensors(
         .flat_map(|block| &block.statements)
         .find_map(|statement| match &statement.kind {
             MirStatementKind::RuntimeCall { call, .. }
-                if matches!(&call.intrinsic, crate::MirIntrinsic::FilumReduce(_)) =>
+                if matches!(&call.intrinsic, crate::MirIntrinsic::ThreadReduce(_)) =>
             {
                 Some(call)
             }
@@ -2224,7 +2224,7 @@ impl MirKernelSignature {
                     group: DEFAULT_KERNEL_RESOURCE_GROUP,
                     binding: u32::try_from(resources.len())
                         .map_err(|_| MirAbiError::new(ERR_KERNEL_RESOURCE_BINDING_OVERFLOW))?,
-                    kind: MirKernelResourceKind::GenusParam {
+                    kind: MirKernelResourceKind::StructParam {
                         size_bytes: genus.size,
                     },
                     role: MirKernelResourceRole::Input,
@@ -2245,7 +2245,7 @@ impl MirKernelSignature {
                     group: DEFAULT_KERNEL_RESOURCE_GROUP,
                     binding: u32::try_from(resources.len())
                         .map_err(|_| MirAbiError::new(ERR_KERNEL_RESOURCE_BINDING_OVERFLOW))?,
-                    kind: MirKernelResourceKind::GenusParam {
+                    kind: MirKernelResourceKind::StructParam {
                         size_bytes: genus.size,
                     },
                     role: MirKernelResourceRole::Input,
@@ -2849,7 +2849,7 @@ impl MirKernelSignature {
                     inputs.push(MirKernelResource {
                         group: DEFAULT_KERNEL_RESOURCE_GROUP,
                         binding,
-                        kind: MirKernelResourceKind::GenusParam {
+                        kind: MirKernelResourceKind::StructParam {
                             size_bytes: layout.size,
                         },
                         role: MirKernelResourceRole::Input,
@@ -3974,7 +3974,7 @@ impl MirKernelSignature {
                     &context.extra_output_positions,
                 )?,
                 kind: genus.map_or(MirKernelResourceKind::StorageBuffer, |layout| {
-                    MirKernelResourceKind::GenusParam {
+                    MirKernelResourceKind::StructParam {
                         size_bytes: layout.size,
                     }
                 }),

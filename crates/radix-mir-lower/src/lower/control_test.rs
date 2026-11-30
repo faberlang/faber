@@ -81,7 +81,7 @@ fn inbound_sermo_cursor_pulls_in_the_loop_condition_and_break_skips_the_next_pul
                     matches!(
                         &statement.kind,
                         MirStatementKind::RuntimeCall { call, .. }
-                            if matches!(call.intrinsic, MirIntrinsic::Sermo(radix_mir::MirSermoOp::Receive { .. }))
+                            if matches!(call.intrinsic, MirIntrinsic::Channel(radix_mir::MirSermoOp::Receive { .. }))
                     )
                 })
                 .then_some(index)
@@ -1169,7 +1169,7 @@ fn loop_exit_scope_rebalancing_keeps_enclosing_resource_and_releases_inner_once(
                     &statement.kind,
                     MirStatementKind::RuntimeCall {
                         call: MirRuntimeCall {
-                            intrinsic: MirIntrinsic::Sermo(radix_mir::MirSermoOp::ReleaseStorage),
+                            intrinsic: MirIntrinsic::Channel(radix_mir::MirSermoOp::ReleaseStorage),
                             args,
                             ..
                         },
@@ -1215,7 +1215,7 @@ fn trap_error_edge_releases_body_resources_without_popping_normal_path_state() {
                 &statement.kind,
                 MirStatementKind::RuntimeCall {
                     call: MirRuntimeCall {
-                        intrinsic: MirIntrinsic::Sermo(radix_mir::MirSermoOp::ReleaseStorage),
+                        intrinsic: MirIntrinsic::Channel(radix_mir::MirSermoOp::ReleaseStorage),
                         args,
                         ..
                     },
@@ -1342,7 +1342,7 @@ fn trap_body_scope_releases_resource_after_storing_the_trapped_payload() {
                 &statement.kind,
                 MirStatementKind::RuntimeCall {
                     call: MirRuntimeCall {
-                        intrinsic: MirIntrinsic::Sermo(radix_mir::MirSermoOp::ReleaseStorage),
+                        intrinsic: MirIntrinsic::Channel(radix_mir::MirSermoOp::ReleaseStorage),
                         args,
                         ..
                     },
@@ -1411,7 +1411,7 @@ fn loop_control_edges_reuse_body_resource_records_on_later_iterations() {
                     &statement.kind,
                     MirStatementKind::RuntimeCall {
                         call: MirRuntimeCall {
-                            intrinsic: MirIntrinsic::Sermo(radix_mir::MirSermoOp::ReleaseStorage),
+                            intrinsic: MirIntrinsic::Channel(radix_mir::MirSermoOp::ReleaseStorage),
                             args,
                             ..
                         },
@@ -4289,7 +4289,7 @@ fn host_kernel_tensor_float_binder_conversion_uses_sequential_fold() {
         .flat_map(|block| &block.statements)
         .find_map(|stmt| match &stmt.kind {
             MirStatementKind::RuntimeCall { call, .. } => match &call.intrinsic {
-                MirIntrinsic::FilumReduce(op) => Some(op),
+                MirIntrinsic::ThreadReduce(op) => Some(op),
                 _ => None,
             },
             _ => None,

@@ -10,7 +10,7 @@
 //!   root) surface as SEM061 with the rejection's issue;
 //! - a genus `generis` field folds the same way.
 
-use crate::insere::{InsereFiles, InsereRejection, InsereSource};
+use crate::embed::{InsereFiles, InsereRejection, InsereSource};
 use crate::test_support::{analyze_source_with_config_la, issue};
 use crate::{PassConfig, SemanticErrorKind};
 use radix_hir::{HirExpression, HirExpressionKind, HirItemKind, HirLiteral};
@@ -75,7 +75,7 @@ fn text_embed_folds_to_escaped_text_literal() {
 
 #[test]
 fn text_literal_payload_writes_nul_as_unicode_escape() {
-    let payload = crate::insere::textus_literal_payload("a\0b");
+    let payload = crate::embed::textus_literal_payload("a\0b");
     assert_eq!(payload, "a\\u{0}b");
     assert_eq!(
         radix_lexer::string_literal::decode_textus_literal(&payload),

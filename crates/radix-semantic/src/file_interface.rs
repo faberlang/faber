@@ -174,7 +174,7 @@ pub enum RouteHandlerKind {
 ///
 /// `opener` is the caller-sent type `O` (`None` = `nihil`, a zero-parameter handler); `reply` comes
 /// from its declared return annotation, not an inferred body result.
-/// `passes::ad_routes::route_exports` collects these after handler legality checks. The record
+/// `passes::routes::route_exports` collects these after handler legality checks. The record
 /// itself does not check route syntax, duplicate routes, or handler arity.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RouteExport {

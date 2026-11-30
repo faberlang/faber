@@ -11,6 +11,72 @@ use radix_types::{Primitive, TypeTable};
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
+#[test]
+fn renamed_mir_variants_keep_existing_serialized_tags() {
+    use crate::{MirBuiltinEdgePolicy, MirDiagnosticKind, MirEdgePolicy, MirIntrinsic, MirSermoOp};
+
+    fn check<T: serde::Serialize + serde::de::DeserializeOwned + std::fmt::Debug + PartialEq>(
+        value: T,
+        expected: serde_json::Value,
+    ) {
+        let encoded = serde_json::to_value(&value).expect("encode");
+        assert_eq!(encoded, expected);
+        assert_eq!(serde_json::from_value::<T>(encoded).expect("decode"), value);
+    }
+    check(
+        MirConstant::Bytes(vec![1, 2]),
+        serde_json::json!({"Octeti": [1, 2]}),
+    );
+    check(MirIntrinsic::ChannelOpen, serde_json::json!("SermoOpen"));
+    check(
+        MirIntrinsic::ChannelSetOpener,
+        serde_json::json!("SermoSetOpener"),
+    );
+    check(
+        MirIntrinsic::Channel(MirSermoOp::SendView),
+        serde_json::json!({"Sermo": "ViewMeus"}),
+    );
+    check(
+        MirIntrinsic::Channel(MirSermoOp::ReceiveView),
+        serde_json::json!({"Sermo": "ViewTuus"}),
+    );
+    check(MirIntrinsic::Suspend, serde_json::json!("Cede"));
+    check(crate::MirVectorOp::Create, serde_json::json!("Crea"));
+    assert_eq!(crate::MirVectorOp::Create.name(), "crea");
+    check(
+        MirIntrinsic::TensorEdgePolicy(MirEdgePolicy::Builtin(MirBuiltinEdgePolicy::Clamp)),
+        serde_json::json!({"TensorLimes": {"Builtin": "Clamp"}}),
+    );
+    let reduction = MirIntrinsic::ThreadReduce(crate::MirFilumReduceOp {
+        op: crate::MirReduceOp::Sum,
+        form: crate::MirFilumForm::Declared,
+        filum_binder: None,
+        term_binder: crate::MirLocalId(0),
+        term_binder_name: None,
+        coordinates: Vec::new(),
+        lane_width: 1,
+        term_body: Vec::new(),
+        term_captures: None,
+        term_result: crate::MirLocalId(0),
+        term_ty: MirType::semantic(radix_types::TypeId(0)),
+        group: None,
+    });
+    let encoded = serde_json::to_value(&reduction).expect("encode reduction");
+    assert!(encoded.get("FilumReduce").is_some());
+    assert_eq!(
+        serde_json::from_value::<MirIntrinsic>(encoded).expect("decode reduction"),
+        reduction
+    );
+    for (kind, tag) in [
+        (MirDiagnosticKind::Print, "Nota"),
+        (MirDiagnosticKind::Debug, "Vide"),
+        (MirDiagnosticKind::Warn, "Mone"),
+        (MirDiagnosticKind::Write, "Scribe"),
+    ] {
+        check(kind, serde_json::json!(tag));
+    }
+}
+
 fn hash_of(constant: &MirConstant) -> u64 {
     let mut hasher = DefaultHasher::new();
     constant.hash(&mut hasher);

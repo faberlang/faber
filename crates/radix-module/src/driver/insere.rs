@@ -24,7 +24,7 @@
 
 use std::path::{Component, Path, PathBuf};
 
-use crate::semantic::insere::{InsereFiles, InsereRejection, InsereSource};
+use crate::semantic::embed::{InsereFiles, InsereRejection, InsereSource};
 use radix_lexer::Interner;
 use radix_syntax::{Expr, ExprKind, Program, Visitor, walk_expr};
 

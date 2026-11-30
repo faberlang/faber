@@ -220,7 +220,7 @@ pub fn constant_ty_with_index(
         MirConstant::String(_) => Primitive::String,
         MirConstant::Ascii(_) => Primitive::Ascii,
         MirConstant::Nil => Primitive::None,
-        MirConstant::Octeti(_) => Primitive::Bytes,
+        MirConstant::Bytes(_) => Primitive::Bytes,
         MirConstant::Regex { .. } => Primitive::Regex,
         MirConstant::Function(id) => {
             return program.indexed_function(function_index, *id).map_or_else(

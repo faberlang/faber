@@ -114,10 +114,10 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
             MirSermoOp::ResourceIdError => {
                 Ok(Value::Str(Self::sermo_take_resource_error(&sermo).into()))
             }
-            MirSermoOp::ViewMeus => Ok(Value::Sermo(Rc::new(RefCell::new(
+            MirSermoOp::SendView => Ok(Value::Sermo(Rc::new(RefCell::new(
                 sermo.borrow().with_view(SermoView::Meus),
             )))),
-            MirSermoOp::ViewTuus => Ok(Value::Sermo(Rc::new(RefCell::new(
+            MirSermoOp::ReceiveView => Ok(Value::Sermo(Rc::new(RefCell::new(
                 sermo.borrow().with_view(SermoView::Tuus),
             )))),
             MirSermoOp::Send => Ok(Value::Unit),

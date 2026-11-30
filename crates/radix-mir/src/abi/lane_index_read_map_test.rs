@@ -483,7 +483,7 @@ fn identity_sum_fixture(
             kind: MirStatementKind::RuntimeCall {
                 destination: Some(MirPlace::temp(MirTempId(1))),
                 call: MirRuntimeCall {
-                    intrinsic: MirIntrinsic::FilumReduce(thread),
+                    intrinsic: MirIntrinsic::ThreadReduce(thread),
                     args: vec![
                         MirOperand::Place(MirPlace::local(source)),
                         MirOperand::Temp(MirTempId(0)),
@@ -1184,7 +1184,7 @@ fn inline_identity_grid_sum_is_admitted_without_a_helper_function() {
     else {
         panic!("fixture has a grid sum call");
     };
-    let MirIntrinsic::FilumReduce(thread) = &mut call.intrinsic else {
+    let MirIntrinsic::ThreadReduce(thread) = &mut call.intrinsic else {
         panic!("fixture has a filum reduction");
     };
     thread.term_captures = None;

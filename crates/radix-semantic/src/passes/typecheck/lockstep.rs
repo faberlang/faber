@@ -145,7 +145,7 @@ pub(super) fn check_lockstep_expr(
             // a list carrier the source never claimed to be.
             Type::Record(_) | Type::Struct(_) => {
                 all_length_sources = false;
-                super::itera_campi::refuse_joined_field_walk(checker, dispatch_ty, source.span);
+                super::for_fields::refuse_joined_field_walk(checker, dispatch_ty, source.span);
                 (checker.error_type, None)
             }
             Type::Map(..) | Type::Ledger(..) | Type::Set(_) => {

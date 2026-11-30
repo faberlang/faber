@@ -57,7 +57,7 @@ impl VectorWidthError {
     /// Adapt the message-only shared lowerer: arithmetic failures share an issue, known name
     /// failures retain distinct identities, and unknown text remains visible with a fallback slug.
     fn from_message(message: &'static str) -> Self {
-        let issue = if crate::figura::figura_arithmetic_reason(message).is_some() {
+        let issue = if crate::shape::figura_arithmetic_reason(message).is_some() {
             "figura_arithmetic_invalid"
         } else {
             match message {

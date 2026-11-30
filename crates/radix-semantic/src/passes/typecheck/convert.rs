@@ -53,14 +53,14 @@ use crate::lista_tensor_conversio::{
     resolve_bounded_lista_padded_shape, validate_lista_to_tensor_source,
 };
 
+/// Static ascription (`∷`) and target-shaped construction.
+mod ascribe;
 /// Bytes-family and register-bridge conversions.
 mod bytes;
 /// Conversion failure-channel propagation.
 mod channel;
 /// Collection, tensor, and rectangular-literal conversions.
 mod collection;
-/// Static ascription (`∷`) and target-shaped construction.
-mod verte;
 
 // Stable refusal labels owned by this module. Diagnostics carry an `issue`
 // argument for locale rendering and structured assertions; delegated checks

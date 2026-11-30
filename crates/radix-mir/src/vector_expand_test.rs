@@ -232,7 +232,7 @@ fn ops_for(width: u64) -> Vec<MirVectorOp> {
         MirVectorOp::Dot,
         MirVectorOp::Norm,
         MirVectorOp::Normalized,
-        MirVectorOp::Crea,
+        MirVectorOp::Create,
         MirVectorOp::Swizzle((0..width as u8).rev().collect()),
     ]);
     if width == 3 {
@@ -339,7 +339,7 @@ fn lane_count_equals_the_width() {
         assert_eq!(expand(&fixture, &mut length).len(), 0);
         assert_eq!(binaries(&length, MirBinOp::Mul), w);
 
-        let mut crea = function_for(&fixture, &MirVectorOp::Crea);
+        let mut crea = function_for(&fixture, &MirVectorOp::Create);
         assert_eq!(expand(&fixture, &mut crea).len(), 0);
         assert_eq!(constructs(&crea), vec![w]);
         assert_eq!(binaries(&crea, MirBinOp::Mul), 0);
@@ -556,7 +556,7 @@ fn destination_aliasing_an_operand_is_written_after_every_lane_read() {
 #[test]
 fn a_function_without_vector_ops_is_untouched() {
     let fixture = fixture(3);
-    let mut function = function_for(&fixture, &MirVectorOp::Crea);
+    let mut function = function_for(&fixture, &MirVectorOp::Create);
     function.blocks[0].statements.remove(0);
     let before = function.clone();
     assert_eq!(expand(&fixture, &mut function).len(), 0);

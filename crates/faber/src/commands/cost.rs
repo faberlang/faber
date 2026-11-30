@@ -769,16 +769,16 @@ fn kind_name(kind: CostSiteKind) -> &'static str {
 fn family_name(family: CostFamily) -> &'static str {
     match family {
         CostFamily::Cast => "cast",
-        CostFamily::OctetiWindowUnpack => "octeti-window-unpack",
-        CostFamily::TextusToNumerus => "textus-to-numerus",
-        CostFamily::NumerusToTextus => "numerus-to-textus",
-        CostFamily::GenusRecordExtraction => "genus-record-extraction",
+        CostFamily::BytesWindowUnpack => "octeti-window-unpack",
+        CostFamily::StringToInt => "textus-to-numerus",
+        CostFamily::IntToString => "numerus-to-textus",
+        CostFamily::ClassRecordExtraction => "genus-record-extraction",
         CostFamily::ListTensor => "list-tensor",
         CostFamily::RegisterWindow => "register-window",
         CostFamily::RegisterBridge => "register-bridge",
-        CostFamily::RegisterLista => "register-lista",
-        CostFamily::TextusToRegex => "textus-to-regex",
-        CostFamily::ValorJson => "valor-json",
+        CostFamily::RegisterList => "register-lista",
+        CostFamily::StringToRegex => "textus-to-regex",
+        CostFamily::ValueJson => "valor-json",
         CostFamily::ConstantOperand => "constant-operand",
         CostFamily::UnknownExtern => "unknown-extern",
     }

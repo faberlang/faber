@@ -1997,7 +1997,7 @@ impl<'a> MirLowerer<'a> {
                         call,
                     } if place.base == MirPlaceBase::Temp(pending.destination)
                         && place.projections.is_empty()
-                        && matches!(&call.intrinsic, MirIntrinsic::TensorLimes(MirEdgePolicy::Builtin(MirBuiltinEdgePolicy::Clamp)))
+                        && matches!(&call.intrinsic, MirIntrinsic::TensorEdgePolicy(MirEdgePolicy::Builtin(MirBuiltinEdgePolicy::Clamp)))
                 )
             });
             let Some(statement) = statement else {
@@ -2008,7 +2008,7 @@ impl<'a> MirLowerer<'a> {
                 continue;
             };
             if let MirStatementKind::RuntimeCall { call, .. } = &mut statement.kind {
-                call.intrinsic = MirIntrinsic::TensorLimes(MirEdgePolicy::Custom { policy_def, remap, transform });
+                call.intrinsic = MirIntrinsic::TensorEdgePolicy(MirEdgePolicy::Custom { policy_def, remap, transform });
             }
         }
     }

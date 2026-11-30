@@ -1902,7 +1902,7 @@ impl Resolver {
 
     /// Record the builtin `forma` genus identity and field symbols during
     /// builtin registration. User code must not call this; it is owned by
-    /// [`crate::builtins::forma::register`].
+    /// [`crate::builtins::template::register`].
     pub(crate) fn register_builtin_forma(
         &mut self,
         def_id: DefId,

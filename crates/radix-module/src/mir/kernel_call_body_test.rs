@@ -65,7 +65,7 @@ fn has_grid_reduction(function: &MirFunction) -> bool {
             matches!(
                 &statement.kind,
                 MirStatementKind::RuntimeCall { call, .. }
-                    if matches!(&call.intrinsic, MirIntrinsic::FilumReduce(op) if op.form == MirFilumForm::Grid)
+                    if matches!(&call.intrinsic, MirIntrinsic::ThreadReduce(op) if op.form == MirFilumForm::Grid)
             )
         })
 }

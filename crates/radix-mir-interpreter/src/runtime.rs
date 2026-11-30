@@ -353,10 +353,10 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 }
             }
             MirIntrinsic::Provider(provider) => self.eval_provider(provider, span),
-            MirIntrinsic::SermoOpen => self.eval_sermo_open(&call.args, span),
-            MirIntrinsic::SermoSetOpener => self.eval_sermo_set_opener(&call.args, span),
-            MirIntrinsic::Sermo(op) => self.eval_sermo_op(op, &call.args, call.return_ty, span),
-            MirIntrinsic::Cede => self.eval_cede(&call.args, span),
+            MirIntrinsic::ChannelOpen => self.eval_sermo_open(&call.args, span),
+            MirIntrinsic::ChannelSetOpener => self.eval_sermo_set_opener(&call.args, span),
+            MirIntrinsic::Channel(op) => self.eval_sermo_op(op, &call.args, call.return_ty, span),
+            MirIntrinsic::Suspend => self.eval_cede(&call.args, span),
             MirIntrinsic::CursorStream(stream) => self.eval_cursor_stream(stream, &call.args, span),
             MirIntrinsic::Gradient(op) => self.eval_gradient(*op, &call.args, span),
             MirIntrinsic::TypeCheck(op) => self.eval_type_check(op, &call.args, span),
@@ -366,13 +366,13 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             MirIntrinsic::TensorShapeSize(expression) => {
                 self.eval_tensor_shape_size(expression, &call.args, span)
             }
-            MirIntrinsic::TensorLimes(policy) => self.tensor_limes(policy, &call.args, span),
+            MirIntrinsic::TensorEdgePolicy(policy) => self.tensor_limes(policy, &call.args, span),
             MirIntrinsic::TensorLift(op) => {
                 self.eval_tensor_lift(*op, &call.args, call.return_ty, span)
             }
             MirIntrinsic::Pow => self.eval_float_pow(&call.args, span),
             MirIntrinsic::Scan(op) => self.eval_scan(op, &call.args, span),
-            MirIntrinsic::FilumReduce(op)
+            MirIntrinsic::ThreadReduce(op)
                 if matches!(
                     op.form,
                     radix_mir::MirFilumForm::Grid | radix_mir::MirFilumForm::Nested

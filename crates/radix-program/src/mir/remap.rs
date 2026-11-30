@@ -331,7 +331,7 @@ pub(super) fn remap_runtime_call_text_symbols(
                 }
             }
         }
-        MirIntrinsic::FilumReduce(reduction) => {
+        MirIntrinsic::ThreadReduce(reduction) => {
             remap_reduction_sum_text_symbols(reduction, source, target)
         }
         MirIntrinsic::TensorShapeCheck(check) => {
@@ -356,12 +356,12 @@ pub(super) fn remap_runtime_call_text_symbols(
         | MirIntrinsic::Complex(_)
         | MirIntrinsic::Panic
         | MirIntrinsic::Abort
-        | MirIntrinsic::Sermo(_)
-        | MirIntrinsic::SermoOpen
-        | MirIntrinsic::SermoSetOpener
+        | MirIntrinsic::Channel(_)
+        | MirIntrinsic::ChannelOpen
+        | MirIntrinsic::ChannelSetOpener
         | MirIntrinsic::ReadLine
         | MirIntrinsic::ReadAll
-        | MirIntrinsic::Cede
+        | MirIntrinsic::Suspend
         | MirIntrinsic::DeviceBlock(_)
         | MirIntrinsic::EligibilityScope(_)
         | MirIntrinsic::GpuBuiltin(_)
@@ -372,7 +372,7 @@ pub(super) fn remap_runtime_call_text_symbols(
         | MirIntrinsic::Pow
         | MirIntrinsic::VectorOp(_)
         | MirIntrinsic::Duplicate
-        | MirIntrinsic::TensorLimes(_) => {}
+        | MirIntrinsic::TensorEdgePolicy(_) => {}
     }
     for arg in &mut call.args {
         remap_operand_text_symbols(arg, source, target);
@@ -536,7 +536,7 @@ pub(super) fn remap_constant_text_symbols(
         | MirConstant::Bool(_)
         | MirConstant::Nil
         | MirConstant::Unit
-        | MirConstant::Octeti(_)
+        | MirConstant::Bytes(_)
         | MirConstant::Function(_)
         // Digits carry no symbols.
         | MirConstant::Magnus(_)

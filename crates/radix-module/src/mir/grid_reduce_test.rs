@@ -432,7 +432,7 @@ main {}
         );
         let scratch = if class { 4 } else { 3 };
         if class {
-            assert!(matches!(kinds[3], Kind::GenusParam { size_bytes: 4 }));
+            assert!(matches!(kinds[3], Kind::StructParam { size_bytes: 4 }));
             assert_eq!(resources[3].source_name.as_deref(), Some("p"));
             assert_eq!(resources[3].uniform_fields().expect("class uniform").len(), 1);
         }

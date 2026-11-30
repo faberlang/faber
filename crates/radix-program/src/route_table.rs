@@ -197,7 +197,7 @@ where
 {
     let mut builder = RouteTableBuilder::default();
     for (path, analysis) in modules {
-        let routes = radix_module::semantic::passes::ad_routes::route_exports(
+        let routes = radix_module::semantic::passes::routes::route_exports(
             &analysis.hir,
             &analysis.types,
             &analysis.interner,

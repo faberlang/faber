@@ -594,11 +594,11 @@ fn gate_admits_a_nested_scalar_genus_read_through_a_chained_field() {
     let signature = run.signature.expect("nested genus signature");
     let genus = signature
         .resources()
-        .find(|r| matches!(r.kind, MirKernelResourceKind::GenusParam { .. }))
+        .find(|r| matches!(r.kind, MirKernelResourceKind::StructParam { .. }))
         .expect("genus resource");
     assert_eq!(
         genus.kind,
-        MirKernelResourceKind::GenusParam { size_bytes: 16 }
+        MirKernelResourceKind::StructParam { size_bytes: 16 }
     );
     assert_eq!(genus.uniform_fields(), Some(&[sym(1)][..]));
     let layout = run.layout.expect("nested genus layout");
@@ -724,7 +724,7 @@ fn abi_binds_a_genus_between_tensors_at_its_declared_position() {
             (0, MirKernelResourceKind::StorageBuffer, 8),
             (
                 1,
-                MirKernelResourceKind::GenusParam {
+                MirKernelResourceKind::StructParam {
                     size_bytes: layout.size
                 },
                 1
@@ -736,7 +736,7 @@ fn abi_binds_a_genus_between_tensors_at_its_declared_position() {
     assert_eq!(layout.size, 24);
     let genus = signature
         .resources()
-        .find(|resource| matches!(resource.kind, MirKernelResourceKind::GenusParam { .. }))
+        .find(|resource| matches!(resource.kind, MirKernelResourceKind::StructParam { .. }))
         .expect("genus resource");
     assert_eq!(genus.source_local, Some(MirLocalId(1)));
 }
@@ -748,7 +748,7 @@ fn reflection_carries_the_genus_as_raw_bytes_of_the_struct_size() {
     let genus = reflection
         .resources
         .iter()
-        .find(|resource| matches!(resource.kind, MirKernelResourceKind::GenusParam { .. }))
+        .find(|resource| matches!(resource.kind, MirKernelResourceKind::StructParam { .. }))
         .expect("genus reflection");
     assert_eq!((genus.element_byte_width, genus.buffer_byte_len), (24, 24));
 }
@@ -763,7 +763,7 @@ fn abi_binds_a_genus_first_when_it_is_the_only_input() {
         .expect("the genus kernel has an ABI signature");
     assert!(matches!(
         signature.input.kind,
-        MirKernelResourceKind::GenusParam { size_bytes: 24 }
+        MirKernelResourceKind::StructParam { size_bytes: 24 }
     ));
     assert_eq!(signature.output.binding, 1);
 }
@@ -785,11 +785,11 @@ fn dead_field_stripping_omits_unused_class_fields_and_whole_unused_class_params(
     let signature = partial.signature.expect("partial genus signature");
     let genus = signature
         .resources()
-        .find(|r| matches!(r.kind, MirKernelResourceKind::GenusParam { .. }))
+        .find(|r| matches!(r.kind, MirKernelResourceKind::StructParam { .. }))
         .expect("genus resource");
     assert_eq!(
         genus.kind,
-        MirKernelResourceKind::GenusParam { size_bytes: 4 }
+        MirKernelResourceKind::StructParam { size_bytes: 4 }
     );
     assert_eq!(genus.uniform_fields(), Some(&[sym(0)][..]));
 
@@ -857,7 +857,7 @@ fn tensor_fields_flatten_with_read_and_mut_readwrite_bindings() {
             ),
             (
                 2,
-                MirKernelResourceKind::GenusParam { size_bytes: 8 },
+                MirKernelResourceKind::StructParam { size_bytes: 8 },
                 crate::abi::MirKernelResourceAccess::Read,
                 None,
             ),
@@ -1225,7 +1225,7 @@ fn signature_instantiates_specialized_genus_fields_at_the_device_abi() {
         .expect("uniform field resource");
     assert!(matches!(
         scale_resource.kind,
-        MirKernelResourceKind::GenusParam { size_bytes: 4 }
+        MirKernelResourceKind::StructParam { size_bytes: 4 }
     ));
 }
 

@@ -8,7 +8,7 @@ use super::*;
 use crate::analyze::{AnalyzedProgram, analyze_package};
 use crate::test_support::{test_mir_seams, test_temp_dir};
 use radix_module::driver::Config;
-use radix_module::semantic::passes::praefixum::imported_references;
+use radix_module::semantic::passes::comptime::imported_references;
 use std::fs;
 use std::path::{Path, PathBuf};
 

@@ -97,7 +97,7 @@ fn bytes_window_unpack_is_c0() {
     let conv = runtime(prim(&types, Primitive::Bytes), i32);
     assert_eq!(
         conversion_family(&conv, &types),
-        CostFamily::OctetiWindowUnpack
+        CostFamily::BytesWindowUnpack
     );
     assert_eq!(classify(&conv, &types), CostTag::Class(CostClass::C0));
 }
@@ -109,10 +109,7 @@ fn text_to_number_is_c1() {
         prim(&types, Primitive::String),
         prim(&types, Primitive::Int),
     );
-    assert_eq!(
-        conversion_family(&conv, &types),
-        CostFamily::TextusToNumerus
-    );
+    assert_eq!(conversion_family(&conv, &types), CostFamily::StringToInt);
     assert_eq!(classify(&conv, &types), CostTag::Class(CostClass::C1));
 }
 
@@ -123,10 +120,7 @@ fn number_to_text_is_c1() {
         prim(&types, Primitive::Int),
         prim(&types, Primitive::String),
     );
-    assert_eq!(
-        conversion_family(&conv, &types),
-        CostFamily::NumerusToTextus
-    );
+    assert_eq!(conversion_family(&conv, &types), CostFamily::IntToString);
     assert_eq!(classify(&conv, &types), CostTag::Class(CostClass::C1));
 }
 
@@ -149,7 +143,7 @@ fn genus_record_extraction_is_c1() {
     };
     assert_eq!(
         conversion_family(&conv, &types),
-        CostFamily::GenusRecordExtraction
+        CostFamily::ClassRecordExtraction
     );
     assert_eq!(classify(&conv, &types), CostTag::Class(CostClass::C1));
 }
@@ -220,11 +214,11 @@ fn register_list_rows_are_c2() {
     let to_vector = runtime(list_u32, input_ty);
     assert_eq!(
         conversion_family(&to_list, &types),
-        CostFamily::RegisterLista
+        CostFamily::RegisterList
     );
     assert_eq!(
         conversion_family(&to_vector, &types),
-        CostFamily::RegisterLista
+        CostFamily::RegisterList
     );
     assert_eq!(classify(&to_list, &types), CostTag::Class(CostClass::C2));
     assert_eq!(classify(&to_vector, &types), CostTag::Class(CostClass::C2));
@@ -237,7 +231,7 @@ fn text_to_regex_is_c2() {
         prim(&types, Primitive::String),
         prim(&types, Primitive::Regex),
     );
-    assert_eq!(conversion_family(&conv, &types), CostFamily::TextusToRegex);
+    assert_eq!(conversion_family(&conv, &types), CostFamily::StringToRegex);
     assert_eq!(classify(&conv, &types), CostTag::Class(CostClass::C2));
 }
 
@@ -252,11 +246,11 @@ fn value_json_and_json_genus_are_c3() {
     let json_genus = runtime(prim(&types, Primitive::Json), genus);
     assert_eq!(
         conversion_family(&value_json, &types),
-        CostFamily::ValorJson
+        CostFamily::ValueJson
     );
     assert_eq!(
         conversion_family(&json_genus, &types),
-        CostFamily::ValorJson
+        CostFamily::ValueJson
     );
     assert_eq!(classify(&value_json, &types), CostTag::Class(CostClass::C3));
     assert_eq!(classify(&json_genus, &types), CostTag::Class(CostClass::C3));

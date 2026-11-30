@@ -269,7 +269,7 @@ impl TypeChecker<'_> {
             if instances.len() >= MAX_FIELD_WALK_MONOMORPHIZATIONS {
                 self.error_issue(
                     SemanticErrorKind::TypeMismatch,
-                    super::itera_campi::ISSUE_ITERA_CAMPI_TEMPLATE_CALL_UNRESOLVED,
+                    super::for_fields::ISSUE_ITERA_CAMPI_TEMPLATE_CALL_UNRESOLVED,
                     call.call_span,
                 );
                 continue;
@@ -312,7 +312,7 @@ impl TypeChecker<'_> {
             }
 
             if let HirItemKind::Function(func) = &mut instance_item.kind {
-                super::itera_campi::freshen_function_defs(
+                super::for_fields::freshen_function_defs(
                     &mut self.ids.next_synthetic_def,
                     &mut self.ids.next_hir_id,
                     func,
@@ -451,7 +451,7 @@ impl TypeChecker<'_> {
         if call.bindings.len() != template_func.type_params.len() {
             self.error_issue(
                 SemanticErrorKind::TypeMismatch,
-                super::itera_campi::ISSUE_ITERA_CAMPI_TEMPLATE_CALL_UNRESOLVED,
+                super::for_fields::ISSUE_ITERA_CAMPI_TEMPLATE_CALL_UNRESOLVED,
                 call.call_span,
             );
             return None;
@@ -467,7 +467,7 @@ impl TypeChecker<'_> {
                     if self.type_has_param_or_infer(resolved) {
                         self.error_issue(
                             SemanticErrorKind::TypeMismatch,
-                            super::itera_campi::ISSUE_ITERA_CAMPI_TEMPLATE_CALL_UNRESOLVED,
+                            super::for_fields::ISSUE_ITERA_CAMPI_TEMPLATE_CALL_UNRESOLVED,
                             call.call_span,
                         );
                         return None;
@@ -482,7 +482,7 @@ impl TypeChecker<'_> {
                     ) {
                         self.error_issue(
                             SemanticErrorKind::TypeMismatch,
-                            super::itera_campi::ISSUE_ITERA_CAMPI_TEMPLATE_CALL_UNRESOLVED,
+                            super::for_fields::ISSUE_ITERA_CAMPI_TEMPLATE_CALL_UNRESOLVED,
                             call.call_span,
                         );
                         return None;
@@ -493,7 +493,7 @@ impl TypeChecker<'_> {
                     if matches!(policy, radix_types::GenericPolicyArg::Param(_)) {
                         self.error_issue(
                             SemanticErrorKind::TypeMismatch,
-                            super::itera_campi::ISSUE_ITERA_CAMPI_TEMPLATE_CALL_UNRESOLVED,
+                            super::for_fields::ISSUE_ITERA_CAMPI_TEMPLATE_CALL_UNRESOLVED,
                             call.call_span,
                         );
                         return None;

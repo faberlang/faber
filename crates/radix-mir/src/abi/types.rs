@@ -132,11 +132,11 @@ pub enum MirRuntimeAbiFamily {
     /// Host provider dispatch.
     RuntimeProvider,
     /// Sermo channel operations, opening, and opener configuration.
-    RuntimeSermo,
+    RuntimeChannel,
     /// Host input, including both line reads and whole-input reads.
     RuntimeReadLine,
     /// Async suspension or generator yield.
-    RuntimeCede,
+    RuntimeSuspend,
     /// Device error-delivery block markers.
     RuntimeDeviceBlock,
     /// Execution-local entry/exit markers permitting selection of proved device variants.
@@ -154,9 +154,9 @@ pub enum MirRuntimeAbiFamily {
     /// Tensor shape-size computation.
     RuntimeTensorShapeSize,
     /// Edge-policy resolution for lazy shifted tensor views.
-    RuntimeTensorLimes,
+    RuntimeTensorEdgePolicy,
     /// Declared distributed and whole-grid reductions.
-    RuntimeFilumReduce,
+    RuntimeThreadReduce,
     /// Ordered whole-source prefix operations.
     RuntimeScan,
     /// Value duplication requested by the copy marker.
@@ -249,8 +249,10 @@ impl MirRuntimeAbi {
                 MirRuntimeAbiKind::HostIntegration,
                 false,
             ),
-            MirIntrinsic::SermoOpen | MirIntrinsic::SermoSetOpener | MirIntrinsic::Sermo(_) => (
-                MirRuntimeAbiFamily::RuntimeSermo,
+            MirIntrinsic::ChannelOpen
+            | MirIntrinsic::ChannelSetOpener
+            | MirIntrinsic::Channel(_) => (
+                MirRuntimeAbiFamily::RuntimeChannel,
                 MirRuntimeAbiKind::HostIntegration,
                 false,
             ),
@@ -259,8 +261,8 @@ impl MirRuntimeAbi {
                 MirRuntimeAbiKind::HostIntegration,
                 false,
             ),
-            MirIntrinsic::Cede => (
-                MirRuntimeAbiFamily::RuntimeCede,
+            MirIntrinsic::Suspend => (
+                MirRuntimeAbiFamily::RuntimeSuspend,
                 MirRuntimeAbiKind::HostIntegration,
                 false,
             ),
@@ -304,15 +306,15 @@ impl MirRuntimeAbi {
                 MirRuntimeAbiKind::CoreSemantics,
                 false,
             ),
-            MirIntrinsic::TensorLimes(_) => (
-                MirRuntimeAbiFamily::RuntimeTensorLimes,
+            MirIntrinsic::TensorEdgePolicy(_) => (
+                MirRuntimeAbiFamily::RuntimeTensorEdgePolicy,
                 MirRuntimeAbiKind::CoreSemantics,
                 false,
             ),
             // Collective arithmetic is core semantics, independently of which
             // reduction forms a particular planner or executor implements.
-            MirIntrinsic::FilumReduce(_) => (
-                MirRuntimeAbiFamily::RuntimeFilumReduce,
+            MirIntrinsic::ThreadReduce(_) => (
+                MirRuntimeAbiFamily::RuntimeThreadReduce,
                 MirRuntimeAbiKind::CoreSemantics,
                 false,
             ),

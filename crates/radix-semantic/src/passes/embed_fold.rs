@@ -19,7 +19,7 @@
 //! preservation does not disable embed materialization. Only HIR kinds, the supplied interner,
 //! and the returned diagnostic vector change; no files or processes are accessed.
 
-use crate::insere::{InsereFiles, InsereSource, octeti_literal_payload, textus_literal_payload};
+use crate::embed::{InsereFiles, InsereSource, octeti_literal_payload, textus_literal_payload};
 use crate::{SemanticError, SemanticErrorKind};
 use radix_hir::visit::{HirVisitorMut, walk_expr_mut};
 use radix_hir::{HirExpression, HirExpressionKind, HirLiteral, HirModule};

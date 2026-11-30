@@ -328,7 +328,7 @@ impl<'a> ValidatedMir<'a> {
             .flat_map(|block| &block.statements)
             .filter_map(|statement| match &statement.kind {
                 crate::MirStatementKind::RuntimeCall { call, .. }
-                    if matches!(&call.intrinsic, crate::MirIntrinsic::FilumReduce(op)
+                    if matches!(&call.intrinsic, crate::MirIntrinsic::ThreadReduce(op)
                         if op.form == crate::MirFilumForm::Grid) =>
                 {
                     Some(call)

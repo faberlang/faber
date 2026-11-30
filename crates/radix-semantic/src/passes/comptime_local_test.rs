@@ -15,7 +15,7 @@
 //! - ordering: a caller of a function that holds a local site waits for the
 //!   site, and a nested site runs before the site that contains it.
 
-use super::praefixum::{PraefixumSiteKind, evaluation_order, sites};
+use super::comptime::{PraefixumSiteKind, evaluation_order, sites};
 
 use crate::SemanticError;
 

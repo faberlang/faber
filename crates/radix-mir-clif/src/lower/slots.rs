@@ -251,7 +251,7 @@ impl FunctionLower<'_, '_> {
                 })?;
                 (Some(self.text_literal(text.as_bytes())?), Rep::Text)
             }
-            MirConstant::Octeti(bytes) => {
+            MirConstant::Bytes(bytes) => {
                 let list = self
                     .call_runtime(&abi::LIST_NEW, &[])?
                     .ok_or_else(|| Decline::new("octeti list"))?;

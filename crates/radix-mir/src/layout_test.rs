@@ -717,7 +717,7 @@ fn bounded_ascii_and_text_resolve_physical_byte_aggregates_with_length_member() 
         .expect("textus<magnitudo 16> layout fact");
     assert_eq!(
         text_layout.kind,
-        expected(MirAggregateFamily::BoundedTextus)
+        expected(MirAggregateFamily::BoundedString)
     );
     let ascii_layout = table
         .layout_for_type(MirType::semantic(ascii_ty))

@@ -95,13 +95,13 @@ fn lazy_cursor_generator(types: &mut TypeTable, interner: &mut Interner) -> (Mir
                         mir_text,
                     ),
                     runtime_statement(
-                        MirIntrinsic::Diagnostic(radix_mir::MirDiagnosticKind::Nota),
+                        MirIntrinsic::Diagnostic(radix_mir::MirDiagnosticKind::Print),
                         vec![MirOperand::Temp(radix_mir::MirTempId(0))],
                         MirType::semantic(types.primitive(Primitive::Void)),
                     ),
                     runtime_to(
                         radix_mir::MirPlace::temp(radix_mir::MirTempId(1)),
-                        MirIntrinsic::Cede,
+                        MirIntrinsic::Suspend,
                         vec![MirOperand::Place(radix_mir::MirPlace::local(MirLocalId(0)))],
                         mir_int,
                     ),
@@ -242,7 +242,7 @@ fn native_consumer(types: &mut TypeTable, interner: &mut Interner, mir_int: MirT
                         mir_text,
                     ),
                     runtime_statement(
-                        MirIntrinsic::Diagnostic(radix_mir::MirDiagnosticKind::Nota),
+                        MirIntrinsic::Diagnostic(radix_mir::MirDiagnosticKind::Print),
                         vec![MirOperand::Temp(radix_mir::MirTempId(0))],
                         mir_vacuum,
                     ),
@@ -285,7 +285,7 @@ fn native_consumer(types: &mut TypeTable, interner: &mut Interner, mir_int: MirT
             MirBlock {
                 id: MirBlockId(4),
                 statements: vec![runtime_statement(
-                    MirIntrinsic::Diagnostic(radix_mir::MirDiagnosticKind::Nota),
+                    MirIntrinsic::Diagnostic(radix_mir::MirDiagnosticKind::Print),
                     vec![MirOperand::Constant(MirConstant::String(done))],
                     mir_vacuum,
                 )],
@@ -401,7 +401,7 @@ fn machine_consumer(
                         mir_text,
                     ),
                     runtime_statement(
-                        MirIntrinsic::Diagnostic(radix_mir::MirDiagnosticKind::Nota),
+                        MirIntrinsic::Diagnostic(radix_mir::MirDiagnosticKind::Print),
                         vec![MirOperand::Temp(radix_mir::MirTempId(0))],
                         mir_vacuum,
                     ),
@@ -429,7 +429,7 @@ fn machine_consumer(
             MirBlock {
                 id: MirBlockId(3),
                 statements: vec![runtime_statement(
-                    MirIntrinsic::Diagnostic(radix_mir::MirDiagnosticKind::Nota),
+                    MirIntrinsic::Diagnostic(radix_mir::MirDiagnosticKind::Print),
                     vec![MirOperand::Constant(MirConstant::String(done))],
                     mir_vacuum,
                 )],

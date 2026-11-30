@@ -3,7 +3,7 @@
 //! Before body checking, `collect_ad_route_types` combines resolver-provided imported handlers
 //! with local HIR function annotations in `TypeChecker::ad_routes`; local entries win. Route
 //! symbols, definition identities, and payload types must use the checker's matching interner,
-//! resolver, and type table. Handler legality and route exports belong to `passes::ad_routes`,
+//! resolver, and type table. Handler legality and route exports belong to `passes::routes`,
 //! not this table: collection takes the first parameter and declared return type without
 //! revalidating the handler's shape.
 //!

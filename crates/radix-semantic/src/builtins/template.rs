@@ -284,5 +284,5 @@ pub fn inject_hir_item(
 
 // Focused tests cover conservative depth handling and member-name exclusion.
 #[cfg(test)]
-#[path = "forma_usage_budget_test.rs"]
+#[path = "template_usage_budget_test.rs"]
 mod forma_usage_budget_test;

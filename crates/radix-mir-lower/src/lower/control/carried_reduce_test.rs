@@ -202,7 +202,7 @@ fn carried_reduce_lowers_inline_fold_without_closure_and_releases_on_stop() {
                 MirStatementKind::RuntimeCall {
                     call:
                         MirRuntimeCall {
-                            intrinsic: MirIntrinsic::Sermo(radix_mir::MirSermoOp::ReleaseStorage), args, ..
+                            intrinsic: MirIntrinsic::Channel(radix_mir::MirSermoOp::ReleaseStorage), args, ..
                         },
                     ..
                 } => args.first(),

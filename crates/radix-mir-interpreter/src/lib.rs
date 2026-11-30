@@ -2795,7 +2795,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                 }
                 if matches!(
                     call.intrinsic,
-                    radix_mir::MirIntrinsic::Sermo(radix_mir::MirSermoOp::ReleaseStorage)
+                    radix_mir::MirIntrinsic::Channel(radix_mir::MirSermoOp::ReleaseStorage)
                 ) {
                     // This storage-cleanup fast path bypasses generic runtime-call dispatch;
                     // keep its effects visible in execution statistics as well.

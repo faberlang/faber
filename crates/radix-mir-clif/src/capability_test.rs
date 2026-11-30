@@ -785,7 +785,7 @@ fn clif_route_admits_builtin_edge_policies_and_refuses_custom_by_name() {
                     tensor,
                 ),
                 runtime_call(
-                    MirIntrinsic::TensorLimes(policy),
+                    MirIntrinsic::TensorEdgePolicy(policy),
                     vec![MirOperand::Place(MirPlace::local(MirLocalId(1)))],
                     tensor,
                 ),
@@ -1559,7 +1559,7 @@ fn sermo_inbound_cursor_is_capable_when_its_marker_result_is_unused() {
             kind: MirStatementKind::RuntimeCall {
                 destination: Some(destination),
                 call: MirRuntimeCall {
-                    intrinsic: MirIntrinsic::Sermo(MirSermoOp::Cursor {
+                    intrinsic: MirIntrinsic::Channel(MirSermoOp::Cursor {
                         frame: radix_hir::DefId(1),
                     }),
                     args: Vec::new(),
@@ -1608,7 +1608,7 @@ fn sermo_inbound_cursor_bound_then_iterated_is_refused() {
                 kind: MirStatementKind::RuntimeCall {
                     destination: Some(MirPlace::temp(MirTempId(0))),
                     call: MirRuntimeCall {
-                        intrinsic: MirIntrinsic::Sermo(MirSermoOp::Cursor {
+                        intrinsic: MirIntrinsic::Channel(MirSermoOp::Cursor {
                             frame: radix_hir::DefId(1),
                         }),
                         args: Vec::new(),
@@ -1633,7 +1633,7 @@ fn sermo_inbound_cursor_bound_then_iterated_is_refused() {
                 kind: MirStatementKind::RuntimeCall {
                     destination: Some(MirPlace::temp(MirTempId(1))),
                     call: MirRuntimeCall {
-                        intrinsic: MirIntrinsic::Sermo(MirSermoOp::DrainCursor),
+                        intrinsic: MirIntrinsic::Channel(MirSermoOp::DrainCursor),
                         args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
                         return_ty: array,
                     },
@@ -1860,7 +1860,7 @@ fn conversation_materialization_program(
         temps: Vec::new(),
         statements: vec![
             runtime_call(
-                MirIntrinsic::SermoOpen,
+                MirIntrinsic::ChannelOpen,
                 vec![MirOperand::Constant(MirConstant::String(Symbol(21)))],
                 handle,
             ),
@@ -1890,12 +1890,12 @@ fn sync_scalar_conversation_is_capable() {
         temps: Vec::new(),
         statements: vec![
             runtime_call(
-                MirIntrinsic::SermoOpen,
+                MirIntrinsic::ChannelOpen,
                 vec![MirOperand::Constant(MirConstant::String(Symbol(21)))],
                 handle,
             ),
             runtime_call(
-                MirIntrinsic::SermoSetOpener,
+                MirIntrinsic::ChannelSetOpener,
                 vec![
                     MirOperand::Place(MirPlace::local(MirLocalId(0))),
                     MirOperand::Constant(MirConstant::Int(1)),
@@ -1942,7 +1942,7 @@ fn conversation_release_storage_marker_is_capable_without_an_abi_row() {
         locals: vec![local(0, handle)],
         temps: Vec::new(),
         statements: vec![runtime_call(
-            MirIntrinsic::Sermo(MirSermoOp::ReleaseStorage),
+            MirIntrinsic::Channel(MirSermoOp::ReleaseStorage),
             vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
             vacuum,
         )],
@@ -1989,7 +1989,7 @@ fn received_frame_is_inside_the_subset() {
             // Admitted calls do not mask the unsupported resource-ID operation, and the
             // remaining gap stays in statement order.
             runtime_call(
-                MirIntrinsic::SermoOpen,
+                MirIntrinsic::ChannelOpen,
                 vec![MirOperand::Constant(MirConstant::String(Symbol(21)))],
                 handle,
             ),
@@ -1999,14 +1999,14 @@ fn received_frame_is_inside_the_subset() {
                 number,
             ),
             runtime_call(
-                MirIntrinsic::Sermo(MirSermoOp::Receive {
+                MirIntrinsic::Channel(MirSermoOp::Receive {
                     frame: radix_hir::DefId(9),
                 }),
                 vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
                 frame,
             ),
             runtime_call(
-                MirIntrinsic::Sermo(MirSermoOp::ResourceId),
+                MirIntrinsic::Channel(MirSermoOp::ResourceId),
                 vec![
                     MirOperand::Place(MirPlace::local(MirLocalId(0))),
                     MirOperand::Constant(MirConstant::String(Symbol(22))),
@@ -2042,22 +2042,22 @@ fn the_close_family_is_inside_the_subset() {
         temps: Vec::new(),
         statements: vec![
             runtime_call(
-                MirIntrinsic::SermoOpen,
+                MirIntrinsic::ChannelOpen,
                 vec![MirOperand::Constant(MirConstant::String(Symbol(21)))],
                 handle,
             ),
             runtime_call(
-                MirIntrinsic::Sermo(MirSermoOp::Close),
+                MirIntrinsic::Channel(MirSermoOp::Close),
                 vec![receiver.clone()],
                 bivalens,
             ),
             runtime_call(
-                MirIntrinsic::Sermo(MirSermoOp::CloseFailed),
+                MirIntrinsic::Channel(MirSermoOp::CloseFailed),
                 vec![receiver.clone()],
                 bivalens,
             ),
             runtime_call(
-                MirIntrinsic::Sermo(MirSermoOp::CloseError),
+                MirIntrinsic::Channel(MirSermoOp::CloseError),
                 vec![receiver],
                 text,
             ),
@@ -2093,27 +2093,27 @@ fn the_outbound_send_flush_and_finish_family_is_inside_the_subset() {
         temps: Vec::new(),
         statements: vec![
             runtime_call(
-                MirIntrinsic::SermoOpen,
+                MirIntrinsic::ChannelOpen,
                 vec![MirOperand::Constant(MirConstant::String(Symbol(21)))],
                 handle,
             ),
             runtime_call(
-                MirIntrinsic::Sermo(MirSermoOp::ViewMeus),
+                MirIntrinsic::Channel(MirSermoOp::SendView),
                 vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
                 view,
             ),
             runtime_call(
-                MirIntrinsic::Sermo(MirSermoOp::Send),
+                MirIntrinsic::Channel(MirSermoOp::Send),
                 vec![receiver.clone(), MirOperand::Constant(MirConstant::Int(3))],
                 vacuum,
             ),
             runtime_call(
-                MirIntrinsic::Sermo(MirSermoOp::Flush),
+                MirIntrinsic::Channel(MirSermoOp::Flush),
                 vec![receiver.clone()],
                 vacuum,
             ),
             runtime_call(
-                MirIntrinsic::Sermo(MirSermoOp::Finish),
+                MirIntrinsic::Channel(MirSermoOp::Finish),
                 vec![receiver],
                 status,
             ),
@@ -2147,17 +2147,17 @@ fn the_inbound_finish_uses_the_shared_finish_capability() {
         temps: Vec::new(),
         statements: vec![
             runtime_call(
-                MirIntrinsic::SermoOpen,
+                MirIntrinsic::ChannelOpen,
                 vec![MirOperand::Constant(MirConstant::String(Symbol(21)))],
                 handle,
             ),
             runtime_call(
-                MirIntrinsic::Sermo(MirSermoOp::ViewTuus),
+                MirIntrinsic::Channel(MirSermoOp::ReceiveView),
                 vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
                 view,
             ),
             runtime_call(
-                MirIntrinsic::Sermo(MirSermoOp::Finish),
+                MirIntrinsic::Channel(MirSermoOp::Finish),
                 vec![MirOperand::Place(MirPlace::local(MirLocalId(1)))],
                 status,
             ),
@@ -2236,7 +2236,7 @@ fn conversation_scalar_and_open_data_materializations_are_capable() {
             temps: Vec::new(),
             statements: vec![
                 runtime_call(
-                    MirIntrinsic::SermoOpen,
+                    MirIntrinsic::ChannelOpen,
                     vec![MirOperand::Constant(MirConstant::String(Symbol(21)))],
                     handle,
                 ),
@@ -2345,7 +2345,7 @@ fn b64_u64_bitcasts_and_wide_consumers_are_capable() {
                 span: sample_span(),
             },
             runtime_call(
-                MirIntrinsic::Diagnostic(MirDiagnosticKind::Nota),
+                MirIntrinsic::Diagnostic(MirDiagnosticKind::Print),
                 vec![MirOperand::Temp(MirTempId(0))],
                 vacuum,
             ),
@@ -2893,7 +2893,7 @@ fn only_unique_synchronous_acyclic_literal_yields_can_be_materialized_eagerly() 
             kind: MirStatementKind::RuntimeCall {
                 destination: None,
                 call: MirRuntimeCall {
-                    intrinsic: MirIntrinsic::Cede,
+                    intrinsic: MirIntrinsic::Suspend,
                     args: vec![MirOperand::Constant(MirConstant::Int(7))],
                     return_ty: vacuum,
                 },

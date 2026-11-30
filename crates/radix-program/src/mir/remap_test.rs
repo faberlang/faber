@@ -52,7 +52,7 @@ fn reduction_declaration_symbols_keep_their_text_after_module_merge() {
     target.intern("third-entry-symbol");
     let types = TypeTable::new();
     let mut call = MirRuntimeCall {
-        intrinsic: MirIntrinsic::FilumReduce(MirFilumReduceOp {
+        intrinsic: MirIntrinsic::ThreadReduce(MirFilumReduceOp {
             op: radix_mir::MirReduceOp::Sum,
             form: radix_mir::MirFilumForm::Declared,
             term_ty: radix_mir::MirType::semantic(radix_types::TypeId(0)),
@@ -83,7 +83,7 @@ fn reduction_declaration_symbols_keep_their_text_after_module_merge() {
         return_ty: MirType::semantic(types.primitive(Primitive::Int)),
     };
     remap_runtime_call_text_symbols(&mut call, &source, &mut target);
-    let MirIntrinsic::FilumReduce(reduction) = call.intrinsic else {
+    let MirIntrinsic::ThreadReduce(reduction) = call.intrinsic else {
         panic!("reduction identity changed")
     };
     let reduction_binder = reduction.filum_binder.expect("reduction binder name");

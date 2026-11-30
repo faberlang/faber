@@ -576,7 +576,7 @@ fn cede_non_promissum_rejected() {
                             projections: vec![],
                         }),
                         call: MirRuntimeCall {
-                            intrinsic: MirIntrinsic::Cede,
+                            intrinsic: MirIntrinsic::Suspend,
                             args: vec![MirOperand::Place(MirPlace {
                                 base: MirPlaceBase::Local(MirLocalId(0)),
                                 projections: vec![],

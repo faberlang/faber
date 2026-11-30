@@ -387,7 +387,7 @@ impl FunctionBuilder<'_> {
                         .and_then(|n| i64::try_from(n).ok())
                 })
                 .collect(),
-            _ => match radix_semantic::figura::i64s_from_literal_index(shape, self.types) {
+            _ => match radix_semantic::shape::i64s_from_literal_index(shape, self.types) {
                 Some(literal) => literal.into_iter().map(Some).collect(),
                 // WHY: a non-tuple symbolic shape states no rank; the index list does.
                 None => vec![None; elements.len()],
@@ -752,7 +752,7 @@ impl FunctionBuilder<'_> {
                         .and_then(|n| i64::try_from(n).ok())
                 })
                 .collect(),
-            _ => match radix_semantic::figura::i64s_from_literal_index(shape, self.types) {
+            _ => match radix_semantic::shape::i64s_from_literal_index(shape, self.types) {
                 Some(literal) => literal.into_iter().map(Some).collect(),
                 None => Vec::new(),
             },

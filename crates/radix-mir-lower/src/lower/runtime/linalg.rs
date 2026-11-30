@@ -46,7 +46,7 @@ impl FunctionBuilder<'_> {
                         return None;
                     }
                     let op = match method {
-                        VectorMethodKind::Crea => MirVectorOp::Crea,
+                        VectorMethodKind::Crea => MirVectorOp::Create,
                         VectorMethodKind::Longitudo => MirVectorOp::Count,
                         VectorMethodKind::Norm => MirVectorOp::Norm,
                         _ => MirVectorOp::Normalized,

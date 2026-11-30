@@ -778,7 +778,7 @@ impl Validator<'_, '_> {
                         layout.family,
                         MirAggregateFamily::BoundedArray
                             | MirAggregateFamily::BoundedAscii
-                            | MirAggregateFamily::BoundedTextus
+                            | MirAggregateFamily::BoundedString
                             | MirAggregateFamily::Words
                     ) =>
             {
@@ -1292,7 +1292,7 @@ impl Validator<'_, '_> {
             MirConstant::Bool(_) => self.primitive(Primitive::Bool),
             MirConstant::Nil => self.primitive(Primitive::None),
             MirConstant::Unit => self.primitive(Primitive::Void),
-            MirConstant::Octeti(_) => self.primitive(Primitive::Bytes),
+            MirConstant::Bytes(_) => self.primitive(Primitive::Bytes),
             MirConstant::Regex { .. } => self.primitive(Primitive::Regex),
             MirConstant::Function(_) => self.primitive(Primitive::Unknown),
             // An exact bignum constant is the unbounded integer; the sized

@@ -12,7 +12,7 @@
 //! - a block-level `fixum … =` stays a local, never a module constant.
 
 use crate::PassConfig;
-use crate::insere::{InsereFiles, InsereSource};
+use crate::embed::{InsereFiles, InsereSource};
 use crate::test_support::{analyze_source_la, analyze_source_with_config_la};
 use radix_hir::{HirConst, HirExpressionKind, HirItemKind, HirLiteral};
 use radix_target::Target;

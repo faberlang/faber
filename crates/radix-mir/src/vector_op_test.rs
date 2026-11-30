@@ -23,7 +23,7 @@ fn ops() -> Vec<MirVectorOp> {
         MirVectorOp::Cross,
         MirVectorOp::Norm,
         MirVectorOp::Normalized,
-        MirVectorOp::Crea,
+        MirVectorOp::Create,
         MirVectorOp::Swizzle(vec![2, 1, 0]),
     ]
 }

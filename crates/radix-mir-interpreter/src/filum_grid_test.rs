@@ -181,7 +181,7 @@ fn run_grouped(
         key_function_id,
     )));
     let call = MirRuntimeCall {
-        intrinsic: MirIntrinsic::FilumReduce(filum),
+        intrinsic: MirIntrinsic::ThreadReduce(filum),
         args,
         return_ty: result_tensor_ty,
     };
@@ -259,7 +259,7 @@ fn run_ungrouped_with_op(
         args.push(MirOperand::Constant(radix_mir::MirConstant::Int(extent)));
     }
     let call = MirRuntimeCall {
-        intrinsic: MirIntrinsic::FilumReduce(filum),
+        intrinsic: MirIntrinsic::ThreadReduce(filum),
         args,
         return_ty: result_ty,
     };
@@ -455,7 +455,7 @@ fn flat_nested_host_sum_invokes_the_term_helper_and_accumulates_exactly() {
         group: None,
     };
     let call = MirRuntimeCall {
-        intrinsic: MirIntrinsic::FilumReduce(filum),
+        intrinsic: MirIntrinsic::ThreadReduce(filum),
         args: vec![
             MirOperand::Value(MirValueId(0)),
             MirOperand::Constant(radix_mir::MirConstant::Function(MirFunctionId(1))),

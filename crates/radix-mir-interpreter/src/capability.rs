@@ -77,23 +77,23 @@ pub fn runner_dispatch_status(family: MirRuntimeAbiFamily) -> RunnerDispatchStat
         | MirRuntimeAbiFamily::RuntimeCollection
         | MirRuntimeAbiFamily::RuntimePanic
         | MirRuntimeAbiFamily::RuntimeReadLine
-        | MirRuntimeAbiFamily::RuntimeCede
+        | MirRuntimeAbiFamily::RuntimeSuspend
         | MirRuntimeAbiFamily::RuntimeEligibilityScope
         | MirRuntimeAbiFamily::RuntimeDeviceBlock
         | MirRuntimeAbiFamily::RuntimeCursorStream
-        | MirRuntimeAbiFamily::RuntimeSermo
+        | MirRuntimeAbiFamily::RuntimeChannel
         | MirRuntimeAbiFamily::RuntimeGradient
         | MirRuntimeAbiFamily::RuntimeTypeCheck
         | MirRuntimeAbiFamily::RuntimeTensorShapeCheck
         | MirRuntimeAbiFamily::RuntimeTensorShapeSize
-        | MirRuntimeAbiFamily::RuntimeTensorLimes
+        | MirRuntimeAbiFamily::RuntimeTensorEdgePolicy
         | MirRuntimeAbiFamily::RuntimeDuplicate
         | MirRuntimeAbiFamily::RuntimeTensorLift
         | MirRuntimeAbiFamily::RuntimePow
         | MirRuntimeAbiFamily::RuntimeScan => RunnerDispatchStatus::Implement,
         MirRuntimeAbiFamily::RuntimeProvider => RunnerDispatchStatus::HostDelegate,
         // Device-only operations and unexpanded vector operations are not host-script work.
-        MirRuntimeAbiFamily::RuntimeFilumReduce
+        MirRuntimeAbiFamily::RuntimeThreadReduce
         | MirRuntimeAbiFamily::RuntimeVectorOp
         | MirRuntimeAbiFamily::RuntimeAtomic
         | MirRuntimeAbiFamily::RuntimeGpuBuiltin => RunnerDispatchStatus::IntentionalReject,
@@ -298,19 +298,19 @@ fn classify_intrinsic(
     let shape = match family {
         // Keep these shape labels aligned with runtime refusal text so consumers can group
         // preflight and execution failures without depending on their source locations.
-        MirRuntimeAbiFamily::RuntimeCede => "intrinsic Cede",
+        MirRuntimeAbiFamily::RuntimeSuspend => "intrinsic Cede",
         MirRuntimeAbiFamily::RuntimeCursorStream => "intrinsic CursorStream",
-        MirRuntimeAbiFamily::RuntimeSermo => "intrinsic Sermo",
+        MirRuntimeAbiFamily::RuntimeChannel => "intrinsic Sermo",
         MirRuntimeAbiFamily::RuntimeAtomic => "intrinsic Atomic",
         MirRuntimeAbiFamily::RuntimeGpuBuiltin => "intrinsic GpuBuiltin",
-        MirRuntimeAbiFamily::RuntimeFilumReduce => "intrinsic FilumReduce",
+        MirRuntimeAbiFamily::RuntimeThreadReduce => "intrinsic FilumReduce",
         _ => "intrinsic",
     };
     let gap = if matches!(
         family,
         MirRuntimeAbiFamily::RuntimeAtomic
             | MirRuntimeAbiFamily::RuntimeGpuBuiltin
-            | MirRuntimeAbiFamily::RuntimeFilumReduce
+            | MirRuntimeAbiFamily::RuntimeThreadReduce
     ) {
         // These operations require device execution rather than a host-script implementation.
         CapabilityGap::TargetPolicyRejection {

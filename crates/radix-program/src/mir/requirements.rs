@@ -132,7 +132,7 @@ pub(super) fn collect_runtime_call_requirement(
     requirements: &mut BTreeSet<String>,
 ) {
     match &call.intrinsic {
-        MirIntrinsic::Diagnostic(MirDiagnosticKind::Mone) => {
+        MirIntrinsic::Diagnostic(MirDiagnosticKind::Warn) => {
             requirements.insert("host:stderr".to_owned());
         }
         MirIntrinsic::Diagnostic(_) => {
@@ -165,10 +165,10 @@ pub(super) fn collect_runtime_call_requirement(
         | MirIntrinsic::Complex(_)
         | MirIntrinsic::Panic
         | MirIntrinsic::Abort
-        | MirIntrinsic::SermoOpen
-        | MirIntrinsic::SermoSetOpener
-        | MirIntrinsic::Sermo(_)
-        | MirIntrinsic::Cede
+        | MirIntrinsic::ChannelOpen
+        | MirIntrinsic::ChannelSetOpener
+        | MirIntrinsic::Channel(_)
+        | MirIntrinsic::Suspend
         | MirIntrinsic::DeviceBlock(_)
         | MirIntrinsic::EligibilityScope(_)
         | MirIntrinsic::GpuBuiltin(_)
@@ -176,8 +176,8 @@ pub(super) fn collect_runtime_call_requirement(
         | MirIntrinsic::TypeCheck(_)
         | MirIntrinsic::TensorShapeCheck(_)
         | MirIntrinsic::TensorShapeSize(_)
-        | MirIntrinsic::TensorLimes(_)
-        | MirIntrinsic::FilumReduce(_)
+        | MirIntrinsic::TensorEdgePolicy(_)
+        | MirIntrinsic::ThreadReduce(_)
         | MirIntrinsic::Scan(_)
         | MirIntrinsic::TensorLift(_)
         | MirIntrinsic::Pow

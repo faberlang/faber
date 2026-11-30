@@ -12,7 +12,7 @@
 //! - driver rejections surface at a block-level embed too;
 //! - no `Insere` node survives analysis.
 
-use crate::insere::{InsereFiles, InsereRejection, InsereSource};
+use crate::embed::{InsereFiles, InsereRejection, InsereSource};
 use crate::test_support::{analyze_source_with_config_la, issue};
 use crate::{PassConfig, SemanticErrorKind};
 use radix_hir::visit::{HirVisitor, walk_expr};

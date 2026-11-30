@@ -15,7 +15,7 @@
 //! evaluator can also leave deferred or opaque values. No files are read and
 //! no build-time code or external process is executed here.
 
-use super::statica;
+use super::statics;
 use crate::{Resolver, SemanticError, TypeTable};
 use handroll::FxHashSet;
 use radix_hir::visit::{HirVisitor, walk_local, walk_program};
@@ -27,7 +27,7 @@ use radix_lexer::Interner;
 /// Check marked local constants without rewriting the caller's HIR.
 ///
 /// HIR, presentation, types, interner, and resolver must come from one analysis.
-/// Call only after successful typing and `statica::fold_with_imports`: module
+/// Call only after successful typing and `statics::fold_with_imports`: module
 /// constants copied into scratch must already be valid so new diagnostics can
 /// be attributed to locals. Presentation marks declarations by `DefId`, not by
 /// initializer shape; an empty mark list or no matching locals returns no errors.
@@ -84,7 +84,7 @@ pub fn check(
     }
     // New item IDs must not collide with any original expression ID, while
     // definition IDs stay unchanged so local-to-local references still resolve.
-    let mut next_id = statica::max_hir_id(hir) + 1;
+    let mut next_id = statics::max_hir_id(hir) + 1;
     for local in collector.found {
         let (Some(init), Some(ty)) = (local.init, local.ty) else {
             continue;
@@ -109,7 +109,7 @@ pub fn check(
         next_id += 1;
     }
 
-    statica::fold_with_imports(&mut scratch, types, interner, resolver)
+    statics::fold_with_imports(&mut scratch, types, interner, resolver)
 }
 
 /// Collect owned copies of marked locals across functions, methods, and entry.

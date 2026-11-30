@@ -1642,7 +1642,7 @@ impl Lowerer<'_> {
         // sized `numerus`/`fractus` width markers — not generic type parameters.
         if matches!(prim, Primitive::Instant) {
             let mut messages = Vec::new();
-            let ty = crate::instans_precision::lower_sized_instans(
+            let ty = crate::instant_precision::lower_sized_instans(
                 &type_params,
                 self.interner,
                 self.types,
@@ -2389,7 +2389,7 @@ impl Lowerer<'_> {
             },
             ShapeExpr::Lift(expr) => self.lower_figura_lift(expr),
             ShapeExpr::Range(range) => {
-                let (min, max, inclusive) = crate::figura::resolve_shape_length_range(range)?;
+                let (min, max, inclusive) = crate::shape::resolve_shape_length_range(range)?;
                 Ok(self.types.intern_index(IndexExpr::LengthRange {
                     min,
                     max,
@@ -2402,7 +2402,7 @@ impl Lowerer<'_> {
             ShapeExpr::Divide(value, divisor) => {
                 let numerator = self.lower_figura_expr(value)?;
                 divide_index_exact(self.types, numerator, *divisor)
-                    .map_err(crate::figura::figura_arithmetic_error_message)
+                    .map_err(crate::shape::figura_arithmetic_error_message)
             }
             ShapeExpr::Tuple(dims) => {
                 let lowered = dims
@@ -2437,7 +2437,7 @@ impl Lowerer<'_> {
             radix_syntax::LiftExtent::Name(ident) => ShapeExpr::Var(ident.clone()),
             radix_syntax::LiftExtent::Paren(term) => (**term).clone(),
             radix_syntax::LiftExtent::Negative { .. } => return Err(FIGURA_LIFT_PRIMARY_MSG),
-            radix_syntax::LiftExtent::Shape(_) => return Err(crate::figura::FIGURA_LIFT_SHAPE_MSG),
+            radix_syntax::LiftExtent::Shape(_) => return Err(crate::shape::FIGURA_LIFT_SHAPE_MSG),
         };
         self.figura_lift_nesting += 1;
         let lowered = self.lower_figura_expr(&figura);
@@ -2453,13 +2453,13 @@ impl Lowerer<'_> {
     /// later addition; division remains a separate exact-arithmetic boundary.
     fn lower_figura_affine_expr(&mut self, figura: &ShapeExpr) -> Result<IndexId, &'static str> {
         let mut offset = 0i128;
-        let base_expr = crate::figura::flatten_figura_affine(figura, &mut offset)
-            .map_err(crate::figura::figura_arithmetic_error_message)?;
+        let base_expr = crate::shape::flatten_figura_affine(figura, &mut offset)
+            .map_err(crate::shape::figura_arithmetic_error_message)?;
         let base = self.lower_figura_expr(base_expr)?;
         let term = compose_index_affine_constant(self.types, base, offset)
-            .map_err(crate::figura::figura_arithmetic_error_message)?;
+            .map_err(crate::shape::figura_arithmetic_error_message)?;
         match evaluate_index_dimension(term, self.types)
-            .map_err(crate::figura::figura_arithmetic_error_message)?
+            .map_err(crate::shape::figura_arithmetic_error_message)?
         {
             Some(value) => Ok(self.types.intern_index(IndexExpr::Literal(value))),
             None => Ok(term),

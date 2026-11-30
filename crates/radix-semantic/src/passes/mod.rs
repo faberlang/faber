@@ -51,8 +51,6 @@
 //! before source emission or MIR lowering; warning-only findings are not semantic
 //! failure unless an outer policy promotes them.
 
-/// Validate parsed route handlers and extract portable HIR route exports.
-pub mod ad_routes;
 /// Lift admitted capture-free AIR callbacks into synthetic HIR functions.
 pub mod air_closure_lift;
 /// Admit concrete AIR functions to the pure HIR subset after AIR rewrites.
@@ -85,6 +83,8 @@ pub mod companion_predeclare;
 pub mod companion_signature;
 /// Measure structural HIR complexity against advisory per-function budgets.
 pub mod complexity;
+/// Check build-time-initializer eligibility and dependencies without executing bodies.
+pub mod comptime;
 /// Compute shared typed pattern-matrix coverage without emitting diagnostics.
 pub(crate) mod coverage;
 /// Respell decimal-typed integer literals after successful typechecking.
@@ -95,6 +95,8 @@ pub mod definite_assignment;
 pub mod device_helpers;
 /// Discover and validate device regions and summarize their boundary requirements.
 pub mod device_region;
+/// Replace typed embeds with driver-supplied contents rather than reading files.
+pub mod embed_fold;
 /// Check typed match coverage and provide coverage queries for return analysis.
 pub mod exhaustive;
 /// Fold literal-only float trees with one exact rounding at the selected width.
@@ -107,8 +109,6 @@ pub mod import_path;
 pub mod import_seam;
 /// Qualify target-native HIR imports against a selected compilation target.
 pub mod import_target;
-/// Replace typed embeds with driver-supplied contents rather than reading files.
-pub mod insere_fold;
 /// Infer device-eligibility evidence for helpers without changing authored kernel roles.
 pub mod kernel_eligibility;
 /// Check host-free kernel bodies and kernel/host calls, independently of target support.
@@ -130,23 +130,23 @@ pub mod ledger_gate;
 /// Diagnose HIR uses, mutation, lexical shadowing, reachability, and style heuristics.
 pub mod lint;
 /// Restrict context-sensitive uses of directly recognized live cursors.
-pub mod live_tuus_cursor_escape;
+pub mod live_receive_cursor_escape;
 /// Validate marked local constant initializers through a disposable module fold.
 pub mod local_constants;
 /// Infer local receiver-writing methods for initialization checks and lint advice.
 mod method_receiver_mutation;
 /// Materialize concrete instances of float-generic host functions before qualification.
 pub mod numeric_specialize;
-/// Check build-time-initializer eligibility and dependencies without executing bodies.
-pub mod praefixum;
 /// Materialize lockstep tensor reductions as indexed single-source reductions at qualification.
 pub mod reduction_lockstep_desugar;
 /// Resolve AST names, scopes, transfer placement, and declaration types before lowering.
 pub mod resolve;
 /// Reject fallthrough in value-returning HIR functions, methods, and typed closures.
 pub mod return_path;
+/// Validate parsed route handlers and extract portable HIR route exports.
+pub mod routes;
 /// Validate and fold module constants with optional imported constant values.
-pub mod statica;
+pub mod statics;
 /// Require storage/coordinate evidence for independent iteration lanes.
 pub(crate) mod thread_independence;
 /// Infer and verify HIR types, normalize eligible forms, and record typed obligations.
@@ -341,16 +341,16 @@ mod device_helpers_test;
 mod import_path_test;
 
 #[cfg(test)]
-#[path = "itera_binder_test.rs"]
-mod itera_binder_test;
+#[path = "for_binder_test.rs"]
+mod for_binder_test;
 
 #[cfg(test)]
-#[path = "itera_binder_mutability_test.rs"]
-mod itera_binder_mutability_test;
+#[path = "for_binder_mutability_test.rs"]
+mod for_binder_mutability_test;
 
 #[cfg(test)]
-#[path = "typecheck/iuncta_hole_test.rs"]
-mod iuncta_hole_test;
+#[path = "typecheck/tuple_hole_test.rs"]
+mod tuple_hole_test;
 
 #[cfg(test)]
 #[path = "kernel_eligibility_test.rs"]
@@ -385,8 +385,8 @@ mod perf_family_scope_test;
 mod kernel_tier_test;
 
 #[cfg(test)]
-#[path = "nucleum_head_test.rs"]
-mod nucleum_head_test;
+#[path = "kernel_head_test.rs"]
+mod kernel_head_test;
 
 #[cfg(test)]
 #[path = "kernel_namespace_test.rs"]
@@ -455,16 +455,16 @@ mod schema_resolve_test;
 mod typecheck_test;
 
 #[cfg(test)]
-#[path = "typecheck/iuncta_label_test.rs"]
-mod iuncta_label_test;
+#[path = "typecheck/tuple_label_test.rs"]
+mod tuple_label_test;
 
 #[cfg(test)]
-#[path = "typecheck/ratio_test.rs"]
-mod ratio_test;
+#[path = "typecheck/record_test.rs"]
+mod record_test;
 
 #[cfg(test)]
-#[path = "typecheck/ratio_hole_test.rs"]
-mod ratio_hole_test;
+#[path = "typecheck/record_hole_test.rs"]
+mod record_hole_test;
 
 #[cfg(test)]
 #[path = "ledger_gate_test.rs"]
@@ -479,13 +479,13 @@ mod local_constants_test;
 mod module_constant_test;
 
 #[cfg(test)]
-#[path = "praefixum_local_test.rs"]
+#[path = "comptime_local_test.rs"]
 mod praefixum_local_test;
 #[cfg(test)]
-#[path = "praefixum_test.rs"]
+#[path = "comptime_test.rs"]
 mod praefixum_test;
 #[cfg(test)]
-#[path = "statica_test.rs"]
+#[path = "statics_test.rs"]
 mod statica_test;
 #[cfg(test)]
 #[path = "sum_disambiguation_test.rs"]

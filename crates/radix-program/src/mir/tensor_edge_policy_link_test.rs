@@ -72,7 +72,7 @@ fn limes_policy(function: &radix_mir::MirFunction) -> Option<MirEdgePolicy> {
                 return None;
             };
             match &call.intrinsic {
-                MirIntrinsic::TensorLimes(policy) => Some(policy.clone()),
+                MirIntrinsic::TensorEdgePolicy(policy) => Some(policy.clone()),
                 _ => None,
             }
         })
@@ -125,7 +125,7 @@ fn imported_generic_limes_resolves_builtin_and_custom_policy_before_mir_validati
                     matches!(
                         &statement.kind,
                         MirStatementKind::RuntimeCall { call, .. }
-                            if matches!(&call.intrinsic, MirIntrinsic::TensorLimes(MirEdgePolicy::Custom { .. }))
+                            if matches!(&call.intrinsic, MirIntrinsic::TensorEdgePolicy(MirEdgePolicy::Custom { .. }))
                     )
                 }),
                 "the concrete clone must not retain the generic Clamp placeholder"

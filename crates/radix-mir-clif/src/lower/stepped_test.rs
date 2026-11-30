@@ -283,7 +283,7 @@ fn int(value: i64) -> MirOperand {
 
 fn nota(operand: MirOperand, vacuum: MirType) -> MirStatement {
     runtime(
-        MirIntrinsic::Diagnostic(MirDiagnosticKind::Nota),
+        MirIntrinsic::Diagnostic(MirDiagnosticKind::Print),
         vec![operand],
         None,
         vacuum,
@@ -310,7 +310,7 @@ fn generator(types: &TypeTable, bounded: bool) -> MirFunction {
         ),
         nota(MirOperand::Temp(MirTempId(0)), vacuum),
         runtime(
-            MirIntrinsic::Cede,
+            MirIntrinsic::Suspend,
             vec![place_local(0)],
             Some(MirPlace::temp(MirTempId(1))),
             number,
@@ -675,7 +675,7 @@ fn evens(types: &mut TypeTable) -> MirFunction {
         block(
             3,
             vec![runtime(
-                MirIntrinsic::Cede,
+                MirIntrinsic::Suspend,
                 vec![place_local(1)],
                 Some(MirPlace::temp(MirTempId(5))),
                 number,

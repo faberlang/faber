@@ -498,7 +498,7 @@ impl radix_mir::visit::MirVisitor for TermCollector {
     fn visit_runtime_call(&mut self, call: &MirRuntimeCall) {
         if matches!(
             &call.intrinsic,
-            MirIntrinsic::FilumReduce(_) | MirIntrinsic::Scan(_)
+            MirIntrinsic::ThreadReduce(_) | MirIntrinsic::Scan(_)
         ) {
             for operand in &call.args {
                 if let radix_mir::MirOperand::Constant(MirConstant::Function(id)) = operand
@@ -2637,7 +2637,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             MirIntrinsic::Convert(conversion) => {
                 self.lower_convert(destination, conversion, &call.args)
             }
-            MirIntrinsic::FilumReduce(op) => self.lower_thread_reduce(destination, op, &call.args),
+            MirIntrinsic::ThreadReduce(op) => self.lower_thread_reduce(destination, op, &call.args),
             MirIntrinsic::Scan(op) => self.lower_sum_scan(destination, op, &call.args),
             MirIntrinsic::Panic | MirIntrinsic::Abort if destination.is_none() => {
                 // The panic ends the lane through its site; the rest of the
@@ -4796,7 +4796,7 @@ fn helper_tensor_bindings(
             }
             continue;
         }
-        let MirIntrinsic::FilumReduce(op) = &call.intrinsic else {
+        let MirIntrinsic::ThreadReduce(op) = &call.intrinsic else {
             continue;
         };
         let args = &call.args;
@@ -4879,7 +4879,7 @@ fn bulk_result_targets(
                 destination: Some(destination),
                 call:
                     MirRuntimeCall {
-                        intrinsic: MirIntrinsic::FilumReduce(op),
+                        intrinsic: MirIntrinsic::ThreadReduce(op),
                         ..
                     },
             } if op.group.is_some() && destination.projections.is_empty() => {

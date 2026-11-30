@@ -94,19 +94,19 @@ pub struct MirStructLayout {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StructLayoutRefusal {
     /// The type is not a `genus` (`Type::Struct`).
-    NotAGenus,
+    NotAClass,
     /// The genus has no recorded field facts or a declared field has no type.
     UnknownFields,
     /// The genus is opaque (runtime-owned), not a plain data record.
-    OpaqueGenus,
+    OpaqueClass,
     /// A genus with no instance fields, or a structural record with no leaves.
-    EmptyGenus,
+    EmptyClass,
     /// A scalar boolean has no admitted record-field encoding here.
     Bool,
     /// A double-precision field is outside the admitted record scalar set.
     F64,
     /// A nested class expansion revisited a class already on the recursion stack.
-    NestedGenus,
+    NestedClass,
     /// A genus whose declared size/type parameters are not bound by the parameter's own
     /// application, a generic type parameter, or a `Type::Applied` without a nominal class base.
     Generic,
@@ -147,13 +147,13 @@ impl StructLayoutRefusal {
     #[must_use]
     pub fn identifier(self) -> &'static str {
         match self {
-            Self::NotAGenus => "not_a_genus",
+            Self::NotAClass => "not_a_genus",
             Self::UnknownFields => "unknown_fields",
-            Self::OpaqueGenus => "opaque_genus",
-            Self::EmptyGenus => "empty_genus",
+            Self::OpaqueClass => "opaque_genus",
+            Self::EmptyClass => "empty_genus",
             Self::Bool => "bool",
             Self::F64 => "f64",
-            Self::NestedGenus => "nested_genus",
+            Self::NestedClass => "nested_genus",
             Self::Generic => "generic",
             Self::Tuple => "tuple",
             Self::Record => "record",
@@ -176,13 +176,13 @@ impl StructLayoutRefusal {
     #[must_use]
     pub fn reason(self) -> &'static str {
         match self {
-            Self::NotAGenus => "not a genus",
+            Self::NotAClass => "not a genus",
             Self::UnknownFields => "genus field facts are missing",
-            Self::OpaqueGenus => "opaque genus",
-            Self::EmptyGenus => "empty genus",
+            Self::OpaqueClass => "opaque genus",
+            Self::EmptyClass => "empty genus",
             Self::Bool => "bool field",
             Self::F64 => "f64 field",
-            Self::NestedGenus => "nested genus field",
+            Self::NestedClass => "nested genus field",
             Self::Generic => "generic field or genus",
             Self::Tuple => "tuple field",
             Self::Record => "record field",
@@ -330,16 +330,16 @@ fn resolve_struct_layout_inner(
             Type::Record(_) if selected.is_none() => {
                 return resolve_record_layout(ty, ctx, visiting);
             }
-            Type::Record(_) => return Err(StructLayoutRefusal::NotAGenus),
+            Type::Record(_) => return Err(StructLayoutRefusal::NotAClass),
             Type::Applied(_, _) | Type::Param(_) => return Err(StructLayoutRefusal::Generic),
-            _ => return Err(StructLayoutRefusal::NotAGenus),
+            _ => return Err(StructLayoutRefusal::NotAClass),
         },
     };
     if visiting.contains(&def_id) {
-        return Err(StructLayoutRefusal::NestedGenus);
+        return Err(StructLayoutRefusal::NestedClass);
     }
     if ctx.opaque_structs.contains(&def_id) {
-        return Err(StructLayoutRefusal::OpaqueGenus);
+        return Err(StructLayoutRefusal::OpaqueClass);
     }
     let instantiated_fields = application
         .map(|applied| {
@@ -362,7 +362,7 @@ fn resolve_struct_layout_inner(
         return Err(StructLayoutRefusal::UnknownFields);
     };
     if order.is_empty() {
-        return Err(StructLayoutRefusal::EmptyGenus);
+        return Err(StructLayoutRefusal::EmptyClass);
     }
     let chosen: Vec<Symbol> = match selected {
         Some(wanted) => order
@@ -373,7 +373,7 @@ fn resolve_struct_layout_inner(
         None => order.clone(),
     };
     if chosen.is_empty() {
-        return Err(StructLayoutRefusal::EmptyGenus);
+        return Err(StructLayoutRefusal::EmptyClass);
     }
     visiting.push(def_id);
     let resolved = (|| {
@@ -467,7 +467,7 @@ fn record_field_specs(
         return Err(StructLayoutRefusal::RecordSchema);
     };
     if fields.is_empty() {
-        return Err(StructLayoutRefusal::EmptyGenus);
+        return Err(StructLayoutRefusal::EmptyClass);
     }
     let mut ordered: Vec<_> = fields.iter().collect();
     ordered.sort_by_key(|(label, _)| interner.resolve(**label));
@@ -481,7 +481,7 @@ fn record_field_specs(
             .map(|at| start + at)
         else {
             // Only an empty nested record produces no leaves.
-            return Err(StructLayoutRefusal::EmptyGenus);
+            return Err(StructLayoutRefusal::EmptyClass);
         };
         let mut end = begin + 1;
         while end < leaves.len() && leaves[end].key.path[depth] == *label {

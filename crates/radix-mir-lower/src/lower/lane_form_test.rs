@@ -307,7 +307,7 @@ fn coalesce_route_refuses_carried_fields_and_specializes_without_them() {
         .flat_map(|block| &block.statements)
         .find_map(|stmt| match &stmt.kind {
             MirStatementKind::RuntimeCall { call, .. } => match &call.intrinsic {
-                MirIntrinsic::FilumReduce(op) => Some(op),
+                MirIntrinsic::ThreadReduce(op) => Some(op),
                 _ => None,
             },
             _ => None,
@@ -462,7 +462,7 @@ fn grid_store_route_refuses_carried_fields_through_the_fallback_and_specializes_
             .flat_map(|block| &block.statements)
             .any(|stmt| {
                 matches!(&stmt.kind, MirStatementKind::RuntimeCall { call, .. }
-                    if matches!(&call.intrinsic, MirIntrinsic::FilumReduce(op)
+                    if matches!(&call.intrinsic, MirIntrinsic::ThreadReduce(op)
                         if op.term_captures.is_some()))
             }),
         "the store route lowers the grid node with the converted term helper"

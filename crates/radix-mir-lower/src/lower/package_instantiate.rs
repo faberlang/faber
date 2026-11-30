@@ -1914,7 +1914,7 @@ impl PackageInstantiate<'_> {
                     MirStatementKind::RuntimeCall { destination: Some(place), call }
                         if place.base == MirPlaceBase::Temp(site.destination)
                             && place.projections.is_empty()
-                            && matches!(&call.intrinsic, MirIntrinsic::TensorLimes(_)) =>
+                            && matches!(&call.intrinsic, MirIntrinsic::TensorEdgePolicy(_)) =>
                     {
                         tensor_type_element_and_rank(self.types, call.return_ty.semantic_id())
                     }
@@ -2001,7 +2001,7 @@ impl PackageInstantiate<'_> {
                             call,
                         } if place.base == MirPlaceBase::Temp(site.destination)
                             && place.projections.is_empty()
-                            && matches!(&call.intrinsic, MirIntrinsic::TensorLimes(_))
+                            && matches!(&call.intrinsic, MirIntrinsic::TensorEdgePolicy(_))
                     )
                 })
             else {
@@ -2012,7 +2012,7 @@ impl PackageInstantiate<'_> {
                 return false;
             };
             if let MirStatementKind::RuntimeCall { call, .. } = &mut statement.kind {
-                call.intrinsic = MirIntrinsic::TensorLimes(dispatch);
+                call.intrinsic = MirIntrinsic::TensorEdgePolicy(dispatch);
             }
         }
         true
@@ -2347,7 +2347,7 @@ impl PackageInstantiate<'_> {
             MirConstant::String(_) => Primitive::String,
             MirConstant::Ascii(_) => Primitive::Ascii,
             MirConstant::Nil => Primitive::None,
-            MirConstant::Octeti(_) => Primitive::Bytes,
+            MirConstant::Bytes(_) => Primitive::Bytes,
             MirConstant::Regex { .. } => Primitive::Regex,
             MirConstant::Function(_) => return None,
         };
@@ -2696,7 +2696,7 @@ fn finalize_function(
                             Some(ty) => ty,
                             None => return false,
                         };
-                    } else if let radix_mir::MirIntrinsic::FilumReduce(filum) = &mut call.intrinsic {
+                    } else if let radix_mir::MirIntrinsic::ThreadReduce(filum) = &mut call.intrinsic {
                         let Some(term_ty) = finalize_ty(types, filum.term_ty, bindings, span, errors) else {
                             return false;
                         };

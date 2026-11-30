@@ -22,7 +22,7 @@ use crate::LibraryImportBinding;
 use crate::analyze::{AnalyzedProgramNode, ModuleGraph, ModuleId};
 use radix_module::driver::AnalyzedModule;
 use radix_module::hir::{DefId, HirItemKind, LibraryIdentity, LibraryProvider};
-use radix_module::semantic::passes::praefixum::{
+use radix_module::semantic::passes::comptime::{
     ImportedCallee, ImportedEffects, ImportedReference, ImportedReferenceKind, function_effect,
 };
 use std::collections::{BTreeMap, HashMap, HashSet};

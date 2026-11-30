@@ -16,7 +16,7 @@ use crate::file_interface::{
 };
 use crate::hir::{DefId, HirItemKind};
 use crate::semantic::Primitive;
-use crate::semantic::passes::praefixum::{ImportedCallee, ImportedEffects, ImportedReference};
+use crate::semantic::passes::comptime::{ImportedCallee, ImportedEffects, ImportedReference};
 use crate::semantic::passes::visibility_annotation::VisibilityTier;
 use crate::semantic::{SemanticError, SemanticErrorKind};
 use radix_diagnostics::Diagnostic;

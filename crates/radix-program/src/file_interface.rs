@@ -247,7 +247,7 @@ pub fn extract_file_interface_with_identity(
 
     // `@ ad` routes are program-wide facts, not export-filtered: a private handler can still
     // serve a route needed by an importer.
-    interface.routes = radix_module::semantic::passes::ad_routes::route_exports(
+    interface.routes = radix_module::semantic::passes::routes::route_exports(
         &analysis.hir,
         &analysis.types,
         &analysis.interner,
@@ -454,7 +454,7 @@ fn insert_file_export_items(
                 let ty = snapshot_const(konst, analysis, file_label, &name, export_identity)?;
                 // Extraction consumes post-analysis HIR, so constant folding has already had
                 // its opportunity to turn the initializer into a portable literal value.
-                let value = radix_module::semantic::passes::statica::export_value(
+                let value = radix_module::semantic::passes::statics::export_value(
                     &konst.value,
                     konst.ty.or(konst.value.ty),
                     &analysis.types,

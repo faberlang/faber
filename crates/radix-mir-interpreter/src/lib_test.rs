@@ -111,7 +111,7 @@ fn closure_capture_projection_write_updates_environment_slot() {
                         kind: MirStatementKind::RuntimeCall {
                             destination: None,
                             call: MirRuntimeCall {
-                                intrinsic: MirIntrinsic::Diagnostic(MirDiagnosticKind::Nota),
+                                intrinsic: MirIntrinsic::Diagnostic(MirDiagnosticKind::Print),
                                 args: vec![MirOperand::Place(capture_place)],
                                 return_ty: MirType::semantic(vacuum),
                             },

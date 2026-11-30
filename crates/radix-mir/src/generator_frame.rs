@@ -218,7 +218,7 @@ pub fn analyze_generator(function: &MirFunction) -> GeneratorFramePlan {
     let mut yields = Vec::new();
     for block in &function.blocks {
         for (statement, stmt) in block.statements.iter().enumerate() {
-            if matches!(&stmt.kind, crate::MirStatementKind::RuntimeCall { call, .. } if matches!(call.intrinsic, MirIntrinsic::Cede))
+            if matches!(&stmt.kind, crate::MirStatementKind::RuntimeCall { call, .. } if matches!(call.intrinsic, MirIntrinsic::Suspend))
             {
                 let state = i32::try_from(yields.len() + 1).unwrap_or(i32::MAX);
                 yields.push(GeneratorYieldState {
@@ -476,7 +476,7 @@ pub fn lower_generator(
             let is_cede = matches!(
                 &stmt.kind,
                 MirStatementKind::RuntimeCall { call, .. }
-                    if matches!(call.intrinsic, MirIntrinsic::Cede)
+                    if matches!(call.intrinsic, MirIntrinsic::Suspend)
             );
             if !is_cede {
                 statements.push(stmt.clone());
@@ -484,7 +484,7 @@ pub fn lower_generator(
             }
             let (yield_arg, cede_destination, cede_ty) = match &stmt.kind {
                 MirStatementKind::RuntimeCall { destination, call }
-                    if matches!(call.intrinsic, MirIntrinsic::Cede) =>
+                    if matches!(call.intrinsic, MirIntrinsic::Suspend) =>
                 {
                     (
                         call.args.first().cloned(),
@@ -809,7 +809,7 @@ fn definitely_assigned_at_yields(
             if matches!(
                 &statement.kind,
                 MirStatementKind::RuntimeCall { call, .. }
-                    if matches!(call.intrinsic, MirIntrinsic::Cede)
+                    if matches!(call.intrinsic, MirIntrinsic::Suspend)
             ) {
                 yields.insert((block.id, index), assigned.clone());
             }
@@ -886,7 +886,7 @@ fn first_cede_return_ty(function: &MirFunction) -> Option<MirType> {
     function.blocks.iter().find_map(|block| {
         block.statements.iter().find_map(|stmt| match &stmt.kind {
             MirStatementKind::RuntimeCall { call, .. }
-                if matches!(call.intrinsic, MirIntrinsic::Cede) =>
+                if matches!(call.intrinsic, MirIntrinsic::Suspend) =>
             {
                 Some(call.return_ty)
             }

@@ -1541,10 +1541,10 @@ fn append_runtime_shape_argument(arguments: &mut Vec<MirOperand>, operand: MirOp
 /// Preserve the HIR diagnostic category as MIR data, without selecting an output stream here.
 fn mir_diagnostic_kind(kind: HirOutputKind) -> MirDiagnosticKind {
     match kind {
-        HirOutputKind::Print => MirDiagnosticKind::Nota,
-        HirOutputKind::Debug => MirDiagnosticKind::Vide,
-        HirOutputKind::Warn => MirDiagnosticKind::Mone,
-        HirOutputKind::Write => MirDiagnosticKind::Scribe,
+        HirOutputKind::Print => MirDiagnosticKind::Print,
+        HirOutputKind::Debug => MirDiagnosticKind::Debug,
+        HirOutputKind::Warn => MirDiagnosticKind::Warn,
+        HirOutputKind::Write => MirDiagnosticKind::Write,
     }
 }
 

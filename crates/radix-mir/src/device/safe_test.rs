@@ -105,7 +105,7 @@ fn reduction_term_functions_discovers_filum_reduce_and_scan_helpers() {
         kind: MirStatementKind::RuntimeCall {
             destination: None,
             call: MirRuntimeCall {
-                intrinsic: MirIntrinsic::FilumReduce(MirFilumReduceOp {
+                intrinsic: MirIntrinsic::ThreadReduce(MirFilumReduceOp {
                     op: MirReduceOp::Sum,
                     form: MirFilumForm::Grid,
                     filum_binder: None,
@@ -207,7 +207,7 @@ fn reduction_term_functions_ignores_overflowing_or_truncated_group_counts() {
         kind: MirStatementKind::RuntimeCall {
             destination: None,
             call: MirRuntimeCall {
-                intrinsic: MirIntrinsic::FilumReduce(MirFilumReduceOp {
+                intrinsic: MirIntrinsic::ThreadReduce(MirFilumReduceOp {
                     op: MirReduceOp::Sum,
                     form: MirFilumForm::Grid,
                     filum_binder: None,
@@ -710,7 +710,7 @@ fn cyclic_class_param_is_refused_via_struct_layout_recursion_stack() {
     let shapes = gap_shapes(classify_device_safe(&validated, &device));
     let expected = format!(
         "{SHAPE_GENUS_PARAM}: {}",
-        crate::StructLayoutRefusal::NestedGenus.reason()
+        crate::StructLayoutRefusal::NestedClass.reason()
     );
     assert!(
         shapes.iter().any(|s| s == &expected),

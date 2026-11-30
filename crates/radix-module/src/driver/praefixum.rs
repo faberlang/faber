@@ -60,7 +60,7 @@ pub use run::run_linked_function;
 mod evaluation {
     use super::{AnalyzedModule, Diagnostic};
     use crate::diagnostics::DiagnosticConvert;
-    use crate::semantic::passes::praefixum::{
+    use crate::semantic::passes::comptime::{
         ImportedCallee, ImportedEffects, ImportedReference, PraefixumSite, imported_references,
     };
     use crate::semantic::{self, SemanticError, SemanticErrorKind};
@@ -91,7 +91,7 @@ mod evaluation {
         body: &str,
         defer_imported: bool,
     ) -> Result<(), Vec<Diagnostic>> {
-        let Ok(order) = semantic::passes::praefixum::evaluation_order(&unit.hir, &unit.types) else {
+        let Ok(order) = semantic::passes::comptime::evaluation_order(&unit.hir, &unit.types) else {
             // Analysis already reported the cycle.
             return Ok(());
         };
@@ -166,7 +166,7 @@ mod evaluation {
         imports: &mut dyn ImportedEffects,
         run: &mut dyn FnMut(AnalyzedModule, DefId, Span) -> Result<Value, SemanticError>,
     ) -> Result<(), Vec<Diagnostic>> {
-        let Ok(order) = semantic::passes::praefixum::evaluation_order(&unit.hir, &unit.types) else {
+        let Ok(order) = semantic::passes::comptime::evaluation_order(&unit.hir, &unit.types) else {
             // Analysis already reported the cycle.
             return Ok(());
         };
@@ -224,7 +224,7 @@ mod evaluation {
     ) -> Result<(), Vec<Diagnostic>> {
         if errors.is_empty() {
             let hir = &mut unit.hir;
-            errors.extend(semantic::passes::statica::fold(hir, &unit.types, &mut unit.interner));
+            errors.extend(semantic::passes::statics::fold(hir, &unit.types, &mut unit.interner));
         }
         if errors.is_empty() {
             return Ok(());

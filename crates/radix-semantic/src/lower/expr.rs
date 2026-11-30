@@ -37,7 +37,7 @@
 //! and embed construction live in `lower/insere.rs`.
 
 use super::{Lowerer, issue_args};
-use crate::builtins::forma::{self as builtin_forma};
+use crate::builtins::template::{self as builtin_forma};
 use crate::template_holes::{TemplateHoleAnalysis, analyze_template};
 
 fn has_overflowing_template_index(template: &str) -> bool {
@@ -3190,7 +3190,7 @@ fn lower_conversion_target_type(
                 return lowerer.types.intern(crate::Type::Error);
             };
             let mut messages = Vec::new();
-            let ty_id = crate::instans_precision::lower_sized_instans(
+            let ty_id = crate::instant_precision::lower_sized_instans(
                 &type_params,
                 lowerer.interner,
                 lowerer.types,

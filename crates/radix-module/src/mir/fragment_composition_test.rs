@@ -2291,7 +2291,7 @@ fn kernel_helper_thread_declaration_follows_the_alpha_rename() {
                 kind: MirStatementKind::RuntimeCall {
                     destination: Some(MirPlace::local(MirLocalId(4))),
                     call: MirRuntimeCall {
-                        intrinsic: MirIntrinsic::FilumReduce(filum),
+                        intrinsic: MirIntrinsic::ThreadReduce(filum),
                         args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
                         return_ty: element,
                     },
@@ -2355,7 +2355,7 @@ fn kernel_helper_thread_declaration_follows_the_alpha_rename() {
         .flat_map(|block| &block.statements)
         .find_map(|stmt| match &stmt.kind {
             MirStatementKind::RuntimeCall { call, .. } => match &call.intrinsic {
-                MirIntrinsic::FilumReduce(filum) => Some(filum),
+                MirIntrinsic::ThreadReduce(filum) => Some(filum),
                 _ => None,
             },
             _ => None,

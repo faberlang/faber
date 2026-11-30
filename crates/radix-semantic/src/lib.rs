@@ -49,12 +49,12 @@ pub mod capability;
 pub use radix_types::companion_abi;
 /// Checks that resolved references belong to a consumer's definition table.
 pub mod def_id_closure;
+/// Driver-supplied embed contents/rejections and literal payload encoding.
+pub mod embed;
 /// Semantic diagnostic kinds, structured arguments, and warning severity policy.
 pub mod error;
 /// Compiler contract-marker recognition and field-free EVM profile refusals.
 pub mod evm_contract;
-/// Lowering and rendering of tensor shape terms in the shared index arena.
-pub mod figura;
 /// Canonical Faber source spelling for semantic types.
 pub mod format_type;
 /// Function effect, capture, and call-graph facts for analyzed snapshots.
@@ -67,12 +67,12 @@ pub mod index_infer;
 pub mod index_unify;
 /// Path-join lattice used by definite-assignment analysis.
 pub mod init_state;
-/// Driver-supplied embed contents/rejections and literal payload encoding.
-pub mod insere;
 /// Precision types and assignability rules re-exported from `radix-types`.
-pub mod instans_precision;
+pub mod instant_precision;
 /// List-to-tensor admission, shape classification, and literal inspection.
 pub mod list_tensor_conversion;
+/// Lowering and rendering of tensor shape terms in the shared index arena.
+pub mod shape;
 /// Compatibility re-export for downstream callers of the former module path.
 pub use list_tensor_conversion as lista_tensor_conversio;
 /// Two-dimensional matrix shape lowering and validation.
@@ -125,7 +125,7 @@ mod file_interface_field_walk;
 /// Residual `faber:` import recognition and fail-closed module resolution.
 pub mod kernel;
 /// Direct cursor-call/local provenance shared with escape checking.
-pub mod live_tuus_cursor;
+pub mod live_receive_cursor;
 /// Reader pack schemas, validation, loading, and registry surface projection.
 pub mod locale;
 /// AST-to-HIR lowering and its coupled presentation sidecar.
@@ -263,12 +263,6 @@ pub use def_id_closure::{
 };
 /// Diagnostic taxonomy owned by [`error`]; warnings share the error carrier.
 pub use error::{SemanticError, SemanticErrorKind, WarningKind};
-/// Shape syntax diagnostics, lowering, and rendering owned by [`figura`].
-pub use figura::{
-    FIGURA_NOT_INDEX_PARAM_MSG, FIGURA_TYPE_PARAM_IN_INDEX_MSG, FIGURA_UNKNOWN_INDEX_MSG,
-    SPARSA_INCOMPLETE_MSG, SPARSA_MISSING_FIGURA_MSG, TENSOR_INCOMPLETE_MSG,
-    TENSOR_MISSING_FIGURA_MSG, format_figura, i64s_from_literal_index, lower_figura_expr,
-};
 /// Canonical and locale-projected semantic type renderers owned by [`format_type`].
 pub use format_type::{format_faber_type, format_faber_type_for_locale};
 /// Function effect/capture/call fact API owned by [`function_facts`].
@@ -288,7 +282,7 @@ pub use index_unify::{IndexUnifier, IndexUnifyError};
 /// Definite-assignment lattice owned by [`init_state`].
 pub use init_state::InitState;
 /// Precision identity exposed by [`instans_precision`] from `radix-types`.
-pub use instans_precision::InstansPrecision;
+pub use instant_precision::InstansPrecision;
 /// Matrix shape diagnostics and queries owned by [`matrix_shape`].
 pub use matrix_shape::{
     MATRIX_INCOMPLETE_MSG, MATRIX_MISSING_FIGURA_MSG, MATRIX_SHAPE_TWO_DIM_MSG,
@@ -318,6 +312,12 @@ pub use resolved_use::{
 pub use scope::{
     BareVariantLookup, CommuneField, ConversionPair, ConversionRow, ConversionRowConflict,
     QualifiedVariantPathLookup, Resolver, Scope, ScopeId, ScopeKind, Symbol, SymbolKind,
+};
+/// Shape syntax diagnostics, lowering, and rendering owned by [`figura`].
+pub use shape::{
+    FIGURA_NOT_INDEX_PARAM_MSG, FIGURA_TYPE_PARAM_IN_INDEX_MSG, FIGURA_UNKNOWN_INDEX_MSG,
+    SPARSA_INCOMPLETE_MSG, SPARSA_MISSING_FIGURA_MSG, TENSOR_INCOMPLETE_MSG,
+    TENSOR_MISSING_FIGURA_MSG, format_figura, i64s_from_literal_index, lower_figura_expr,
 };
 /// Runtime shape-boundary obligations owned by [`shape_obligations`].
 pub use shape_obligations::{
@@ -512,7 +512,7 @@ pub struct PassConfig {
     pub kernel_complexity_budget: Option<u32>,
     /// Driver-resolved embed contents or path rejections, keyed by authored
     /// `insere` path. Empty outside file context; analysis never reads the files.
-    pub insere_files: crate::insere::InsereFiles,
+    pub insere_files: crate::embed::InsereFiles,
     /// Source text whose byte offsets match HIR spans, retained where diagnostics
     /// or trap metadata need expression text. `None` when no text was supplied.
     pub source_text: Option<std::sync::Arc<str>>,
@@ -600,7 +600,7 @@ impl PassConfig {
             import_path_templates: None,
             complexity_budget: None,
             kernel_complexity_budget: None,
-            insere_files: crate::insere::InsereFiles::default(),
+            insere_files: crate::embed::InsereFiles::default(),
             source_text: None,
             fold_literal_floats: true,
             deny_kernel_tiers: false,
@@ -960,7 +960,7 @@ pub fn analyze_with_cli(
         Ok(()) => {
             // Embeds need the expected slot type to select text versus bytes;
             // fold only after successful typing, using driver-supplied contents.
-            diagnostics.extend(passes::insere_fold::fold(
+            diagnostics.extend(passes::embed_fold::fold(
                 &mut hir,
                 &config.insere_files,
                 &types,
@@ -1022,9 +1022,9 @@ pub fn analyze_with_cli(
     // Module constant evaluation needs finished types and must replace
     // initializers before later passes or backends consume them. Ordinary
     // top-level stores are rejected instead of becoming implicit runtime state.
-    diagnostics.extend(passes::statica::reject_top_level_bindings(&hir, interner));
+    diagnostics.extend(passes::statics::reject_top_level_bindings(&hir, interner));
     if !diagnostics.iter().any(SemanticError::is_error) {
-        diagnostics.extend(passes::statica::fold_with_imports(
+        diagnostics.extend(passes::statics::fold_with_imports(
             &mut hir, &types, interner, &resolver,
         ));
         // Local constants share the evaluator so they obey the same static
@@ -1040,7 +1040,7 @@ pub fn analyze_with_cli(
         }
         // Check transitive purity and static cycles before the driver can
         // evaluate `praefixum` bodies through the MIR runner.
-        diagnostics.extend(passes::praefixum::check(&hir, &types, interner));
+        diagnostics.extend(passes::comptime::check(&hir, &types, interner));
     }
     // Kernel legality needs trustworthy typed bodies in their original shape,
     // before AIR transforms can erase the constructs it must classify.
@@ -1205,13 +1205,13 @@ pub fn analyze_with_cli(
         diagnostics.extend(e);
     }
 
-    if let Err(e) = passes::live_tuus_cursor_escape::analyze(&hir, &resolver, &types, interner) {
+    if let Err(e) = passes::live_receive_cursor_escape::analyze(&hir, &resolver, &types, interner) {
         diagnostics.extend(e);
     }
 
     // Handler legality and in-file route uniqueness depend only on the AST,
     // so prior HIR diagnostics do not make these additional findings unreliable.
-    if let Err(e) = passes::ad_routes::check(program, interner) {
+    if let Err(e) = passes::routes::check(program, interner) {
         diagnostics.extend(e);
     }
 
@@ -1617,11 +1617,11 @@ mod broadcast_reduction_test;
 mod def_id_closure_test;
 
 #[cfg(test)]
-#[path = "insere_test.rs"]
+#[path = "embed_test.rs"]
 mod insere_test;
 
 #[cfg(test)]
-#[path = "insere_position_test.rs"]
+#[path = "embed_position_test.rs"]
 mod insere_position_test;
 
 #[cfg(test)]
@@ -1629,11 +1629,11 @@ mod insere_position_test;
 mod error_test;
 
 #[cfg(test)]
-#[path = "figura_literal_test.rs"]
+#[path = "shape_literal_test.rs"]
 mod figura_literal_test;
 
 #[cfg(test)]
-#[path = "figura_test.rs"]
+#[path = "shape_test.rs"]
 mod figura_test;
 
 #[cfg(test)]
@@ -1669,7 +1669,7 @@ mod index_unify_test;
 mod init_state_test;
 
 #[cfg(test)]
-#[path = "instans_precision_test.rs"]
+#[path = "instant_precision_test.rs"]
 mod instans_precision_test;
 
 #[cfg(test)]
@@ -1685,8 +1685,8 @@ mod mod_test;
 mod numeric_width_test;
 
 #[cfg(test)]
-#[path = "nucleum_lane_test.rs"]
-mod nucleum_lane_test;
+#[path = "kernel_lane_test.rs"]
+mod kernel_lane_test;
 
 #[cfg(test)]
 #[path = "radix_contract_test.rs"]

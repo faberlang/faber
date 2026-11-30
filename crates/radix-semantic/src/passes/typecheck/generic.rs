@@ -456,8 +456,8 @@ impl TypeChecker<'_> {
                     .and_then(|error| self.first_index_arithmetic_error_in_type(error))
             });
         if let Some(error) = invalid_arithmetic {
-            let message = crate::figura::figura_arithmetic_error_message(error);
-            let reason = crate::figura::figura_arithmetic_reason(message)
+            let message = crate::shape::figura_arithmetic_error_message(error);
+            let reason = crate::shape::figura_arithmetic_reason(message)
                 .unwrap_or("invalid dimension arithmetic");
             self.invalid_operand_types_with_args(
                 "figura_arithmetic_invalid",

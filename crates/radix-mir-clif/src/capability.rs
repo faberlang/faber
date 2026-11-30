@@ -245,7 +245,7 @@ fn sermo_handle_types(program: &MirProgram) -> FxHashSet<TypeId> {
         for block in &function.blocks {
             for statement in &block.statements {
                 if let MirStatementKind::RuntimeCall { call, .. } = &statement.kind
-                    && matches!(call.intrinsic, MirIntrinsic::SermoOpen)
+                    && matches!(call.intrinsic, MirIntrinsic::ChannelOpen)
                 {
                     handles.insert(call.return_ty.semantic_id());
                 }
@@ -317,7 +317,7 @@ fn generator_can_be_materialized(function: &MirFunction) -> bool {
             match &statement.kind {
                 MirStatementKind::Call { .. } => return false,
                 MirStatementKind::RuntimeCall { destination, call }
-                    if !matches!(call.intrinsic, MirIntrinsic::Cede)
+                    if !matches!(call.intrinsic, MirIntrinsic::Suspend)
                         || destination
                             .as_ref()
                             .is_some_and(|place| !place.projections.is_empty()) =>
@@ -1079,7 +1079,7 @@ impl<'a> ClifCapability<'a> {
             | MirConstant::Nil
             | MirConstant::Function(_)
             | MirConstant::Magnus(_)
-            | MirConstant::Octeti(_) => None,
+            | MirConstant::Bytes(_) => None,
             MirConstant::ShapeSize { .. } => Some(Gap::Policy("device constant".to_owned())),
         }
     }
@@ -1677,7 +1677,7 @@ impl MirVisitor for ClifCapability<'_> {
                 };
                 if !matches!(
                     call.intrinsic,
-                    MirIntrinsic::Sermo(MirSermoOp::Cursor { .. })
+                    MirIntrinsic::Channel(MirSermoOp::Cursor { .. })
                 ) || !destination.projections.is_empty()
                 {
                     return None;
@@ -1743,7 +1743,7 @@ impl MirVisitor for ClifCapability<'_> {
         if let MirStatementKind::RuntimeCall { destination, call } = &statement.kind
             && matches!(
                 call.intrinsic,
-                MirIntrinsic::Sermo(MirSermoOp::Cursor { .. })
+                MirIntrinsic::Channel(MirSermoOp::Cursor { .. })
             )
         {
             let direct_pull = destination.as_ref().is_some_and(|place| {
@@ -2030,7 +2030,7 @@ impl MirVisitor for ClifCapability<'_> {
         // descriptor helpers the interpreter uses.
         if matches!(
             &call.intrinsic,
-            MirIntrinsic::TensorLimes(MirEdgePolicy::Custom { .. })
+            MirIntrinsic::TensorEdgePolicy(MirEdgePolicy::Custom { .. })
         ) {
             self.record(Gap::Policy("tensor edge custom policy".to_owned()));
             radix_mir::visit::walk_runtime_call(self, call);
@@ -2109,7 +2109,7 @@ impl MirVisitor for ClifCapability<'_> {
                 )
             ) || matches!(
                 &call.intrinsic,
-                MirIntrinsic::TensorLimes(MirEdgePolicy::Builtin(_))
+                MirIntrinsic::TensorEdgePolicy(MirEdgePolicy::Builtin(_))
             ) || matches!(
                 &call.intrinsic,
                 MirIntrinsic::Collection(MirCollectionOp::TensorMath(
@@ -2257,15 +2257,15 @@ impl MirVisitor for ClifCapability<'_> {
                     | MirIntrinsic::Panic
                     | MirIntrinsic::Abort
                     | MirIntrinsic::Complex(_)
-                    | MirIntrinsic::Cede
+                    | MirIntrinsic::Suspend
                     | MirIntrinsic::Duplicate
                     | MirIntrinsic::ReadLine
                     | MirIntrinsic::ReadAll
-                    | MirIntrinsic::SermoOpen
-                    | MirIntrinsic::SermoSetOpener
-                    | MirIntrinsic::Sermo(
-                        MirSermoOp::ViewMeus
-                            | MirSermoOp::ViewTuus
+                    | MirIntrinsic::ChannelOpen
+                    | MirIntrinsic::ChannelSetOpener
+                    | MirIntrinsic::Channel(
+                        MirSermoOp::SendView
+                            | MirSermoOp::ReceiveView
                             | MirSermoOp::DrainCursor
                             | MirSermoOp::ReleaseStorage
                             | MirSermoOp::Send
@@ -2374,7 +2374,7 @@ pub fn sermo_opened_routes_in(
                 let MirStatementKind::RuntimeCall { call, .. } = &statement.kind else {
                     continue;
                 };
-                if !matches!(call.intrinsic, MirIntrinsic::SermoOpen) {
+                if !matches!(call.intrinsic, MirIntrinsic::ChannelOpen) {
                     continue;
                 }
                 let [MirOperand::Constant(MirConstant::String(symbol))] = call.args.as_slice()
@@ -2621,7 +2621,7 @@ mod generator_materialization_tests {
                 kind: MirStatementKind::RuntimeCall {
                     destination: None,
                     call: MirRuntimeCall {
-                        intrinsic: MirIntrinsic::Diagnostic(radix_mir::MirDiagnosticKind::Nota),
+                        intrinsic: MirIntrinsic::Diagnostic(radix_mir::MirDiagnosticKind::Print),
                         args: Vec::new(),
                         return_ty: vacuum,
                     },

@@ -11,7 +11,7 @@ pub(super) fn sermo_handle_types(program: &MirProgram) -> FxHashSet<TypeId> {
         for block in &function.blocks {
             for statement in &block.statements {
                 if let MirStatementKind::RuntimeCall { call, .. } = &statement.kind
-                    && matches!(call.intrinsic, MirIntrinsic::SermoOpen)
+                    && matches!(call.intrinsic, MirIntrinsic::ChannelOpen)
                 {
                     handles.insert(call.return_ty.semantic_id());
                 }

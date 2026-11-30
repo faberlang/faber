@@ -147,7 +147,7 @@ pub enum MirAggregateFamily {
     /// A bounded `ascii<N>` byte string.
     BoundedAscii,
     /// A bounded `text<N>` text string.
-    BoundedTextus,
+    BoundedString,
     /// A multi-word bit container (`w1`–`w32` / `words<size N>`).
     Words,
     /// A 4 KiB page-aligned buffer (`p1`–`p32` / `pages<size N>`).
@@ -979,7 +979,7 @@ fn layout_kind_for_type(
             bounded_array_layout_kind(types, *element, *capacity, memo, visiting)
         }
         Type::BoundedString { capacity } => {
-            bounded_text_layout_kind(MirAggregateFamily::BoundedTextus, types, *capacity)
+            bounded_text_layout_kind(MirAggregateFamily::BoundedString, types, *capacity)
         }
         Type::BoundedAscii { capacity } => {
             bounded_text_layout_kind(MirAggregateFamily::BoundedAscii, types, *capacity)

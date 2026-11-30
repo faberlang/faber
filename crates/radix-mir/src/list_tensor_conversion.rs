@@ -49,7 +49,7 @@ pub enum ListToTensorError {
     NotListToTensor,
     /// The normalized source element is an unbounded array. This check does not classify
     /// bounded or ranged element arrays as nested lists.
-    NestedLista,
+    NestedList,
     /// Source and target element types are unequal under `TypeTable::equals`.
     ElementMismatch,
     /// The bounded source element is neither primitive nor sized `number`/`float`.
@@ -211,7 +211,7 @@ fn validate_flat_source(
     types: &TypeTable,
 ) -> Result<(), ListToTensorError> {
     if matches!(normalized_type(source_elem, types), Type::Array(_)) {
-        return Err(ListToTensorError::NestedLista);
+        return Err(ListToTensorError::NestedList);
     }
 
     if !types.equals(source_elem, target_elem) {

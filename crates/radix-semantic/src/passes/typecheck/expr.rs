@@ -1563,7 +1563,7 @@ impl TypeChecker<'_> {
         binding_ty: &mut Option<TypeId>,
         iter: &mut Box<HirExpression>,
         block: &mut HirBlock,
-        field_walk: &mut Option<super::itera_campi::FieldWalk>,
+        field_walk: &mut Option<super::for_fields::FieldWalk>,
     ) -> TypeId {
         let in_comma_head = self.is_active_comma_head_clause(expr_id);
         if in_comma_head {
@@ -1619,7 +1619,7 @@ impl TypeChecker<'_> {
                         SourceCoordRank::RecordOrStruct => {
                             self.error_issue(
                                 SemanticErrorKind::TypeMismatch,
-                                super::itera_campi::ISSUE_ITERA_CAMPI_LOCKSTEP_UNSUPPORTED,
+                                super::for_fields::ISSUE_ITERA_CAMPI_LOCKSTEP_UNSUPPORTED,
                                 iter.span,
                             );
                             comma_head_unclaimed = self.claim_comma_head_coordinates(0, true).1;
@@ -1628,7 +1628,7 @@ impl TypeChecker<'_> {
                             let ty_name = self.format_type_for_diagnostic(dispatch_ty);
                             self.error_issue_with_args(
                                 SemanticErrorKind::TypeMismatch,
-                                super::itera_campi::ISSUE_ITERA_CAMPI_STRUCTURE_UNRESOLVED,
+                                super::for_fields::ISSUE_ITERA_CAMPI_STRUCTURE_UNRESOLVED,
                                 iter.span,
                                 &[("type", ty_name)],
                             );
@@ -1716,7 +1716,7 @@ impl TypeChecker<'_> {
                 Type::Record(_) | Type::Struct(_)
             )
         {
-            *field_walk = super::itera_campi::check_field_walk(
+            *field_walk = super::for_fields::check_field_walk(
                 self,
                 dispatch_ty,
                 coordinate_bindings,
@@ -1738,7 +1738,7 @@ impl TypeChecker<'_> {
             let ty_name = self.format_type_for_diagnostic(dispatch_ty);
             self.error_issue_with_args(
                 SemanticErrorKind::TypeMismatch,
-                super::itera_campi::ISSUE_ITERA_CAMPI_STRUCTURE_UNRESOLVED,
+                super::for_fields::ISSUE_ITERA_CAMPI_STRUCTURE_UNRESOLVED,
                 iter.span,
                 &[("type", ty_name)],
             );

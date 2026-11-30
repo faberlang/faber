@@ -377,7 +377,7 @@ impl FunctionBuilder<'_> {
             span,
         );
         let snapshot = self.runtime_call_value(
-            MirIntrinsic::Sermo(radix_mir::MirSermoOp::DrainCursor),
+            MirIntrinsic::Channel(radix_mir::MirSermoOp::DrainCursor),
             vec![cursor],
             array_ty,
             span,

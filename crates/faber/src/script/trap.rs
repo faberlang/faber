@@ -75,7 +75,7 @@ impl Host for TrapHost<'_> {
     /// scribe itself panics, that foreign panic escapes instead; an abort trap is not yet raised.
     fn abort(&mut self, reason: &str) -> ! {
         self.inner
-            .scribe(MirDiagnosticKind::Mone, &format!("abort: {reason}"))
+            .scribe(MirDiagnosticKind::Warn, &format!("abort: {reason}"))
             .ok();
         panic_trap(HostTrap::Abort(reason.to_owned()));
     }

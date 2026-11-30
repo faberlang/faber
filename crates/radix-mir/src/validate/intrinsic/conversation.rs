@@ -14,8 +14,8 @@ fn sermo_expected_args(op: &MirSermoOp) -> usize {
         MirSermoOp::ReleaseStorage
         | MirSermoOp::ResourceIdFailed
         | MirSermoOp::ResourceIdError
-        | MirSermoOp::ViewMeus
-        | MirSermoOp::ViewTuus
+        | MirSermoOp::SendView
+        | MirSermoOp::ReceiveView
         | MirSermoOp::Flush
         | MirSermoOp::Finish
         | MirSermoOp::Close
@@ -103,8 +103,8 @@ impl Validator<'_, '_> {
 
     fn validate_sermo_receiver(&mut self, op: &MirSermoOp, receiver_ty: MirType, span: Span) {
         let receiver_matches = match op {
-            MirSermoOp::ViewMeus
-            | MirSermoOp::ViewTuus
+            MirSermoOp::SendView
+            | MirSermoOp::ReceiveView
             | MirSermoOp::Close
             | MirSermoOp::CloseFailed
             | MirSermoOp::CloseError
@@ -160,7 +160,7 @@ impl Validator<'_, '_> {
                 span,
                 "sermo resource id error result is not textus",
             ),
-            MirSermoOp::ViewMeus | MirSermoOp::ViewTuus => {
+            MirSermoOp::SendView | MirSermoOp::ReceiveView => {
                 if !call.args.is_empty()
                     && !matches!(self.type_kind(call.return_ty), Type::Applied(_, _))
                 {

@@ -65,7 +65,7 @@ mod stmt;
 mod suggestions;
 mod type_expr;
 
-use crate::instans_precision::InstansPrecisionError;
+use crate::instant_precision::InstansPrecisionError;
 use crate::numeric_width::WidthLowerIssue;
 use crate::{CollectionKind, Resolver, SemanticError, SemanticErrorKind, TypeTable};
 use radix_lexer::Interner;

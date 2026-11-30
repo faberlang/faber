@@ -150,13 +150,15 @@ impl Validator<'_, '_> {
             MirIntrinsic::Complex(op) => self.validate_complex_call(scope, *op, call, span),
             // These variants receive only the enclosing call's general validation. Do not
             // mistake this empty branch for a checked provider/opener-specific signature.
-            MirIntrinsic::Provider(_) | MirIntrinsic::SermoOpen | MirIntrinsic::SermoSetOpener => {}
+            MirIntrinsic::Provider(_)
+            | MirIntrinsic::ChannelOpen
+            | MirIntrinsic::ChannelSetOpener => {}
             MirIntrinsic::EligibilityScope(_) => self.validate_eligibility_scope_call(call, span),
             MirIntrinsic::DeviceBlock(op) => {
                 self.validate_device_block_call(scope, *op, call, span)
             }
-            MirIntrinsic::Sermo(op) => self.validate_sermo_call(scope, op, call, span),
-            MirIntrinsic::Cede => self.validate_cede_call(scope, call, span),
+            MirIntrinsic::Channel(op) => self.validate_sermo_call(scope, op, call, span),
+            MirIntrinsic::Suspend => self.validate_cede_call(scope, call, span),
             MirIntrinsic::GpuBuiltin(builtin) => {
                 self.validate_gpu_builtin_call(*builtin, call, span);
             }
@@ -185,10 +187,12 @@ impl Validator<'_, '_> {
             MirIntrinsic::TensorShapeSize(expression) => {
                 self.validate_tensor_shape_size(expression, call, span);
             }
-            MirIntrinsic::TensorLimes(policy) => {
+            MirIntrinsic::TensorEdgePolicy(policy) => {
                 self.validate_tensor_limes_call(scope, policy, call, span);
             }
-            MirIntrinsic::FilumReduce(op) => self.validate_filum_reduce_call(scope, op, call, span),
+            MirIntrinsic::ThreadReduce(op) => {
+                self.validate_filum_reduce_call(scope, op, call, span)
+            }
             MirIntrinsic::Scan(op) => self.validate_scan_call(scope, op, call, span),
             MirIntrinsic::Duplicate => self.validate_duplicate_call(scope, call, span),
             MirIntrinsic::Pow => self.validate_pow_call(scope, call, span),

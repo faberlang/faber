@@ -17,7 +17,7 @@
 use super::evaluation::invalid;
 use crate::driver::AnalyzedModule;
 use crate::semantic::SemanticError;
-use crate::semantic::insere::{octeti_literal_payload, textus_literal_payload};
+use crate::semantic::embed::{octeti_literal_payload, textus_literal_payload};
 use radix_hir::{
     DefId, HirArrayElement, HirExpression, HirExpressionKind, HirId, HirItemKind, HirLiteral, HirObjectField,
     HirObjectKey, HirUnOp,
@@ -49,7 +49,7 @@ impl<'u> LiteralBuilder<'u> {
     /// With overflow checks enabled, panics if the live maximum is already `u32::MAX`.
     /// Without those checks the arithmetic wraps; this function is not an exhaustion check.
     pub(super) fn new(unit: &'u mut AnalyzedModule, span: Span) -> Self {
-        let next_id = crate::semantic::passes::statica::max_hir_id(&unit.hir) + 1;
+        let next_id = crate::semantic::passes::statics::max_hir_id(&unit.hir) + 1;
         Self { unit, span, next_id }
     }
 

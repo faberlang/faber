@@ -5,11 +5,11 @@
 //! expected surface syntax.
 
 use super::{format_figura, lower_figura_expr};
-use crate::figura::{
+use crate::index::{IndexExpr, IndexVar};
+use crate::shape::{
     FIGURA_ARITHMETIC_DIVIDE_BY_ZERO_MSG, FIGURA_ARITHMETIC_NEGATIVE_MSG,
     FIGURA_ARITHMETIC_NON_INTEGRAL_MSG,
 };
-use crate::index::{IndexExpr, IndexVar};
 use crate::{Resolver, TypeTable};
 use radix_lexer::Interner;
 use radix_syntax::ShapeExpr;

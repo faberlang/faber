@@ -1644,13 +1644,13 @@ fn conversation_lower_open_and_set_opener_emit_runtime_calls() {
         temps: Vec::new(),
         statements: vec![
             runtime_call(
-                MirIntrinsic::SermoOpen,
+                MirIntrinsic::ChannelOpen,
                 vec![MirOperand::Constant(MirConstant::String(route))],
                 Some(MirPlace::local(MirLocalId(0))),
                 handle,
             ),
             runtime_call(
-                MirIntrinsic::SermoSetOpener,
+                MirIntrinsic::ChannelSetOpener,
                 vec![
                     MirOperand::Place(MirPlace::local(MirLocalId(0))),
                     MirOperand::Constant(MirConstant::Int(0)),
@@ -1704,25 +1704,25 @@ fn conversation_close_family_lowers_through_runtime_entry_points() {
         temps: Vec::new(),
         statements: vec![
             runtime_call(
-                MirIntrinsic::SermoOpen,
+                MirIntrinsic::ChannelOpen,
                 vec![MirOperand::Constant(MirConstant::String(route))],
                 Some(MirPlace::local(MirLocalId(0))),
                 handle,
             ),
             runtime_call(
-                MirIntrinsic::Sermo(MirSermoOp::Close),
+                MirIntrinsic::Channel(MirSermoOp::Close),
                 vec![receiver.clone()],
                 Some(MirPlace::local(MirLocalId(1))),
                 bivalens,
             ),
             runtime_call(
-                MirIntrinsic::Sermo(MirSermoOp::CloseFailed),
+                MirIntrinsic::Channel(MirSermoOp::CloseFailed),
                 vec![receiver.clone()],
                 Some(MirPlace::local(MirLocalId(1))),
                 bivalens,
             ),
             runtime_call(
-                MirIntrinsic::Sermo(MirSermoOp::CloseError),
+                MirIntrinsic::Channel(MirSermoOp::CloseError),
                 vec![receiver],
                 Some(MirPlace::local(MirLocalId(2))),
                 text,
@@ -1779,19 +1779,19 @@ fn conversation_outbound_family_lowers_through_runtime_entry_points() {
         temps: Vec::new(),
         statements: vec![
             runtime_call(
-                MirIntrinsic::SermoOpen,
+                MirIntrinsic::ChannelOpen,
                 vec![MirOperand::Constant(MirConstant::String(route))],
                 Some(MirPlace::local(MirLocalId(0))),
                 handle,
             ),
             runtime_call(
-                MirIntrinsic::Sermo(MirSermoOp::ViewMeus),
+                MirIntrinsic::Channel(MirSermoOp::SendView),
                 vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
                 Some(MirPlace::local(MirLocalId(1))),
                 view,
             ),
             runtime_call(
-                MirIntrinsic::Sermo(MirSermoOp::Send),
+                MirIntrinsic::Channel(MirSermoOp::Send),
                 vec![
                     receiver.clone(),
                     MirOperand::Constant(MirConstant::String(payload)),
@@ -1800,13 +1800,13 @@ fn conversation_outbound_family_lowers_through_runtime_entry_points() {
                 vacuum,
             ),
             runtime_call(
-                MirIntrinsic::Sermo(MirSermoOp::Flush),
+                MirIntrinsic::Channel(MirSermoOp::Flush),
                 vec![receiver.clone()],
                 None,
                 vacuum,
             ),
             runtime_call(
-                MirIntrinsic::Sermo(MirSermoOp::Finish),
+                MirIntrinsic::Channel(MirSermoOp::Finish),
                 vec![receiver],
                 Some(MirPlace::local(MirLocalId(2))),
                 status,
@@ -1971,25 +1971,25 @@ fn echo_cursor_break_pulls_only_the_first_available_frame() {
                     id: MirBlockId(0),
                     statements: vec![
                         runtime_call(
-                            MirIntrinsic::SermoOpen,
+                            MirIntrinsic::ChannelOpen,
                             vec![MirOperand::Constant(MirConstant::String(route))],
                             Some(MirPlace::local(MirLocalId(0))),
                             handle,
                         ),
                         runtime_call(
-                            MirIntrinsic::Sermo(MirSermoOp::ViewTuus),
+                            MirIntrinsic::Channel(MirSermoOp::ReceiveView),
                             vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
                             Some(MirPlace::local(MirLocalId(1))),
                             tuus,
                         ),
                         runtime_call(
-                            MirIntrinsic::Sermo(MirSermoOp::ViewMeus),
+                            MirIntrinsic::Channel(MirSermoOp::SendView),
                             vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
                             Some(MirPlace::local(MirLocalId(2))),
                             meus,
                         ),
                         runtime_call(
-                            MirIntrinsic::Sermo(MirSermoOp::Cursor { frame: frame_def }),
+                            MirIntrinsic::Channel(MirSermoOp::Cursor { frame: frame_def }),
                             vec![MirOperand::Place(MirPlace::local(MirLocalId(1)))],
                             Some(MirPlace::local(MirLocalId(3))),
                             cursor,
@@ -2005,7 +2005,7 @@ fn echo_cursor_break_pulls_only_the_first_available_frame() {
                     id: MirBlockId(1),
                     statements: vec![
                         runtime_call(
-                            MirIntrinsic::Sermo(MirSermoOp::Receive { frame: frame_def }),
+                            MirIntrinsic::Channel(MirSermoOp::Receive { frame: frame_def }),
                             vec![MirOperand::Place(MirPlace::local(MirLocalId(1)))],
                             Some(MirPlace::local(MirLocalId(4))),
                             option_frame,
@@ -2038,7 +2038,7 @@ fn echo_cursor_break_pulls_only_the_first_available_frame() {
                 MirBlock {
                     id: MirBlockId(2),
                     statements: vec![runtime_call(
-                        MirIntrinsic::Sermo(MirSermoOp::Send),
+                        MirIntrinsic::Channel(MirSermoOp::Send),
                         vec![
                             MirOperand::Place(MirPlace::local(MirLocalId(2))),
                             MirOperand::Constant(MirConstant::Unit),
@@ -2163,19 +2163,19 @@ fn conversation_receive_builds_the_resolved_typed_frame() {
         temps: Vec::new(),
         statements: vec![
             runtime_call(
-                MirIntrinsic::SermoOpen,
+                MirIntrinsic::ChannelOpen,
                 vec![MirOperand::Constant(MirConstant::String(route))],
                 Some(MirPlace::local(MirLocalId(0))),
                 handle,
             ),
             runtime_call(
-                MirIntrinsic::Sermo(MirSermoOp::ViewTuus),
+                MirIntrinsic::Channel(MirSermoOp::ReceiveView),
                 vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
                 Some(MirPlace::local(MirLocalId(1))),
                 view,
             ),
             runtime_call(
-                MirIntrinsic::Sermo(MirSermoOp::Receive { frame: frame_def }),
+                MirIntrinsic::Channel(MirSermoOp::Receive { frame: frame_def }),
                 vec![MirOperand::Place(MirPlace::local(MirLocalId(1)))],
                 Some(MirPlace::local(MirLocalId(2))),
                 optional_frame,
@@ -2288,19 +2288,19 @@ fn conversation_receive_lowers_nihil_union_envelope_fields() {
         temps: Vec::new(),
         statements: vec![
             runtime_call(
-                MirIntrinsic::SermoOpen,
+                MirIntrinsic::ChannelOpen,
                 vec![MirOperand::Constant(MirConstant::String(route))],
                 Some(MirPlace::local(MirLocalId(0))),
                 handle,
             ),
             runtime_call(
-                MirIntrinsic::Sermo(MirSermoOp::ViewTuus),
+                MirIntrinsic::Channel(MirSermoOp::ReceiveView),
                 vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
                 Some(MirPlace::local(MirLocalId(1))),
                 view,
             ),
             runtime_call(
-                MirIntrinsic::Sermo(MirSermoOp::Receive { frame: frame_def }),
+                MirIntrinsic::Channel(MirSermoOp::Receive { frame: frame_def }),
                 vec![MirOperand::Place(MirPlace::local(MirLocalId(1)))],
                 Some(MirPlace::local(MirLocalId(2))),
                 optional_frame,
@@ -2368,19 +2368,19 @@ fn conversation_inbound_finish_lowers_with_the_shared_finish_rule() {
         temps: Vec::new(),
         statements: vec![
             runtime_call(
-                MirIntrinsic::SermoOpen,
+                MirIntrinsic::ChannelOpen,
                 vec![MirOperand::Constant(MirConstant::String(route))],
                 Some(MirPlace::local(MirLocalId(0))),
                 handle,
             ),
             runtime_call(
-                MirIntrinsic::Sermo(MirSermoOp::ViewTuus),
+                MirIntrinsic::Channel(MirSermoOp::ReceiveView),
                 vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
                 Some(MirPlace::local(MirLocalId(1))),
                 view,
             ),
             runtime_call(
-                MirIntrinsic::Sermo(MirSermoOp::Finish),
+                MirIntrinsic::Channel(MirSermoOp::Finish),
                 vec![MirOperand::Place(MirPlace::local(MirLocalId(1)))],
                 Some(MirPlace::local(MirLocalId(2))),
                 status,
@@ -2445,13 +2445,13 @@ fn open_then_convert(target: Primitive) -> (MirProgram, TypeTable, Interner) {
         temps: Vec::new(),
         statements: vec![
             runtime_call(
-                MirIntrinsic::SermoOpen,
+                MirIntrinsic::ChannelOpen,
                 vec![MirOperand::Constant(MirConstant::String(route))],
                 Some(MirPlace::local(MirLocalId(0))),
                 handle,
             ),
             runtime_call(
-                MirIntrinsic::SermoSetOpener,
+                MirIntrinsic::ChannelSetOpener,
                 vec![
                     MirOperand::Place(MirPlace::local(MirLocalId(0))),
                     MirOperand::Constant(MirConstant::Int(0)),
@@ -2503,7 +2503,7 @@ fn conversation_lower_value_opener_emits_the_tagged_set_opener() {
         }],
         statements: vec![
             runtime_call(
-                MirIntrinsic::SermoOpen,
+                MirIntrinsic::ChannelOpen,
                 vec![MirOperand::Constant(MirConstant::String(route))],
                 Some(MirPlace::local(MirLocalId(0))),
                 handle,
@@ -2524,7 +2524,7 @@ fn conversation_lower_value_opener_emits_the_tagged_set_opener() {
                 value,
             ),
             runtime_call(
-                MirIntrinsic::SermoSetOpener,
+                MirIntrinsic::ChannelSetOpener,
                 vec![
                     MirOperand::Place(MirPlace::local(MirLocalId(0))),
                     MirOperand::Temp(MirTempId(0)),
@@ -2590,7 +2590,7 @@ fn conversation_lower_byte_list_opener_uses_the_byte_specific_set_opener() {
             }],
             statements: vec![
                 runtime_call(
-                    MirIntrinsic::SermoOpen,
+                    MirIntrinsic::ChannelOpen,
                     vec![MirOperand::Constant(MirConstant::String(route))],
                     Some(MirPlace::local(MirLocalId(0))),
                     handle,
@@ -2611,7 +2611,7 @@ fn conversation_lower_byte_list_opener_uses_the_byte_specific_set_opener() {
                     value,
                 ),
                 runtime_call(
-                    MirIntrinsic::SermoSetOpener,
+                    MirIntrinsic::ChannelSetOpener,
                     vec![
                         MirOperand::Place(MirPlace::local(MirLocalId(0))),
                         MirOperand::Temp(MirTempId(0)),
@@ -2687,7 +2687,7 @@ fn conversation_lower_identity_value_opener_boxes_the_scalar() {
         }],
         statements: vec![
             runtime_call(
-                MirIntrinsic::SermoOpen,
+                MirIntrinsic::ChannelOpen,
                 vec![MirOperand::Constant(MirConstant::String(route))],
                 Some(MirPlace::local(MirLocalId(0))),
                 handle,
@@ -2708,7 +2708,7 @@ fn conversation_lower_identity_value_opener_boxes_the_scalar() {
                 value,
             ),
             runtime_call(
-                MirIntrinsic::SermoSetOpener,
+                MirIntrinsic::ChannelSetOpener,
                 vec![
                     MirOperand::Place(MirPlace::local(MirLocalId(0))),
                     MirOperand::Temp(MirTempId(0)),
@@ -2827,7 +2827,7 @@ fn bounded_conversation_string_list_materialization_checks_capacity() {
         temps: Vec::new(),
         statements: vec![
             runtime_call(
-                MirIntrinsic::SermoOpen,
+                MirIntrinsic::ChannelOpen,
                 vec![MirOperand::Constant(MirConstant::String(route))],
                 Some(MirPlace::local(MirLocalId(0))),
                 handle,
@@ -2973,13 +2973,13 @@ fn region_recovery_program(
                     id: MirBlockId(0),
                     statements: vec![
                         runtime_call(
-                            MirIntrinsic::SermoOpen,
+                            MirIntrinsic::ChannelOpen,
                             vec![MirOperand::Constant(MirConstant::String(route))],
                             Some(MirPlace::local(MirLocalId(0))),
                             handle,
                         ),
                         runtime_call(
-                            MirIntrinsic::SermoSetOpener,
+                            MirIntrinsic::ChannelSetOpener,
                             vec![
                                 MirOperand::Place(MirPlace::local(MirLocalId(0))),
                                 MirOperand::Constant(MirConstant::Int(0)),
@@ -3097,7 +3097,7 @@ fn conversation_lower_release_storage_marker_emits_no_runtime_call() {
         locals: vec![local(0, handle)],
         temps: Vec::new(),
         statements: vec![runtime_call(
-            MirIntrinsic::Sermo(MirSermoOp::ReleaseStorage),
+            MirIntrinsic::Channel(MirSermoOp::ReleaseStorage),
             vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
             None,
             vacuum,
@@ -3141,7 +3141,7 @@ fn conversation_lower_void_materialization_needs_no_destination() {
         temps: Vec::new(),
         statements: vec![
             runtime_call(
-                MirIntrinsic::SermoOpen,
+                MirIntrinsic::ChannelOpen,
                 vec![MirOperand::Constant(MirConstant::String(route))],
                 Some(MirPlace::local(MirLocalId(0))),
                 handle,
@@ -3405,13 +3405,13 @@ fn resolved_call_handler_lowers_to_a_native_conversation_and_direct_call() {
         temps: Vec::new(),
         statements: vec![
             runtime_call(
-                MirIntrinsic::SermoOpen,
+                MirIntrinsic::ChannelOpen,
                 vec![MirOperand::Constant(MirConstant::String(route))],
                 Some(MirPlace::local(MirLocalId(0))),
                 handle,
             ),
             runtime_call(
-                MirIntrinsic::SermoSetOpener,
+                MirIntrinsic::ChannelSetOpener,
                 vec![
                     MirOperand::Place(MirPlace::local(MirLocalId(0))),
                     MirOperand::Constant(MirConstant::String(opener)),
@@ -4091,7 +4091,7 @@ fn record_print_imports_fault_renderer_and_ordinary_fallback() {
                 span: sample_span(),
             },
             runtime_call(
-                MirIntrinsic::Diagnostic(MirDiagnosticKind::Nota),
+                MirIntrinsic::Diagnostic(MirDiagnosticKind::Print),
                 vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
                 None,
                 vacuum,
@@ -4163,7 +4163,7 @@ fn tuple_print_uses_element_typed_rendering() {
                 span: sample_span(),
             },
             runtime_call(
-                MirIntrinsic::Diagnostic(MirDiagnosticKind::Nota),
+                MirIntrinsic::Diagnostic(MirDiagnosticKind::Print),
                 vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
                 None,
                 vacuum,
@@ -5105,7 +5105,7 @@ fn tensor_shift_and_builtin_edge_resolution_stay_lazy_bridge_views() {
         MirBuiltinEdgePolicy::Wrap,
     ] {
         let limes = runtime_call(
-            MirIntrinsic::TensorLimes(MirEdgePolicy::Builtin(policy)),
+            MirIntrinsic::TensorEdgePolicy(MirEdgePolicy::Builtin(policy)),
             vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
             Some(MirPlace::local(MirLocalId(1))),
             tensor,
@@ -5195,7 +5195,7 @@ fn custom_edge_policy_resolution_crosses_both_callback_addresses() {
                     tensor,
                 ),
                 runtime_call(
-                    MirIntrinsic::TensorLimes(MirEdgePolicy::Custom {
+                    MirIntrinsic::TensorEdgePolicy(MirEdgePolicy::Custom {
                         policy_def: radix_hir::DefId(9),
                         remap: MirFunctionId(1),
                         transform,
@@ -5427,7 +5427,7 @@ fn ledger_literals_index_store_lookup_and_equality_lower_to_ordered_runtime() {
         span: sample_span(),
     });
     statements.push(runtime_call(
-        MirIntrinsic::Diagnostic(MirDiagnosticKind::Nota),
+        MirIntrinsic::Diagnostic(MirDiagnosticKind::Print),
         vec![MirOperand::Place(projected)],
         None,
         vacuum,

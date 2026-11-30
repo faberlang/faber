@@ -592,7 +592,7 @@ impl<'a> LoweringContextCollector<'a> {
     /// Record the first `@ ad` route annotation as exact route text → handler definition.
     ///
     /// Placement, handler shape, and uniqueness belong to the semantic
-    /// `passes::ad_routes` checks; this collector assumes they succeeded. It
+    /// `passes::routes` checks; this collector assumes they succeeded. It
     /// performs no legality check and would replace an existing duplicate route.
     fn record_ad_route(&mut self, item: &HirItem) {
         if let Some(route) = item

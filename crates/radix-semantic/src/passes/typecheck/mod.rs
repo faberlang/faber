@@ -79,6 +79,9 @@ mod at_read_test;
 #[cfg(test)]
 #[path = "cfa_join_test.rs"]
 mod cfa_join_test;
+#[cfg(test)]
+#[path = "checked_store_failable_test.rs"]
+mod checked_store_failable_test;
 /// Declaration contracts gathered before body traversal and cross-reference checks.
 pub mod collect;
 #[cfg(test)]
@@ -161,14 +164,8 @@ mod mutating_intrinsic_test;
 #[path = "non_null_mutating_receiver_test.rs"]
 mod non_null_mutating_receiver_test;
 #[cfg(test)]
-#[path = "nondum_function_test.rs"]
-mod nondum_function_test;
-#[cfg(test)]
 #[path = "optional_element_get_test.rs"]
 mod optional_element_get_test;
-#[cfg(test)]
-#[path = "ponde_failable_test.rs"]
-mod ponde_failable_test;
 #[cfg(test)]
 #[path = "register_shape_finalize_test.rs"]
 mod register_shape_finalize_test;
@@ -199,11 +196,16 @@ mod tensor_edge_policy_generic;
 #[path = "text_get_test.rs"]
 mod text_get_test;
 #[cfg(test)]
+#[path = "unimplemented_function_test.rs"]
+mod unimplemented_function_test;
+#[cfg(test)]
 #[path = "word_route_test.rs"]
 mod word_route_test;
 
 /// Raw-bit literal, operator, and conversion rules, distinct from numeric arithmetic.
 mod bits;
+/// Character/text conversion checks and the code-point conversion hint.
+pub mod char_conversion;
 /// Closing-contract recognition, conversation methods, and possible retention-cycle warnings.
 mod closing;
 pub(crate) mod complex;
@@ -215,8 +217,14 @@ mod duplicability;
 #[cfg(test)]
 #[path = "duplicability_test.rs"]
 mod duplicability_test;
+/// Expected-type admission for embeds; consuming supplied file contents belongs to `insere_fold`.
+mod embed;
 /// Resolution of inferred HIR types and authored type witnesses after checking.
 pub mod finalize;
+/// Element types and access posture for collection iteration.
+pub mod for_element;
+/// Concrete field walk (`itera ex` over a record or genus) unrolling.
+pub mod for_fields;
 /// Operand and format-specifier validation for the format operator.
 pub mod format;
 /// Call-site generic instantiation and witness binding.
@@ -232,24 +240,16 @@ pub mod index_infer;
 mod inf;
 /// Type compatibility, inference substitutions, and occurs checks.
 pub mod infer;
-/// Expected-type admission for embeds; consuming supplied file contents belongs to `insere_fold`.
-mod insere;
 /// Integer constant evaluation and range-based arithmetic typing.
 pub mod integer_range;
 /// Range construction, step contracts, and membership operand checks.
-pub mod intervallum;
+pub mod interval;
 /// Receiver-intrinsic checking against the shared intrinsic registry.
 pub mod intrinsics;
 /// Declaration bodies and their return, error, device, and generic contexts.
 pub mod item;
-/// Concrete field walk (`itera ex` over a record or genus) unrolling.
-pub mod itera_campi;
-/// Element types and access posture for collection iteration.
-pub mod itera_element;
 /// Validation of the compiler-owned JSON struct contract.
-pub mod json_genus;
-/// Character/text conversion checks and the code-point conversion hint.
-pub mod littera_conversion;
+pub mod json_class;
 /// Binder, source-family, and static-length checks for lockstep iteration.
 pub mod lockstep;
 /// Storage separation and own-coordinate access proof for tensor lockstep sources.
@@ -307,15 +307,16 @@ pub(crate) use state::{
     ShapeSiteState, SizeParamContext, StoreCheckState, SyntheticIds,
 };
 
+/// Conversation types inferred from visible route declarations.
+pub mod channel_route;
 #[cfg(test)]
 #[path = "closing_test.rs"]
 mod closing_test;
 #[cfg(test)]
-#[path = "discerne_closed_set_test.rs"]
-mod discerne_closed_set_test;
-#[cfg(test)]
 #[path = "empty_dense_test.rs"]
 mod empty_dense_test;
+/// Built-in conversions for ordered enum declarations.
+pub mod enum_conversion;
 /// Validation of tensor broadcast-back axis calls before ordinary call checking.
 pub mod expanded_axis;
 #[cfg(test)]
@@ -335,10 +336,11 @@ mod kernel_int_literal_test;
 #[path = "keyed_literal_test.rs"]
 mod keyed_literal_test;
 #[cfg(test)]
+#[path = "match_closed_set_test.rs"]
+mod match_closed_set_test;
+#[cfg(test)]
 #[path = "ordering_test.rs"]
 mod ordering_test;
-/// Built-in conversions for ordered enum declarations.
-pub mod ordo_conversion;
 /// Pattern payload typing and introduction of pattern-local bindings.
 pub mod pattern;
 /// Binder and source checks for Cartesian range-product iteration.
@@ -360,8 +362,6 @@ pub mod scan;
 #[cfg(test)]
 #[path = "scan_test.rs"]
 mod scan_test;
-/// Conversation types inferred from visible route declarations.
-pub mod sermo_route;
 #[cfg(test)]
 #[path = "sinking_test.rs"]
 mod sinking_test;
@@ -717,7 +717,7 @@ pub(crate) struct TypeChecker<'a> {
     pub variant_parent: FxHashMap<DefId, DefId>,
 
     /// Local `ordo` members in declaration order, keyed by enum definition for conversion lookup.
-    pub ordo_members: FxHashMap<DefId, Vec<ordo_conversion::OrdoMemberFact>>,
+    pub ordo_members: FxHashMap<DefId, Vec<enum_conversion::OrdoMemberFact>>,
 
     /// Generic type parameters keyed by their declaring struct/enum def, in
     /// declaration order. Absent or empty means the nominal is not generic.
@@ -820,7 +820,7 @@ pub(crate) struct TypeChecker<'a> {
 
     /// Conversation types of the `@ ad` routes this module can see, keyed
     /// by route. Routes absent here type as bare `sermo`.
-    pub ad_routes: FxHashMap<Symbol, sermo_route::AdRouteTypes>,
+    pub ad_routes: FxHashMap<Symbol, channel_route::AdRouteTypes>,
 
     /// Imported `genus` declarations defined in another module (excluding a
     /// co-located `+++ faber test` section's own program section); their
@@ -1361,8 +1361,8 @@ impl<'a> TypeChecker<'a> {
     pub fn check_program(&mut self, hir: &mut HirModule) {
         // Rewrites allocate identities during traversal, so reserve space beyond the whole
         // module before entering its first body rather than growing from a traversal prefix.
-        self.ids.next_hir_id = crate::passes::statica::max_hir_id(hir) + 1;
-        self.ids.next_synthetic_def = (crate::passes::statica::max_def_id(hir) + 1)
+        self.ids.next_hir_id = crate::passes::statics::max_hir_id(hir) + 1;
+        self.ids.next_synthetic_def = (crate::passes::statics::max_def_id(hir) + 1)
             .max(radix_types::HIR_SYNTHETIC_DEF_ID_BASE);
         self.reject_json_annotations_on_site(&hir.entry_annotations, "incipit");
         self.collect_ad_route_types(hir);
@@ -1780,8 +1780,8 @@ mod gate_law_totality_test;
 mod integer_range_test;
 
 #[cfg(test)]
-#[path = "intervallum_step_test.rs"]
-mod intervallum_step_test;
+#[path = "interval_step_test.rs"]
+mod interval_step_test;
 
 #[cfg(test)]
 #[path = "potentia_exponent_test.rs"]
@@ -1835,10 +1835,10 @@ mod gradient_test;
 mod infer_test;
 
 #[cfg(test)]
-#[path = "itera_apud_test.rs"]
-mod itera_apud_test;
+#[path = "for_indexed_test.rs"]
+mod for_indexed_test;
 #[cfg(test)]
-#[path = "itera_campi_test.rs"]
+#[path = "for_fields_test.rs"]
 mod itera_campi_test;
 
 #[cfg(test)]
@@ -1850,12 +1850,12 @@ mod hashable_key_test;
 mod tuple_key_index_test;
 
 #[cfg(test)]
-#[path = "itera_element_test.rs"]
+#[path = "for_element_test.rs"]
 mod itera_element_test;
 
 #[cfg(test)]
-#[path = "argmaxima_test.rs"]
-mod argmaxima_test;
+#[path = "argmax_test.rs"]
+mod argmax_test;
 
 #[cfg(test)]
 #[path = "predicate_twins_test.rs"]
@@ -1878,14 +1878,14 @@ mod matrix_intrinsic_test;
 mod namespace_shadow_test;
 
 #[cfg(test)]
+#[path = "class_optional_into_plain_test.rs"]
+mod class_optional_into_plain_test;
+#[cfg(test)]
 #[path = "dead_call_default_test.rs"]
 mod dead_call_default_test;
 #[cfg(test)]
 #[path = "diverging_guard_narrowing_test.rs"]
 mod diverging_guard_narrowing_test;
-#[cfg(test)]
-#[path = "genus_optional_into_plain_test.rs"]
-mod genus_optional_into_plain_test;
 #[cfg(test)]
 #[path = "member_privacy_test.rs"]
 mod member_privacy_test;
@@ -1936,12 +1936,12 @@ mod bits_same_width_conversion_test;
 mod bytes_tensor_bytes_list_test;
 
 #[cfg(test)]
-#[path = "ordo_conversion_test.rs"]
+#[path = "enum_conversion_test.rs"]
 mod ordo_conversion_test;
 
 #[cfg(test)]
-#[path = "ordo_order_test.rs"]
-mod ordo_order_test;
+#[path = "enum_order_test.rs"]
+mod enum_order_test;
 
 #[cfg(test)]
 #[path = "conversion_function_route_test.rs"]
@@ -1952,8 +1952,8 @@ mod conversion_function_route_test;
 mod bytes_list_conversion_test;
 
 #[cfg(test)]
-#[path = "ordina_key_test.rs"]
-mod ordina_key_test;
+#[path = "sort_key_test.rs"]
+mod sort_key_test;
 
 #[cfg(test)]
 #[path = "chained_intrinsic_receiver_test.rs"]
@@ -2072,8 +2072,8 @@ mod type_hole_union_join_test;
 mod type_hole_union_warnings_test;
 
 #[cfg(test)]
-#[path = "union_commune_test.rs"]
-mod union_commune_test;
+#[path = "union_shared_test.rs"]
+mod union_shared_test;
 
 #[cfg(test)]
 #[path = "union_conversion_test.rs"]
@@ -2139,12 +2139,12 @@ mod membership_member_widen_test;
 mod conversion_extra_width_argument_test;
 
 #[cfg(test)]
-#[path = "sermo_route_typing_test.rs"]
+#[path = "channel_route_typing_test.rs"]
 mod sermo_route_typing_test;
 
 #[cfg(test)]
-#[path = "sermo_view_locale_test.rs"]
-mod sermo_view_locale_test;
+#[path = "channel_view_locale_test.rs"]
+mod channel_view_locale_test;
 
 #[cfg(test)]
 #[path = "pin_store_test.rs"]
@@ -2163,9 +2163,9 @@ mod sink_method_test;
 mod type_word_value_name_test;
 
 #[cfg(test)]
-#[path = "valor_map_key_test.rs"]
-mod valor_map_key_test;
+#[path = "value_map_key_test.rs"]
+mod value_map_key_test;
 
 #[cfg(test)]
-#[path = "clausura_qualifier_widen_test.rs"]
-mod clausura_qualifier_widen_test;
+#[path = "closure_qualifier_widen_test.rs"]
+mod closure_qualifier_widen_test;

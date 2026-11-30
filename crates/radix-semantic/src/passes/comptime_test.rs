@@ -11,7 +11,7 @@
 //!   `constant_cycle`;
 //! - evaluation order puts every static a body reads before it.
 
-use super::praefixum::evaluation_order;
+use super::comptime::evaluation_order;
 use crate::SemanticError;
 use crate::test_support::{analyze_source_la, issue};
 
@@ -96,7 +96,7 @@ fn evaluation_order_follows_static_reads() {
 // ST2-2.1: import references.
 
 mod imported {
-    use super::super::praefixum::{
+    use super::super::comptime::{
         ImportedCallee, ImportedEffects, ImportedReference, ImportedReferenceKind, function_effect,
         imported_references,
     };
@@ -221,7 +221,7 @@ mod imported {
         ));
         assert_eq!(
             references(&fixture, "A"),
-            [] as [crate::passes::praefixum::ImportedReference; 0]
+            [] as [crate::passes::comptime::ImportedReference; 0]
         );
     }
 
@@ -234,7 +234,7 @@ mod imported {
         ));
         assert_eq!(
             references(&fixture, "sume"),
-            [] as [crate::passes::praefixum::ImportedReference; 0]
+            [] as [crate::passes::comptime::ImportedReference; 0]
         );
     }
 

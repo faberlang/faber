@@ -267,7 +267,7 @@ fn nota(operand: MirOperand, unit: MirType) -> MirStatement {
     statement(MirStatementKind::RuntimeCall {
         destination: None,
         call: MirRuntimeCall {
-            intrinsic: MirIntrinsic::Diagnostic(MirDiagnosticKind::Nota),
+            intrinsic: MirIntrinsic::Diagnostic(MirDiagnosticKind::Print),
             args: vec![operand],
             return_ty: unit,
         },
@@ -2720,7 +2720,7 @@ fn sermo_clock_leaf_materializes_and_prints() {
         statement(MirStatementKind::RuntimeCall {
             destination: Some(MirPlace::temp(MirTempId(1))),
             call: MirRuntimeCall {
-                intrinsic: MirIntrinsic::SermoOpen,
+                intrinsic: MirIntrinsic::ChannelOpen,
                 args: vec![MirOperand::Constant(MirConstant::String(route))],
                 return_ty: handle,
             },
@@ -2782,7 +2782,7 @@ fn sermo_fault_answers_the_bool_recovery() {
         statement(MirStatementKind::RuntimeCall {
             destination: Some(MirPlace::temp(MirTempId(1))),
             call: MirRuntimeCall {
-                intrinsic: MirIntrinsic::SermoOpen,
+                intrinsic: MirIntrinsic::ChannelOpen,
                 args: vec![MirOperand::Constant(MirConstant::String(route))],
                 return_ty: handle,
             },
@@ -2790,7 +2790,7 @@ fn sermo_fault_answers_the_bool_recovery() {
         statement(MirStatementKind::RuntimeCall {
             destination: None,
             call: MirRuntimeCall {
-                intrinsic: MirIntrinsic::SermoSetOpener,
+                intrinsic: MirIntrinsic::ChannelSetOpener,
                 args: vec![
                     MirOperand::Temp(MirTempId(1)),
                     MirOperand::Constant(MirConstant::Int(-1)),
@@ -2852,7 +2852,7 @@ fn sermo_fault_runs_deferred_bool_recovery_region() {
                     statement(MirStatementKind::RuntimeCall {
                         destination: Some(MirPlace::temp(MirTempId(1))),
                         call: MirRuntimeCall {
-                            intrinsic: MirIntrinsic::SermoOpen,
+                            intrinsic: MirIntrinsic::ChannelOpen,
                             args: vec![MirOperand::Constant(MirConstant::String(route))],
                             return_ty: handle,
                         },
@@ -2860,7 +2860,7 @@ fn sermo_fault_runs_deferred_bool_recovery_region() {
                     statement(MirStatementKind::RuntimeCall {
                         destination: None,
                         call: MirRuntimeCall {
-                            intrinsic: MirIntrinsic::SermoSetOpener,
+                            intrinsic: MirIntrinsic::ChannelSetOpener,
                             args: vec![
                                 MirOperand::Temp(MirTempId(1)),
                                 MirOperand::Constant(MirConstant::Int(-1)),
@@ -2959,7 +2959,7 @@ fn sermo_fault_answers_the_text_recovery() {
         statement(MirStatementKind::RuntimeCall {
             destination: Some(MirPlace::temp(MirTempId(1))),
             call: MirRuntimeCall {
-                intrinsic: MirIntrinsic::SermoOpen,
+                intrinsic: MirIntrinsic::ChannelOpen,
                 args: vec![MirOperand::Constant(MirConstant::String(route))],
                 return_ty: handle,
             },
@@ -2967,7 +2967,7 @@ fn sermo_fault_answers_the_text_recovery() {
         statement(MirStatementKind::RuntimeCall {
             destination: None,
             call: MirRuntimeCall {
-                intrinsic: MirIntrinsic::SermoSetOpener,
+                intrinsic: MirIntrinsic::ChannelSetOpener,
                 args: vec![
                     MirOperand::Temp(MirTempId(1)),
                     MirOperand::Constant(MirConstant::Int(-1)),
@@ -4506,7 +4506,7 @@ fn stepped_walk_program(limit: Option<i64>, stop: i64, filtered: bool) -> (MirPr
         ),
         nota(MirOperand::Temp(MirTempId(0)), vacuum),
         runtime(
-            MirIntrinsic::Cede,
+            MirIntrinsic::Suspend,
             vec![at(0)],
             Some(MirPlace::temp(MirTempId(1))),
             number,
@@ -4817,7 +4817,7 @@ fn evens_over(types: &mut TypeTable, source: DefId, filter: DefId) -> MirFunctio
             block(
                 3,
                 vec![runtime(
-                    MirIntrinsic::Cede,
+                    MirIntrinsic::Suspend,
                     vec![at(1)],
                     Some(MirPlace::temp(MirTempId(5))),
                     number,

@@ -103,7 +103,7 @@ impl FunctionBuilder<'_> {
             destination: Some(destination),
             call:
                 MirRuntimeCall {
-                    intrinsic: MirIntrinsic::Sermo(radix_mir::MirSermoOp::Cursor { frame: cursor_frame }),
+                    intrinsic: MirIntrinsic::Channel(radix_mir::MirSermoOp::Cursor { frame: cursor_frame }),
                     args,
                     ..
                 },
@@ -166,7 +166,7 @@ impl FunctionBuilder<'_> {
 
         self.switch_to(condition_id);
         let received = self.runtime_call_value(
-            MirIntrinsic::Sermo(radix_mir::MirSermoOp::Receive { frame }),
+            MirIntrinsic::Channel(radix_mir::MirSermoOp::Receive { frame }),
             vec![handle],
             option_ty,
             span,
@@ -527,7 +527,7 @@ impl FunctionBuilder<'_> {
                 let array = self.require_array(*element, iter.iter.span, "itera cursor snapshot list")?;
                 let array_ty = MirType::semantic(array);
                 let snapshot = self.runtime_call_value(
-                    MirIntrinsic::Sermo(radix_mir::MirSermoOp::DrainCursor),
+                    MirIntrinsic::Channel(radix_mir::MirSermoOp::DrainCursor),
                     vec![collection],
                     array_ty,
                     iter.iter.span,

@@ -39,7 +39,7 @@ impl FunctionBuilder<'_> {
     pub(super) fn lower_cede_expr(&mut self, inner: &HirExpression, expr: &HirExpression) -> Option<MirOperand> {
         let value = self.lower_expr_value(inner)?;
         let ty = self.expr_ty(expr)?;
-        Some(self.runtime_call_value(MirIntrinsic::Cede, vec![value], ty, expr.span))
+        Some(self.runtime_call_value(MirIntrinsic::Suspend, vec![value], ty, expr.span))
     }
 
     /// Evaluate `Await`'s operand for effects and return the vacuum carrier.

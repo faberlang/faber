@@ -73,7 +73,7 @@ impl FunctionBuilder<'_> {
         for temp in scope.temps.iter().rev() {
             self.runtime_call_to_place(
                 None,
-                MirIntrinsic::Sermo(radix_mir::MirSermoOp::ReleaseStorage),
+                MirIntrinsic::Channel(radix_mir::MirSermoOp::ReleaseStorage),
                 vec![MirOperand::Temp(*temp)],
                 vacuum,
                 span,
@@ -82,7 +82,7 @@ impl FunctionBuilder<'_> {
         for local in scope.locals.iter().rev() {
             self.runtime_call_to_place(
                 None,
-                MirIntrinsic::Sermo(radix_mir::MirSermoOp::ReleaseStorage),
+                MirIntrinsic::Channel(radix_mir::MirSermoOp::ReleaseStorage),
                 vec![MirOperand::Place(MirPlace::local(*local))],
                 vacuum,
                 span,
@@ -98,7 +98,7 @@ impl FunctionBuilder<'_> {
             for temp in handler.resource_temps.iter().rev() {
                 self.runtime_call_to_place(
                     None,
-                    MirIntrinsic::Sermo(radix_mir::MirSermoOp::ReleaseStorage),
+                    MirIntrinsic::Channel(radix_mir::MirSermoOp::ReleaseStorage),
                     vec![MirOperand::Temp(*temp)],
                     vacuum,
                     span,
@@ -107,7 +107,7 @@ impl FunctionBuilder<'_> {
             for local in handler.resource_locals.iter().rev() {
                 self.runtime_call_to_place(
                     None,
-                    MirIntrinsic::Sermo(radix_mir::MirSermoOp::ReleaseStorage),
+                    MirIntrinsic::Channel(radix_mir::MirSermoOp::ReleaseStorage),
                     vec![MirOperand::Place(MirPlace::local(*local))],
                     vacuum,
                     span,

@@ -1035,7 +1035,8 @@ pub enum MirConstant {
     /// Unit (`vacuum`) literal with no payload.
     Unit,
     /// Owned byte sequence; empty is the empty byte literal.
-    Octeti(Vec<u8>),
+    #[serde(rename = "Octeti")]
+    Bytes(Vec<u8>),
     /// Interned regular-expression source and optional interned flags; not a compiled matcher.
     Regex {
         /// Pattern text in the accompanying interner.
@@ -1088,7 +1089,7 @@ impl std::hash::Hash for MirConstant {
             Self::String(v) | Self::Ascii(v) => v.hash(state),
             Self::Bool(v) => v.hash(state),
             Self::Nil | Self::Unit => {}
-            Self::Octeti(v) => v.hash(state),
+            Self::Bytes(v) => v.hash(state),
             Self::Regex { pattern, flags } => {
                 pattern.hash(state);
                 flags.hash(state);
@@ -1549,17 +1550,21 @@ pub enum MirIntrinsic {
     /// Dispatch a resolved package or kernel service to the execution host.
     Provider(MirProvider),
     /// Open a stream `ad` conversation (Request frame + opaque handle).
-    SermoOpen,
+    #[serde(rename = "SermoOpen")]
+    ChannelOpen,
     /// Patch Request `data` from the stream opener expression.
-    SermoSetOpener,
+    #[serde(rename = "SermoSetOpener")]
+    ChannelSetOpener,
     /// Operate on a compiler-owned live sermo directional view.
-    Sermo(MirSermoOp),
+    #[serde(rename = "Sermo")]
+    Channel(MirSermoOp),
     /// Read one line through the host input boundary.
     ReadLine,
     /// Read all of stdin to EOF (`lege` with no line argument).
     ReadAll,
     /// Async suspend (`cede`) or generator yield (`cede` inside `@ cursor`).
-    Cede,
+    #[serde(rename = "Cede")]
+    Suspend,
     /// Read one compiler-owned GPU execution builtin inside a device function.
     GpuBuiltin(MirKernelBuiltin),
     /// Expose a `@ cursor` call as a `list<T>`-typed stream for `itera ex` lowering;
@@ -1599,7 +1604,8 @@ pub enum MirIntrinsic {
     /// [`MirFilumForm::Nested`] is the reduction inside the body of a lane
     /// region; it validates like `Grid` but resolves
     /// to no plan here — later lowering owns it.
-    FilumReduce(MirFilumReduceOp),
+    #[serde(rename = "FilumReduce")]
+    ThreadReduce(MirFilumReduceOp),
     /// Ordered whole-source prefix operation. The runtime call is the typed
     /// declaration site for both the reference interpreter and device plan.
     /// Its arguments are the source tensor, term captures and helper, then
@@ -1626,7 +1632,8 @@ pub enum MirIntrinsic {
     Pow,
     /// Resolve a lazy shifted tensor edge view; the single argument is the
     /// shifted receiver and the payload selects its built-in or user policy.
-    TensorLimes(MirEdgePolicy),
+    #[serde(rename = "TensorLimes")]
+    TensorEdgePolicy(MirEdgePolicy),
     /// A vector method deferred past lowering. Templates carry it with
     /// symbolic widths; one expander rewrites it into the unrolled lanes once
     /// the width is a literal. No executor or backend ever sees it: a
@@ -1713,8 +1720,8 @@ impl MirLaneOp {
 
 /// The vector method a [`MirIntrinsic::VectorOp`] defers.
 ///
-/// Arity: `Count`, `Norm`, `Normalized`, `Negate`, `Not`, `Crea` and `Swizzle` take one
-/// operand (the receiver; `Crea` uses only its declared shape); `Select` takes
+/// Arity: `Count`, `Norm`, `Normalized`, `Negate`, `Not`, `Create` and `Swizzle` take one
+/// operand (the receiver; `Create` uses only its declared shape); `Select` takes
 /// three (mask, then, else); everything else takes two (receiver, peer).
 /// `Swizzle` carries resolved lane indices, never a symbol, so symbol remapping
 /// needs no rewrite.
@@ -1767,7 +1774,8 @@ pub enum MirVectorOp {
     /// at or below its `NORMALIZE_EPSILON` threshold, avoiding division by a near-zero norm.
     Normalized,
     /// Create a zero-filled vector using the receiver's declared shape, not its runtime contents.
-    Crea,
+    #[serde(rename = "Crea")]
+    Create,
     /// Result lane `i` reads source lane `lanes[i]`.
     Swizzle(Vec<u8>),
     /// A cataloged unary scalar math function lifted over the lanes: lane `i`
@@ -1790,7 +1798,7 @@ impl MirVectorOp {
             | Self::Normalized
             | Self::Negate { .. }
             | Self::Not
-            | Self::Crea
+            | Self::Create
             | Self::Swizzle(_)
             | Self::Math(_) => 1,
             Self::Elementwise { .. }
@@ -1816,7 +1824,7 @@ impl MirVectorOp {
             Self::Norm => "norm",
             Self::Count => "count",
             Self::Normalized => "normalized",
-            Self::Crea => "crea",
+            Self::Create => "crea",
             Self::Swizzle(_) => "swizzle",
             Self::Math(_) => "math",
             Self::Ldexp => "ldexp",
@@ -2215,9 +2223,11 @@ pub enum MirGradientOp {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum MirSermoOp {
     /// Derive the outbound directional view of a live conversation.
-    ViewMeus,
+    #[serde(rename = "ViewMeus")]
+    SendView,
     /// Derive the inbound directional view of a live conversation.
-    ViewTuus,
+    #[serde(rename = "ViewTuus")]
+    ReceiveView,
     /// Outbound send marker. The current runner returns unit without sending a frame at
     /// this dispatch site; the tag alone is not evidence of transport delivery.
     Send,
@@ -2277,8 +2287,8 @@ impl MirSermoOp {
             Self::ResourceId => "resource_id",
             Self::ResourceIdFailed => "resource_id_failed",
             Self::ResourceIdError => "resource_id_error",
-            Self::ViewMeus => "view_meus",
-            Self::ViewTuus => "view_tuus",
+            Self::SendView => "view_meus",
+            Self::ReceiveView => "view_tuus",
             Self::Send => "send",
             Self::Flush => "flush",
             Self::Finish => "finish",
@@ -2313,19 +2323,23 @@ pub struct MirCursorStream {
 
 /// Diagnostic runtime channels surfaced by Faber source constructs.
 ///
-/// Latin variant names retain the source channels (`nota`, `vide`, `mone`,
+/// The variants retain the distinct source channels (`nota`, `vide`, `mone`,
 /// `scribe`) through lowering. They identify program output operations, not
 /// severity levels for compiler diagnostics; the execution host routes them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum MirDiagnosticKind {
     /// The `nota` program-output channel.
-    Nota,
+    #[serde(rename = "Nota")]
+    Print,
     /// The `vide` program-output channel.
-    Vide,
+    #[serde(rename = "Vide")]
+    Debug,
     /// The `mone` program-output channel.
-    Mone,
+    #[serde(rename = "Mone")]
+    Warn,
     /// The `scribe` program-output channel.
-    Scribe,
+    #[serde(rename = "Scribe")]
+    Write,
 }
 
 /// Conversion intrinsic payload.

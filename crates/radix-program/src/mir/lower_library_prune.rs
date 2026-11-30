@@ -457,7 +457,7 @@ fn remap_statement_function_ids(
             for arg in &mut call.args {
                 remap_operand_function_ids(arg, remap);
             }
-            if let MirIntrinsic::TensorLimes(radix_mir::MirEdgePolicy::Custom {
+            if let MirIntrinsic::TensorEdgePolicy(radix_mir::MirEdgePolicy::Custom {
                 remap: callback,
                 transform,
                 ..
@@ -642,7 +642,7 @@ fn scan_statement_references(statement: &MirStatement, scan: &mut MirReferenceSc
             for arg in &call.args {
                 scan_operand_references(arg, scan);
             }
-            if let MirIntrinsic::TensorLimes(radix_mir::MirEdgePolicy::Custom {
+            if let MirIntrinsic::TensorEdgePolicy(radix_mir::MirEdgePolicy::Custom {
                 remap,
                 transform,
                 ..

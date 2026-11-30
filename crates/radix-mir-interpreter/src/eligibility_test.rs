@@ -346,7 +346,7 @@ fn generator_retains_only_its_authored_scope_across_yield() {
                 kind: MirStatementKind::RuntimeCall {
                     destination: None,
                     call: MirRuntimeCall {
-                        intrinsic: MirIntrinsic::Cede,
+                        intrinsic: MirIntrinsic::Suspend,
                         args: seven(),
                         return_ty: int,
                     },

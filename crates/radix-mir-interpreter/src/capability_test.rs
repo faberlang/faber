@@ -156,11 +156,11 @@ fn every_runtime_family_has_a_runner_ledger_status() {
         (MirRuntimeAbiFamily::RuntimePanic, Implement),
         (MirRuntimeAbiFamily::RuntimeReadLine, Implement),
         (MirRuntimeAbiFamily::RuntimeProvider, HostDelegate),
-        (MirRuntimeAbiFamily::RuntimeCede, Implement),
+        (MirRuntimeAbiFamily::RuntimeSuspend, Implement),
         (MirRuntimeAbiFamily::RuntimeDeviceBlock, Implement),
         (MirRuntimeAbiFamily::RuntimeEligibilityScope, Implement),
         (MirRuntimeAbiFamily::RuntimeCursorStream, Implement),
-        (MirRuntimeAbiFamily::RuntimeSermo, Implement),
+        (MirRuntimeAbiFamily::RuntimeChannel, Implement),
         // S5-U1: gradient handles dispatch in-process via runtime.rs
         // eval_gradient (opaque handle storage map); no longer deferred debt.
         (MirRuntimeAbiFamily::RuntimeGradient, Implement),
@@ -169,10 +169,10 @@ fn every_runtime_family_has_a_runner_ledger_status() {
         (MirRuntimeAbiFamily::RuntimeTypeCheck, Implement),
         (MirRuntimeAbiFamily::RuntimeTensorShapeCheck, Implement),
         (MirRuntimeAbiFamily::RuntimeTensorShapeSize, Implement),
-        (MirRuntimeAbiFamily::RuntimeTensorLimes, Implement),
+        (MirRuntimeAbiFamily::RuntimeTensorEdgePolicy, Implement),
         // SFR-5: the thread sum declaration is device-lane only; the host script
         // runner rejects it by target policy.
-        (MirRuntimeAbiFamily::RuntimeFilumReduce, IntentionalReject),
+        (MirRuntimeAbiFamily::RuntimeThreadReduce, IntentionalReject),
         (MirRuntimeAbiFamily::RuntimeScan, Implement),
         (MirRuntimeAbiFamily::RuntimeDuplicate, Implement),
         // K4: elementwise operator lift over tensors; the runner is the
@@ -250,7 +250,7 @@ fn thread_reduce_is_a_target_policy_rejection() {
                     kind: MirStatementKind::RuntimeCall {
                         destination: Some(MirPlace::local(MirLocalId(0))),
                         call: MirRuntimeCall {
-                            intrinsic: MirIntrinsic::FilumReduce(filum),
+                            intrinsic: MirIntrinsic::ThreadReduce(filum),
                             args: vec![MirOperand::Place(MirPlace::local(MirLocalId(1)))],
                             return_ty: fractus,
                         },

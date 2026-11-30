@@ -738,7 +738,7 @@ fn view_base_chain(blocks: &[OpenBlock], base: &MirPlaceBase, depth: u32) -> Opt
         .find(|statement| defines(statement, base))?;
     match &definition.kind {
         MirStatementKind::RuntimeCall { call, .. } => match &call.intrinsic {
-            MirIntrinsic::TensorLimes(_) => view_base_operand(blocks, call.args.first()?, depth),
+            MirIntrinsic::TensorEdgePolicy(_) => view_base_operand(blocks, call.args.first()?, depth),
             // The shift's base is the tensor parameter itself.
             MirIntrinsic::Collection(MirCollectionOp::TensorShift) => match call.args.first()? {
                 MirOperand::Place(place) if place.projections.is_empty() => match &place.base {

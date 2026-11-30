@@ -10,7 +10,7 @@ use crate::hir::artifact::load_fhir;
 use crate::hir::serialize::from_analyzed;
 use crate::hir::visit::HirVisitor;
 use crate::hir::{HirExpression, HirExpressionKind, HirLiteral, HirLocal};
-use crate::semantic::passes::praefixum::evaluation_order;
+use crate::semantic::passes::comptime::evaluation_order;
 
 /// A module constant from a `praefixum` body, a float expression of literals,
 /// and a literal float expression behind a constant.

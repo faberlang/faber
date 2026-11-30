@@ -38,7 +38,7 @@ fn declared_filum_reduction_accepts_exact_integer_scalar_results() {
             local(2, i8_mir_type),
         ],
         vec![runtime(
-            MirIntrinsic::FilumReduce(op),
+            MirIntrinsic::ThreadReduce(op),
             vec![place(0)],
             i8_mir_type,
             Some(1),
@@ -257,7 +257,7 @@ fn sermo_operations_reject_a_receiver_with_the_wrong_handle_type() {
         &types,
         vec![local(0, wrong_receiver), local(1, boolean)],
         vec![runtime(
-            MirIntrinsic::Sermo(crate::MirSermoOp::Close),
+            MirIntrinsic::Channel(crate::MirSermoOp::Close),
             vec![place(0)],
             boolean,
             Some(1),
@@ -283,7 +283,7 @@ fn sermo_operations_accept_an_alias_of_the_expected_handle_type() {
         &types,
         vec![local(0, alias_type), local(1, boolean)],
         vec![runtime(
-            MirIntrinsic::Sermo(crate::MirSermoOp::Close),
+            MirIntrinsic::Channel(crate::MirSermoOp::Close),
             vec![place(0)],
             boolean,
             Some(1),
@@ -305,7 +305,7 @@ fn sermo_resource_id_rejects_a_non_textus_kind_operand() {
         &types,
         vec![local(0, sermo), local(1, number), local(2, number)],
         vec![runtime(
-            MirIntrinsic::Sermo(crate::MirSermoOp::ResourceId),
+            MirIntrinsic::Channel(crate::MirSermoOp::ResourceId),
             vec![place(0), place(1)],
             number,
             Some(2),
@@ -668,7 +668,7 @@ fn custom_edge_policy_with_short_remap_and_transform_reports_diagnostics_without
         &types,
         vec![local(0, tensor_ty), local(1, tensor_ty)],
         vec![runtime(
-            MirIntrinsic::TensorLimes(crate::MirEdgePolicy::Custom {
+            MirIntrinsic::TensorEdgePolicy(crate::MirEdgePolicy::Custom {
                 policy_def,
                 remap: MirFunctionId(1),
                 transform: Some(MirFunctionId(2)),

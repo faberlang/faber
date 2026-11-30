@@ -285,7 +285,7 @@ pub fn lane_identity_sum(
         .iter()
         .filter_map(|statement| match &statement.kind {
             MirStatementKind::RuntimeCall { destination, call }
-                if matches!(&call.intrinsic, crate::MirIntrinsic::FilumReduce(_)) =>
+                if matches!(&call.intrinsic, crate::MirIntrinsic::ThreadReduce(_)) =>
             {
                 Some((destination.as_ref(), call))
             }
@@ -297,7 +297,7 @@ pub fn lane_identity_sum(
     };
     let call_destination = call_destination.as_ref().copied()?;
     let call = *call;
-    let crate::MirIntrinsic::FilumReduce(thread) = &call.intrinsic else {
+    let crate::MirIntrinsic::ThreadReduce(thread) = &call.intrinsic else {
         return None;
     };
     if thread.op != MirReduceOp::Sum

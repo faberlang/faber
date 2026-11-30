@@ -128,13 +128,13 @@ pub enum CostFamily {
     /// Cast/proven conversion flavors, or a runtime conversion between numeric scalar types.
     Cast,
     /// Byte-sequence to integer conversion; type classification does not check window width.
-    OctetiWindowUnpack,
+    BytesWindowUnpack,
     /// Text-to-integer parsing, including bounded text and sized integer types.
-    TextusToNumerus,
+    StringToInt,
     /// Integer-to-text formatting; floating-point sources do not match this row.
-    NumerusToTextus,
+    IntToString,
     /// Dynamic `value` to a struct; checked before the broader JSON/record family.
-    GenusRecordExtraction,
+    ClassRecordExtraction,
     /// Array/list to tensor or tensor to array/list, independent of element type and shape.
     ListTensor,
     /// Byte-sequence to vector or vector to byte-sequence conversion.
@@ -142,11 +142,11 @@ pub enum CostFamily {
     /// Conversion between two vector types.
     RegisterBridge,
     /// Array/list to vector or vector to array/list conversion.
-    RegisterLista,
+    RegisterList,
     /// Text-to-regular-expression conversion.
-    TextusToRegex,
+    StringToRegex,
     /// Dynamic `value` to JSON, or JSON to a struct.
-    ValorJson,
+    ValueJson,
     /// Operand-trace override used by the walker, never returned by the type-pair classifier.
     ConstantOperand,
     /// Unmatched conversion or definition/provider call without intrinsic cost information.
@@ -157,16 +157,16 @@ impl CostFamily {
     /// All families in cost-basis table order; includes walker-only and uncosted families.
     pub const ALL: [Self; 13] = [
         Self::Cast,
-        Self::OctetiWindowUnpack,
-        Self::TextusToNumerus,
-        Self::NumerusToTextus,
-        Self::GenusRecordExtraction,
+        Self::BytesWindowUnpack,
+        Self::StringToInt,
+        Self::IntToString,
+        Self::ClassRecordExtraction,
         Self::ListTensor,
         Self::RegisterWindow,
         Self::RegisterBridge,
-        Self::RegisterLista,
-        Self::TextusToRegex,
-        Self::ValorJson,
+        Self::RegisterList,
+        Self::StringToRegex,
+        Self::ValueJson,
         Self::ConstantOperand,
         Self::UnknownExtern,
     ];
@@ -194,22 +194,22 @@ pub const COST_BASIS: &[CostBasisRow] = &[
     },
     // Model byte-window unpacking as fixed register work; the classifier does not inspect width.
     CostBasisRow {
-        family: CostFamily::OctetiWindowUnpack,
+        family: CostFamily::BytesWindowUnpack,
         tag: CostTag::Class(CostClass::C0),
     },
     // Text parsing receives one decade above register work; input text length is not measured.
     CostBasisRow {
-        family: CostFamily::TextusToNumerus,
+        family: CostFamily::StringToInt,
         tag: CostTag::Class(CostClass::C1),
     },
     // Give integer formatting the same baseline as integer parsing.
     CostBasisRow {
-        family: CostFamily::NumerusToTextus,
+        family: CostFamily::IntToString,
         tag: CostTag::Class(CostClass::C1),
     },
     // Model record extraction as a shallow per-field copy, without counting individual fields.
     CostBasisRow {
-        family: CostFamily::GenusRecordExtraction,
+        family: CostFamily::ClassRecordExtraction,
         tag: CostTag::Class(CostClass::C1),
     },
     // Account for allocation and elementwise copying; the walker adds rounded log10 of a known
@@ -230,17 +230,17 @@ pub const COST_BASIS: &[CostBasisRow] = &[
     },
     // List/vector bridging carries the same allocation/copy baseline as list/tensor conversion.
     CostBasisRow {
-        family: CostFamily::RegisterLista,
+        family: CostFamily::RegisterList,
         tag: CostTag::Class(CostClass::C2),
     },
     // Regular-expression compilation gets an allocation-heavy baseline, not a pattern-length model.
     CostBasisRow {
-        family: CostFamily::TextusToRegex,
+        family: CostFamily::StringToRegex,
         tag: CostTag::Class(CostClass::C2),
     },
     // Model JSON conversion as a full-tree walk and transformation, without measuring tree size.
     CostBasisRow {
-        family: CostFamily::ValorJson,
+        family: CostFamily::ValueJson,
         tag: CostTag::Class(CostClass::C3),
     },
     // Keep constant-fed sites visible in their own bucket rather than silently dropping them.
@@ -303,16 +303,16 @@ pub fn conversion_family(conversion: &MirConversion, types: &TypeTable) -> CostF
     let source = type_kind(types, conversion.source_ty);
     let target = type_kind(types, conversion.target_ty);
     if is_bytes(source) && is_number(target) {
-        return CostFamily::OctetiWindowUnpack;
+        return CostFamily::BytesWindowUnpack;
     }
     if is_text(source) && is_number(target) {
-        return CostFamily::TextusToNumerus;
+        return CostFamily::StringToInt;
     }
     if is_number(source) && is_text(target) {
-        return CostFamily::NumerusToTextus;
+        return CostFamily::IntToString;
     }
     if is_value(source) && is_struct(target) {
-        return CostFamily::GenusRecordExtraction;
+        return CostFamily::ClassRecordExtraction;
     }
     if is_list_tensor_pair(source, target) {
         return CostFamily::ListTensor;
@@ -324,13 +324,13 @@ pub fn conversion_family(conversion: &MirConversion, types: &TypeTable) -> CostF
         return CostFamily::RegisterBridge;
     }
     if (is_vector(source) && is_list(target)) || (is_list(source) && is_vector(target)) {
-        return CostFamily::RegisterLista;
+        return CostFamily::RegisterList;
     }
     if is_text(source) && is_regex(target) {
-        return CostFamily::TextusToRegex;
+        return CostFamily::StringToRegex;
     }
     if is_value_json_pair(source, target) {
-        return CostFamily::ValorJson;
+        return CostFamily::ValueJson;
     }
     if is_numeric_scalar(source) && is_numeric_scalar(target) {
         return CostFamily::Cast;

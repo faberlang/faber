@@ -25,7 +25,7 @@ fn class_record_field_traversal_preserves_ancestors() {
     let mut visiting = vec![DefId(7)];
     assert!(matches!(
         record_field_specs(&ctx, &leaves, 0, outer, &interner, &mut visiting),
-        Err(StructLayoutRefusal::NestedGenus)
+        Err(StructLayoutRefusal::NestedClass)
     ));
     assert_eq!(visiting, vec![DefId(7)]);
 }

@@ -187,7 +187,7 @@ impl FunctionBuilder<'_> {
             return None;
         }
         let Some(interner) = self.context.interner else {
-            return Some(MirOperand::Constant(MirConstant::Octeti(Vec::new())));
+            return Some(MirOperand::Constant(MirConstant::Bytes(Vec::new())));
         };
         let raw = interner.resolve(sym);
         let Ok(bytes) = radix_lexer::byte_literal::decode_hex_bytes(raw) else {
@@ -211,7 +211,7 @@ impl FunctionBuilder<'_> {
                 span,
             ));
         }
-        Some(MirOperand::Constant(MirConstant::Octeti(bytes)))
+        Some(MirOperand::Constant(MirConstant::Bytes(bytes)))
     }
 
     /// Whether `ty` is `lista<b8>` (aliases looked through).

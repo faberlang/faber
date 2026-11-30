@@ -297,7 +297,7 @@ fn sentinel_program(sym: &dyn Fn(usize) -> Symbol) -> MirProgram {
             kind: MirStatementKind::RuntimeCall {
                 destination: Some(simple_place()),
                 call: MirRuntimeCall {
-                    intrinsic: MirIntrinsic::FilumReduce(MirFilumReduceOp {
+                    intrinsic: MirIntrinsic::ThreadReduce(MirFilumReduceOp {
                         op: radix_mir::MirReduceOp::Sum,
                         form: radix_mir::MirFilumForm::Declared,
                         term_ty: radix_mir::MirType::semantic(radix_types::TypeId(0)),

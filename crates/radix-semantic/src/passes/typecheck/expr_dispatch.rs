@@ -33,7 +33,7 @@ pub(super) enum KindCheck {
     /// match prepared and then runs its store/expected-type funnel.
     Checked {
         ty: TypeId,
-        field_walk: Option<super::itera_campi::FieldWalk>,
+        field_walk: Option<super::for_fields::FieldWalk>,
         rewrite_copy_into_to_sink: bool,
     },
 }
@@ -57,7 +57,7 @@ impl TypeChecker<'_> {
         let mut rewrite_copy_into_to_sink = false;
         // A concrete field walk is unrolled at typecheck; the checked pieces
         // replace the authored `Itera` node after the caller releases the borrow.
-        let mut field_walk: Option<super::itera_campi::FieldWalk> = None;
+        let mut field_walk: Option<super::for_fields::FieldWalk> = None;
         let ty = match &mut expr.kind {
             HirExpressionKind::Path(def_id) => self.check_path(*def_id, expr.span),
             // A math atom is an exact real: a decimal slot rounds its digits
@@ -693,7 +693,7 @@ impl TypeChecker<'_> {
             }
             HirExpressionKind::Comptime(inner) => self.check_praefixum(inner, expected),
             HirExpressionKind::Embed(path) => {
-                super::insere::check_insere(self, *path, expected, expr.span)
+                super::embed::check_insere(self, *path, expected, expr.span)
             }
             HirExpressionKind::Sort {
                 source_mode,

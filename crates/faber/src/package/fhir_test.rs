@@ -1053,7 +1053,7 @@ fn unevaluated_sites(program: &AnalyzedProgram) -> usize {
         .nodes
         .values()
         .map(|node| {
-            radix::module::semantic::passes::praefixum::evaluation_order(
+            radix::module::semantic::passes::comptime::evaluation_order(
                 &node.analysis.hir,
                 &node.analysis.types,
             )

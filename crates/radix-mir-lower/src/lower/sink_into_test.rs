@@ -179,7 +179,7 @@ fn sink_into_send_view_lowers_to_send_runtime_call() {
         .flat_map(|block| &block.statements)
         .find_map(|statement| match &statement.kind {
             MirStatementKind::RuntimeCall { call, .. }
-                if matches!(call.intrinsic, MirIntrinsic::Sermo(radix_mir::MirSermoOp::Send)) =>
+                if matches!(call.intrinsic, MirIntrinsic::Channel(radix_mir::MirSermoOp::Send)) =>
             {
                 Some(call)
             }

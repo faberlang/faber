@@ -38,7 +38,7 @@ fn cede() -> MirStatement {
         kind: MirStatementKind::RuntimeCall {
             destination: None,
             call: MirRuntimeCall {
-                intrinsic: MirIntrinsic::Cede,
+                intrinsic: MirIntrinsic::Suspend,
                 args: Vec::new(),
                 return_ty: MirType::semantic(TypeId(0)),
             },
@@ -52,7 +52,7 @@ fn yields(ty: MirType, local: MirLocalId) -> MirStatement {
         kind: MirStatementKind::RuntimeCall {
             destination: None,
             call: MirRuntimeCall {
-                intrinsic: MirIntrinsic::Cede,
+                intrinsic: MirIntrinsic::Suspend,
                 args: vec![MirOperand::Place(crate::MirPlace::local(local))],
                 return_ty: ty,
             },
@@ -443,7 +443,7 @@ fn lowering_restores_temps_and_assigns_the_cede_destination() {
         kind: MirStatementKind::RuntimeCall {
             destination: Some(destination.clone()),
             call: MirRuntimeCall {
-                intrinsic: MirIntrinsic::Cede,
+                intrinsic: MirIntrinsic::Suspend,
                 args: vec![MirOperand::Place(crate::MirPlace::local(MirLocalId(0)))],
                 return_ty: mir_int,
             },

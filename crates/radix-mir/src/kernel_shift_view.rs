@@ -454,7 +454,7 @@ fn limes_of(
         let MirStatementKind::RuntimeCall { call, .. } = &statement.kind else {
             continue;
         };
-        let MirIntrinsic::TensorLimes(policy) = &call.intrinsic else {
+        let MirIntrinsic::TensorEdgePolicy(policy) = &call.intrinsic else {
             continue;
         };
         if call.args.first().and_then(Key::of_operand) != Some(shifted) {

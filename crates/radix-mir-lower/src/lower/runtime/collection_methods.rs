@@ -110,7 +110,7 @@ impl FunctionBuilder<'_> {
         let lowered_receiver = self.lower_expr_value(receiver)?;
         let return_ty = self.expr_ty(expr)?;
         let value = self.runtime_call_value(
-            MirIntrinsic::TensorLimes(mir_policy),
+            MirIntrinsic::TensorEdgePolicy(mir_policy),
             vec![lowered_receiver],
             return_ty,
             expr.span,

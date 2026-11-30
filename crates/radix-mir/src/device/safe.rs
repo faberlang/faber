@@ -146,7 +146,7 @@ fn collect_statement_reduction_terms(
     let MirStatementKind::RuntimeCall { call, .. } = &statement.kind else {
         return;
     };
-    if let MirIntrinsic::FilumReduce(thread) = &call.intrinsic {
+    if let MirIntrinsic::ThreadReduce(thread) = &call.intrinsic {
         collect_filum_reduce_terms(thread, &call.args, terms);
     } else if let MirIntrinsic::Scan(scan) = &call.intrinsic {
         collect_scan_terms(scan, &call.args, terms);
@@ -287,24 +287,24 @@ fn runtime_call_op_name(intrinsic: &MirIntrinsic) -> String {
         | MirIntrinsic::Atomic(_)
         | MirIntrinsic::Panic
         | MirIntrinsic::Provider(_)
-        | MirIntrinsic::SermoOpen
-        | MirIntrinsic::SermoSetOpener
-        | MirIntrinsic::Sermo(_)
+        | MirIntrinsic::ChannelOpen
+        | MirIntrinsic::ChannelSetOpener
+        | MirIntrinsic::Channel(_)
         | MirIntrinsic::ReadLine
         | MirIntrinsic::ReadAll
-        | MirIntrinsic::Cede
+        | MirIntrinsic::Suspend
         | MirIntrinsic::GpuBuiltin(_)
         | MirIntrinsic::CursorStream(_)
         | MirIntrinsic::Gradient(_)
         | MirIntrinsic::TypeCheck(_)
         | MirIntrinsic::TensorShapeCheck(_)
         | MirIntrinsic::TensorShapeSize(_)
-        | MirIntrinsic::FilumReduce(_)
+        | MirIntrinsic::ThreadReduce(_)
         | MirIntrinsic::Scan(_)
         | MirIntrinsic::Duplicate
         | MirIntrinsic::TensorLift(_)
         | MirIntrinsic::Pow
-        | MirIntrinsic::TensorLimes(_)
+        | MirIntrinsic::TensorEdgePolicy(_)
         | MirIntrinsic::VectorOp(_)
         | MirIntrinsic::EligibilityScope(_)
         | MirIntrinsic::Abort
@@ -1062,7 +1062,7 @@ impl<'a> DeviceSafeClassifier<'a> {
         def_id: radix_hir::DefId,
     ) -> Option<Vec<(radix_lexer::Symbol, MirType)>> {
         if self.validation.opaque_structs.contains(&def_id) {
-            self.record_genus_param_refusal(crate::StructLayoutRefusal::OpaqueGenus);
+            self.record_genus_param_refusal(crate::StructLayoutRefusal::OpaqueClass);
             return None;
         }
         // Declared generic parameters are expected on a specialized application: its own
@@ -1091,7 +1091,7 @@ impl<'a> DeviceSafeClassifier<'a> {
             return None;
         };
         if instantiated_fields.is_none() && order.is_empty() {
-            self.record_genus_param_refusal(crate::StructLayoutRefusal::EmptyGenus);
+            self.record_genus_param_refusal(crate::StructLayoutRefusal::EmptyClass);
             return None;
         }
         let rows = match instantiated_fields {
@@ -1674,7 +1674,7 @@ fn is_admitted_recipe_intrinsic(intrinsic: &MirIntrinsic) -> bool {
                         | MirMathFunction::Cos,
                 )
                 | MirCollectionOp::TensorLdexp,
-        ) | MirIntrinsic::FilumReduce(_)
+        ) | MirIntrinsic::ThreadReduce(_)
             | MirIntrinsic::Scan(_)
             // Pointwise lifts share the tensor-expression path. Operators outside this closed
             // set keep the runtime-call refusal instead of being approximated.

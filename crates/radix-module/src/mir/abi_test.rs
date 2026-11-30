@@ -2023,7 +2023,7 @@ fn kernel_abi_runtime_classifies_selected_helper_families() {
     let text_ty = MirType::semantic(types.primitive(Primitive::String));
     let vacuum_ty = MirType::semantic(types.primitive(Primitive::Void));
     let diagnostic = MirRuntimeCall {
-        intrinsic: MirIntrinsic::Diagnostic(crate::mir::MirDiagnosticKind::Nota),
+        intrinsic: MirIntrinsic::Diagnostic(crate::mir::MirDiagnosticKind::Print),
         args: vec![MirOperand::Constant(crate::mir::MirConstant::String(
             crate::lexer::Symbol(1),
         ))],

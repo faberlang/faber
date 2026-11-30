@@ -295,7 +295,7 @@ fn direct_cursor_stream_path_records_generator_frame_and_attribution() {
             kind: MirStatementKind::RuntimeCall {
                 destination: None,
                 call: MirRuntimeCall {
-                    intrinsic: MirIntrinsic::Cede,
+                    intrinsic: MirIntrinsic::Suspend,
                     args: vec![MirOperand::Constant(MirConstant::Int(7))],
                     return_ty: MirType::semantic(vacuum),
                 },

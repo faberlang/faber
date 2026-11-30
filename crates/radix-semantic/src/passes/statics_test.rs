@@ -421,7 +421,7 @@ fn export_value_reads_folded_literals_by_declared_type() {
     let (konst, interner) = static_const("fixum numerus LIMES = 4 * 1024\n", "LIMES");
     let fixture = analyze_source_la("fixum numerus LIMES = 4 * 1024\n");
     assert_eq!(
-        super::statica::export_value(&konst.value, konst.ty, &fixture.types, &interner),
+        super::statics::export_value(&konst.value, konst.ty, &fixture.types, &interner),
         Some(InterfaceConstValue::Int(4096))
     );
 }
