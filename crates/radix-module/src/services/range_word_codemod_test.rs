@@ -47,8 +47,8 @@ fn step_thread_and_apud_clauses_are_kept() {
 
 #[test]
 fn nested_clauses_commas_and_lockstep_sources_are_rewritten_in_place() {
-    let source = "itera ab 0 ‥ 3, ab 0 ‥ 4 sit i, j {\n    itera ab 0 ‥ 5 sit q {\n        nota i, j, q\n    }\n}\nitera ab 0 ‥ 6 et 0 ‥ 7 sit i, j {\n    nota i, j\n}\n";
-    let expected = "itera ante 3, ante 4 sit i, j {\n    itera ante 5 sit q {\n        nota i, j, q\n    }\n}\nitera ante 6 et ante 7 sit i, j {\n    nota i, j\n}\n";
+    let source = "itera ab 0 ‥ 3, ab 0 ‥ 4 sit i, j {\n    itera ab 0 ‥ 5 sit q {\n        nota i, j, q\n    }\n}\nitera ab 0 ‥ 6 cum 0 ‥ 7 sit i, j {\n    nota i, j\n}\n";
+    let expected = "itera ante 3, ante 4 sit i, j {\n    itera ante 5 sit q {\n        nota i, j, q\n    }\n}\nitera ante 6 cum ante 7 sit i, j {\n    nota i, j\n}\n";
     assert_rewrite("la", source, expected, 5);
 }
 
@@ -165,4 +165,28 @@ fn a_complete_document_without_heads_is_returned_unchanged() {
     let result = rewrite_zero_start_range_heads(&pack("la"), source).expect("codemod");
     assert_eq!(result.rewritten, 0);
     assert_eq!(result.source, source);
+}
+
+#[test]
+fn reduction_heads_rewrite_and_preserve_neighbours() {
+    let source = "print reduce via sum from 0 ‥ 4\nprint reduce via sum from 0 … 0\nprint reduce via sum from 0 ‥ n\n";
+    let expected =
+        "print reduce via sum exclusive 4\nprint reduce via sum inclusive 0\nprint reduce via sum from 0 ‥ n\n";
+    assert_rewrite("en", source, expected, 2);
+    let source = "sit numerus x ← reducta ab 0 … 4 fer 0 ut acc sit i { redde acc + i }\n";
+    let expected = "sit numerus x ← reducta usque 4 fer 0 ut acc sit i { redde acc + i }\n";
+    assert_rewrite("la", source, expected, 1);
+}
+
+#[test]
+fn retired_reduction_lockstep_is_refused() {
+    let source = "redde reducta via summa ex 0 ‥ 4 et 0 ‥ 4 sit x et y { redde x + y }\n";
+    assert!(rewrite_zero_start_range_heads(&pack("la"), source).is_err());
+}
+
+#[test]
+fn carried_reduction_english_head_rewrites() {
+    let source = "let int x ← reduce range 0 ‥ 4 carry 0 as acc let i { return acc + i }\n";
+    let expected = "let int x ← reduce exclusive 4 carry 0 as acc let i { return acc + i }\n";
+    assert_rewrite("en", source, expected, 1);
 }

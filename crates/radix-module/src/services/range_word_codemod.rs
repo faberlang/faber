@@ -2,16 +2,16 @@
 //!
 //! `itera ab 0 ‥ n sit i` and `itera ab 0 … n sit i` mean the same as
 //! `itera ab ante n sit i` / `itera ante n sit i`. This service selects those heads from the parsed
-//! syntax tree, then splices exactly the bytes from the `ab`/`et` keyword (or, for a later lockstep
+//! syntax tree, then splices exactly the bytes from the `ab` keyword (or, for a later lockstep
 //! source, from the written `0`) through the start of the upper bound. Every other byte—including
 //! the upper bound, step, binders, coordinates, comments, and frontmatter—is copied untouched.
 //!
 //! Selection is structural. A clause qualifies only when its first source is a written
 //! `0 ‥|… <end>` interval whose `0` is a plain integer token and whose end is a plain
 //! non-negative integer literal, and neither `ante`/`usque` words, retired operators, nor comment
-//! trivia sit inside the head. A later `et` source in the same clause qualifies under the same test.
+//! trivia sit inside the head. A later `cum` source in the same clause qualifies under the same test.
 //! If a clause's first source does not qualify, the whole clause is left alone so the lockstep
-//! `and` group keeps its authored shape.
+//! `with` group keeps its authored shape.
 //!
 //! The rewritten body is reparsed. The service refuses the document when a qualifying head
 //! remains, when the sequence of iteration sources' range kind and bound texts changed, or when
@@ -20,7 +20,9 @@
 use crate::lexer::{self, Token, TokenKind};
 use crate::locale::{KeywordSurface, LocalePack};
 use crate::parser;
-use crate::syntax::{DepthExceeded, Expr, ExprKind, ForMode, Literal, RangeKind, StmtKind, Visitor, walk_stmt};
+use crate::syntax::{
+    DepthExceeded, Expr, ExprKind, ForMode, Literal, RangeKind, StmtKind, Visitor, walk_expr, walk_stmt,
+};
 
 /// Result of rewriting one source document.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -94,7 +96,7 @@ pub fn rewrite_zero_start_range_heads(pack: &LocalePack, source: &str) -> Result
 /// One qualifying head: the bytes to overwrite and the written range kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Site {
-    /// First byte of the replaced slice: the `ab`/`et` keyword, or a later source's `0`.
+    /// First byte of the replaced slice: the `ab` keyword, or a later source's `0`.
     splice_start: u32,
     /// Start of the upper bound, where the untouched tail resumes.
     end_start: u32,
@@ -220,7 +222,7 @@ impl<'a> RangeVisitor<'a> {
     }
 
     /// Record one iteration source's structural facts and, when it qualifies, its splice.
-    fn record_source(&mut self, clause_index: usize, source: &Expr) -> Option<Site> {
+    fn record_source(&mut self, clause_index: usize, first_keyword: &str, source: &Expr) -> Option<Site> {
         let ExprKind::Range(range) = &source.kind else {
             self.sources.push(None);
             return None;
@@ -264,7 +266,7 @@ impl<'a> RangeVisitor<'a> {
             return None;
         }
         let keyword = self.previous_nontrivia(source.span.start)?;
-        let expected = if clause_index == 0 { "ab" } else { "et" };
+        let expected = if clause_index == 0 { first_keyword } else { "cum" };
         if self.keyword(&self.tokens[keyword]) != Some(expected) {
             return None;
         }
@@ -284,6 +286,23 @@ impl<'a> RangeVisitor<'a> {
         };
         Some(Site { splice_start, end_start: range.end.span.start, inclusive })
     }
+    fn record_clauses(&mut self, clauses: &[crate::syntax::ForClause]) {
+        for clause in clauses {
+            if !matches!(clause.mode, ForMode::Range) {
+                continue;
+            }
+            let mut head_qualified = false;
+            for (index, source) in clause.sources.iter().enumerate() {
+                let site = self.record_source(index, "ab", source);
+                if index == 0 {
+                    head_qualified = site.is_some();
+                }
+                if head_qualified && let Some(site) = site {
+                    self.sites.push(site);
+                }
+            }
+        }
+    }
 }
 
 impl Visitor for RangeVisitor<'_> {
@@ -293,25 +312,28 @@ impl Visitor for RangeVisitor<'_> {
 
     fn visit_stmt(&mut self, stmt: &crate::syntax::Stmt) {
         if let StmtKind::For(itera) = &stmt.kind {
-            for clause in &itera.clauses {
-                if !matches!(clause.mode, ForMode::Range) {
-                    continue;
-                }
-                let mut head_qualified = false;
-                for (index, source) in clause.sources.iter().enumerate() {
-                    let site = self.record_source(index, source);
-                    // A clause whose first source does not qualify keeps its authored
-                    // lockstep shape, including every later `et` source.
-                    if index == 0 {
-                        head_qualified = site.is_some();
-                    }
-                    if head_qualified && let Some(site) = site {
-                        self.sites.push(site);
-                    }
-                }
-            }
+            self.record_clauses(&itera.clauses);
         }
         walk_stmt(self, stmt);
+    }
+
+    fn visit_expr(&mut self, expr: &Expr) {
+        match &expr.kind {
+            ExprKind::CarriedReduce(reduction) => self.record_clauses(&reduction.clauses),
+            ExprKind::Reduce(reduction) => {
+                let site = self.record_source(0, radix_lexer::KeywordId::Ex.canonical_key(), &reduction.source);
+                if reduction.lockstep.is_empty()
+                    && let Some(site) = site
+                {
+                    self.sites.push(site);
+                }
+                for source in &reduction.lockstep {
+                    self.record_source(1, radix_lexer::KeywordId::Ex.canonical_key(), source);
+                }
+            }
+            _ => {}
+        }
+        walk_expr(self, expr);
     }
 }
 
