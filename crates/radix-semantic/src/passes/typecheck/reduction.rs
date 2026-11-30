@@ -1462,9 +1462,9 @@ fn check_reduction_prelude(
 ///
 /// The binder walks the range as a `for range` binder does, with the same type and the same
 /// interval facts, so a body indexing a tensor by `k` is proved by the range's bounds.
-/// Numeric ranges can be folded directly when no term body is written, except that a bodyless
-/// `count` folds only an implied zero-start range and a written two-bound count needs its
-/// predicate body; bodyless `first` selects the first range value, while an authored body receives
+/// Numeric ranges can be folded directly when no term body is written; bodyless `count`
+/// counts walked elements, and `all` and `any` require boolean bodies. Bodyless `first`
+/// selects the first range value, while an authored body receives
 /// the range value as its binder and yields the term.
 ///
 /// A range has no coordinates, no buckets and no lanes, so `at`, `per` and `thread` are
