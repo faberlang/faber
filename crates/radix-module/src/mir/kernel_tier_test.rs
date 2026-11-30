@@ -363,3 +363,80 @@ main {}
         "nested helper calls must not survive in the entry"
     );
 }
+
+#[test]
+fn ordinary_helper_inside_entry_inherits_launch_tier() {
+    let source = r#"+++
+locale = "en"
++++
+fn inner(f32 x) → f32 { return x + 1.0 }
+@ kernel unsafe
+fn middle(f32 x) → f32 { return inner(x) * 2.0 }
+@ kernel relaxed
+@ public
+fn launch(f32 x) → f32 { return middle(x) }
+main {}
+"#;
+    let session = Session::new(Config::default().with_target(Target::HirTypeScript));
+    let unit = analyze_prepared_program_name(&session, "tier-mixed-helper.fab", source)
+        .unwrap_or_else(|errors| panic!("mixed helper source must analyze: {errors:?}"));
+    let lowered = lower_analyzed_unit(
+        unit.application_view(),
+        MirLoweringOptions {
+            kernel_lowering: KernelLowering::Device,
+            infer_kernel_helpers: true,
+            ..Default::default()
+        },
+    )
+    .unwrap_or_else(|errors| panic!("mixed helper composition must lower: {errors:?}"));
+    let launch = lowered
+        .validated
+        .program()
+        .functions
+        .iter()
+        .find(|function| {
+            function
+                .name
+                .is_some_and(|name| lowered.interner.resolve(name) == "launch")
+        })
+        .expect("launch body");
+    assert_eq!(
+        lowered
+            .device_function_metadata
+            .get(&launch.id)
+            .expect("launch metadata")
+            .tier,
+        KernelTier::Relaxed
+    );
+    let functions = &lowered.validated.program().functions;
+    let helpers = functions
+        .iter()
+        .filter(|function| {
+            function
+                .name
+                .is_some_and(|name| matches!(lowered.interner.resolve(name), "inner" | "middle"))
+        })
+        .collect::<Vec<_>>();
+    let calls_helper = |callee: &MirCallee| match callee {
+        MirCallee::Function(id) => {
+            helpers.iter().any(|helper| helper.id == *id)
+                || lowered.device_function_metadata.get(id).is_some_and(|row| {
+                    helpers
+                        .iter()
+                        .any(|helper| row.identity.parent == helper.id)
+                })
+        }
+        MirCallee::Definition { source, .. } => helpers.iter().any(|helper| helper.source == Some(*source)),
+        MirCallee::Closure(_) | MirCallee::Value(_) => false,
+    };
+    assert!(launch.blocks.iter().all(|block| {
+        block.statements.iter().all(|statement| !matches!(&statement.kind, MirStatementKind::Call { callee, .. } if calls_helper(callee)))
+            && !matches!(&block.terminator.kind, radix_mir::MirTerminatorKind::TryCall { callee, .. } if calls_helper(callee))
+    }), "mixed helper calls must not survive in the entry");
+    for op in [MirBinOp::Add, MirBinOp::Mul] {
+        assert!(launch.blocks.iter().flat_map(|block| &block.statements).any(|statement| matches!(
+            &statement.kind,
+            MirStatementKind::Assign { value: radix_mir::MirValue { kind: MirValueKind::Binary { op: actual, .. }, .. }, .. } if *actual == op
+        )), "mixed helper operation {op:?} must be composed into the caller");
+    }
+}
