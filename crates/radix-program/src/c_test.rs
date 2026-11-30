@@ -131,6 +131,29 @@ fn issue_of(diagnostics: &[radix_module::diagnostics::Diagnostic]) -> String {
 }
 
 #[test]
+fn package_c_preserves_discard_binding_initializers() {
+    let dir = temp_dir("discard-binding");
+    write_units(
+        &dir,
+        &[(
+            "main.fab",
+            "main {\n    let int ? ← 6 * 7\n    let int n ← 9\n    print n\n}\n",
+        )],
+    );
+    let build =
+        build_units(&dir, &Config::default().with_target(Target::HirC)).expect("package C build");
+    let entry = fs::read_to_string(&build.entry_path).expect("read entry unit");
+    assert!(
+        entry.contains("(void)INT64_C(42);"),
+        "discard initializer must be emitted:\n{entry}"
+    );
+    assert!(
+        entry.contains("INT64_C(9)"),
+        "neighboring local must remain:\n{entry}"
+    );
+}
+
+#[test]
 fn package_c_preserves_discard_binding_witness() {
     let dir = temp_dir("discard-binding");
     write_units(
