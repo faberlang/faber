@@ -17,12 +17,13 @@ locale = "en"
 # What this teaches:
 #   • `←` only rebinds a name, so `alias ← target` makes a second name for the
 #     same tensor storage, and `target ⇇ value` writes that storage in place;
-#     the alias sees the new values without being rebound
+#     the alias sees the new values without being rebound, and the source stays intact
 #
 # See also: ⇇, tensor
 # =============================================================================
 
 # EXPECTED stdout:
+#   [1.0, 2.0, 3.0, 4.0]
 #   [1.0, 2.0, 3.0, 4.0]
 #   [1.0, 2.0, 3.0, 4.0]
 
@@ -35,8 +36,10 @@ main {
     target ⇇ source
     print alias.flatten()
     print target.flatten()
+    print source.flatten()
 }
 
 +++ text stdout
+[1.0, 2.0, 3.0, 4.0]
 [1.0, 2.0, 3.0, 4.0]
 [1.0, 2.0, 3.0, 4.0]
