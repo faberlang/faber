@@ -854,3 +854,43 @@ fn readonly_rejects_unused_mutable_parameters_in_english() {
         .collect();
     assert_eq!(errors.len(), 2, "diagnostics: {:?}", result.diagnostics);
 }
+
+#[test]
+fn readonly_rejects_mutable_axis_parameters() {
+    for source in [
+        "functio inspice(axis varia numerus x) immutata → numerus { redde x }",
+        "implendum Lectum { functio lege(axis varia numerus x) immutata → numerus }",
+        "genus Lector { functio lege(axis varia numerus x) immutata → numerus { redde x } }",
+    ] {
+        assert_issue_la(source, "readonly_mut_param_forbidden");
+    }
+    let result = analyze_source_la("functio inspice(axis varia numerus x) → numerus { redde x }");
+    assert!(
+        !result
+            .diagnostics
+            .iter()
+            .any(|diag| has_issue(diag, "readonly_mut_param_forbidden"))
+    );
+}
+
+#[test]
+fn readonly_rejects_mutable_axis_parameter_in_english() {
+    let mut config = crate::PassConfig::base();
+    config.locale_pack = Some(
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .expect("load English locale pack"),
+    );
+    let result = crate::test_support::analyze_source_with_config(
+        "fn inspect(axis mut int x) readonly → int { return 1 }",
+        config,
+    );
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|diag| diag.kind == crate::SemanticErrorKind::TypeMismatch
+                && has_issue(diag, "readonly_mut_param_forbidden")),
+        "diagnostics: {:?}",
+        result.diagnostics
+    );
+}

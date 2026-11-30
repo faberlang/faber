@@ -97,10 +97,14 @@ fn callable_posture_label(posture: CallablePosture) -> &'static str {
 
 impl Lowerer<'_> {
     /// Reject mutable-reference parameters on explicitly readonly declarations.
-    fn check_readonly_params(&mut self, readonly: bool, params: &[HirParam]) {
+    /// Axis mode takes precedence in HIR, so also inspect the written access marker.
+    fn check_readonly_params(&mut self, readonly: bool, params: &[HirParam], authored: &[Param]) {
         if readonly {
-            for param in params {
-                if param.mode == HirParamMode::In {
+            for (param, source) in params.iter().zip(authored) {
+                if param.mode == HirParamMode::In
+                    || source.mode == AstParamMode::In
+                    || source.ty.mode == Some(radix_syntax::TypeMode::In)
+                {
                     self.push_error(
                         crate::SemanticErrorKind::TypeMismatch,
                         vec![DiagnosticArg::new("issue", "readonly_mut_param_forbidden")],
@@ -666,7 +670,7 @@ impl Lowerer<'_> {
         let body = body.map(|body| self.prepend_modifier_locals(body, modifier_locals));
         let posture = self.resolve_callable_posture(decl.posture, &annotations, stmt.span);
         let qualifiers = callable_qualifiers_from_modifiers(&decl.modifiers);
-        self.check_readonly_params(qualifiers.is_readonly, &params);
+        self.check_readonly_params(qualifiers.is_readonly, &params, &decl.params);
 
         if let Some(marker_span) = stmt
             .annotations
@@ -970,7 +974,7 @@ impl Lowerer<'_> {
 
         let posture = self.resolve_callable_posture(method.posture, &annotations, member.span);
         let qualifiers = callable_qualifiers_from_modifiers(&method.modifiers);
-        self.check_readonly_params(qualifiers.is_readonly, &params);
+        self.check_readonly_params(qualifiers.is_readonly, &params, &method.params);
         let nucleum_entry = Self::nucleum_entry_bit(&annotations, self.interner);
 
         let func = HirFunction {
@@ -1253,7 +1257,7 @@ impl Lowerer<'_> {
                 )
             })
             .collect();
-        self.check_readonly_params(qualifiers.is_readonly, &params);
+        self.check_readonly_params(qualifiers.is_readonly, &params, &method.params);
         HirInterfaceMethod {
             def_id,
             availability,
