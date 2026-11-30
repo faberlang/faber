@@ -990,3 +990,59 @@ main {
         String::from_utf8_lossy(&binderless_run.stderr)
     );
 }
+
+/// One reference corpus case's `+++ faber` body, wrapped for its locale, and its
+/// declared `+++ text stdout` oracle.
+fn reference_case_and_oracle(relative: &str, locale: &str) -> (String, String) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(relative);
+    let source = std::fs::read_to_string(&path).expect("the corpus case is in the repository");
+    let (_, body_and_oracle) = source
+        .split_once("+++ faber\n")
+        .expect("the corpus case has a Faber source section");
+    let (body, oracle) = body_and_oracle
+        .split_once("\n+++ text stdout\n")
+        .expect("the corpus case declares its stdout");
+    (
+        format!("+++ toml\nlocale = \"{locale}\"\n+++ faber\n{body}\n"),
+        oracle.to_owned(),
+    )
+}
+
+/// The canonical range-head-sugar reference case drives the whole C pipeline and
+/// prints exactly the stdout its corpus oracle declares: implied bounds ascend
+/// (negative ends hold no members, an inclusive zero runs once), explicit
+/// two-bound walks keep their direction, and empty reductions settle on their
+/// identities (`none` for extrema and first).
+#[test]
+fn range_head_sugar_reference_case_prints_its_declared_stdout_on_c() {
+    let (source, oracle) = reference_case_and_oracle(
+        "../../corpus/reference/concept/range-head-sugar-en/range-head-sugar-en.fab",
+        "en",
+    );
+    assert_eq!(
+        crate::test_support::run_c_code(&crate::test_support::program(
+            "range-head-sugar-en.fab",
+            &source
+        )),
+        oracle,
+        "the range-head-sugar reference case must print its declared stdout on C"
+    );
+}
+
+/// The Latin sibling exercises the ruled `ante` / `usque` spellings (with `per`
+/// steps, `cum` lockstep and explicit `ab` walks) through the same pipeline.
+#[test]
+fn range_head_sugar_latin_reference_case_prints_its_declared_stdout_on_c() {
+    let (source, oracle) = reference_case_and_oracle(
+        "../../corpus/reference/concept/range-head-sugar-la/range-head-sugar-la.fab",
+        "la",
+    );
+    assert_eq!(
+        crate::test_support::run_c_code(&crate::test_support::program(
+            "range-head-sugar-la.fab",
+            &source
+        )),
+        oracle,
+        "the Latin range-head-sugar reference case must print its declared stdout on C"
+    );
+}
