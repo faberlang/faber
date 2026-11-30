@@ -953,18 +953,12 @@ impl<'a> BorrowChecker<'a> {
                 .set_flag(local.def_id, BindingFlags::CONST_AGG_ALIAS);
             return;
         }
-        if let Some(roots) = self
-            .body
-            .aliases
-            .bind_alias_roots
-            .get(&local.def_id)
-            .cloned()
-        {
+        if let Some(roots) = self.body.aliases.bind_alias_roots.get(&local.def_id) {
             // A `varia` cell just bound from a parameter's plain place read
             // shares that parameter's state: WARN008 must not advise removing
             // a `mut` the bind needs (SEM065 would reject the bind after it).
             for (root, _) in roots {
-                if let Some(usage) = self.body.bindings.param_usage_mut(root) {
+                if let Some(usage) = self.body.bindings.param_usage_mut(*root) {
                     usage.facts.record(ParamUsageFacts::SHARED_INTO_VAR);
                 }
             }
@@ -1054,7 +1048,6 @@ impl<'a> BorrowChecker<'a> {
 
     /// Suggest weaker declared `mut`/`own` markers after the complete body has been traversed.
     fn emit_mode_lints(&mut self) {
-        let mut warnings = Vec::new();
         for usage in self.body.bindings.param_usages() {
             match usage.marker {
                 Some(AccessMarker::Mut) => {
@@ -1062,7 +1055,7 @@ impl<'a> BorrowChecker<'a> {
                         && !usage.facts.contains(ParamUsageFacts::PASSED_IN_OR_EX)
                         && !usage.facts.contains(ParamUsageFacts::SHARED_INTO_VAR)
                     {
-                        warnings.push(
+                        self.errors.push(
                             SemanticError::structured(
                                 SemanticErrorKind::Warning(WarningKind::UnusedMutRefParam),
                                 usage.span,
@@ -1077,7 +1070,7 @@ impl<'a> BorrowChecker<'a> {
                         && !usage.facts.contains(ParamUsageFacts::MOVED)
                         && !usage.facts.contains(ParamUsageFacts::MUTATED)
                     {
-                        warnings.push(
+                        self.errors.push(
                             SemanticError::structured(
                                 SemanticErrorKind::Warning(WarningKind::UnusedMoveParam),
                                 usage.span,
@@ -1089,7 +1082,6 @@ impl<'a> BorrowChecker<'a> {
                 Some(AccessMarker::Ref | AccessMarker::Copy) | None => {}
             }
         }
-        self.errors.extend(warnings);
     }
 }
 
