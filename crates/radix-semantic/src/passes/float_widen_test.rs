@@ -193,6 +193,26 @@ functio plain(f32 a, f32 b) → bivalens { redde a ≻ b }
 }
 
 #[test]
+fn a_hypot_counts_as_one_rounding_and_compares_unrounded() {
+    let fixture = widened(
+        r"
+functio same(f32 a, f32 b, f32 c) → bivalens { redde a.hypot(b) ≡ c }
+functio stored(f32 a, f32 b) → f32 { redde a.hypot(b) }
+",
+    );
+    // A lone `hypot` is one rounding and stays in the receiver width at a store.
+    assert_eq!(
+        returned(&fixture, "stored"),
+        "hypot:f32(path:f32, path:f32)"
+    );
+    // In a comparison it is the unrounded binary64 result that is compared.
+    assert_eq!(
+        returned(&fixture, "same"),
+        "eq:bool(hypot:f64(f64(path:f32), f64(path:f32)), f64(path:f32))"
+    );
+}
+
+#[test]
 fn an_operand_of_a_call_is_a_store_and_rounds_at_its_own_root() {
     let fixture = widened(
         r"
