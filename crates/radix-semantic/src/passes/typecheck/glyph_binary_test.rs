@@ -337,3 +337,33 @@ fn glyph_hadamard_parametric_width_still_fails_closed() {
         "⊙",
     );
 }
+
+#[test]
+fn glyph_matmul_reference_source_typechecks() {
+    let case = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../corpus/reference/operator-group/middle-dot/glyph-matmul.fab"
+    ));
+    let source = case
+        .split_once("+++ faber\n")
+        .unwrap()
+        .1
+        .split_once("+++ text stdout\n")
+        .unwrap()
+        .0;
+    for target in [
+        crate::Target::HirRust,
+        crate::Target::HirTypeScript,
+        crate::Target::HirGo,
+    ] {
+        let mut config = crate::PassConfig::for_target(target);
+        config.locale_pack = Some(
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
+                "en",
+            ))
+            .unwrap(),
+        );
+        let result = crate::test_support::analyze_source_with_config(source, config);
+        assert!(result.is_ok(), "{target:?}: {:?}", result.diagnostics);
+    }
+}
