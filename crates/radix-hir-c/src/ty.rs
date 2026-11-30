@@ -1299,6 +1299,7 @@ fn struct_genus_id(types: TypeView<'_>, mut type_id: TypeId) -> Option<DefId> {
 
 fn tensor_elem(class: Ty) -> Option<TensorElem> {
     match class {
+        Ty::Bool => Some(TensorElem::Bool),
         Ty::Int => Some(TensorElem::Int),
         Ty::Float => Some(TensorElem::Float),
         Ty::Float32 => Some(TensorElem::Float32),
@@ -1310,20 +1311,17 @@ fn tensor_elem(class: Ty) -> Option<TensorElem> {
 }
 
 fn vector_elem(class: Ty) -> Option<TensorElem> {
-    match class {
-        Ty::Bool => Some(TensorElem::Bool),
-        other => tensor_elem(other),
-    }
+    tensor_elem(class)
 }
 
 /// Element classes that have a concrete C tensor carrier family.
 ///
-/// This is deliberately narrower than `Elem`: tensors do not inherit text, bool, or general genus
+/// This is deliberately narrower than `Elem`: tensors do not inherit text or general genus
 /// collection storage merely because those types have list families. A plain struct genus has its
-/// own opaque pointer family for fixed-layout byte decoding; boolean lanes remain vector-only.
+/// own opaque pointer family for fixed-layout byte decoding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum TensorElem {
-    /// Boolean vector lane, stored as C `bool` (vectors only).
+    /// Boolean cell, stored as C `bool`.
     Bool,
     /// Signed 64-bit integer cell.
     Int,

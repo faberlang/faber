@@ -7,6 +7,61 @@ use crate::test_support::{
 use crate::ty::{IntWidth, TensorElem};
 
 #[test]
+fn boolean_tensor_carrier_prints_and_flattens() {
+    let source = "+++ toml\nlocale = \"la\"\n+++ faber\nincipit {\n    sit lista<bivalens> values ← [verum, falsum]\n    sit tensor<bivalens, [2]> t ← values ↦ tensor<bivalens, [2]>\n    nota t\n    nota t.flatten()\n}\n";
+    let code = crate::test_support::program("tensor_bool.fab", source);
+    assert_eq!(run_c_code(&code), "[verum, falsum]\n[verum, falsum]\n");
+}
+
+#[test]
+fn boolean_tensor_literal_stores_boolean_cells() {
+    let source = "+++ toml\nlocale = \"la\"\n+++ faber\nincipit {\n    sit tensor<bivalens, [2, 2]> t ← [[verum, falsum], [falsum, verum]] ↦ tensor<bivalens, [2, 2]>\n    nota t.flatten()\n}\n";
+    let code = crate::test_support::program("tensor_bool_literal.fab", source);
+    assert_eq!(run_c_code(&code), "[verum, falsum, falsum, verum]\n");
+}
+
+#[test]
+fn boolean_tensor_mutation_and_fill() {
+    let code = crate::test_support::program(
+        "tensor_bool_mutation.fab",
+        &crate::test_support::inline(
+            "main {\n    let list<bool> values ← [true, false]\n    mut tensor<bool, [2]> t ← values ↦ tensor<bool, [2]>\n    t[[0]] ← false\n    print t.flatten()\n    let tensor<bool, [2]> filled ← t.fill(true)\n    print filled.flatten()\n    print t.flatten()\n}",
+        ),
+    );
+    assert_eq!(
+        run_c_code(&code),
+        "[false, false]\n[true, true]\n[false, false]\n"
+    );
+}
+
+#[test]
+fn boolean_tensor_logic_keeps_the_shared_lift_refusal() {
+    let source = "+++ toml\nlocale = \"la\"\n+++ faber\nincipit {\n    sit lista<bivalens> values ← [verum, falsum]\n    sit tensor<bivalens, [2]> t ← values ↦ tensor<bivalens, [2]>\n    sit tensor<bivalens, [2]> result ← t et t\n    nota result.flatten()\n}\n";
+    rejected_shaped_lift(
+        "tensor_bool_logic.fab",
+        source,
+        radix_codegen_shared::tensor_lift_gate::ISSUE,
+    );
+}
+
+#[test]
+fn boolean_tensor_equality_keeps_the_shared_equality_refusal() {
+    for op in ["≡", "≢"] {
+        let source = format!(
+            "+++ toml\nlocale = \"la\"\n+++ faber\nincipit {{\n    sit lista<bivalens> values ← [verum, falsum]\n    sit tensor<bivalens, [2]> t ← values ↦ tensor<bivalens, [2]>\n    nota t {op} t\n}}\n"
+        );
+        assert_eq!(
+            rejected_shaped_lift(
+                "tensor_bool_equality.fab",
+                &source,
+                radix_codegen_shared::tensor_lift_gate::EQUALITY_ISSUE
+            ),
+            op
+        );
+    }
+}
+
+#[test]
 fn planata_of_a_nested_literal_tensor_prints_the_row_major_list() {
     let source = "+++ toml\nlocale = \"la\"\n+++ faber\nincipit {\n    sit tensor<f32, [2, 2]> t ← [[1.0, 2.0], [3.0, 4.0]] ↦ tensor<f32, [2, 2]>\n    nota t.flatten()\n}\n";
     let code = crate::test_support::program("tensor_literal_planata.fab", source);

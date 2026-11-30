@@ -606,9 +606,6 @@ impl Emitter<'_> {
         let Value::Tensor(element) = value.value else {
             return Err(not_yet("showing a tensor outside the tensor carrier"));
         };
-        if element == TensorElem::Bool {
-            return Err(not_yet("showing a boolean tensor"));
-        }
         let Some(type_id) = type_id else {
             return Err(not_yet("showing a tensor without a resolved shape"));
         };
@@ -1567,9 +1564,7 @@ impl Emitter<'_> {
             // cell order, so the list copies that order element by element.
             IntrinsicMirKind::Collection(MirCollectionOp::TensorFlatten) if args.is_empty() => {
                 let list_elem = match elem {
-                    TensorElem::Bool => {
-                        return Err(not_yet("boolean tensor flatten has no list carrier"));
-                    }
+                    TensorElem::Bool => Elem::Bool,
                     TensorElem::Int => Elem::Int,
                     TensorElem::Float => Elem::Float,
                     TensorElem::Float32 => Elem::Float32,
@@ -2743,7 +2738,7 @@ impl Emitter<'_> {
         let value = self.expr(value)?;
         let class = elem.ty();
         let value = match elem {
-            TensorElem::Bool => return Err(not_yet("boolean tensor element")),
+            TensorElem::Bool => self.settle(value, class)?,
             TensorElem::Int => self.fit(value)?,
             TensorElem::Sized(width) => self.settle(value, Ty::Sized(width))?,
             TensorElem::Modular(width) => self.settle(value, Ty::Modular(width))?,
@@ -2897,10 +2892,9 @@ pub(crate) fn tensor_shape_id(
 }
 
 /// The list element family a tensor family copies into, for `planata` and display.
-/// A boolean tensor has no list carrier and stays a named refusal.
 fn tensor_list_elem(elem: TensorElem) -> Result<Elem, CodegenError> {
     Ok(match elem {
-        TensorElem::Bool => return Err(not_yet("boolean tensor flatten has no list carrier")),
+        TensorElem::Bool => Elem::Bool,
         TensorElem::Int => Elem::Int,
         TensorElem::Float => Elem::Float,
         TensorElem::Float32 => Elem::Float32,
