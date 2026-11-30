@@ -835,6 +835,43 @@ fn complex_list_collection_operations_refuse_by_name() {
 }
 
 #[test]
+fn complex_list_nested_conversion_refusal_survives_recovery() {
+    let mut types = TypeTable::new();
+    let f32_ty = types.sized_numeric(Primitive::Float, radix_types::NumericWidth::F32);
+    let f64_ty = types.sized_numeric(Primitive::Float, radix_types::NumericWidth::F64);
+    let c32 = types.complex(f32_ty);
+    let c64 = types.complex(f64_ty);
+    let list32 = types.array(c32);
+    let list64 = types.array(c64);
+    let outer32 = types.array(list32);
+    let context = MirValidationContext::new(&types);
+    let program = MirProgram::new();
+    let interner = Interner::new();
+    let mut host = crate::host::BufferHost::default();
+    let mut runner = crate::Runner::new(&program, &context, &types, &interner, &mut host);
+    let packed = Value::ComplexList(Rc::new(RefCell::new(
+        crate::dense::ComplexListCell::from_values(
+            radix_types::FloatFormat::F32,
+            vec![Value::Complex(1.0, 2.0)],
+        )
+        .unwrap(),
+    )));
+    let recovery = MirOperand::Value(MirValueId(999));
+    let error = runner
+        .convert_to_array(
+            Value::Array(Rc::new(RefCell::new(vec![packed]))),
+            outer32,
+            list64,
+            Some(&recovery),
+            &[],
+            Span::default(),
+        )
+        .unwrap_err();
+    assert_eq!(error.code, "runner_internal");
+    assert_eq!(error.issue, "runner_complex_list_conversion_unsupported");
+}
+
+#[test]
 fn complex_list_dynamic_extraction_refuses_by_name() {
     let mut types = TypeTable::new();
     let component = types.sized_numeric(Primitive::Float, radix_types::NumericWidth::F32);

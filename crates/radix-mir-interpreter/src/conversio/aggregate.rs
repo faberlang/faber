@@ -299,11 +299,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 .collect::<Result<Vec<_>, _>>();
             return match converted {
                 Ok(items) => Ok(Value::Array(Rc::new(RefCell::new(items)))),
-                Err(error)
-                    if error.issue == "runner_complex_list_dynamic_extraction_unsupported" =>
-                {
-                    Err(error)
-                }
+                Err(error) if error.issue.starts_with("runner_complex_list_") => Err(error),
                 Err(_) => self.recover_or_fail(
                     recovery,
                     span,
@@ -326,9 +322,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         }
         match self.convert_to_array_inner(value, source_ty, element, struct_defaults, span) {
             Ok(value) => Ok(value),
-            Err(error) if error.issue == "runner_complex_list_dynamic_extraction_unsupported" => {
-                Err(error)
-            }
+            Err(error) if error.issue.starts_with("runner_complex_list_") => Err(error),
             Err(_) => self.recover_or_fail(
                 recovery,
                 span,
@@ -444,9 +438,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         let converted =
             match self.convert_to_array_inner(value, source_ty, element, struct_defaults, span) {
                 Ok(converted) => converted,
-                Err(error)
-                    if error.issue == "runner_complex_list_dynamic_extraction_unsupported" =>
-                {
+                Err(error) if error.issue.starts_with("runner_complex_list_") => {
                     return Err(error);
                 }
                 Err(_) => {
@@ -494,9 +486,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         let converted =
             match self.convert_to_array_inner(value, source_ty, element, struct_defaults, span) {
                 Ok(converted) => converted,
-                Err(error)
-                    if error.issue == "runner_complex_list_dynamic_extraction_unsupported" =>
-                {
+                Err(error) if error.issue.starts_with("runner_complex_list_") => {
                     return Err(error);
                 }
                 Err(_) => {
@@ -614,7 +604,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
     /// # Errors
     ///
     /// Inner failures become one map-conversion failure with optional whole-map recovery,
-    /// except the named packed complex extraction refusal, which propagates unchanged.
+    /// except named packed complex list refusals, which propagate unchanged.
     /// Recovery evaluation errors propagate.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn convert_to_map(
@@ -629,9 +619,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
     ) -> Result<Value, RunnerError> {
         match self.convert_to_map_inner(value, source_ty, key, value_ty, struct_defaults, span) {
             Ok(value) => Ok(value),
-            Err(error) if error.issue == "runner_complex_list_dynamic_extraction_unsupported" => {
-                Err(error)
-            }
+            Err(error) if error.issue.starts_with("runner_complex_list_") => Err(error),
             Err(_) => self.recover_or_fail(
                 recovery,
                 span,
@@ -1232,10 +1220,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                     );
                     match converted {
                         Ok(value) => value,
-                        Err(error)
-                            if error.issue
-                                == "runner_complex_list_dynamic_extraction_unsupported" =>
-                        {
+                        Err(error) if error.issue.starts_with("runner_complex_list_") => {
                             return Err(error);
                         }
                         Err(_) => {
@@ -1313,10 +1298,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                         missing_policy,
                     ) {
                         Ok(value) => value,
-                        Err(error)
-                            if error.issue
-                                == "runner_complex_list_dynamic_extraction_unsupported" =>
-                        {
+                        Err(error) if error.issue.starts_with("runner_complex_list_") => {
                             return Err(error);
                         }
                         Err(_) => {
