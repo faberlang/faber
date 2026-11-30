@@ -2943,9 +2943,12 @@ fn validate_linked_metadata(
     let (arena_structs, arena_enums) = arena_nominal_defs(context.types.as_table());
     radix_mir::validate::validate_link_metadata(
         context,
-        structs.into_iter().chain(arena_structs),
+        structs
+            .into_iter()
+            .filter(|def| !def.is_builtin())
+            .chain(arena_structs),
         arena_enums,
-        variants,
+        variants.iter().copied().filter(|def| !def.is_builtin()),
     )
     .map_err(|error| {
         vec![
@@ -2964,15 +2967,16 @@ fn validate_linked_metadata(
 
 /// Classify nominal definitions interned in a linked type arena as structs or enums.
 ///
-/// Interface definitions carry no aggregate companion table and are not returned. Applied and
+/// Interface definitions carry no aggregate companion table and are not returned. Compiler-owned
+/// builtin nominals are skipped because they carry no user declaration schema. Applied and
 /// container types are not recursively inspected because their components have arena entries.
 fn arena_nominal_defs(types: &TypeTable) -> (Vec<DefId>, Vec<DefId>) {
     let mut structs = Vec::new();
     let mut enums = Vec::new();
     for index in 0..types.type_count() {
         match types.get(TypeId(u32::try_from(index).unwrap_or(u32::MAX))) {
-            Type::Struct(def) => structs.push(*def),
-            Type::Enum(def) => enums.push(*def),
+            Type::Struct(def) if !def.is_builtin() => structs.push(*def),
+            Type::Enum(def) if !def.is_builtin() => enums.push(*def),
             _ => {}
         }
     }

@@ -527,7 +527,7 @@ fn linked_aggregate_metadata_rejects_missing_entries() {
 #[test]
 fn rebuild_merged_validated_rejects_missing_struct_order() {
     let mut types = TypeTable::new();
-    let def = DefId(901);
+    let def = DefId(4901);
     let struct_ty = MirType::semantic(types.intern(Type::Struct(def)));
     let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
     let program = MirProgram {
@@ -599,7 +599,7 @@ fn rebuild_merged_validated_rejects_missing_struct_order() {
         errors[0]
             .args
             .iter()
-            .any(|arg| (arg.name, arg.value.as_str()) == ("def_id", "901"))
+            .any(|arg| (arg.name, arg.value.as_str()) == ("def_id", "4901"))
     );
     assert!(
         errors[0]
@@ -607,6 +607,24 @@ fn rebuild_merged_validated_rejects_missing_struct_order() {
             .iter()
             .any(|arg| (arg.name, arg.value.as_str()) == ("table", "struct_field_order"))
     );
+}
+
+#[test]
+fn rebuild_merged_validated_accepts_arena_builtin_nominal() {
+    // Compiler-owned builtins are interned in the linked type arena but carry no user
+    // declaration schema, so the boundary must not require companion metadata for them.
+    let mut types = TypeTable::new();
+    let builtin = DefId(1);
+    let struct_ty = MirType::semantic(types.intern(Type::Struct(builtin)));
+    let locals = vec![radix_mir::MirLocal {
+        id: radix_mir::MirLocalId(0),
+        ty: struct_ty,
+        name: None,
+        mutable: false,
+        span: Default::default(),
+    }];
+    rebuild_locals(&types, locals, |_| {})
+        .expect("a builtin arena nominal needs no user companion metadata");
 }
 
 fn unit_with_locals<'a>(
@@ -678,8 +696,8 @@ fn rebuild_merged_validated_rejects_unreferenced_arena_nominal() {
     // A nominal that only the linked type arena mentions (no body aggregate reference) still
     // needs its companion metadata: the boundary must not depend on a body reference to notice.
     let mut types = TypeTable::new();
-    let strukt = DefId(911);
-    let enumeration = DefId(912);
+    let strukt = DefId(4911);
+    let enumeration = DefId(4912);
     let struct_ty = MirType::semantic(types.intern(Type::Struct(strukt)));
     let enum_ty = MirType::semantic(types.intern(Type::Enum(enumeration)));
     let locals = vec![
@@ -706,7 +724,7 @@ fn rebuild_merged_validated_rejects_unreferenced_arena_nominal() {
         errors[0]
             .args
             .iter()
-            .any(|arg| (arg.name, arg.value.as_str()) == ("def_id", "911"))
+            .any(|arg| (arg.name, arg.value.as_str()) == ("def_id", "4911"))
     );
     assert!(
         errors[0]
@@ -726,7 +744,7 @@ fn rebuild_merged_validated_rejects_unreferenced_arena_nominal() {
         errors[0]
             .args
             .iter()
-            .any(|arg| (arg.name, arg.value.as_str()) == ("def_id", "912"))
+            .any(|arg| (arg.name, arg.value.as_str()) == ("def_id", "4912"))
     );
     assert!(
         errors[0]
