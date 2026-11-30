@@ -6772,7 +6772,15 @@ fn char_classification_unicode_corpus_compiles_for_clif() {
         .split("\n+++ text stdout")
         .next()
         .unwrap();
-    let session = Session::new(Config::default().with_target(Target::MirClif));
+    // The fixture declares `locale = "en"`, so its method surfaces come from
+    // that pack; the la default would not exercise the English reader rows.
+    let pack = crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+        .expect("installed en pack should load");
+    let session = Session::new(
+        Config::default()
+            .with_target(Target::MirClif)
+            .with_locale_pack(pack),
+    );
     let unit = crate::driver::analyze_source(&session, "char-classification.fab", source, AnalyzeRequest::default())
         .expect("classification source analyzes");
     let result = crate::driver::compile_analyzed(&session, "char-classification.fab", source, unit);

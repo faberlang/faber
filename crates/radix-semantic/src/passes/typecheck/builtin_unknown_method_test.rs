@@ -122,3 +122,47 @@ fn text_unknown_method_is_rejected() {
 fn number_unknown_method_is_rejected() {
     rejects_unknown_method("incipit {\n    sit numerus n ← 1\n    nota n.frobnicate()\n}");
 }
+
+/// Analyze English source on the clif-jit route with the installed `en` pack.
+///
+/// The corpus fidelity fixture declares `locale = "en"`, so its surfaces come
+/// from that pack rather than the Latin identities the fixtures above use.
+fn analyze_en_clif(source: &str) -> crate::test_support::AnalyzedFixture {
+    let path = crate::locale::workspace_locale_pack_path("en");
+    let pack =
+        crate::locale::LocalePack::from_toml_path(&path).expect("installed en pack should load");
+    let mut config = crate::PassConfig::for_target(radix_target::Target::MirClif);
+    config.locale_pack = Some(pack);
+    crate::test_support::analyze_source_with_config(source, config)
+}
+
+#[test]
+fn char_classification_resolves_on_the_clif_route_in_english() {
+    // Every method resolves on a variable receiver, including a char built by
+    // the fallible text conversion and one widened from an ASCII literal.
+    let result = analyze_en_clif(
+        "main {\n    let char converted ← \"٣\" ↦ char ⊥ '?'\n    let char widened ← '7'\n    print converted.digit()\n    print converted.letter()\n    print converted.space()\n    print converted.upper()\n    print converted.lower()\n    print converted.control()\n    print converted.ascii()\n    print widened.digit()\n    print widened.letter()\n    print widened.space()\n    print widened.upper()\n    print widened.lower()\n    print widened.control()\n    print widened.ascii()\n}",
+    );
+    assert!(
+        result.is_ok(),
+        "expected clean check, got: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn char_classification_literal_receiver_stays_ascii_on_the_clif_route() {
+    // A bare `'7'` receiver is an ASCII scalar, not `char`: the widening that
+    // makes `widened.letter()` legal happens at the binding, never at the
+    // literal itself. Keep the refusal named rather than inferred.
+    let result = analyze_en_clif("main {\n    print '7'.letter()\n}");
+    assert!(
+        result.diagnostics.iter().any(|d| {
+            crate::semantic_spec(d.kind).code == "SEM004"
+                && d.args
+                    .contains(&DiagnosticArg::new("issue", "unknown_method"))
+        }),
+        "expected SEM004:unknown_method, got: {:?}",
+        result.diagnostics
+    );
+}
