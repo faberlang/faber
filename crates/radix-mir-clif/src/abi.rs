@@ -3367,6 +3367,9 @@ pub mod device {
             TENSOR_MATERIALIZE.name,
             TENSOR_SLICE_ND.name,
             TENSOR_SLICE.name,
+            PACKED_TENSOR_RESHAPE.name,
+            PACKED_TENSOR_SLICE.name,
+            PACKED_TENSOR_SLICE_ND.name,
             DEVICE_CALL.name,
             DEVICE_TRY_CALL.name,
         ]
@@ -4016,3 +4019,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
 #[cfg(test)]
 #[path = "abi_char_classification_test.rs"]
 mod char_classification_tests;
+
+#[cfg(test)]
+#[path = "abi_collects_test.rs"]
+mod collects_tests;
