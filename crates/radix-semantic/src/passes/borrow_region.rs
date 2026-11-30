@@ -906,6 +906,8 @@ struct EventCollector<'a> {
     interner: &'a Interner,
     /// Previously encountered view-valued locals mapped to every recovered storage root.
     tensor_view_roots: FxHashMap<DefId, FxHashSet<DefId>>,
+    /// Bounded reference views and their original storage roots.
+    bounded_view_roots: FxHashMap<DefId, FxHashSet<DefId>>,
     /// One pending region per local/source pair, including multiple roots for a conditional view.
     borrows: Vec<BorrowCandidate>,
     /// Path references and enclosing-site anchors, not restricted to definitions that borrow.
@@ -948,6 +950,7 @@ impl<'a> EventCollector<'a> {
             access_facts,
             interner,
             tensor_view_roots: FxHashMap::default(),
+            bounded_view_roots: FxHashMap::default(),
             borrows: Vec::new(),
             uses: FxHashMap::default(),
             source_kills,
@@ -1015,6 +1018,30 @@ impl<'a> EventCollector<'a> {
         let _initializer_fact = self.access_facts.expression(init.id);
         let _binding_fact = self.access_facts.binding(local.def_id);
 
+        let bounded_roots = local
+            .ty
+            .filter(|ty| self.types.is_bounded_buffer(*ty))
+            .and_then(|ty| {
+                let (root, _) = root_place(init)?;
+                let inherited = self.bounded_view_roots.get(&root);
+                if self.types.is_ref_view(ty)
+                    || (!local.mutable
+                        && inherited.is_some()
+                        && self.types.peel_access_marker(ty).0.is_none())
+                {
+                    Some(
+                        inherited
+                            .cloned()
+                            .unwrap_or_else(|| FxHashSet::from_iter([root])),
+                    )
+                } else {
+                    None
+                }
+            });
+        if let Some(roots) = &bounded_roots {
+            self.bounded_view_roots.insert(local.def_id, roots.clone());
+        }
+
         let view_roots =
             if is_tensor_view_expr(init, self.types, self.interner, &self.tensor_view_roots) {
                 tensor_view_roots(init, self.types, self.interner, &self.tensor_view_roots)
@@ -1025,6 +1052,11 @@ impl<'a> EventCollector<'a> {
             self.tensor_view_roots
                 .insert(local.def_id, view_roots.clone());
         }
+        let direct_bounded_source = bounded_roots.as_ref().and_then(|roots| {
+            let source = root_place(init)?;
+            (roots.len() == 1 && roots.contains(&source.0)).then_some(source)
+        });
+        let view_roots = bounded_roots.unwrap_or(view_roots);
         let kind = (!view_roots.is_empty())
             .then_some(RegionBorrowKind::Shared)
             .or_else(|| {
@@ -1043,17 +1075,20 @@ impl<'a> EventCollector<'a> {
         let Some(kind) = kind.or(explicit_kind) else {
             return;
         };
-        let sources: Vec<(DefId, Vec<radix_lexer::Symbol>)> = if view_roots.is_empty() {
-            let Some(source) = root_place(init) else {
-                return;
+        let sources: Vec<(DefId, Vec<radix_lexer::Symbol>)> =
+            if let Some(source) = direct_bounded_source {
+                vec![source]
+            } else if view_roots.is_empty() {
+                let Some(source) = root_place(init) else {
+                    return;
+                };
+                vec![source]
+            } else {
+                view_roots
+                    .into_iter()
+                    .map(|root| (root, Vec::new()))
+                    .collect()
             };
-            vec![source]
-        } else {
-            view_roots
-                .into_iter()
-                .map(|root| (root, Vec::new()))
-                .collect()
-        };
         let start = self
             .cfg
             .node_for_hir_id(statement.id)

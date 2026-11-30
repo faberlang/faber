@@ -1739,3 +1739,39 @@ fn unlocated_borrow_start_fails_closed_with_the_named_diagnostic() {
         "SEM008"
     );
 }
+
+#[test]
+fn bounded_view_chains_retain_the_original_region_source() {
+    let facts = analyzed_region(
+        r"
+incipit {
+    varia lista<numerus, magnitudo 4> a ← [1, 2]
+    de lista<numerus, magnitudo 4> b ← a
+    de lista<numerus, magnitudo 4> c ← b
+    nota c[0]
+}
+",
+    );
+    let regions = facts.regions();
+    assert_eq!(regions.len(), 2, "{regions:?}");
+    assert_eq!(regions[0].source, regions[1].source);
+    assert_ne!(regions[0].borrower, regions[1].borrower);
+    assert_eq!(facts.regions_for(regions[1].borrower).count(), 1);
+}
+
+#[test]
+fn unbounded_ref_chain_keeps_its_direct_source() {
+    let facts = analyzed_region(
+        r"
+incipit {
+    varia lista<numerus> a ← [1, 2]
+    de lista<numerus> b ← a
+    de lista<numerus> c ← b
+    nota c[0]
+}
+",
+    );
+    let regions = facts.regions();
+    assert_eq!(regions.len(), 2, "{regions:?}");
+    assert_eq!(regions[1].source, regions[0].borrower);
+}

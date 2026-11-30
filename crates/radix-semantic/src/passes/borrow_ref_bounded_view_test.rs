@@ -383,3 +383,71 @@ fn unsupported_neighboring_write_shapes_are_refused() {
         ]
     );
 }
+
+#[test]
+fn chained_ref_view_keeps_source_frozen_until_last_use() {
+    for kind in &KINDS {
+        let bind_c = format!("ref {} c ← b", kind.ty);
+        let read_c = kind.read_b.replace('b', "c");
+        let live = scenario(
+            kind,
+            &[
+                view_bind(kind),
+                bind_c.clone(),
+                kind.write_a.to_owned(),
+                read_c.clone(),
+            ],
+        );
+        let found = issues(&live);
+        assert!(
+            found
+                .iter()
+                .any(|issue| issue == "SEM052:write_while_borrowed"),
+            "{}: {found:?}",
+            kind.label
+        );
+        let dead = scenario(
+            kind,
+            &[view_bind(kind), bind_c, read_c, kind.write_a.to_owned()],
+        );
+        assert!(
+            issues(&dead).is_empty(),
+            "{}: {:?}",
+            kind.label,
+            issues(&dead)
+        );
+    }
+}
+
+#[test]
+fn chained_ref_view_blocks_source_move_until_last_use() {
+    for kind in &KINDS {
+        let bind_c = format!("ref {} c ← b", kind.ty);
+        let read_c = kind.read_b.replace('b', "c");
+        let move_a = "swallow(own a)".to_owned();
+        let live = scenario(
+            kind,
+            &[
+                view_bind(kind),
+                bind_c.clone(),
+                move_a.clone(),
+                read_c.clone(),
+            ],
+        );
+        let found = issues(&live);
+        assert!(
+            found
+                .iter()
+                .any(|issue| issue == "SEM053:cannot_move_while_borrowed"),
+            "{}: {found:?}",
+            kind.label
+        );
+        let dead = scenario(kind, &[view_bind(kind), bind_c, read_c, move_a]);
+        assert!(
+            issues(&dead).is_empty(),
+            "{}: {:?}",
+            kind.label,
+            issues(&dead)
+        );
+    }
+}

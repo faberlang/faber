@@ -808,6 +808,8 @@ pub(in super::super) struct RecordProvenance {
 pub(in super::super) struct AliasState {
     /// Read-only tensor view locals mapped to possible backing roots.
     pub(super) tensor_view_roots: FxHashMap<DefId, FxHashSet<DefId>>,
+    /// Bounded reference view locals mapped to their backing roots.
+    pub(super) bounded_view_roots: FxHashMap<DefId, FxHashSet<DefId>>,
     /// Bindings with storage-sharing types mapped to possible source places.
     pub(super) bind_alias_roots: FxHashMap<DefId, FxHashSet<PlaceKey>>,
     /// Containers initialized from list or tuple literals, mapped to element storage.

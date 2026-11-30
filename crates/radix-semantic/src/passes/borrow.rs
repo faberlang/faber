@@ -826,6 +826,30 @@ impl<'a> BorrowChecker<'a> {
             self.check_local_tensor_view_init(local, init);
             return;
         }
+        if local
+            .ty
+            .is_some_and(|ty| self.types.is_ref_view(ty) && self.types.is_bounded_buffer(ty))
+            && let Some(source) = Self::root_def_id(init)
+        {
+            let inherited = self.body.aliases.bounded_view_roots.get(&source).cloned();
+            let roots = inherited
+                .clone()
+                .unwrap_or_else(|| std::iter::once(source).collect());
+            self.body
+                .aliases
+                .bounded_view_roots
+                .insert(local.def_id, roots);
+            if let Some(roots) = inherited {
+                self.check_expr(init);
+                for root in roots {
+                    self.borrow_shared_with(root, Some(local.def_id), init.span);
+                }
+                self.note_de_alias(local.def_id, local.ty, init);
+                self.note_bind_alias(local.def_id, local.ty, init, Rebind::Fresh);
+                self.note_local_mutability_alias(local);
+                return;
+            }
+        }
         if self.try_region_explicit_ref_init(local, init) {
             return;
         }
