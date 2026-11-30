@@ -420,6 +420,38 @@ functio mutable_source() → vacuum {
 }
 
 #[test]
+fn lockstep_dynamic_implied_ranges_admit_only_direct_implied_heads() {
+    let _ = test_support::analyze_ok_la(
+        r#"
+functio implied(numerus n, numerus m) → vacuum {
+    itera ante n per 2 cum usque m per 3 sit x cum y { nota x, y }
+}
+"#,
+    );
+    for source in [
+        r#"functio explicit(numerus n, numerus m) → vacuum {
+    itera ab 0 ‥ n cum 0 ‥ m sit x cum y { nota x, y }
+}"#,
+        r#"functio mixed(numerus n, numerus m) → vacuum {
+    itera ante n cum 0 ‥ m sit x cum y { nota x, y }
+}"#,
+    ] {
+        assert_issue_kind(
+            source,
+            crate::SemanticErrorKind::TypeMismatch,
+            "itera_lockstep_length_unproven",
+        );
+    }
+    assert_issue_kind(
+        r#"functio unequal() → vacuum {
+    itera ante 2 cum usque 2 sit x cum y { nota x, y }
+}"#,
+        crate::SemanticErrorKind::TypeMismatch,
+        "itera_lockstep_length_mismatch",
+    );
+}
+
+#[test]
 fn lockstep_initializer_lengths_are_static_proofs() {
     let _ = test_support::analyze_ok_la(
         r#"

@@ -16,7 +16,8 @@
 //! windows partition a common immutable list as `[0 ‥ n - 1]` and `[1 ‥ n]`.
 //! Exact evidence comes from expression-only array literals and immutable paths
 //! with a recorded initializer length; bounded capacity is only an upper bound.
-//! Direct interval HIR also prepares bound types and constant count evidence;
+//! Direct implied-zero ranges also admit unknown lengths, checked at runtime by
+//! supporting targets. Direct interval HIR prepares bound types and constant count evidence;
 //! lowering retains authored range-lockstep heads in this node so their sources
 //! and binders reach these scope and length laws.
 //!
@@ -212,7 +213,7 @@ pub(super) fn check_lockstep_expr(
         }
     }
 
-    // Equality is a checker admission law, not a runtime truncation/zip guard.
+    // Known mismatches are rejected; unknown implied-zero lengths require a runtime guard.
     // A mismatch among exact witnesses is more informative than an unrelated
     // unknown source length, so report it once and do not add `unproven` too.
     if all_length_sources && sources.len() > 1 && !tensor_shapes_proven {
@@ -227,6 +228,15 @@ pub(super) fn check_lockstep_expr(
                     .with_arg("actual", actual.to_string()),
             );
         } else if lengths.iter().any(Option::is_none)
+            && !sources.iter().all(|source| {
+                matches!(
+                    source.kind,
+                    HirExpressionKind::Range {
+                        implied_start: true,
+                        ..
+                    }
+                )
+            })
             && !all_same_immutable_path(checker, sources)
             && !all_pair_lengths_proven(checker, sources)
         {
