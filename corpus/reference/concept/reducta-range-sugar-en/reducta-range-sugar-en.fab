@@ -124,6 +124,13 @@ main {
     print reduce via count inclusive 0 let k {
         return true
     }
+
+    # Optional extrema exercise both implied empty walks and descending walks.
+    print reduce via max inclusive negative_bound let k { return k * 2 }
+    print reduce via min exclusive 0 let k { return k * 2 }
+    print reduce via max inclusive 0 let k { return k + 7 }
+    print reduce via min from 3 … 0 let k { return k + 7 }
+    print reduce via max inclusive first_bound() step first_step() let k { return k + 1 }
 }
 
 +++ text stdout
@@ -190,3 +197,10 @@ none
 0
 0
 1
+none
+none
+7
+7
+first bound
+first step
+5
