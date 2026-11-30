@@ -35,6 +35,13 @@ fn boolean_tensor_mutation_and_fill() {
 }
 
 #[test]
+fn boolean_tensor_not_lifts_and_preserves_source() {
+    let source = "+++ toml\nlocale = \"la\"\n+++ faber\nincipit {\n    sit lista<bivalens> values ← [verum, falsum]\n    sit tensor<bivalens, [2]> t ← values ↦ tensor<bivalens, [2]>\n    sit tensor<bivalens, [2]> result ← non t\n    nota result.flatten()\n    nota t.flatten()\n}\n";
+    let code = crate::test_support::program("tensor_bool_not.fab", source);
+    assert_eq!(run_c_code(&code), "[falsum, verum]\n[verum, falsum]\n");
+}
+
+#[test]
 fn boolean_tensor_logic_keeps_the_shared_lift_refusal() {
     let source = "+++ toml\nlocale = \"la\"\n+++ faber\nincipit {\n    sit lista<bivalens> values ← [verum, falsum]\n    sit tensor<bivalens, [2]> t ← values ↦ tensor<bivalens, [2]>\n    sit tensor<bivalens, [2]> result ← t et t\n    nota result.flatten()\n}\n";
     rejected_shaped_lift(

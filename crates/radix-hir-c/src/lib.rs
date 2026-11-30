@@ -620,7 +620,10 @@ fn c_supports_shaped_lift(types: &TypeTable, interner: &Interner, expr: &HirExpr
             }
         }
         HirExpressionKind::Unary(op, operand) => match class(operand) {
-            Some(Ty::Tensor(element)) => *op == HirUnOp::Neg && is_integer_tensor(element),
+            Some(Ty::Tensor(element)) => {
+                (*op == HirUnOp::Neg && is_integer_tensor(element))
+                    || (*op == HirUnOp::Not && element == crate::ty::TensorElem::Bool)
+            }
             Some(Ty::Vector(element, _)) => match op {
                 HirUnOp::Neg => true,
                 HirUnOp::Not => element == crate::ty::TensorElem::Bool,

@@ -2200,7 +2200,9 @@ impl Emitter<'_> {
         let Value::Tensor(source_elem) = value.value else {
             return Err(unsupported("unary tensor lift on a non-tensor"));
         };
-        if op != radix_hir::HirUnOp::Neg || !integer_tensor_elem(source_elem) {
+        if !((op == radix_hir::HirUnOp::Neg && integer_tensor_elem(source_elem))
+            || (op == radix_hir::HirUnOp::Not && source_elem == TensorElem::Bool))
+        {
             return Err(not_yet("unary tensor operator outside integer negation"));
         }
         let Some(result_ty) = result_ty else {
@@ -2209,10 +2211,10 @@ impl Emitter<'_> {
         let Ty::Tensor(out_elem) = classify(self.types, result_ty)? else {
             return Err(unsupported("unary tensor lift result is not a tensor"));
         };
-        if !integer_tensor_elem(out_elem) {
-            return Err(not_yet(
-                "unary integer tensor lift to a non-integer element",
-            ));
+        if !((op == radix_hir::HirUnOp::Neg && integer_tensor_elem(out_elem))
+            || (op == radix_hir::HirUnOp::Not && out_elem == TensorElem::Bool))
+        {
+            return Err(not_yet("unary tensor lift to an unsupported element"));
         }
         let effect = value.effect;
         let prelude = self.bind(&mut value)?;
@@ -2228,11 +2230,15 @@ impl Emitter<'_> {
             ),
         );
         let cell = Operand::new(cell_text, tensor_value_class(source_elem));
-        let zero = self.int(0)?;
-        let wide = matches!(source_elem, TensorElem::Modular(_))
-            && self.modular_mode == crate::expr::ModularMode::PreserveWide;
-        let negated = self.arithmetic(HirBinOp::Sub, zero, cell, wide)?;
-        let stored = self.settle(negated, out_elem.ty())?;
+        let result = if op == radix_hir::HirUnOp::Not {
+            Operand::new(format!("!({})", cell.text), Value::Truth)
+        } else {
+            let zero = self.int(0)?;
+            let wide = matches!(source_elem, TensorElem::Modular(_))
+                && self.modular_mode == crate::expr::ModularMode::PreserveWide;
+            self.arithmetic(HirBinOp::Sub, zero, cell, wide)?
+        };
+        let stored = self.settle(result, out_elem.ty())?;
         if stored.value != Value::from(out_elem.ty()) {
             return Err(unsupported("unary tensor cell stored without range check"));
         }
