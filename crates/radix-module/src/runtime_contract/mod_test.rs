@@ -23,12 +23,12 @@ fn tensor_error_constants_match_runtime_text() {
     assert_eq!(tensor::ERR_SECTIO_INVALID_SLICE_BOUNDS, "tensor sectio invalid slice bounds");
     assert_eq!(tensor::ERR_ACCIPE_INVALID_INDEX, "tensor get invalid index");
     assert_eq!(tensor::ERR_PONDE_INVALID_INDEX, "tensor set invalid index");
-    assert_eq!(sparsa::ERR_NEGATIVE_DIM, "sparsa shape dimension must be non-negative");
-    assert_eq!(sparsa::ERR_NONNIHIL_COUNT_OVERFLOW, "sparsa nonnihil count overflow");
-    assert_eq!(sparsa::ERR_ELEMENT_COUNT_OVERFLOW, "sparsa element count overflow");
+    assert_eq!(sparsa::ERR_NEGATIVE_DIM, "sparse shape dimension must be non-negative");
+    assert_eq!(sparsa::ERR_NONNIHIL_COUNT_OVERFLOW, "sparse stored count overflow");
+    assert_eq!(sparsa::ERR_ELEMENT_COUNT_OVERFLOW, "sparse element count overflow");
     assert_eq!(
         sparsa::ERR_CONVERSIO_RANK_MISMATCH,
-        "sparsa conversio index rank does not match shape rank"
+        "sparse conversion index rank does not match shape rank"
     );
 }
 

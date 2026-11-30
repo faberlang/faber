@@ -18,33 +18,33 @@
 //! text-pinning tests in this file).
 
 /// Shape dimension must be non-negative.
-pub const ERR_NEGATIVE_DIM: &str = "sparsa shape dimension must be non-negative";
+pub const ERR_NEGATIVE_DIM: &str = "sparse shape dimension must be non-negative";
 /// Index must be non-negative. A negative index is its own failure, not the
 /// out-of-bounds one, so the program's message says what was wrong and not
 /// merely that it was wrong.
-pub const ERR_NEGATIVE_INDEX: &str = "sparsa index must be non-negative";
+pub const ERR_NEGATIVE_INDEX: &str = "sparse index must be non-negative";
 /// Index outside the allocated shape (a non-negative index past a dimension).
-pub const ERR_INDEX_OUT_OF_BOUNDS: &str = "sparsa index out of bounds";
+pub const ERR_INDEX_OUT_OF_BOUNDS: &str = "sparse index out of bounds";
 /// Index rank does not match shape rank: the coordinate lists a different
 /// number of dimensions than the tensor has.
-pub const ERR_RANK_MISMATCH: &str = "sparsa index rank does not match shape rank";
+pub const ERR_RANK_MISMATCH: &str = "sparse index rank does not match shape rank";
 /// The count of stored (non-nihil) elements exceeds the representable range
 /// of the count carrier.
-pub const ERR_NONNIHIL_COUNT_OVERFLOW: &str = "sparsa nonnihil count overflow";
+pub const ERR_NONNIHIL_COUNT_OVERFLOW: &str = "sparse stored count overflow";
 /// Total element count (the product of the shape) exceeds the representable
 /// range.
-pub const ERR_ELEMENT_COUNT_OVERFLOW: &str = "sparsa element count overflow";
+pub const ERR_ELEMENT_COUNT_OVERFLOW: &str = "sparse element count overflow";
 /// A conversion's index rank does not match the shape rank (the conversion
 /// route's own check, kept separate from [`ERR_RANK_MISMATCH`] so the two
 /// routes can be told apart in output).
 pub const ERR_CONVERSIO_RANK_MISMATCH: &str =
-    "sparsa conversio index rank does not match shape rank";
+    "sparse conversion index rank does not match shape rank";
 /// `accipe` (get) invalid index: the read coordinate is not a valid cell of
 /// the shape.
-pub const ERR_ACCIPE_INVALID_INDEX: &str = "sparsa accipe invalid index";
+pub const ERR_ACCIPE_INVALID_INDEX: &str = "sparse get invalid index";
 /// `ponde` (set) invalid index: the write coordinate is not a valid cell of
 /// the shape.
-pub const ERR_PONDE_INVALID_INDEX: &str = "sparsa ponde invalid index";
+pub const ERR_PONDE_INVALID_INDEX: &str = "sparse set invalid index";
 
 #[cfg(test)]
 #[path = "sparsa_test.rs"]
