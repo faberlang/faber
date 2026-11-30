@@ -3569,17 +3569,10 @@ struct OrderedParam {
 /// `type_args` index only typus parameters, so `magnitudo` entries do not
 /// advance the ordinal.
 fn typus_param_ordinal(params: &[OrderedParam], name: Symbol) -> Option<usize> {
-    let mut ordinal = 0_usize;
-    for param in params {
-        if param.kind != ParamKind::Typus {
-            continue;
-        }
-        if param.name == name {
-            return Some(ordinal);
-        }
-        ordinal += 1;
-    }
-    None
+    params
+        .iter()
+        .filter(|param| param.kind == ParamKind::Typus)
+        .position(|param| param.name == name)
 }
 
 /// Zip size-only arguments with size parameters in declaration order. Excess
