@@ -35,6 +35,10 @@ fn zero() → int {
     return 0
 }
 
+fn identity(int value) → int {
+    return value
+}
+
 main {
     print reduce via sum from lower_bound() ‥ upper_bound() step stride()
     print reduce via sum exclusive negative() step stride()
@@ -49,6 +53,14 @@ main {
     print reduce via count exclusive zero() step stride()
     print reduce via count inclusive negative() step stride()
     print reduce via sum from lower_bound() … upper_bound() step stride()
+    print reduce via sum from identity(lower_bound()) ‥ identity(upper_bound()) step identity(stride())
+    print reduce via sum inclusive identity(negative()) step identity(stride()) let k {
+        print k
+        return k + 1
+    }
+    print reduce via count inclusive identity(zero()) step identity(stride()) let k {
+        return k ≡ 0
+    }
 }
 
 +++ text stdout
@@ -87,3 +99,13 @@ start
 end
 step
 6
+start
+end
+step
+6
+negative
+step
+0
+zero
+step
+1
