@@ -140,3 +140,19 @@ fn word_source_stores_into_plain_int() {
         "an exact `s + 0` into `numerus` needs no node"
     );
 }
+
+#[test]
+fn same_word_copy_needs_no_store_node() {
+    let source = "incipit {\nsit modulus<u8> a ← 200\nsit modulus<u8> b ← a\nnota b\n}\n";
+    let (stores, _) = stores_of(source);
+    assert!(
+        stores.is_empty(),
+        "a copy of the same word needs no store node"
+    );
+}
+
+#[test]
+fn wider_wrapping_word_stores_into_narrower_wrapping_word() {
+    let source = "incipit {\nsit modulus<u16> a ← 300\nsit modulus<u8> b ← a\nnota b\n}\n";
+    assert_one_declaration_store(source, is_modular_u8);
+}
