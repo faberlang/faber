@@ -1367,6 +1367,10 @@ fn homoglyph_suggestion(c: char) -> Option<&'static str> {
         '⩾' => Some("≽"),
         '⪯' => Some("≼"),
         '⪰' => Some("≽"),
+        // N-ary square cup/cap operators are close extrema lookalikes;
+        // suggest the canonical value-level square glyphs.
+        '⨆' => Some("⊔"),
+        '⨅' => Some("⊓"),
         // Heavy dingbat variants are not the exact conditional operator scalars.
         '✔' => Some("✓"),
         '✘' => Some("✗"),

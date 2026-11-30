@@ -755,6 +755,14 @@ fn minmax_confusable_arrows_do_not_suggest_retired_glyphs() {
 }
 
 #[test]
+fn square_cup_cap_lookalikes_suggest_extrema_glyphs() {
+    // U+2A06/U+2A05 n-ary square operators are close neighbors of the
+    // canonical extrema pair.
+    assert_homoglyph_did_you_mean("⨆", "⨆", "⊔");
+    assert_homoglyph_did_you_mean("⨅", "⨅", "⊓");
+}
+
+#[test]
 fn glyph_product_glyph_codepoints_are_distinct() {
     // Visual similarity is never permission to normalize a neighbor glyph.
     assert_eq!('\u{00B7}', '·'); // middle dot
