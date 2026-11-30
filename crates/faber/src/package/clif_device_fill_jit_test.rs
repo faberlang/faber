@@ -384,49 +384,53 @@ fn expected(case: &Case) -> String {
     )
 }
 
+fn run_fill_jit(fixture: &FillProgram) {
+    let mut types = TypeTable::new();
+    let (program, types) = fill_row_program(fixture, &mut types);
+    let interner = Interner::new();
+    let mut context = MirValidationContext::new(&types);
+    context.interner = MirInterner::Borrowed(&interner);
+    let validated = ValidatedMir::new(program, context).expect("fill MIR validates");
+    let mut symbols = faber_rt_clif::runtime_symbols();
+    symbols.extend(bridge_symbols());
+    let route = radix_mir_clif::capability::DeviceRoute::default();
+    let image = radix_mir_clif::emit_jit_function(
+        &validated,
+        &interner,
+        &symbols,
+        Some(&route),
+        MirFunctionId(1),
+    )
+    .expect("fill JIT emission");
+    install_host_tensors_with_record_specs(
+        &validated,
+        &interner,
+        Vec::new(),
+        PathBuf::from("tensor-fill-jit-test"),
+        FailureRendering {
+            mode: radix::services::DiagnosticMode::Normal,
+            pack: None,
+        },
+    );
+    // SAFETY: the image and registered bridge live for the duration of this run.
+    let status = unsafe { faber_rt_clif::run_program(Vec::new(), image.incipit()) };
+    BRIDGE.with(|bridge| *bridge.borrow_mut() = None);
+    assert_eq!(status, 0);
+}
+
 #[test]
 fn tensor_fill_row_broadcast_real_bridge_jit() {
     const CHILD: &str = "FABER_FILL_JIT_CASE";
     let cases = cases();
     if let Ok(index) = std::env::var(CHILD) {
         let case = &cases[index.parse::<usize>().expect("case index")];
-        let mut types = TypeTable::new();
         let fixture = FillProgram {
             receiver_shape: case.shape.clone(),
             fill_shape: case.fill_shape.clone(),
             fill_data: case.fill.iter().copied().map(MirConstant::Float).collect(),
             fill_scalar: case.scalar.then_some(MirConstant::Float(case.fill[0])),
         };
-        let (program, types) = fill_row_program(&fixture, &mut types);
-        let interner = Interner::new();
-        let mut context = MirValidationContext::new(&types);
-        context.interner = MirInterner::Borrowed(&interner);
-        let validated = ValidatedMir::new(program, context).expect("fill MIR validates");
-        let mut symbols = faber_rt_clif::runtime_symbols();
-        symbols.extend(bridge_symbols());
-        let route = radix_mir_clif::capability::DeviceRoute::default();
-        let image = radix_mir_clif::emit_jit_function(
-            &validated,
-            &interner,
-            &symbols,
-            Some(&route),
-            MirFunctionId(1),
-        )
-        .expect("fill JIT emission");
-        install_host_tensors_with_record_specs(
-            &validated,
-            &interner,
-            Vec::new(),
-            PathBuf::from("tensor-fill-jit-test"),
-            FailureRendering {
-                mode: radix::services::DiagnosticMode::Normal,
-                pack: None,
-            },
-        );
-        // SAFETY: the image and registered bridge live for the duration of this run.
-        let status = unsafe { faber_rt_clif::run_program(Vec::new(), image.incipit()) };
-        BRIDGE.with(|bridge| *bridge.borrow_mut() = None);
-        assert_eq!(status, 0);
+        run_fill_jit(&fixture);
         return;
     }
     for (index, case) in cases.iter().enumerate() {
@@ -449,6 +453,48 @@ fn tensor_fill_row_broadcast_real_bridge_jit() {
             output.stderr.is_empty(),
             "case {index}: {:?}",
             String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+#[test]
+fn tensor_fill_row_broadcast_real_bridge_jit_rejects_shapes() {
+    const CHILD: &str = "FABER_FILL_JIT_INVALID_CASE";
+    let cases: &[(&[i64], &[i64])] = &[
+        (&[2, 3], &[1, 2]),    // wrong rank
+        (&[2, 3], &[3]),       // wrong extent
+        (&[2, 3, 4], &[3, 2]), // same number of cells, wrong prefix
+    ];
+    if let Ok(index) = std::env::var(CHILD) {
+        let (receiver_shape, fill_shape) = cases[index.parse::<usize>().expect("case index")];
+        let count = fill_shape.iter().product::<i64>() as usize;
+        let fixture = FillProgram {
+            receiver_shape: receiver_shape.to_vec(),
+            fill_shape: fill_shape.to_vec(),
+            fill_data: vec![MirConstant::Float(1.5); count],
+            fill_scalar: None,
+        };
+        run_fill_jit(&fixture);
+        panic!("incompatible shape must trap");
+    }
+    for index in 0..cases.len() {
+        let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+            .args([
+                "--exact",
+                &format!(
+                    "{}::tensor_fill_row_broadcast_real_bridge_jit_rejects_shapes",
+                    module_path!().split_once("::").expect("crate module").1
+                ),
+                "--nocapture",
+            ])
+            .env(CHILD, index.to_string())
+            .output()
+            .expect("run invalid-shape JIT child");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(70), "case {index}: {stderr}");
+        assert!(
+            stderr.contains("tensor broadcast shape mismatch"),
+            "case {index}: {stderr}"
         );
     }
 }
