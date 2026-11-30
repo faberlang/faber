@@ -1,0 +1,35 @@
++++ toml
+locale = "la"
+term = "range-head-sugar-la"
+kind = "concept"
+category = "reduction"
+grammar = ["reducta_expr", "implied_range"]
+canonical = false
+summary = "An empty implied reduction evaluates the bound and step before rejecting a nonpositive step."
+syntax = "reducta via summa usque <finis> per <gradus>"
+related = ["reducta", "usque"]
+
+[case.expect]
+exit = 70
+stderr_contains = "range step must be positive"
+
++++ faber
+functio finis() → numerus {
+    nota "finis"
+    redde -3
+}
+
+functio gradus() → numerus {
+    nota "gradus"
+    redde 0
+}
+
+incipit {
+    nota reducta via summa usque finis() per gradus() sit k {
+        redde k + 1
+    }
+}
+
++++ text stdout
+finis
+gradus
