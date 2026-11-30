@@ -41,6 +41,24 @@ main {
         print i, j
     }
 
+    print "different strides"
+
+    for inclusive 4 step 2 with 9 … 7 let i with j {
+        print i, j
+    }
+
+    print "one inclusive zero"
+
+    for inclusive 0 with 7 … 7 let i with j {
+        print i, j
+    }
+
+    print "empty stepped"
+
+    for inclusive -1 step 2 with exclusive 0 step 3 let i with j {
+        print i, j
+    }
+
     print "continue and break"
 
     for exclusive 5 with 5 ‥ 0 let i with j {
@@ -74,6 +92,13 @@ opposite directions
 3 0
 2 1
 1 2
+different strides
+0 9
+2 8
+4 7
+one inclusive zero
+0 7
+empty stepped
 continue and break
 0 5
 2 3

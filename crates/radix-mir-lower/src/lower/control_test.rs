@@ -2960,17 +2960,36 @@ fn implied_lockstep_ranges_walk_aligned_members() {
             .iter()
             .any(|block| block.statements.len() >= sources.len() + 1);
         assert!(walked, "the shared walk assigns every binder per member");
-        let admission = builder
-            .blocks
-            .iter()
-            .filter(|block| {
+        assert!(
+            builder.blocks.iter().any(|block| {
                 block
                     .terminator
                     .as_ref()
                     .is_some_and(|t| matches!(t.kind, MirTerminatorKind::Branch { .. }))
-            })
-            .count();
-        assert!(admission >= 1, "the shared index admits members against {count}");
+            }),
+            "the shared walk has an admission branch"
+        );
+        assert!(
+            builder
+                .blocks
+                .iter()
+                .flat_map(|block| &block.statements)
+                .any(|statement| matches!(
+                    &statement.kind,
+                    MirStatementKind::Assign {
+                        value: MirValue {
+                            kind: MirValueKind::Binary {
+                                op: MirBinOp::Lt,
+                                rhs: MirOperand::Constant(MirConstant::Int(length)),
+                                ..
+                            },
+                            ..
+                        },
+                        ..
+                    } if *length == count
+                )),
+            "the shared index must be compared against the exact length {count}"
+        );
     }
 }
 
@@ -3072,7 +3091,7 @@ fn explicit_lockstep_source(
 fn explicit_two_bound_lockstep_ranges_walk_both_directions() {
     // Ascending and descending explicit pairs share one member count, so the
     // aligned walk stays bidirectional per axis like `for range` itself.
-    for (left, right, count) in [((0, 3), (0, 3), 3), ((3, 0), (3, 0), 3), ((0, 3), (3, 0), 3)] {
+    for (left, right) in [((0, 3), (0, 3)), ((3, 0), (3, 0)), ((0, 3), (3, 0))] {
         let mut types = TypeTable::new();
         let numerus = types.primitive(Primitive::Numerus);
         let interval = types.intervallum(numerus);
@@ -3096,8 +3115,32 @@ fn explicit_two_bound_lockstep_ranges_walk_both_directions() {
                 .blocks
                 .iter()
                 .any(|block| block.statements.len() >= sources.len() + 1),
-            "the walk assigns {count} members per axis"
+            "the walk assigns members per axis"
         );
+        for (start, end) in [left, right] {
+            let expected_op = if start <= end { MirBinOp::Add } else { MirBinOp::Sub };
+            assert!(
+                builder
+                    .blocks
+                    .iter()
+                    .flat_map(|block| &block.statements)
+                    .any(|statement| matches!(
+                        &statement.kind,
+                        MirStatementKind::Assign {
+                            value: MirValue {
+                                kind: MirValueKind::Binary {
+                                    op,
+                                    lhs: MirOperand::Constant(MirConstant::Int(value)),
+                                    ..
+                                },
+                                ..
+                            },
+                            ..
+                        } if *op == expected_op && *value == start
+                    )),
+                "axis {start}..{end} must use its own direction"
+            );
+        }
     }
 }
 
