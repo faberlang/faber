@@ -7017,6 +7017,33 @@ fn dynamic_ranged_gather_operand_without_cli_does_not_bind() {
 }
 
 #[test]
+fn dynamic_ranged_gather_cli_on_kernel_is_rejected() {
+    let case = include_str!("../../../../corpus/behavior/dynamic-ranged-tensor-gather/main.fab");
+    let source = case
+        .split("+++ faber\n")
+        .nth(1)
+        .unwrap()
+        .split("+++ text stdout")
+        .next()
+        .unwrap();
+    let annotation = "@ cli { name = \"dynamic-ranged-tensor-gather\" }\n";
+    assert_eq!(source.matches(annotation).count(), 1);
+    let source = source
+        .replacen(annotation, "", 1)
+        .replacen("@ kernel\n", &format!("{annotation}@ kernel\n"), 1);
+    let session = Session::new(Config::default().with_target(Target::MirClif));
+    let Err(errors) = crate::driver::analyze_source(&session, "gather.fab", &source, AnalyzeRequest::default()) else {
+        panic!("a CLI annotation on a kernel must be rejected");
+    };
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.code.as_deref() == Some("SEM009") && error.issue() == Some("cli_on_non_incipit")),
+        "expected cli_on_non_incipit, got {errors:?}"
+    );
+}
+
+#[test]
 fn dynamic_trapping_gather_corpus_cli_analyzes() {
     let case = include_str!("../../../../corpus/behavior/dynamic-trapping-tensor-gather/main.fab");
     let source = case
