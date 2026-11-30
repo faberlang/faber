@@ -182,3 +182,14 @@ fn attention_source_op_is_refused_but_softmax_is_not() {
     assert_eq!(error.span, span);
     assert!(runtime::unsupported_source_collection_op(MirCollectionOp::TensorSoftmax, span).is_none());
 }
+
+#[test]
+fn forwarded_attention_policy_is_refused_by_name() {
+    let span = Span::default();
+    let error = runtime::forwarded_attention_policy_error(span, "Mask");
+    assert_eq!(error.span, span);
+    assert_eq!(
+        error.issue,
+        "unsupported_mir_lowering_forwarded_attention_mask_policy_mask_is_not_specialized_yet_not_yet"
+    );
+}

@@ -55,6 +55,13 @@ pub(super) fn unsupported_source_collection_op(op: MirCollectionOp, span: Span) 
     }
 }
 
+pub(super) fn forwarded_attention_policy_error(span: Span, parameter: &str) -> MirError {
+    MirError::not_yet(
+        span,
+        format!("forwarded attention mask policy `{parameter}` is not specialized yet"),
+    )
+}
+
 /// What hoisting a method-call receiver ahead of its callback produced.
 enum ReceiverHoist {
     /// The receiver can be evaluated where it is written: the callback is inline, or the receiver
@@ -1367,6 +1374,17 @@ impl FunctionBuilder<'_> {
             other => self.lookup_method_for_payload(other, method_name, args.len())?,
         };
         let op = radix_intrinsics::mir_collection_op(entry)?;
+        if op == MirCollectionOp::TensorBatchedAttention {
+            if let Err(parameter) = self.resolved_catalog_policy_word(span, "mask", "full") {
+                let parameter = self
+                    .context
+                    .interner
+                    .map_or_else(|| "policy".to_owned(), |interner| interner.resolve(parameter).to_owned());
+                self.errors
+                    .push(forwarded_attention_policy_error(span, &parameter));
+                return None;
+            }
+        }
         if let Some(error) = unsupported_source_collection_op(op, span) {
             self.errors.push(error);
             return None;
