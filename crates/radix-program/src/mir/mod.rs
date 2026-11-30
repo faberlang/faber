@@ -359,9 +359,6 @@ pub struct PreparedPackageMir<'a> {
     pub device_inputs: BTreeMap<String, Vec<f32>>,
     /// Declared device request, if any; `None` leaves selection to the consuming route's default.
     pub device_selection: Option<DeviceSelection>,
-    /// Optional training step count projected from `[device] steps`. `None` delegates the
-    /// default and its validation to the product payload builder; no default is applied here.
-    pub device_steps: Option<u32>,
     /// Whether the product saw an explicit device surface, even if optional values are absent.
     /// The payload builder uses this as opt-in; it differs from `device_selection.is_some()`.
     pub device_declared: bool,
@@ -384,7 +381,7 @@ pub struct MirPreparationTiming {
 
 /// Compiler-owned device policy projected by a product manifest reader.
 ///
-/// Default values mean no inputs, no selection/step override, and no declared device surface.
+/// Default values mean no inputs, no selection, and no declared device surface.
 /// This carrier does not validate backend availability or enforce relationships among its fields;
 /// the product reader and image builder own those checks.
 #[derive(Default)]
@@ -393,9 +390,7 @@ pub struct DeviceManifestConfig {
     pub inputs: BTreeMap<String, Vec<f32>>,
     /// Optional explicit request; `None` leaves route/payload defaults in force.
     pub selection: Option<DeviceSelection>,
-    /// Optional training step override; `None` leaves the builder's default in force.
-    pub steps: Option<u32>,
-    /// Explicit device-surface opt-in, independent of whether input/override values are present.
+    /// Explicit device-surface opt-in, independent of whether input/selection values are present.
     pub declared: bool,
 }
 

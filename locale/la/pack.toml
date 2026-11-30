@@ -6354,6 +6354,10 @@ help = "scribe numerum integrum aut chordam post '='"
 [diagnostics.PKG001]
 message = "pactum non aedificatum"
 
+[diagnostics.PKG001.issues.package_device_steps_retired]
+message = "clavis steps in tabula device abolita est"
+help = "clavem steps remove"
+
 [diagnostics.PKG001.issues.package_target_unsupported]
 message = "compilatio fasciculi pro destinativo `{target}` non sustinetur"
 help = "Destinativum viam conventus pro grapho fontium fasciculi non habet. Utere destinativo fasciculi sustentato aut unam tantum unitatem fontis compila."

@@ -93,7 +93,7 @@ pub fn faber_mir_seams() -> radix::program::mir::MirSeams {
 /// entry path. This builds a payload, not a session.
 ///
 /// # Errors
-/// Returns extraction, non-repeating step override, Metal requirement, missing input, KIR record,
+/// Returns extraction, Metal requirement, missing input, KIR record,
 /// or section-build diagnostics. No partial section is returned.
 #[cfg(all(feature = "run", feature = "device-runtime"))]
 fn device_section_builder(
@@ -106,17 +106,12 @@ fn device_section_builder(
     if !prepared.device_declared {
         return Ok(None);
     }
-    // The extractor checks the declared/default repetition count against the source loop;
-    // it remains an internal training fact and is not part of the wire projection.
-    let declared_steps = prepared
-        .device_steps
-        .unwrap_or(super::device::DEFAULT_TRAINING_STEPS);
     let Some((program, semantics, _step_count, emissions)) =
         super::device::device_program_with_emissions(
             &lowered.validated,
             &lowered.interner,
             &lowered.companions,
-            declared_steps,
+            super::device::DEFAULT_TRAINING_STEPS,
             &lowered.device_function_metadata,
             &radix_kir_lower::device_program::DeviceProgramBuildOptions::default(),
             None,
@@ -133,17 +128,6 @@ fn device_section_builder(
         // remains a separate decision and must not be inferred from this optional result.
         return Ok(None);
     };
-    // A step override on a single-run program would otherwise be silently ignored, so
-    // reject it even though program extraction itself succeeded.
-    if prepared.device_steps.is_some()
-        && program.lifetime != radix_kir_lower::device_program::DeviceProgramLifetime::RepeatingStep
-    {
-        return Err(vec![crate::package_diagnostic_error(
-            "faber.toml device.steps applies only to a training-loop package; this package's device program is not a RepeatingStep training program",
-        )
-        .with_file(diagnostic_path.display().to_string())
-        .with_arg("issue", "package_device_steps_not_repeating")]);
-    }
     // A kernel Metal's requirement row refuses stops the build by name before
     // any records are published. The refusal names the refused width and its
     // entry-source line.

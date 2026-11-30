@@ -6,7 +6,7 @@
 //! in `locale.rs`, and `mir/manifest.rs` projects device-image inputs for MIR preparation.
 //! Naming a target here establishes neither compiled-in availability nor a runnable route.
 //!
-//! `read_manifest` reads UTF-8 TOML, rejects unknown fields and the retired device key, and
+//! `read_manifest` reads UTF-8 TOML, rejects unknown fields and retired device keys, and
 //! returns owned configuration. It does not establish semantic validity: `validate_manifest`
 //! checks cross-field constraints, supported source roots, and lexical product paths, returning
 //! the first diagnostic without rewriting values. Runner-specific device checks require `runner`.
@@ -40,7 +40,7 @@ use radix::program::mir::DeviceSelection;
 ///
 /// Missing optional sections use their field defaults; `[package]` remains required. Direct
 /// deserialization checks shape, not cross-field validity, and even accepts the retired
-/// `device.backend` field; `read_manifest` adds its rejection. Product loaders must also call
+/// `device.backend` and `device.steps` fields; `read_manifest` rejects them. Product loaders must also call
 /// `validate_manifest` before relying on package identity, build-kind, or path constraints.
 /// All strings and paths are stored as deserialized/defaulted, without normalization or
 /// filesystem resolution.
@@ -189,7 +189,7 @@ impl DeviceChoice {
 /// `[device]` runner defaults and optional portable-image inputs.
 ///
 /// Most fields remain raw until validated or projected for a consumer. Missing selection
-/// means `auto`; a CLI selection takes precedence. Inputs and steps describe image payload
+/// means `auto`; a CLI selection takes precedence. Inputs describe image payload
 /// construction, while worker count and safe-kernel policy configure product execution.
 #[derive(Debug, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
@@ -212,12 +212,9 @@ pub struct ManifestDevice {
     #[serde(default)]
     pub inputs: BTreeMap<String, Vec<f64>>,
 
-    /// Optional declared step count for a repeating training program.
-    /// Zero is invalid. `None` lets the device-section builder choose its default (100);
-    /// the constructor checks the count against the source loop. A count alone does not
-    /// opt into device payload construction.
+    /// Retired key, retained as a raw value so every TOML type gets the same diagnostic.
     #[serde(default)]
-    pub steps: Option<u32>,
+    pub steps: Option<toml::Value>,
 
     /// Worker count of the `cpu` device: a positive integer fitting in `u32`.
     /// Applies when the run selects `cpu`; `--threads N` wins over it. Without either,
@@ -986,7 +983,7 @@ pub(crate) fn manifest_device_inputs(
 /// # Errors
 ///
 /// Returns an I/O diagnostic for unreadable/non-UTF-8 text, `invalid_package_manifest` for
-/// rejected TOML or fields, or `package_device_backend_renamed` for the retired key. These
+/// rejected TOML or fields, or a diagnostic for a retired device key. These
 /// diagnostics carry `path`; no partial manifest is returned.
 pub fn read_manifest(path: &Path) -> Result<FaberManifest, Box<Diagnostic>> {
     let source =
@@ -1006,6 +1003,13 @@ pub fn read_manifest(path: &Path) -> Result<FaberManifest, Box<Diagnostic>> {
             .with_file(path.display().to_string())
             .with_arg("issue", "package_device_backend_renamed")
             .with_arg("replacement_key", "device"),
+        ));
+    }
+    if manifest.device.steps.is_some() {
+        return Err(Box::new(
+            crate::package_diagnostic_error("faber.toml [device] steps is retired")
+                .with_file(path.display().to_string())
+                .with_arg("issue", "package_device_steps_retired"),
         ));
     }
     Ok(manifest)
@@ -1091,19 +1095,6 @@ pub(crate) fn validate_manifest(
     manifest_device_threads(&manifest.device, path)?;
     #[cfg(feature = "run")]
     manifest_device_stream_chunk_bytes(&manifest.device, path)?;
-
-    // A repeating program must drive at least one step. Reject zero here before the
-    // image constructor compares the declaration with the source loop.
-    if let Some(steps) = manifest.device.steps
-        && steps == 0
-    {
-        return Err(Box::new(
-            crate::package_diagnostic_error("faber.toml device.steps must be at least 1")
-                .with_file(path.display().to_string())
-                .with_arg("issue", "package_device_steps_zero")
-                .with_arg("steps", steps.to_string()),
-        ));
-    }
 
     manifest_device_cuda_libdevice(&manifest.device, path)?;
     manifest_device_amd_device_libs(&manifest.device, path)?;

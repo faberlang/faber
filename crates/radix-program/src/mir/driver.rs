@@ -739,7 +739,6 @@ fn prepare_package_mir<R>(
         native_help: cli_plan.native_help.clone(),
         device_inputs: device_config.inputs,
         device_selection: device_config.selection,
-        device_steps: device_config.steps,
         device_declared: device_config.declared,
         _marker: std::marker::PhantomData,
     };

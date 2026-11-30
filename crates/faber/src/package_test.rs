@@ -1423,69 +1423,48 @@ host = "native"
 }
 
 #[test]
-fn manifest_device_steps_zero_fails_closed() {
-    // S5-U5b: `[device] steps = 0` is a contradiction (a RepeatingStep
-    // program must drive at least one step) — the manifest validation rejects
-    // it at package load, never silently treated as absent.
-    let dir = test_temp_dir("device-steps-zero");
-    fs::write(
-        dir.join("faber.toml"),
-        r#"
+fn manifest_device_steps_values_fail_closed() {
+    let dir = test_temp_dir("device-steps-retired");
+    let manifest_path = dir.join("faber.toml");
+    for value in ["0", "250", "-1", "1.5", "true", "\"100\"", "[]", "{}"] {
+        fs::write(
+            &manifest_path,
+            format!(
+                r#"
 [package]
-name = "device-steps-zero"
-
+name = "device-steps-retired"
 [paths]
 entry = "main.fab"
-
 [device]
-steps = 0
-"#,
-    )
-    .expect("write manifest");
-    let manifest_path = dir.join("faber.toml");
-    let manifest = read_manifest(&manifest_path).expect("read manifest");
-    let err = validate_manifest(&manifest, &manifest_path)
-        .expect_err("a zero declared step count must fail closed");
-    assert!(diagnostic_has_issue(&err, "package_device_steps_zero"));
+steps = {value}
+"#
+            ),
+        )
+        .expect("write manifest");
+        let err = read_manifest(&manifest_path).expect_err("steps must be rejected at read time");
+        assert_eq!(err.code, Some("PKG001"), "value: {value}");
+        assert!(
+            diagnostic_has_issue(&err, "package_device_steps_retired"),
+            "value: {value}"
+        );
+    }
 }
 
 #[test]
-fn manifest_device_steps_parses_and_validates() {
-    // S5-U5b: a positive `[device] steps` parses into the manifest device
-    // surface and validates cleanly at package load.
-    let dir = test_temp_dir("device-steps-valid");
-    fs::write(
-        dir.join("faber.toml"),
-        r#"
-[package]
-name = "device-steps-valid"
-
-[paths]
-entry = "main.fab"
-
-[device]
-device = "auto"
-steps = 250
-"#,
-    )
-    .expect("write manifest");
+fn manifest_without_device_steps_reads() {
+    let dir = test_temp_dir("device-steps-absent");
     let manifest_path = dir.join("faber.toml");
+    fs::write(&manifest_path, "[package]\nname = \"device-steps-absent\"\n[paths]\nentry = \"main.fab\"\n[device]\ndevice = \"auto\"\n").expect("write manifest");
     let manifest = read_manifest(&manifest_path).expect("read manifest");
-    validate_manifest(&manifest, &manifest_path).expect("a positive step count validates");
-    assert_eq!(manifest.device.steps, Some(250));
+    validate_manifest(&manifest, &manifest_path).expect("manifest validates");
+    assert!(manifest.device.steps.is_none());
 }
 
-// S3-U2 cut: this fail-closed proof exercises the device-section builder,
-// which compiles only under `device-runtime` (now opt-in, not in
-// `full-targets`). Gated to the device feature; exercised by the opt-in
-// runner proof (S3-U4).
+// This package image entry point is available with `device-runtime`.
 #[cfg(feature = "device-runtime")]
 #[test]
 fn package_fmir_image_rejects_device_steps_on_single_run_program() {
-    // S5-U5b fail-closed policy: the `[device] steps` channel applies only
-    // to a RepeatingStep training program. A SingleRun device package
-    // (compute kernels, no training loop) that declares a step count fails
-    // package construction closed — never a silently dropped count.
+    // A single-run package is rejected at manifest read for the retired key.
     let dir = test_temp_dir("package-device-steps-single");
     fs::create_dir_all(dir.join("src")).expect("src dir");
     fs::write(
@@ -1526,11 +1505,9 @@ fn summa(tf32[2] x) → f32 {
         &[],
     );
     let diagnostics = result.expect_err("steps on a SingleRun device program must fail closed");
-    assert!(
-        diagnostics
-            .iter()
-            .any(|diag| { diagnostic_has_issue(diag, "package_device_steps_not_repeating") })
-    );
+    assert!(diagnostics.iter().any(|diag| {
+        diag.code == Some("PKG001") && diagnostic_has_issue(diag, "package_device_steps_retired")
+    }));
 }
 
 /// `faber build` of a `[device]` package requires Metal-compatible kernels, so
