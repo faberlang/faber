@@ -3039,6 +3039,55 @@ fn implied_lockstep_dynamic_bounds_are_refused_before_capture() {
     );
     assert!(result.is_none());
     assert_eq!(builder.errors.len(), 1);
+    assert_eq!(
+        builder.errors[0].issue,
+        "unsupported_mir_lowering_iteration_lockstep_range_bound_before_mir_lowering_not_yet"
+    );
+    assert!(
+        builder
+            .blocks
+            .iter()
+            .all(|block| block.statements.is_empty()),
+        "no bound is evaluated"
+    );
+    assert!(builder.blocks[entry.0 as usize].terminator.is_none());
+}
+
+#[test]
+fn later_dynamic_lockstep_bound_is_refused_before_capture() {
+    let mut types = TypeTable::new();
+    let numerus = types.primitive(Primitive::Int);
+    let interval = types.intervallum(numerus);
+    let vacuum = types.primitive(Primitive::Void);
+    let mut builder = FunctionBuilder::new(&types);
+    builder.add_param(DefId(71), Symbol(72), numerus, HirParamMode::Owned, Span::default());
+    let entry = builder.fresh_block(Span::default());
+    builder.switch_to(entry);
+    let mut source = implied_lockstep_source(0, HirRangeKind::Exclusive, HirId(3), numerus, interval);
+    if let HirExpressionKind::Range { end, .. } = &mut source.kind {
+        **end = HirExpression {
+            id: HirId(2),
+            kind: HirExpressionKind::Path(DefId(71)),
+            ty: Some(numerus),
+            span: Span::default(),
+        };
+    }
+    let body = HirBlock::simple(Vec::new(), None, Span::default());
+    let expr = HirExpression { id: HirId(4), kind: HirExpressionKind::Empty, ty: Some(vacuum), span: Span::default() };
+    let constant = implied_lockstep_source(0, HirRangeKind::Exclusive, HirId(5), numerus, interval);
+    let result = builder.lower_itera_lockstep_expr(
+        &[constant, source],
+        &[],
+        &[(BINDER, ITEM), (DefId(32), Symbol(8))],
+        &body,
+        &expr,
+    );
+    assert!(result.is_none());
+    assert_eq!(builder.errors.len(), 1);
+    assert_eq!(
+        builder.errors[0].issue,
+        "unsupported_mir_lowering_iteration_lockstep_range_bound_before_mir_lowering_not_yet"
+    );
     assert!(
         builder
             .blocks
