@@ -87,7 +87,7 @@ main {
 
     # --- Nested listas ---
 
-    let _ matrix ← [[1, 2], [3, 4]]
+    let list<list<int>> matrix ← [[1, 2], [3, 4]]
     let [ordo1, ordo2] ← matrix
     print ordo1
     print ordo2
