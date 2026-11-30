@@ -297,8 +297,8 @@ Teaching exemplar: `corpus/reference/operator-group/numerus/numerus-widening.fab
 - Bit patterns go through the raw-bits markers `b8 b16 b32 b64` (bits are not numbers): `x ↦ b32` reads the pattern of an `f32` (`↦ b64` for `f64`), `u32 ↦ b32 ↦ f32` and `u16 ↦ b16 ↦ f16` reinterpret a pattern as a float; reinterpretation, never value conversion.
 - **The `via` clause.** A convert hint follows the target: `x ↦ u16 via le`, `"ff" ↦ i32 via hex`, `65 ↦ char via code`; register targets take it too (`v ↦ list<b8, size 16> via le`). The text/byte hint set is `hex`, `bin`, `oct`, `be`, `le`, `code`, and a float or `d64` to integer takes the rounding hints `floor`, `ceil`, `half_even`, `trunc`; it binds tighter than `⊥` and applies per hop (`list<b8>[0 ‥ 2] ↦ u16 via le ↦ b16 ↦ f16 ↦ f32`). On bits lists a `via le|be` clause is required when the bit width changes (`list<b8> ↦ list<u16> via le`) and refused on a multi-byte same-width row (`list<b16> ↦ list<u16>`); on 8-bit elements (`list<b8> ↦ list<u8>`) it is an optional no-op. `via` is a contextual keyword (an ordinary identifier elsewhere).
 - **Bulk bytes ↔ tensor.** `list<b8> ↦ tensor<E, shape>` reinterprets a whole byte buffer in row-major order, and the inverse `tensor ↦ list<b8>` is shipped and infallible. For elements wider than one byte write `via le` or `via be` (no hint, or `Bits`/`hex`, is `SEM016 list_b8_to_tensor_unspecified`); on one-byte `u8`/`i8` elements it is an optional no-op. `E` is one of `u8 i8 i16 u16 i32 u32 i64 u64 f32 f64` (fixed-layout record elements also have supported forms; another element type is `list_b8_to_tensor_element_unsupported`). Shapes may carry supported run-time extents, e.g. `tensor<f32, [2, size n]>`. A pure bit copy (NaN payloads, `-0.0`, subnormals survive); the byte count must equal `product(shape)·w`: a statically known mismatch is `list_b8_to_tensor_length_mismatch`, a dynamic one is a recoverable error (`do { } catch`/`⊥`/`⇥`; a bare `↦` outside `main` needs a handler). Example: `let tf32[2, 2] m ↤ raw via le`. Decode a whole buffer at once this way, never element by element; `list<f32> via le` is still `SEM016 unsupported_conversio`. Diagnostic names are `list_b8_to_tensor_*` and `tensor_to_list_b8_*`; check target support before choosing an emitter.
-- **Complex tensor bytes.** `list<b8> ↔ tensor<complex<T>, S> via le|be` encodes real then imaginary component, each in the indicated byte order. Decode requires exactly `product(S) · 2 · sizeof(T)` bytes and fails at run time on mismatch; missing endian and non-byte-aligned components are `SEM016 complex_endian_hint_required` and `complex_endian_width_unsupported`. The MIR runner implements the row; CLIF declines it by name.
-- finite/NaN detection reads the bit fields through `x ↦ b32 ↦ u32` (exponent all-ones, fraction nonzero separates NaN from ±Inf) — never `x ≢ x`, which is lane-dependent (the MIR runner's float `≢` is NaN-total). Exemplar: `corpus/reference/conversio/finite/finite-nan.fab`.
+- **Complex tensor bytes.** `list<b8> ↔ tensor<complex<T>, S> via le|be` encodes real then imaginary component, each in the indicated byte order. Decode requires exactly `product(S) · 2 · sizeof(T)` bytes and fails at run time on mismatch; missing endian and non-byte-aligned components are `SEM016 complex_endian_hint_required` and `complex_endian_width_unsupported`. The MIR interpreter implements the row; CLIF declines it by name (`complex_tensor_carrier`).
+- finite/NaN detection reads the bit fields through `x ↦ b32 ↦ u32` (exponent all-ones, fraction nonzero separates NaN from ±Inf) — never `x ≢ x`, which is lane-dependent (the MIR interpreter's float `≢` is NaN-total). Exemplar: `corpus/reference/conversio/finite/finite-nan.fab`.
 
 ## Into (`⇇`)
 
@@ -353,7 +353,7 @@ The copy-into rules, each a named diagnostic:
 - A whole-tensor `←` into a host `mut` tensor parameter is an ordinary rebind (`corpus/reference/operator/transfer/copy-into-rebind-host.fab`). Inside a kernel a `mut` tensor parameter is device storage and cannot be rebound whole (`SEM057 mut_tensor_param_rebind`, help names `⇇`); use `⇇` to write its existing storage (`corpus/reference/reject/transfer/copy-into-rebind-reject.fab`).
 - A `⇇` target is a place (tensor storage or a `Sink<T>` value), never a call; program output is `print` (la `nota`).
 
-Execution paths: the MIR runner, Cranelift JIT, Rust (`Tensor::write_values`), and Metal/WGSL
+Execution paths: the MIR interpreter, Cranelift JIT, Rust (`Tensor::write_values`), and Metal/WGSL
 kernels (the value is computed straight into the output buffer) carry it. TypeScript and Python
 emit the carrier's `writeValues` call, and Go emits `Impone`; Swift, LLVM, Wasm and sexp
 fail closed by name. See `crates/radix-module/src/codegen/copy_into_emit_test.rs` for
@@ -720,8 +720,7 @@ A word is a prefix only in a unary slot, after whitespace, when the next token o
 `channel` means `channel<value, value>`. Types `frame` (la `scrinium`; opaque frame) and
 `status`/`send`/`receive` cover the conversation surface. `@ answer 'prefix:name'` (la `@ ad`) on a
 top-level function marks it as the Faber-served answerer for that route — a static table, built at
-link time; duplicate routes across packages are a compile error. Served on Rust, Go, TypeScript, the
-MIR runner and `clif-jit` (`faber run corpus/reference/annotation/ad/serve-plain.fab` prints its
+link time; duplicate routes across packages are a compile error. Served on Rust, Go, TypeScript and `clif-jit` (`faber run corpus/reference/annotation/ad/serve-plain.fab` prints its
 answer).
 
 ## CLI Annotations
