@@ -7057,3 +7057,13 @@ fn dynamic_trapping_gather_corpus_cli_analyzes() {
     crate::driver::analyze_source(&session, "gather.fab", source, AnalyzeRequest::default())
         .expect("trapping gather CLI analyzes");
 }
+
+#[test]
+fn intersection_bound_reference_lowers_to_validated_mir() {
+    let session = Session::new(Config::default().with_target(Target::MirClif));
+    let source = include_str!("../../../../corpus/reference/keyword/implet/multi-bound.fab");
+    let unit = crate::driver::analyze_source(&session, "multi-bound.fab", source, AnalyzeRequest::default())
+        .expect("intersection bound reference checks");
+    lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())
+        .expect("intersection bound reference lowers to validated MIR");
+}
