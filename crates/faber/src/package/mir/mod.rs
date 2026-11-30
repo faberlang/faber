@@ -2072,7 +2072,7 @@ pub(crate) fn run_admitted_device_session<H: radix_mir_values::Host + ?Sized>(
     let built = session_dispatcher(input, admitted, lowered, validated)?;
     run_dispatched_device_session(
         input,
-        built,
+        &built,
         admit_ns,
         trace_kernels,
         lowered,
@@ -2091,15 +2091,16 @@ pub(crate) fn run_admitted_device_session<H: radix_mir_values::Host + ?Sized>(
 /// This is the second half of [`run_admitted_device_session`], split out so a caller that built
 /// the dispatcher for another purpose (the JIT host attempt, which may decline) can run the
 /// interpreter over that same prepared unit and live dispatcher instead of preparing and building
-/// again. `admit_ns` and `trace_kernels` are the admitted session's own facts; the dispatcher
-/// already owns the session, so GPU timing was fixed when it was built.
+/// again. A reusable owner passes the same dispatcher for every request; non-Copy setup facts are
+/// cloned per observation. `admit_ns` and `trace_kernels` are the admitted session's own facts;
+/// the dispatcher already owns the session, so GPU timing was fixed when it was built.
 ///
 /// # Errors
 /// As [`run_admitted_device_session`], less admission and image construction, which already ran.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn run_dispatched_device_session<H: radix_mir_values::Host + ?Sized>(
     input: &Path,
-    built: SessionDispatcher,
+    built: &SessionDispatcher,
     admit_ns: u64,
     trace_kernels: bool,
     lowered: &radix::module::mir::LoweredMirUnit<'_>,
@@ -2112,16 +2113,14 @@ pub(crate) fn run_dispatched_device_session<H: radix_mir_values::Host + ?Sized>(
 ) -> Result<(Option<radix_mir_values::RunnerStats>, DeviceRunPhases), DeviceRunFailure> {
     use std::time::Instant;
 
-    let SessionDispatcher {
-        dispatcher,
-        image_build_ns,
-        image_timing,
-        image_entry_sources,
-        image_kernel_count,
-        metal_library_compile_ns,
-        metal_pipeline_compile_ns,
-        module_compile_ns,
-    } = built;
+    let image_build_ns = built.image_build_ns;
+    let image_timing = built.image_timing.clone();
+    let image_entry_sources = built.image_entry_sources.clone();
+    let image_kernel_count = built.image_kernel_count;
+    let metal_library_compile_ns = built.metal_library_compile_ns;
+    let metal_pipeline_compile_ns = built.metal_pipeline_compile_ns;
+    let module_compile_ns = built.module_compile_ns;
+    let dispatcher = built.dispatcher.clone();
     let interner = validated
         .validation()
         .interner
