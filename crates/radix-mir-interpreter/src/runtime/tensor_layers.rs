@@ -10,6 +10,40 @@ use super::{
     tensor_value_kind, tensor_value_typed,
 };
 
+/// Copy indexed slices in logical row-major order. The caller validates IDs against
+/// the selected extent; checked shape arithmetic keeps malformed inputs fail-closed.
+fn gather_axis_values(
+    values: &[Value],
+    shape: &[usize],
+    axis: usize,
+    indices: &[usize],
+) -> Option<Vec<Value>> {
+    let extent = *shape.get(axis)?;
+    let outer = shape[..axis]
+        .iter()
+        .try_fold(1usize, |a, &b| a.checked_mul(b))?;
+    let inner = shape[axis + 1..]
+        .iter()
+        .try_fold(1usize, |a, &b| a.checked_mul(b))?;
+    if outer.checked_mul(extent)?.checked_mul(inner)? != values.len()
+        || indices.iter().any(|&index| index >= extent)
+    {
+        return None;
+    }
+    let count = outer.checked_mul(indices.len())?.checked_mul(inner)?;
+    let mut output = Vec::with_capacity(count);
+    if count == 0 {
+        return Some(output);
+    }
+    for prefix in 0..outer {
+        for &index in indices {
+            let start = (prefix * extent + index) * inner;
+            output.extend_from_slice(&values[start..start + inner]);
+        }
+    }
+    Some(output)
+}
+
 impl<H: crate::Host + ?Sized> Runner<'_, H> {
     /// Multiply rank-two to rank-four receivers by rank-two-or-higher arguments whose batch axes
     /// are a receiver prefix; rank-two receivers also accept a vector. Check contracted extents and
@@ -695,11 +729,10 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
             indices.push(index);
         }
         let table_values = self.tensor_logical_values(&table, span)?;
-        let mut output = Vec::with_capacity(indices.len() * cols);
-        for index in &indices {
-            let base = index * cols;
-            output.extend(table_values[base..base + cols].iter().cloned());
-        }
+        let row_count = usize::try_from(rows)
+            .map_err(|_| RunnerError::internal(span, "tensor gather invalid table shape"))?;
+        let output = gather_axis_values(&table_values, &[row_count, cols], 0, &indices)
+            .ok_or_else(|| RunnerError::internal(span, "tensor gather invalid table shape"))?;
         let result_shape = vec![indices.len() as i64, cols as i64];
         tensor_value_kind(output, tensor_kind(&table), result_shape, span)
     }
@@ -847,3 +880,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
         Ok(Value::Tensor(Rc::new(RefCell::new(view))))
     }
 }
+
+#[cfg(test)]
+#[path = "tensor_layers_test.rs"]
+mod tensor_layers_test;

@@ -1792,6 +1792,38 @@ fn assert_numeric_close(out: &[Value], expected: &[f64], tolerance: f64) {
 }
 
 #[test]
+fn tensor_gather_copies_repeated_rows_in_order() {
+    let table = tensor_value((0..6).map(Value::Int).collect(), vec![3, 2]);
+    let ids = tensor_value(vec![Value::Int(2), Value::Int(0), Value::Int(2)], vec![3]);
+    let call = MirRuntimeCall {
+        intrinsic: MirIntrinsic::Collection(MirCollectionOp::TensorGather),
+        args: vec![
+            MirOperand::Value(MirValueId(0)),
+            MirOperand::Value(MirValueId(1)),
+        ],
+        return_ty: MirType::semantic(TypeId(0)),
+    };
+    let result =
+        evaluate_collection_call(&call, vec![(MirValueId(0), table), (MirValueId(1), ids)])
+            .expect("valid gather");
+    let Value::Tensor(result) = result else {
+        panic!("expected tensor")
+    };
+    assert_eq!(result.borrow().shape, vec![3, 2]);
+    assert_eq!(
+        result.borrow().logical_values(),
+        Some(vec![
+            Value::Int(4),
+            Value::Int(5),
+            Value::Int(0),
+            Value::Int(1),
+            Value::Int(4),
+            Value::Int(5),
+        ])
+    );
+}
+
+#[test]
 fn tensor_gather_rejects_a_table_above_rank_two() {
     // Rows are cut at the second extent, so a rank-3 table would silently
     // lose its trailing extent instead of failing closed.
