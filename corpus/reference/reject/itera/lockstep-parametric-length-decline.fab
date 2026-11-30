@@ -1,0 +1,22 @@
++++ toml
+term = "itera"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "array_literal", "itera_stmt", "itera_clause", "itera_binding", "apud_clause", "range_expr", "range_tail", "expression", "literal", "nota_stmt"]
+category = "loop"
+canonical = false
+summary = "Lockstep parametric ranges have an unproven length refusal."
+syntax = "for range <a> with <b>"
+related = ["ex", "itera", "apud"]
+locale = "en"
+diagnostics = ["SEM010:itera_lockstep_length_unproven"]
+
+[case.expect]
+check_only = true
+
++++ faber
+fn ranges(int n, int m) → void {
+    for range 0 ‥ n with 0 ‥ m let i with j {
+        print i, j
+    }
+}
+
