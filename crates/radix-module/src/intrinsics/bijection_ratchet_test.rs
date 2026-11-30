@@ -370,11 +370,18 @@ fn arg_expr(kind: IntrinsicParamKind, dtype: &Dtype, receiver_expr: &str) -> Str
         }
         IntrinsicParamKind::NumerusArray => dtype.idx.clone(),
         IntrinsicParamKind::ElementArray => "flat".into(),
-        IntrinsicParamKind::TensorIndexIds => "ids".into(),
+        IntrinsicParamKind::TensorIndexIds | IntrinsicParamKind::TensorIntegerIds => "ids".into(),
         IntrinsicParamKind::ReceiverSelf => receiver_expr.to_string(),
         IntrinsicParamKind::TensorPeer | IntrinsicParamKind::TensorMatmulPeer => receiver_expr.to_string(),
         IntrinsicParamKind::LdexpExponent => "1".into(),
     }
+}
+
+#[test]
+fn integer_id_probe_arguments_use_ids_for_both_gather_signatures() {
+    let dtype = &numeric_dtypes()[0];
+    assert_eq!(arg_expr(IntrinsicParamKind::TensorIntegerIds, dtype, "r"), "ids");
+    assert_eq!(arg_expr(IntrinsicParamKind::TensorIndexIds, dtype, "r"), "ids");
 }
 
 fn row_key(row: &crate::intrinsics::MethodIntrinsic) -> String {

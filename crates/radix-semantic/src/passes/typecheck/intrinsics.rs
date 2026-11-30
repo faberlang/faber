@@ -1761,6 +1761,8 @@ fn resolve_param_kind(
             };
             checker.types.array(inner)
         }
+        // The staged indexed signature needs specialized i32/u32 checking before use.
+        IntrinsicParamKind::TensorIntegerIds => checker.error_type,
         IntrinsicParamKind::TensorIndexIds => {
             // Gather IDs are rank-one u32 tensors. A fresh extent hole lets the
             // argument supply its own length for the gather result constraint.

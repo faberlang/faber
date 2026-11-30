@@ -111,6 +111,9 @@ pub enum IntrinsicParamKind {
     /// The extent determines the result row count. A list is not interchangeable with this
     /// tensor operand; shape constraints relate the argument to the gather result.
     TensorIndexIds,
+    /// A rank-one tensor of i32 or u32 IDs for static-axis indexed operations.
+    /// Specialized checking must select the element type and relate the extent.
+    TensorIntegerIds,
     /// The whole receiver type, used for interval and register-value operands.
     /// Specialized matrix/vector checking can refine this placeholder, for example to accept
     /// a vector in matrix `applica` or a scalar in vector multiplication.
@@ -584,6 +587,20 @@ pub static TENSOR_CONSTRUCTOR_ENTRY: MethodIntrinsic = intrinsic!(
     SameAsReceiver,
     collection TensorCreate
 );
+
+/// Staged static-axis gather signature, excluded from method lookup until
+/// semantic shape checking and AIR construction are connected.
+pub const INDEXED_GATHER_ROW: MethodIntrinsic = MethodIntrinsic {
+    axis_arg: Some(0),
+    ..intrinsic!(
+        Tensor,
+        "gather",
+        2,
+        &[IntrinsicParamKind::NumerusIndex, IntrinsicParamKind::TensorIntegerIds],
+        GatherShape,
+        collection TensorGather
+    )
+};
 
 const ATTENTION_UNCACHED: MethodIntrinsic = MethodIntrinsic {
     receiver: IntrinsicReceiver::Tensor,

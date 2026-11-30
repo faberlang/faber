@@ -22,8 +22,8 @@ mod registry;
 
 /// Static catalog data and signature recipes, defined in `registry.rs`.
 pub use registry::{
-    ATTENTION_ROWS, CatalogGenericDefault, CatalogGenericParam, INTRINSICS, IntrinsicMirKind,
-    IntrinsicParamKind, IntrinsicReceiver, IntrinsicReturnKind, MethodIntrinsic,
+    ATTENTION_ROWS, CatalogGenericDefault, CatalogGenericParam, INDEXED_GATHER_ROW, INTRINSICS,
+    IntrinsicMirKind, IntrinsicParamKind, IntrinsicReceiver, IntrinsicReturnKind, MethodIntrinsic,
     NAMESPACE_INTRINSICS, NamespaceIntrinsic, NamespaceReturnKind, SERMO_VIEW_METHODS,
     SermoViewKind, SermoViewMethod, TENSOR_CONSTRUCTOR_ENTRY,
 };

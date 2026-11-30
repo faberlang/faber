@@ -1159,3 +1159,23 @@ fn staged_attention_rows_are_not_available_to_source_lookup() {
     }
     assert!(lookup_method(IntrinsicReceiver::Tensor, "attention", 4).is_none());
 }
+
+#[test]
+fn staged_indexed_gather_does_not_change_method_lookup() {
+    let row = super::INDEXED_GATHER_ROW;
+    assert_eq!(row.receiver, IntrinsicReceiver::Tensor);
+    assert_eq!(row.arg_count, 2);
+    assert_eq!(row.axis_arg, Some(0));
+    assert_eq!(
+        row.params,
+        &[
+            IntrinsicParamKind::NumerusIndex,
+            IntrinsicParamKind::TensorIntegerIds
+        ]
+    );
+    assert_eq!(row.return_kind, IntrinsicReturnKind::GatherShape);
+    assert!(lookup_method(IntrinsicReceiver::Tensor, "gather", 2).is_none());
+    let existing = lookup_method(IntrinsicReceiver::Tensor, "gather", 1).unwrap();
+    assert_eq!(existing.params, &[IntrinsicParamKind::TensorIndexIds]);
+    assert_eq!(existing.axis_arg, None);
+}
