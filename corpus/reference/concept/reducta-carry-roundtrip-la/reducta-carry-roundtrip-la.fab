@@ -92,7 +92,7 @@ functio foramina_et_omissa(lista<numerus> xs) → numerus {
     sit numerus b ← reducta ex xs fer a ut summa {
         redde summa + 1
     }
-    sit numerus c ← reducta ex xs fer b ut summa x {
+    sit numerus c ← reducta ex xs fer b ut summa sit x {
         redde summa + x
     }
     sit numerus d ← reducta ex xs fer c ut summa varia x {
