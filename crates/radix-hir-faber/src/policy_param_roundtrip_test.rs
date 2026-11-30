@@ -74,7 +74,8 @@ impl KeywordSurface for PolicyParamLocale {
         }
     }
 
-    fn contextual_keyword(&self, latin_key: &'static str) -> &str {
+    fn contextual_keyword(&self, id: radix_lexer::KeywordId) -> &str {
+        let latin_key = id.canonical_key();
         if self.english {
             match latin_key {
                 "functio" => "fn",

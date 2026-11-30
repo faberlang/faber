@@ -236,7 +236,7 @@ impl FunctionLower<'_, '_> {
                 (program, Rep::Regex)
             }
             MirConstant::String(symbol) => {
-                let text = radix_lexer::textus_literal::decode_textus_literal(
+                let text = radix_lexer::string_literal::decode_textus_literal(
                     self.state.input.interner.resolve(*symbol),
                 );
                 (Some(self.text_literal(text.as_bytes())?), Rep::Text)

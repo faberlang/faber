@@ -2531,39 +2531,51 @@ pub enum ConversioPolicy {
 }
 
 impl ConversioPolicy {
+    /// Typed canonical keyword identity for this conversion policy.
+    #[must_use]
+    pub const fn keyword_id(self) -> radix_lexer::KeywordId {
+        match self {
+            Self::Le => radix_lexer::KeywordId::Le,
+            Self::Be => radix_lexer::KeywordId::Be,
+            Self::Hex => radix_lexer::KeywordId::Hex,
+            Self::Bin => radix_lexer::KeywordId::Bin,
+            Self::Oct => radix_lexer::KeywordId::Oct,
+            Self::Code => radix_lexer::KeywordId::Code,
+            Self::Floor => radix_lexer::KeywordId::Floor,
+            Self::Ceil => radix_lexer::KeywordId::Ceil,
+            Self::Trunc => radix_lexer::KeywordId::Trunc,
+            Self::HalfEven => radix_lexer::KeywordId::HalfEven,
+        }
+    }
+
+    /// Map a typed canonical keyword identity to its conversion policy variant.
+    #[must_use]
+    pub const fn from_keyword_id(id: radix_lexer::KeywordId) -> Option<Self> {
+        match id {
+            radix_lexer::KeywordId::Le => Some(Self::Le),
+            radix_lexer::KeywordId::Be => Some(Self::Be),
+            radix_lexer::KeywordId::Hex => Some(Self::Hex),
+            radix_lexer::KeywordId::Bin => Some(Self::Bin),
+            radix_lexer::KeywordId::Oct => Some(Self::Oct),
+            radix_lexer::KeywordId::Code => Some(Self::Code),
+            radix_lexer::KeywordId::Floor => Some(Self::Floor),
+            radix_lexer::KeywordId::Ceil => Some(Self::Ceil),
+            radix_lexer::KeywordId::Trunc => Some(Self::Trunc),
+            radix_lexer::KeywordId::HalfEven => Some(Self::HalfEven),
+            _ => None,
+        }
+    }
+
     /// Canonical keyword-pack key for this conversion policy.
     #[must_use]
     pub const fn keyword_key(self) -> &'static str {
-        match self {
-            Self::Le => "le",
-            Self::Be => "be",
-            Self::Hex => "hex",
-            Self::Bin => "bin",
-            Self::Oct => "oct",
-            Self::Code => "code",
-            Self::Floor => "floor",
-            Self::Ceil => "ceil",
-            Self::Trunc => "trunc",
-            Self::HalfEven => "half_even",
-        }
+        self.keyword_id().canonical_key()
     }
 
     /// Map a canonical keyword-pack key to its typed policy variant.
     #[must_use]
     pub fn from_key(key: &str) -> Option<Self> {
-        match key {
-            "le" => Some(Self::Le),
-            "be" => Some(Self::Be),
-            "hex" => Some(Self::Hex),
-            "bin" => Some(Self::Bin),
-            "oct" => Some(Self::Oct),
-            "code" => Some(Self::Code),
-            "floor" => Some(Self::Floor),
-            "ceil" => Some(Self::Ceil),
-            "trunc" => Some(Self::Trunc),
-            "half_even" => Some(Self::HalfEven),
-            _ => None,
-        }
+        radix_lexer::KeywordId::from_canonical_key(key).and_then(Self::from_keyword_id)
     }
 
     /// Whether this policy selects a float/decimal-to-integer rounding mode.
@@ -3181,14 +3193,33 @@ pub enum KernelTier {
 }
 
 impl KernelTier {
+    /// Typed canonical keyword identity for this tier; `None` for the implicit default tier.
+    #[must_use]
+    pub const fn keyword_id(self) -> Option<radix_lexer::KeywordId> {
+        match self {
+            Self::Default => None,
+            Self::Relaxed => Some(radix_lexer::KeywordId::Laxus),
+            Self::Unsafe => Some(radix_lexer::KeywordId::Intutus),
+        }
+    }
+
+    /// Map a typed canonical keyword identity to its kernel tier.
+    #[must_use]
+    pub const fn from_keyword_id(id: radix_lexer::KeywordId) -> Option<Self> {
+        match id {
+            radix_lexer::KeywordId::Laxus => Some(Self::Relaxed),
+            radix_lexer::KeywordId::Intutus => Some(Self::Unsafe),
+            _ => None,
+        }
+    }
+
     /// The Latin keyword identity written in the HIR annotation and looked up
     /// in the locale packs; `None` for the default tier, which has no word.
     #[must_use]
     pub const fn identity(self) -> Option<&'static str> {
-        match self {
-            Self::Default => None,
-            Self::Relaxed => Some("laxus"),
-            Self::Unsafe => Some("intutus"),
+        match self.keyword_id() {
+            Some(id) => Some(id.canonical_key()),
+            None => None,
         }
     }
 
@@ -3198,11 +3229,7 @@ impl KernelTier {
     /// default tier, whose source identity is implicit.
     #[must_use]
     pub fn from_identity(identity: &str) -> Option<Self> {
-        match identity {
-            "laxus" => Some(Self::Relaxed),
-            "intutus" => Some(Self::Unsafe),
-            _ => None,
-        }
+        radix_lexer::KeywordId::from_canonical_key(identity).and_then(Self::from_keyword_id)
     }
 
     /// Stable lower-case name used by reports (`default`, `relaxed`,

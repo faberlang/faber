@@ -35,11 +35,9 @@ mod token;
 /// Single-quoted ASCII payload decoding and validation; delimiter scanning stays in the lexer.
 pub mod ascii_literal;
 /// Pipe-delimited hexadecimal payload decoding; returns bytes rather than assigning a type.
-#[path = "byte_literal.rs"]
-pub mod octeti_literal;
+pub mod byte_literal;
 /// Text payload escape decoding and delimiter-specific escape validation.
-#[path = "string_literal.rs"]
-pub mod textus_literal;
+pub mod string_literal;
 
 #[cfg(test)]
 #[path = "regex_literal_census_test.rs"]
@@ -49,9 +47,9 @@ use std::collections::HashMap;
 
 /// Canonical keyword metadata and queries, defined in `keywords.rs`.
 pub use keywords::{
-    KeywordGroupSpec, KeywordKind, KeywordOwner, KeywordScope, KeywordSpec,
+    KeywordGroupSpec, KeywordId, KeywordKind, KeywordOwner, KeywordScope, KeywordSpec,
     keyword_allowed_as_ident, keyword_group_specs, keyword_specs, keyword_spelling_for_token,
-    keyword_token_kind, lookup_keyword_spec,
+    keyword_token_kind, lookup_keyword_spec, lookup_keyword_spec_by_id,
 };
 /// Stable issue facts emitted by the scanner for specific lexical failures.
 pub use scan::{HOMOGLYPH_ISSUE, INLINE_COMMENT_ISSUE};

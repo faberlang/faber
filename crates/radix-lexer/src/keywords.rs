@@ -321,6 +321,810 @@ pub enum KeywordKind {
     Annotation,
 }
 
+/// Typed canonical Latin keyword identity covering every row in [`KEYWORD_SPECS`].
+///
+/// Unlike [`TokenKind`], this enum covers both token-bearing and tokenless contextual
+/// keywords in 1-to-1 correspondence with the registry, so parser slots and the Faber
+/// source emitter never compare or pass raw Latin keyword strings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum KeywordId {
+    /// Canonical registry key `discretio`.
+    Discretio,
+    /// Canonical registry key `fixum`.
+    Fixum,
+    /// Canonical registry key `functio`.
+    Functio,
+    /// Canonical registry key `genus`.
+    Genus,
+    /// Canonical registry key `iuncta`.
+    Iuncta,
+    /// Canonical registry key `implendum`.
+    Implendum,
+    /// Canonical registry key `importa`.
+    Importa,
+    /// Canonical registry key `regio`.
+    Regio,
+    /// Canonical registry key `modulus`.
+    Modulus,
+    /// Canonical registry key `ordo`.
+    Ordo,
+    /// Canonical registry key `sit`.
+    Sit,
+    /// Canonical registry key `typus`.
+    Typus,
+    /// Canonical registry key `columna`.
+    Columna,
+    /// Canonical registry key `schema`.
+    Schema,
+    /// Canonical registry key `varia`.
+    Varia,
+    /// Canonical registry key `ceteri`.
+    Ceteri,
+    /// Canonical registry key `errata`.
+    Errata,
+    /// Canonical registry key `exitus`.
+    Exitus,
+    /// Canonical registry key `generis`.
+    Generis,
+    /// Canonical registry key `iacit`.
+    Iacit,
+    /// Canonical registry key `immutata`.
+    Immutata,
+    /// Canonical registry key `interna`.
+    Interna,
+    /// Canonical registry key `liber`.
+    Liber,
+    /// Canonical registry key `purus`.
+    Purus,
+    /// Canonical registry key `magnitudo`.
+    Magnitudo,
+    /// Canonical registry key `signatus`.
+    Signatus,
+    /// Canonical registry key `insignatus`.
+    Insignatus,
+    /// Canonical registry key `bits`.
+    Bits,
+    /// Canonical registry key `verbum`.
+    Verbum,
+    /// Canonical registry key `pagina`.
+    Pagina,
+    /// Canonical registry key `optiones`.
+    Optiones,
+    /// Canonical registry key `privata`.
+    Privata,
+    /// Canonical registry key `protecta`.
+    Protecta,
+    /// Canonical registry key `publica`.
+    Publica,
+    /// Canonical registry key `visibilitas`.
+    Visibilitas,
+    /// Canonical registry key `sponte`.
+    Sponte,
+    /// Canonical registry key `apud`.
+    Apud,
+    /// Canonical registry key `casu`.
+    Casu,
+    /// Canonical registry key `ceterum`.
+    Ceterum,
+    /// Canonical registry key `custodi`.
+    Custodi,
+    /// Canonical registry key `discerne`.
+    Discerne,
+    /// Canonical registry key `dum`.
+    Dum,
+    /// Canonical registry key `elige`.
+    Elige,
+    /// Canonical registry key `ergo`.
+    Ergo,
+    /// Canonical registry key `fac`.
+    Fac,
+    /// Canonical registry key `itera`.
+    Itera,
+    /// Canonical registry key `secus`.
+    Secus,
+    /// Canonical registry key `si`.
+    Si,
+    /// Canonical registry key `sin`.
+    Sin,
+    /// Canonical registry key `perge`.
+    Perge,
+    /// Canonical registry key `redde`.
+    Redde,
+    /// Canonical registry key `rumpe`.
+    Rumpe,
+    /// Canonical registry key `tacet`.
+    Tacet,
+    /// Canonical registry key `adfirma`.
+    Adfirma,
+    /// Canonical registry key `cape`.
+    Cape,
+    /// Canonical registry key `capta`.
+    Capta,
+    /// Canonical registry key `iace`.
+    Iace,
+    /// Canonical registry key `mori`.
+    Mori,
+    /// Canonical registry key `requirit`.
+    Requirit,
+    /// Canonical registry key `reice`.
+    Reice,
+    /// Canonical registry key `cede`.
+    Cede,
+    /// Canonical registry key `clausura`.
+    Clausura,
+    /// Canonical registry key `fiet`.
+    Fiet,
+    /// Canonical registry key `fiunt`.
+    Fiunt,
+    /// Canonical registry key `tacebit`.
+    Tacebit,
+    /// Canonical registry key `falsum`.
+    Falsum,
+    /// Canonical registry key `nulla`.
+    Nulla,
+    /// Canonical registry key `verum`.
+    Verum,
+    /// Canonical registry key `nonnumerus`.
+    Nonnumerus,
+    /// Canonical registry key `vacua`.
+    Vacua,
+    /// Canonical registry key `summa`.
+    Summa,
+    /// Canonical registry key `filum`.
+    Filum,
+    /// Canonical registry key `maxima`.
+    Maxima,
+    /// Canonical registry key `minima`.
+    Minima,
+    /// Canonical registry key `reducta`.
+    Reducta,
+    /// Canonical registry key `cum`.
+    Cum,
+    /// Canonical registry key `fer`.
+    Fer,
+    /// Canonical registry key `siste`.
+    Siste,
+    /// Canonical registry key `pro`.
+    Pro,
+    /// Canonical registry key `factum`.
+    Factum,
+    /// Canonical registry key `numeratio`.
+    Numeratio,
+    /// Canonical registry key `quilibet`.
+    Quilibet,
+    /// Canonical registry key `argmaxima`.
+    Argmaxima,
+    /// Canonical registry key `argminima`.
+    Argminima,
+    /// Canonical registry key `prima`.
+    Prima,
+    /// Canonical registry key `le`.
+    Le,
+    /// Canonical registry key `be`.
+    Be,
+    /// Canonical registry key `hex`.
+    Hex,
+    /// Canonical registry key `bin`.
+    Bin,
+    /// Canonical registry key `oct`.
+    Oct,
+    /// Canonical registry key `code`.
+    Code,
+    /// Canonical registry key `floor`.
+    Floor,
+    /// Canonical registry key `ceil`.
+    Ceil,
+    /// Canonical registry key `trunc`.
+    Trunc,
+    /// Canonical registry key `half_even`.
+    HalfEven,
+    /// Canonical registry key `interleaved`.
+    Interleaved,
+    /// Canonical registry key `half`.
+    Half,
+    /// Canonical registry key `full`.
+    Full,
+    /// Canonical registry key `causal`.
+    Causal,
+    /// Canonical registry key `singula`.
+    Singula,
+    /// Canonical registry key `ordinata`.
+    Ordinata,
+    /// Canonical registry key `ascendens`.
+    Ascendens,
+    /// Canonical registry key `descendens`.
+    Descendens,
+    /// Canonical registry key `scan`.
+    Scan,
+    /// Canonical registry key `scan_total`.
+    ScanTotal,
+    /// Canonical registry key `scan_inclusive`.
+    ScanInclusive,
+    /// Canonical registry key `scan_exclusive`.
+    ScanExclusive,
+    /// Canonical registry key `scan_order`.
+    ScanOrder,
+    /// Canonical registry key `aut`.
+    Aut,
+    /// Canonical registry key `est`.
+    Est,
+    /// Canonical registry key `et`.
+    Et,
+    /// Canonical registry key `non`.
+    Non,
+    /// Canonical registry key `vel`.
+    Vel,
+    /// Canonical registry key `ego`.
+    Ego,
+    /// Canonical registry key `finge`.
+    Finge,
+    /// Canonical registry key `implet`.
+    Implet,
+    /// Canonical registry key `mone`.
+    Mone,
+    /// Canonical registry key `nota`.
+    Nota,
+    /// Canonical registry key `scribe`.
+    Scribe,
+    /// Canonical registry key `vide`.
+    Vide,
+    /// Canonical registry key `argumenta`.
+    Argumenta,
+    /// Canonical registry key `incipit`.
+    Incipit,
+    /// Canonical registry key `responsum`.
+    Responsum,
+    /// Canonical registry key `ad`.
+    Ad,
+    /// Canonical registry key `ab`.
+    Ab,
+    /// Canonical registry key `de`.
+    De,
+    /// Canonical registry key `ex`.
+    Ex,
+    /// Canonical registry key `in`.
+    In,
+    /// Canonical registry key `own`.
+    Own,
+    /// Canonical registry key `copy`.
+    Copy,
+    /// Canonical registry key `axis`.
+    Axis,
+    /// Canonical registry key `lege`.
+    Lege,
+    /// Canonical registry key `lineam`.
+    Lineam,
+    /// Canonical registry key `omnia`.
+    Omnia,
+    /// Canonical registry key `gregatim`.
+    Gregatim,
+    /// Canonical registry key `idonea`.
+    Idonea,
+    /// Canonical registry key `machina`.
+    Machina,
+    /// Canonical registry key `praefixum`.
+    Praefixum,
+    /// Canonical registry key `insere`.
+    Insere,
+    /// Canonical registry key `scriptum`.
+    Scriptum,
+    /// Canonical registry key `sparge`.
+    Sparge,
+    /// Canonical registry key `ut`.
+    Ut,
+    /// Canonical registry key `via`.
+    Via,
+    /// Canonical registry key `ante`.
+    Ante,
+    /// Canonical registry key `before`.
+    Before,
+    /// Canonical registry key `inter`.
+    Inter,
+    /// Canonical registry key `intra`.
+    Intra,
+    /// Canonical registry key `per`.
+    Per,
+    /// Canonical registry key `until`.
+    Until,
+    /// Canonical registry key `usque`.
+    Usque,
+    /// Canonical registry key `erratur`.
+    Erratur,
+    /// Canonical registry key `fragilis`.
+    Fragilis,
+    /// Canonical registry key `futurum`.
+    Futurum,
+    /// Canonical registry key `metior`.
+    Metior,
+    /// Canonical registry key `omitte`.
+    Omitte,
+    /// Canonical registry key `postpara`.
+    Postpara,
+    /// Canonical registry key `postparabit`.
+    Postparabit,
+    /// Canonical registry key `praepara`.
+    Praepara,
+    /// Canonical registry key `praeparabit`.
+    Praeparabit,
+    /// Canonical registry key `proba`.
+    Proba,
+    /// Canonical registry key `probandum`.
+    Probandum,
+    /// Canonical registry key `repete`.
+    Repete,
+    /// Canonical registry key `solum`.
+    Solum,
+    /// Canonical registry key `solum_in`.
+    SolumIn,
+    /// Canonical registry key `tag`.
+    Tag,
+    /// Canonical registry key `temporis`.
+    Temporis,
+    /// Canonical registry key `brevis`.
+    Brevis,
+    /// Canonical registry key `annotatio`.
+    Annotatio,
+    /// Canonical registry key `versio`.
+    Versio,
+    /// Canonical registry key `imperia`.
+    Imperia,
+    /// Canonical registry key `cli`.
+    Cli,
+    /// Canonical registry key `commune`.
+    Commune,
+    /// Canonical registry key `cursor`.
+    Cursor,
+    /// Canonical registry key `descriptio`.
+    Descriptio,
+    /// Canonical registry key `futura`.
+    Futura,
+    /// Canonical registry key `imperium`.
+    Imperium,
+    /// Canonical registry key `longum`.
+    Longum,
+    /// Canonical registry key `laxus`.
+    Laxus,
+    /// Canonical registry key `intutus`.
+    Intutus,
+    /// Canonical registry key `lane`.
+    Lane,
+    /// Canonical registry key `operandus`.
+    Operandus,
+    /// Canonical registry key `optio`.
+    Optio,
+    /// Canonical registry key `ubique`.
+    Ubique,
+    /// Canonical registry key `conversion`.
+    Conversion,
+    /// Canonical registry key `conversio`.
+    Conversio,
+    /// Canonical registry key `nucleum`.
+    Nucleum,
+    /// Canonical registry key `fragment`.
+    Fragment,
+    /// Canonical registry key `nondum`.
+    Nondum,
+    /// Canonical registry key `verte`.
+    Verte,
+    /// Canonical registry key `nomen`.
+    Nomen,
+    /// Canonical registry key `radix`.
+    Radix,
+}
+
+impl KeywordId {
+    /// Every canonical keyword identity in [`KEYWORD_SPECS`] declaration order.
+    pub const ALL: [Self; 191] = [
+        Self::Discretio,
+        Self::Fixum,
+        Self::Functio,
+        Self::Genus,
+        Self::Iuncta,
+        Self::Implendum,
+        Self::Importa,
+        Self::Regio,
+        Self::Modulus,
+        Self::Ordo,
+        Self::Sit,
+        Self::Typus,
+        Self::Columna,
+        Self::Schema,
+        Self::Varia,
+        Self::Ceteri,
+        Self::Errata,
+        Self::Exitus,
+        Self::Generis,
+        Self::Iacit,
+        Self::Immutata,
+        Self::Interna,
+        Self::Liber,
+        Self::Purus,
+        Self::Magnitudo,
+        Self::Signatus,
+        Self::Insignatus,
+        Self::Bits,
+        Self::Verbum,
+        Self::Pagina,
+        Self::Optiones,
+        Self::Privata,
+        Self::Protecta,
+        Self::Publica,
+        Self::Visibilitas,
+        Self::Sponte,
+        Self::Apud,
+        Self::Casu,
+        Self::Ceterum,
+        Self::Custodi,
+        Self::Discerne,
+        Self::Dum,
+        Self::Elige,
+        Self::Ergo,
+        Self::Fac,
+        Self::Itera,
+        Self::Secus,
+        Self::Si,
+        Self::Sin,
+        Self::Perge,
+        Self::Redde,
+        Self::Rumpe,
+        Self::Tacet,
+        Self::Adfirma,
+        Self::Cape,
+        Self::Capta,
+        Self::Iace,
+        Self::Mori,
+        Self::Requirit,
+        Self::Reice,
+        Self::Cede,
+        Self::Clausura,
+        Self::Fiet,
+        Self::Fiunt,
+        Self::Tacebit,
+        Self::Falsum,
+        Self::Nulla,
+        Self::Verum,
+        Self::Nonnumerus,
+        Self::Vacua,
+        Self::Summa,
+        Self::Filum,
+        Self::Maxima,
+        Self::Minima,
+        Self::Reducta,
+        Self::Cum,
+        Self::Fer,
+        Self::Siste,
+        Self::Pro,
+        Self::Factum,
+        Self::Numeratio,
+        Self::Quilibet,
+        Self::Argmaxima,
+        Self::Argminima,
+        Self::Prima,
+        Self::Le,
+        Self::Be,
+        Self::Hex,
+        Self::Bin,
+        Self::Oct,
+        Self::Code,
+        Self::Floor,
+        Self::Ceil,
+        Self::Trunc,
+        Self::HalfEven,
+        Self::Interleaved,
+        Self::Half,
+        Self::Full,
+        Self::Causal,
+        Self::Singula,
+        Self::Ordinata,
+        Self::Ascendens,
+        Self::Descendens,
+        Self::Scan,
+        Self::ScanTotal,
+        Self::ScanInclusive,
+        Self::ScanExclusive,
+        Self::ScanOrder,
+        Self::Aut,
+        Self::Est,
+        Self::Et,
+        Self::Non,
+        Self::Vel,
+        Self::Ego,
+        Self::Finge,
+        Self::Implet,
+        Self::Mone,
+        Self::Nota,
+        Self::Scribe,
+        Self::Vide,
+        Self::Argumenta,
+        Self::Incipit,
+        Self::Responsum,
+        Self::Ad,
+        Self::Ab,
+        Self::De,
+        Self::Ex,
+        Self::In,
+        Self::Own,
+        Self::Copy,
+        Self::Axis,
+        Self::Lege,
+        Self::Lineam,
+        Self::Omnia,
+        Self::Gregatim,
+        Self::Idonea,
+        Self::Machina,
+        Self::Praefixum,
+        Self::Insere,
+        Self::Scriptum,
+        Self::Sparge,
+        Self::Ut,
+        Self::Via,
+        Self::Ante,
+        Self::Before,
+        Self::Inter,
+        Self::Intra,
+        Self::Per,
+        Self::Until,
+        Self::Usque,
+        Self::Erratur,
+        Self::Fragilis,
+        Self::Futurum,
+        Self::Metior,
+        Self::Omitte,
+        Self::Postpara,
+        Self::Postparabit,
+        Self::Praepara,
+        Self::Praeparabit,
+        Self::Proba,
+        Self::Probandum,
+        Self::Repete,
+        Self::Solum,
+        Self::SolumIn,
+        Self::Tag,
+        Self::Temporis,
+        Self::Brevis,
+        Self::Annotatio,
+        Self::Versio,
+        Self::Imperia,
+        Self::Cli,
+        Self::Commune,
+        Self::Cursor,
+        Self::Descriptio,
+        Self::Futura,
+        Self::Imperium,
+        Self::Longum,
+        Self::Laxus,
+        Self::Intutus,
+        Self::Lane,
+        Self::Operandus,
+        Self::Optio,
+        Self::Ubique,
+        Self::Conversion,
+        Self::Conversio,
+        Self::Nucleum,
+        Self::Fragment,
+        Self::Nondum,
+        Self::Verte,
+        Self::Nomen,
+        Self::Radix,
+    ];
+
+    /// Return the exact canonical Latin registry key for this keyword identity.
+    #[must_use]
+    pub const fn canonical_key(self) -> &'static str {
+        match self {
+            Self::Discretio => "discretio",
+            Self::Fixum => "fixum",
+            Self::Functio => "functio",
+            Self::Genus => "genus",
+            Self::Iuncta => "iuncta",
+            Self::Implendum => "implendum",
+            Self::Importa => "importa",
+            Self::Regio => "regio",
+            Self::Modulus => "modulus",
+            Self::Ordo => "ordo",
+            Self::Sit => "sit",
+            Self::Typus => "typus",
+            Self::Columna => "columna",
+            Self::Schema => "schema",
+            Self::Varia => "varia",
+            Self::Ceteri => "ceteri",
+            Self::Errata => "errata",
+            Self::Exitus => "exitus",
+            Self::Generis => "generis",
+            Self::Iacit => "iacit",
+            Self::Immutata => "immutata",
+            Self::Interna => "interna",
+            Self::Liber => "liber",
+            Self::Purus => "purus",
+            Self::Magnitudo => "magnitudo",
+            Self::Signatus => "signatus",
+            Self::Insignatus => "insignatus",
+            Self::Bits => "bits",
+            Self::Verbum => "verbum",
+            Self::Pagina => "pagina",
+            Self::Optiones => "optiones",
+            Self::Privata => "privata",
+            Self::Protecta => "protecta",
+            Self::Publica => "publica",
+            Self::Visibilitas => "visibilitas",
+            Self::Sponte => "sponte",
+            Self::Apud => "apud",
+            Self::Casu => "casu",
+            Self::Ceterum => "ceterum",
+            Self::Custodi => "custodi",
+            Self::Discerne => "discerne",
+            Self::Dum => "dum",
+            Self::Elige => "elige",
+            Self::Ergo => "ergo",
+            Self::Fac => "fac",
+            Self::Itera => "itera",
+            Self::Secus => "secus",
+            Self::Si => "si",
+            Self::Sin => "sin",
+            Self::Perge => "perge",
+            Self::Redde => "redde",
+            Self::Rumpe => "rumpe",
+            Self::Tacet => "tacet",
+            Self::Adfirma => "adfirma",
+            Self::Cape => "cape",
+            Self::Capta => "capta",
+            Self::Iace => "iace",
+            Self::Mori => "mori",
+            Self::Requirit => "requirit",
+            Self::Reice => "reice",
+            Self::Cede => "cede",
+            Self::Clausura => "clausura",
+            Self::Fiet => "fiet",
+            Self::Fiunt => "fiunt",
+            Self::Tacebit => "tacebit",
+            Self::Falsum => "falsum",
+            Self::Nulla => "nulla",
+            Self::Verum => "verum",
+            Self::Nonnumerus => "nonnumerus",
+            Self::Vacua => "vacua",
+            Self::Summa => "summa",
+            Self::Filum => "filum",
+            Self::Maxima => "maxima",
+            Self::Minima => "minima",
+            Self::Reducta => "reducta",
+            Self::Cum => "cum",
+            Self::Fer => "fer",
+            Self::Siste => "siste",
+            Self::Pro => "pro",
+            Self::Factum => "factum",
+            Self::Numeratio => "numeratio",
+            Self::Quilibet => "quilibet",
+            Self::Argmaxima => "argmaxima",
+            Self::Argminima => "argminima",
+            Self::Prima => "prima",
+            Self::Le => "le",
+            Self::Be => "be",
+            Self::Hex => "hex",
+            Self::Bin => "bin",
+            Self::Oct => "oct",
+            Self::Code => "code",
+            Self::Floor => "floor",
+            Self::Ceil => "ceil",
+            Self::Trunc => "trunc",
+            Self::HalfEven => "half_even",
+            Self::Interleaved => "interleaved",
+            Self::Half => "half",
+            Self::Full => "full",
+            Self::Causal => "causal",
+            Self::Singula => "singula",
+            Self::Ordinata => "ordinata",
+            Self::Ascendens => "ascendens",
+            Self::Descendens => "descendens",
+            Self::Scan => "scan",
+            Self::ScanTotal => "scan_total",
+            Self::ScanInclusive => "scan_inclusive",
+            Self::ScanExclusive => "scan_exclusive",
+            Self::ScanOrder => "scan_order",
+            Self::Aut => "aut",
+            Self::Est => "est",
+            Self::Et => "et",
+            Self::Non => "non",
+            Self::Vel => "vel",
+            Self::Ego => "ego",
+            Self::Finge => "finge",
+            Self::Implet => "implet",
+            Self::Mone => "mone",
+            Self::Nota => "nota",
+            Self::Scribe => "scribe",
+            Self::Vide => "vide",
+            Self::Argumenta => "argumenta",
+            Self::Incipit => "incipit",
+            Self::Responsum => "responsum",
+            Self::Ad => "ad",
+            Self::Ab => "ab",
+            Self::De => "de",
+            Self::Ex => "ex",
+            Self::In => "in",
+            Self::Own => "own",
+            Self::Copy => "copy",
+            Self::Axis => "axis",
+            Self::Lege => "lege",
+            Self::Lineam => "lineam",
+            Self::Omnia => "omnia",
+            Self::Gregatim => "gregatim",
+            Self::Idonea => "idonea",
+            Self::Machina => "machina",
+            Self::Praefixum => "praefixum",
+            Self::Insere => "insere",
+            Self::Scriptum => "scriptum",
+            Self::Sparge => "sparge",
+            Self::Ut => "ut",
+            Self::Via => "via",
+            Self::Ante => "ante",
+            Self::Before => "before",
+            Self::Inter => "inter",
+            Self::Intra => "intra",
+            Self::Per => "per",
+            Self::Until => "until",
+            Self::Usque => "usque",
+            Self::Erratur => "erratur",
+            Self::Fragilis => "fragilis",
+            Self::Futurum => "futurum",
+            Self::Metior => "metior",
+            Self::Omitte => "omitte",
+            Self::Postpara => "postpara",
+            Self::Postparabit => "postparabit",
+            Self::Praepara => "praepara",
+            Self::Praeparabit => "praeparabit",
+            Self::Proba => "proba",
+            Self::Probandum => "probandum",
+            Self::Repete => "repete",
+            Self::Solum => "solum",
+            Self::SolumIn => "solum_in",
+            Self::Tag => "tag",
+            Self::Temporis => "temporis",
+            Self::Brevis => "brevis",
+            Self::Annotatio => "annotatio",
+            Self::Versio => "versio",
+            Self::Imperia => "imperia",
+            Self::Cli => "cli",
+            Self::Commune => "commune",
+            Self::Cursor => "cursor",
+            Self::Descriptio => "descriptio",
+            Self::Futura => "futura",
+            Self::Imperium => "imperium",
+            Self::Longum => "longum",
+            Self::Laxus => "laxus",
+            Self::Intutus => "intutus",
+            Self::Lane => "lane",
+            Self::Operandus => "operandus",
+            Self::Optio => "optio",
+            Self::Ubique => "ubique",
+            Self::Conversion => "conversion",
+            Self::Conversio => "conversio",
+            Self::Nucleum => "nucleum",
+            Self::Fragment => "fragment",
+            Self::Nondum => "nondum",
+            Self::Verte => "verte",
+            Self::Nomen => "nomen",
+            Self::Radix => "radix",
+        }
+    }
+
+    /// Resolve an exact canonical Latin registry key to its typed keyword identity.
+    #[must_use]
+    pub fn from_canonical_key(text: &str) -> Option<Self> {
+        lookup_keyword_spec(text).map(|spec| spec.id)
+    }
+
+    /// Return the unit [`TokenKind`] for this keyword when the row is token-bearing.
+    #[must_use]
+    pub fn token_kind(self) -> Option<TokenKind> {
+        lookup_keyword_spec_by_id(self).token_kind.clone()
+    }
+
+    /// Resolve a keyword-bearing [`TokenKind`] to its preferred [`KeywordId`].
+    #[must_use]
+    pub fn from_token_kind(kind: &TokenKind) -> Option<Self> {
+        lookup_keyword_spec_for_token(kind).map(|spec| spec.id)
+    }
+}
+
 /// One canonical-registry spelling and its keyword identity and ownership.
 ///
 /// Rows describe the Latin registry, not a localized reader's accepted words.
@@ -328,6 +1132,9 @@ pub enum KeywordKind {
 /// parser. Neither `token_kind` nor `scope` makes a word globally reserved.
 #[derive(Debug, Clone)]
 pub struct KeywordSpec {
+    /// Typed canonical Latin identity matching [`Self::text`] in 1-to-1 correspondence.
+    pub id: KeywordId,
+
     /// Exact Latin spelling used as a registry key; no reader-locale translation is stored.
     pub text: &'static str,
 
@@ -550,42 +1357,49 @@ pub static KEYWORD_GROUP_SPECS: &[KeywordGroupSpec] = &[
 pub static KEYWORD_SPECS: &[KeywordSpec] = &[
     // === Keywords: Declarations ===
     KeywordSpec {
+        id: KeywordId::Discretio,
         text: "discretio",
         token_kind: Some(TokenKind::Discretio),
         scope: KeywordScope::Contextual(DECLARATION_INTRODUCER),
         category: KeywordKind::Declaration,
     },
     KeywordSpec {
+        id: KeywordId::Fixum,
         text: "fixum",
         token_kind: Some(TokenKind::Fixum),
         scope: KeywordScope::Contextual(DECLARATION_INTRODUCER),
         category: KeywordKind::Declaration,
     },
     KeywordSpec {
+        id: KeywordId::Functio,
         text: "functio",
         token_kind: Some(TokenKind::Functio),
         scope: KeywordScope::Contextual(DECLARATION_INTRODUCER),
         category: KeywordKind::Declaration,
     },
     KeywordSpec {
+        id: KeywordId::Genus,
         text: "genus",
         token_kind: Some(TokenKind::Genus),
         scope: KeywordScope::Contextual(DECLARATION_INTRODUCER),
         category: KeywordKind::Declaration,
     },
     KeywordSpec {
+        id: KeywordId::Iuncta,
         text: "iuncta",
         token_kind: Some(TokenKind::Iuncta),
         scope: KeywordScope::Contextual(TYPE_NAME_OR_CONSTRUCTOR),
         category: KeywordKind::Declaration,
     },
     KeywordSpec {
+        id: KeywordId::Implendum,
         text: "implendum",
         token_kind: Some(TokenKind::Implendum),
         scope: KeywordScope::Contextual(DECLARATION_INTRODUCER),
         category: KeywordKind::Declaration,
     },
     KeywordSpec {
+        id: KeywordId::Importa,
         text: "importa",
         token_kind: Some(TokenKind::Importa),
         scope: KeywordScope::Contextual(DECLARATION_INTRODUCER),
@@ -595,30 +1409,35 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
     // claims it as a file-header declaration, while ordinary name uses retain
     // their identifier spelling.
     KeywordSpec {
+        id: KeywordId::Regio,
         text: "regio",
         token_kind: None,
         scope: KeywordScope::Contextual(DECLARATION_INTRODUCER),
         category: KeywordKind::Declaration,
     },
     KeywordSpec {
+        id: KeywordId::Modulus,
         text: "modulus",
         token_kind: Some(TokenKind::Modulus),
         scope: KeywordScope::Contextual(TYPE_NAME),
         category: KeywordKind::TypeOperation,
     },
     KeywordSpec {
+        id: KeywordId::Ordo,
         text: "ordo",
         token_kind: Some(TokenKind::Ordo),
         scope: KeywordScope::Contextual(DECLARATION_INTRODUCER),
         category: KeywordKind::Declaration,
     },
     KeywordSpec {
+        id: KeywordId::Sit,
         text: "sit",
         token_kind: Some(TokenKind::Sit),
         scope: KeywordScope::Contextual(DECLARATION_INTRODUCER),
         category: KeywordKind::Declaration,
     },
     KeywordSpec {
+        id: KeywordId::Typus,
         text: "typus",
         token_kind: Some(TokenKind::Typus),
         scope: KeywordScope::Contextual(DECLARATION_INTRODUCER),
@@ -627,18 +1446,21 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
     // `schema` introduces a relational heading; `columna` declares one column
     // inside a schema body. Both claim the declaration-introducer slot.
     KeywordSpec {
+        id: KeywordId::Columna,
         text: "columna",
         token_kind: Some(TokenKind::Columna),
         scope: KeywordScope::Contextual(DECLARATION_INTRODUCER),
         category: KeywordKind::Declaration,
     },
     KeywordSpec {
+        id: KeywordId::Schema,
         text: "schema",
         token_kind: Some(TokenKind::Schema),
         scope: KeywordScope::Contextual(DECLARATION_INTRODUCER),
         category: KeywordKind::Declaration,
     },
     KeywordSpec {
+        id: KeywordId::Varia,
         text: "varia",
         token_kind: Some(TokenKind::Varia),
         scope: KeywordScope::Contextual(MUT_CELL),
@@ -646,60 +1468,70 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
     },
     // === Keywords: Modifiers ===
     KeywordSpec {
+        id: KeywordId::Ceteri,
         text: "ceteri",
         token_kind: Some(TokenKind::Ceteri),
         scope: KeywordScope::Contextual(REST_PATTERN),
         category: KeywordKind::Modifier,
     },
     KeywordSpec {
+        id: KeywordId::Errata,
         text: "errata",
         token_kind: Some(TokenKind::Errata),
         scope: KeywordScope::Contextual(FUNCTION_MODIFIER),
         category: KeywordKind::Modifier,
     },
     KeywordSpec {
+        id: KeywordId::Exitus,
         text: "exitus",
         token_kind: Some(TokenKind::Exitus),
         scope: KeywordScope::Contextual(ENTRY_OR_FUNCTION_MODIFIER),
         category: KeywordKind::Modifier,
     },
     KeywordSpec {
+        id: KeywordId::Generis,
         text: "generis",
         token_kind: Some(TokenKind::Generis),
         scope: KeywordScope::Contextual(GENUS_MEMBER_OR_FUNCTION_MODIFIER),
         category: KeywordKind::Modifier,
     },
     KeywordSpec {
+        id: KeywordId::Iacit,
         text: "iacit",
         token_kind: Some(TokenKind::Iacit),
         scope: KeywordScope::Contextual(FUNCTION_MODIFIER),
         category: KeywordKind::Modifier,
     },
     KeywordSpec {
+        id: KeywordId::Immutata,
         text: "immutata",
         token_kind: Some(TokenKind::Immutata),
         scope: KeywordScope::Contextual(FUNCTION_MODIFIER),
         category: KeywordKind::Modifier,
     },
     KeywordSpec {
+        id: KeywordId::Interna,
         text: "interna",
         token_kind: Some(TokenKind::Interna),
         scope: KeywordScope::Contextual(IMPORT_VISIBILITY_ANNOTATION_OR_MEMBER),
         category: KeywordKind::Modifier,
     },
     KeywordSpec {
+        id: KeywordId::Liber,
         text: "liber",
         token_kind: Some(TokenKind::Liber),
         scope: KeywordScope::Contextual(FUNCTION_MODIFIER),
         category: KeywordKind::Modifier,
     },
     KeywordSpec {
+        id: KeywordId::Purus,
         text: "purus",
         token_kind: Some(TokenKind::Purus),
         scope: KeywordScope::Contextual(FUNCTION_MODIFIER),
         category: KeywordKind::Modifier,
     },
     KeywordSpec {
+        id: KeywordId::Magnitudo,
         text: "magnitudo",
         token_kind: Some(TokenKind::Magnitudo),
         scope: KeywordScope::Contextual(TYPE_PARAMETER),
@@ -708,12 +1540,14 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
     // `signatus` / `insignatus` (en `signed` / `unsigned`) are claimed only in
     // generic parameter lists before an identifier; elsewhere they are names.
     KeywordSpec {
+        id: KeywordId::Signatus,
         text: "signatus",
         token_kind: Some(TokenKind::Signatus),
         scope: KeywordScope::Contextual(TYPE_PARAMETER),
         category: KeywordKind::Modifier,
     },
     KeywordSpec {
+        id: KeywordId::Insignatus,
         text: "insignatus",
         token_kind: Some(TokenKind::Insignatus),
         scope: KeywordScope::Contextual(TYPE_PARAMETER),
@@ -722,6 +1556,7 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
     // `bits` (en and la alike, matching the `b8`..`b64` markers) is claimed only in
     // generic parameter lists before an identifier; elsewhere it is a name.
     KeywordSpec {
+        id: KeywordId::Bits,
         text: "bits",
         token_kind: Some(TokenKind::Bits),
         scope: KeywordScope::Contextual(TYPE_PARAMETER),
@@ -730,6 +1565,7 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
     // `verbum` (en `word`) is claimed only in generic parameter lists before an
     // identifier; elsewhere it is a name.
     KeywordSpec {
+        id: KeywordId::Verbum,
         text: "verbum",
         token_kind: Some(TokenKind::Verbum),
         scope: KeywordScope::Contextual(TYPE_PARAMETER),
@@ -738,30 +1574,35 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
     // `pagina` (en `page`) is claimed only in generic parameter lists before an
     // identifier; elsewhere it is a name.
     KeywordSpec {
+        id: KeywordId::Pagina,
         text: "pagina",
         token_kind: Some(TokenKind::Pagina),
         scope: KeywordScope::Contextual(TYPE_PARAMETER),
         category: KeywordKind::Modifier,
     },
     KeywordSpec {
+        id: KeywordId::Optiones,
         text: "optiones",
         token_kind: Some(TokenKind::Optiones),
         scope: KeywordScope::Contextual(FUNCTION_MODIFIER),
         category: KeywordKind::Modifier,
     },
     KeywordSpec {
+        id: KeywordId::Privata,
         text: "privata",
         token_kind: Some(TokenKind::Privata),
         scope: KeywordScope::Contextual(IMPORT_VISIBILITY_ANNOTATION_OR_MEMBER),
         category: KeywordKind::Modifier,
     },
     KeywordSpec {
+        id: KeywordId::Protecta,
         text: "protecta",
         token_kind: Some(TokenKind::Protecta),
         scope: KeywordScope::Contextual(ANNOTATION_NAME),
         category: KeywordKind::Modifier,
     },
     KeywordSpec {
+        id: KeywordId::Publica,
         text: "publica",
         token_kind: Some(TokenKind::Publica),
         scope: KeywordScope::Contextual(IMPORT_VISIBILITY_ANNOTATION_OR_MEMBER),
@@ -771,12 +1612,14 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
     // (`import { from = "…", visibility = public }`). It is claimed only in that
     // field-name slot and stays an ordinary identifier everywhere else.
     KeywordSpec {
+        id: KeywordId::Visibilitas,
         text: "visibilitas",
         token_kind: None,
         scope: KeywordScope::Contextual(IMPORT_FIELD),
         category: KeywordKind::Modifier,
     },
     KeywordSpec {
+        id: KeywordId::Sponte,
         text: "sponte",
         token_kind: Some(TokenKind::Sponte),
         scope: KeywordScope::Contextual(DECLARATION_MARKER),
@@ -784,48 +1627,56 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
     },
     // === Keywords: Control flow ===
     KeywordSpec {
+        id: KeywordId::Apud,
         text: "apud",
         token_kind: Some(TokenKind::Apud),
         scope: KeywordScope::Contextual(CONTROL_FLOW),
         category: KeywordKind::ControlFlow,
     },
     KeywordSpec {
+        id: KeywordId::Casu,
         text: "casu",
         token_kind: Some(TokenKind::Casu),
         scope: KeywordScope::Contextual(CONTROL_FLOW),
         category: KeywordKind::ControlFlow,
     },
     KeywordSpec {
+        id: KeywordId::Ceterum,
         text: "ceterum",
         token_kind: Some(TokenKind::Ceterum),
         scope: KeywordScope::Contextual(CONTROL_FLOW),
         category: KeywordKind::ControlFlow,
     },
     KeywordSpec {
+        id: KeywordId::Custodi,
         text: "custodi",
         token_kind: Some(TokenKind::Custodi),
         scope: KeywordScope::Contextual(CONTROL_FLOW),
         category: KeywordKind::ControlFlow,
     },
     KeywordSpec {
+        id: KeywordId::Discerne,
         text: "discerne",
         token_kind: Some(TokenKind::Discerne),
         scope: KeywordScope::Contextual(CONTROL_FLOW),
         category: KeywordKind::ControlFlow,
     },
     KeywordSpec {
+        id: KeywordId::Dum,
         text: "dum",
         token_kind: Some(TokenKind::Dum),
         scope: KeywordScope::Contextual(CONTROL_FLOW),
         category: KeywordKind::ControlFlow,
     },
     KeywordSpec {
+        id: KeywordId::Elige,
         text: "elige",
         token_kind: Some(TokenKind::Elige),
         scope: KeywordScope::Contextual(CONTROL_FLOW),
         category: KeywordKind::ControlFlow,
     },
     KeywordSpec {
+        id: KeywordId::Ergo,
         text: "ergo",
         token_kind: Some(TokenKind::Ergo),
         scope: KeywordScope::Contextual(CONTROL_FLOW),
@@ -833,30 +1684,35 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
         category: KeywordKind::ControlFlow,
     },
     KeywordSpec {
+        id: KeywordId::Fac,
         text: "fac",
         token_kind: Some(TokenKind::Fac),
         scope: KeywordScope::Contextual(CONTROL_FLOW),
         category: KeywordKind::ControlFlow,
     },
     KeywordSpec {
+        id: KeywordId::Itera,
         text: "itera",
         token_kind: Some(TokenKind::Itera),
         scope: KeywordScope::Contextual(CONTROL_FLOW),
         category: KeywordKind::ControlFlow,
     },
     KeywordSpec {
+        id: KeywordId::Secus,
         text: "secus",
         token_kind: Some(TokenKind::Secus),
         scope: KeywordScope::Contextual(CONTROL_FLOW),
         category: KeywordKind::ControlFlow,
     },
     KeywordSpec {
+        id: KeywordId::Si,
         text: "si",
         token_kind: Some(TokenKind::Si),
         scope: KeywordScope::Contextual(CONTROL_FLOW),
         category: KeywordKind::ControlFlow,
     },
     KeywordSpec {
+        id: KeywordId::Sin,
         text: "sin",
         token_kind: Some(TokenKind::Sin),
         scope: KeywordScope::Contextual(CONTROL_FLOW),
@@ -864,24 +1720,28 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
     },
     // === Keywords: Transfer ===
     KeywordSpec {
+        id: KeywordId::Perge,
         text: "perge",
         token_kind: Some(TokenKind::Perge),
         scope: KeywordScope::Contextual(CONTROL_FLOW),
         category: KeywordKind::Transfer,
     },
     KeywordSpec {
+        id: KeywordId::Redde,
         text: "redde",
         token_kind: Some(TokenKind::Redde),
         scope: KeywordScope::Contextual(CONTROL_FLOW),
         category: KeywordKind::Transfer,
     },
     KeywordSpec {
+        id: KeywordId::Rumpe,
         text: "rumpe",
         token_kind: Some(TokenKind::Rumpe),
         scope: KeywordScope::Contextual(CONTROL_FLOW),
         category: KeywordKind::Transfer,
     },
     KeywordSpec {
+        id: KeywordId::Tacet,
         text: "tacet",
         token_kind: Some(TokenKind::Tacet),
         scope: KeywordScope::Contextual(STATEMENT_INTRODUCER),
@@ -889,12 +1749,14 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
     },
     // === Keywords: Error handling ===
     KeywordSpec {
+        id: KeywordId::Adfirma,
         text: "adfirma",
         token_kind: Some(TokenKind::Adfirma),
         scope: KeywordScope::Contextual(CONTROL_FLOW),
         category: KeywordKind::ErrorHandling,
     },
     KeywordSpec {
+        id: KeywordId::Cape,
         text: "cape",
         token_kind: Some(TokenKind::Cape),
         scope: KeywordScope::Contextual(CONTROL_FLOW),
@@ -905,30 +1767,35 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
     // position, so the spelling stays available as an ordinary identifier
     // everywhere else.
     KeywordSpec {
+        id: KeywordId::Capta,
         text: "capta",
-        token_kind: Some(TokenKind::Trap),
+        token_kind: Some(TokenKind::Capta),
         scope: KeywordScope::Contextual(EXPRESSION_INTRODUCER),
         category: KeywordKind::ErrorHandling,
     },
     KeywordSpec {
+        id: KeywordId::Iace,
         text: "iace",
         token_kind: Some(TokenKind::Iace),
         scope: KeywordScope::Contextual(CONTROL_FLOW),
         category: KeywordKind::ErrorHandling,
     },
     KeywordSpec {
+        id: KeywordId::Mori,
         text: "mori",
         token_kind: Some(TokenKind::Mori),
         scope: KeywordScope::Contextual(CONTROL_FLOW),
         category: KeywordKind::ErrorHandling,
     },
     KeywordSpec {
+        id: KeywordId::Requirit,
         text: "requirit",
         token_kind: Some(TokenKind::Requirit),
         scope: KeywordScope::Contextual(CONTROL_FLOW),
         category: KeywordKind::ErrorHandling,
     },
     KeywordSpec {
+        id: KeywordId::Reice,
         text: "reice",
         token_kind: Some(TokenKind::Reice),
         scope: KeywordScope::Contextual(CONTROL_FLOW),
@@ -936,12 +1803,14 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
     },
     // === Keywords: Async ===
     KeywordSpec {
+        id: KeywordId::Cede,
         text: "cede",
         token_kind: Some(TokenKind::Cede),
         scope: KeywordScope::Contextual(CONTROL_FLOW),
         category: KeywordKind::Async,
     },
     KeywordSpec {
+        id: KeywordId::Clausura,
         text: "clausura",
         token_kind: Some(TokenKind::Clausura),
         scope: KeywordScope::Contextual(EXPRESSION_INTRODUCER),
@@ -951,12 +1820,14 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
     // WHY: morphology-driven async/stream posture; claimed in signature slots,
     // not globally reserved.
     KeywordSpec {
+        id: KeywordId::Fiet,
         text: "fiet",
         token_kind: Some(TokenKind::Fiet),
         scope: KeywordScope::Contextual(CALLABLE_POSTURE),
         category: KeywordKind::Async,
     },
     KeywordSpec {
+        id: KeywordId::Fiunt,
         text: "fiunt",
         token_kind: Some(TokenKind::Fiunt),
         scope: KeywordScope::Contextual(CALLABLE_POSTURE),
@@ -964,6 +1835,7 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
     },
     // === Contextual control-operation spellings ===
     KeywordSpec {
+        id: KeywordId::Tacebit,
         text: "tacebit",
         token_kind: Some(TokenKind::Tacebit),
         scope: KeywordScope::Contextual(CONTROL_OPERATION),
@@ -971,21 +1843,23 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
     },
     // === Keywords: Boolean/null ===
     KeywordSpec {
+        id: KeywordId::Falsum,
         text: "falsum",
         token_kind: Some(TokenKind::Falsum),
         scope: KeywordScope::Contextual(LITERAL),
         category: KeywordKind::Literal,
     },
     // The null value `nulla` (en `null`) is distinct from the null type
-    // `nihil` (en `none`). The value retains the token identity `Nihil`;
-    // token names need not match current source spellings.
+    // `nihil` (en `none`), and carries its own token identity `Nulla`.
     KeywordSpec {
+        id: KeywordId::Nulla,
         text: "nulla",
-        token_kind: Some(TokenKind::Nihil),
+        token_kind: Some(TokenKind::Nulla),
         scope: KeywordScope::Contextual(LITERAL),
         category: KeywordKind::Literal,
     },
     KeywordSpec {
+        id: KeywordId::Verum,
         text: "verum",
         token_kind: Some(TokenKind::Verum),
         scope: KeywordScope::Contextual(LITERAL),
@@ -994,6 +1868,7 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
     // `nonnumerus` is tokenless so the parser can claim it only in a literal
     // slot; calls and declaration/member names remain ordinary identifiers.
     KeywordSpec {
+        id: KeywordId::Nonnumerus,
         text: "nonnumerus",
         token_kind: None,
         scope: KeywordScope::Contextual(LITERAL),
@@ -1003,6 +1878,7 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
     // claiming and reader-pack spelling lookup use its Latin key directly;
     // absence of a token identity does not make the row inactive.
     KeywordSpec {
+        id: KeywordId::Vacua,
         text: "vacua",
         token_kind: None,
         scope: KeywordScope::Contextual(EXPRESSION_INTRODUCER),
@@ -1012,12 +1888,14 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
     // `summa` is an operator only after `reducta via`; `filum` names the
     // optional sum carrier. Both remain tokenless and pack-driven.
     KeywordSpec {
+        id: KeywordId::Summa,
         text: "summa",
         token_kind: None,
         scope: KeywordScope::Contextual(REDUCTION_OPERATOR),
         category: KeywordKind::Misc,
     },
     KeywordSpec {
+        id: KeywordId::Filum,
         text: "filum",
         token_kind: None,
         scope: KeywordScope::Contextual(EXPRESSION_INTRODUCER),
@@ -1025,12 +1903,14 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
     },
     // `maxima`/`minima` are reduction operators only after `reducta via`.
     KeywordSpec {
+        id: KeywordId::Maxima,
         text: "maxima",
         token_kind: None,
         scope: KeywordScope::Contextual(REDUCTION_OPERATOR),
         category: KeywordKind::Misc,
     },
     KeywordSpec {
+        id: KeywordId::Minima,
         text: "minima",
         token_kind: None,
         scope: KeywordScope::Contextual(REDUCTION_OPERATOR),
@@ -1043,66 +1923,77 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
     // identifier and is claimed by Latin key only in its grammar slot. The op
     // words `summa`, `maxima`, `minima`, and token-bearing `omnia` have separate rows.
     KeywordSpec {
+        id: KeywordId::Reducta,
         text: "reducta",
         token_kind: None,
         scope: KeywordScope::Contextual(REDUCTION_HEAD),
         category: KeywordKind::Misc,
     },
     KeywordSpec {
+        id: KeywordId::Cum,
         text: "cum",
         token_kind: None,
         scope: KeywordScope::Contextual(PAIRING_SEPARATOR),
         category: KeywordKind::Misc,
     },
     KeywordSpec {
+        id: KeywordId::Fer,
         text: "fer",
         token_kind: None,
         scope: KeywordScope::Contextual(CARRIED_REDUCTION_CARRY),
         category: KeywordKind::Misc,
     },
     KeywordSpec {
+        id: KeywordId::Siste,
         text: "siste",
         token_kind: None,
         scope: KeywordScope::Contextual(CARRIED_REDUCTION_STOP),
         category: KeywordKind::Misc,
     },
     KeywordSpec {
+        id: KeywordId::Pro,
         text: "pro",
         token_kind: None,
         scope: KeywordScope::Contextual(REDUCTION_SCAN_GROUP),
         category: KeywordKind::Misc,
     },
     KeywordSpec {
+        id: KeywordId::Factum,
         text: "factum",
         token_kind: None,
         scope: KeywordScope::Contextual(REDUCTION_OPERATOR),
         category: KeywordKind::Misc,
     },
     KeywordSpec {
+        id: KeywordId::Numeratio,
         text: "numeratio",
         token_kind: None,
         scope: KeywordScope::Contextual(REDUCTION_OPERATOR),
         category: KeywordKind::Misc,
     },
     KeywordSpec {
+        id: KeywordId::Quilibet,
         text: "quilibet",
         token_kind: None,
         scope: KeywordScope::Contextual(REDUCTION_OPERATOR),
         category: KeywordKind::Misc,
     },
     KeywordSpec {
+        id: KeywordId::Argmaxima,
         text: "argmaxima",
         token_kind: None,
         scope: KeywordScope::Contextual(REDUCTION_OPERATOR),
         category: KeywordKind::Misc,
     },
     KeywordSpec {
+        id: KeywordId::Argminima,
         text: "argminima",
         token_kind: None,
         scope: KeywordScope::Contextual(REDUCTION_OPERATOR),
         category: KeywordKind::Misc,
     },
     KeywordSpec {
+        id: KeywordId::Prima,
         text: "prima",
         token_kind: None,
         scope: KeywordScope::Contextual(REDUCTION_OPERATOR),
@@ -1112,60 +2003,70 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
     // Tokenless and pack-driven: each lexes as an ordinary identifier and is
     // claimed by canonical key only inside `parse_via_clause`.
     KeywordSpec {
+        id: KeywordId::Le,
         text: "le",
         token_kind: None,
         scope: KeywordScope::Contextual(CONVERSION_POLICY),
         category: KeywordKind::Misc,
     },
     KeywordSpec {
+        id: KeywordId::Be,
         text: "be",
         token_kind: None,
         scope: KeywordScope::Contextual(CONVERSION_POLICY),
         category: KeywordKind::Misc,
     },
     KeywordSpec {
+        id: KeywordId::Hex,
         text: "hex",
         token_kind: None,
         scope: KeywordScope::Contextual(CONVERSION_POLICY),
         category: KeywordKind::Misc,
     },
     KeywordSpec {
+        id: KeywordId::Bin,
         text: "bin",
         token_kind: None,
         scope: KeywordScope::Contextual(CONVERSION_POLICY),
         category: KeywordKind::Misc,
     },
     KeywordSpec {
+        id: KeywordId::Oct,
         text: "oct",
         token_kind: None,
         scope: KeywordScope::Contextual(CONVERSION_POLICY),
         category: KeywordKind::Misc,
     },
     KeywordSpec {
+        id: KeywordId::Code,
         text: "code",
         token_kind: None,
         scope: KeywordScope::Contextual(CONVERSION_POLICY),
         category: KeywordKind::Misc,
     },
     KeywordSpec {
+        id: KeywordId::Floor,
         text: "floor",
         token_kind: None,
         scope: KeywordScope::Contextual(CONVERSION_POLICY),
         category: KeywordKind::Misc,
     },
     KeywordSpec {
+        id: KeywordId::Ceil,
         text: "ceil",
         token_kind: None,
         scope: KeywordScope::Contextual(CONVERSION_POLICY),
         category: KeywordKind::Misc,
     },
     KeywordSpec {
+        id: KeywordId::Trunc,
         text: "trunc",
         token_kind: None,
         scope: KeywordScope::Contextual(CONVERSION_POLICY),
         category: KeywordKind::Misc,
     },
     KeywordSpec {
+        id: KeywordId::HalfEven,
         text: "half_even",
         token_kind: None,
         scope: KeywordScope::Contextual(CONVERSION_POLICY),
@@ -1173,24 +2074,28 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
     },
     // Tokenless tensor method policy words remain ordinary identifiers.
     KeywordSpec {
+        id: KeywordId::Interleaved,
         text: "interleaved",
         token_kind: None,
         scope: KeywordScope::Contextual(TENSOR_METHOD_POLICY),
         category: KeywordKind::Misc,
     },
     KeywordSpec {
+        id: KeywordId::Half,
         text: "half",
         token_kind: None,
         scope: KeywordScope::Contextual(TENSOR_METHOD_POLICY),
         category: KeywordKind::Misc,
     },
     KeywordSpec {
+        id: KeywordId::Full,
         text: "full",
         token_kind: None,
         scope: KeywordScope::Contextual(TENSOR_METHOD_POLICY),
         category: KeywordKind::Misc,
     },
     KeywordSpec {
+        id: KeywordId::Causal,
         text: "causal",
         token_kind: None,
         scope: KeywordScope::Contextual(TENSOR_METHOD_POLICY),
@@ -1200,6 +2105,7 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
     // 2026-11-16): each none cell becomes the fallback. Tokenless and claimed
     // only in that slot.
     KeywordSpec {
+        id: KeywordId::Singula,
         text: "singula",
         token_kind: None,
         scope: KeywordScope::Contextual(COALESCE_EACH),
@@ -1210,18 +2116,21 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
     // direction after `via`. All three are tokenless: each lexes as an
     // ordinary identifier and is claimed by Latin key only in its grammar slot.
     KeywordSpec {
+        id: KeywordId::Ordinata,
         text: "ordinata",
         token_kind: None,
         scope: KeywordScope::Contextual(SORT_HEAD),
         category: KeywordKind::Misc,
     },
     KeywordSpec {
+        id: KeywordId::Ascendens,
         text: "ascendens",
         token_kind: None,
         scope: KeywordScope::Contextual(SORT_DIRECTION),
         category: KeywordKind::Misc,
     },
     KeywordSpec {
+        id: KeywordId::Descendens,
         text: "descendens",
         token_kind: None,
         scope: KeywordScope::Contextual(SORT_DIRECTION),
@@ -1231,30 +2140,35 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
     // The scan mode words are shared as source spellings by all reader packs;
     // they remain contextual in the scan grammar slots.
     KeywordSpec {
+        id: KeywordId::Scan,
         text: "scan",
         token_kind: None,
         scope: KeywordScope::Contextual(SCAN_HEAD),
         category: KeywordKind::Misc,
     },
     KeywordSpec {
+        id: KeywordId::ScanTotal,
         text: "scan_total",
         token_kind: None,
         scope: KeywordScope::Contextual(SCAN_TOTAL),
         category: KeywordKind::Misc,
     },
     KeywordSpec {
+        id: KeywordId::ScanInclusive,
         text: "scan_inclusive",
         token_kind: None,
         scope: KeywordScope::Contextual(SCAN_TOTAL_MODE),
         category: KeywordKind::Misc,
     },
     KeywordSpec {
+        id: KeywordId::ScanExclusive,
         text: "scan_exclusive",
         token_kind: None,
         scope: KeywordScope::Contextual(SCAN_TOTAL_MODE),
         category: KeywordKind::Misc,
     },
     KeywordSpec {
+        id: KeywordId::ScanOrder,
         text: "scan_order",
         token_kind: None,
         scope: KeywordScope::Contextual(SCAN_ORDER),
@@ -1262,30 +2176,35 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
     },
     // === Keywords: Logical operators ===
     KeywordSpec {
+        id: KeywordId::Aut,
         text: "aut",
         token_kind: Some(TokenKind::Aut),
         scope: KeywordScope::Contextual(OPERATOR),
         category: KeywordKind::Operator,
     },
     KeywordSpec {
+        id: KeywordId::Est,
         text: "est",
         token_kind: Some(TokenKind::Est),
         scope: KeywordScope::Contextual(OPERATOR),
         category: KeywordKind::Operator,
     },
     KeywordSpec {
+        id: KeywordId::Et,
         text: "et",
         token_kind: Some(TokenKind::Et),
         scope: KeywordScope::Contextual(OPERATOR),
         category: KeywordKind::Operator,
     },
     KeywordSpec {
+        id: KeywordId::Non,
         text: "non",
         token_kind: Some(TokenKind::Non),
         scope: KeywordScope::Contextual(OPERATOR),
         category: KeywordKind::Operator,
     },
     KeywordSpec {
+        id: KeywordId::Vel,
         text: "vel",
         token_kind: Some(TokenKind::Vel),
         scope: KeywordScope::Contextual(OPERATOR),
@@ -1293,18 +2212,21 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
     },
     // === Keywords: Objects ===
     KeywordSpec {
+        id: KeywordId::Ego,
         text: "ego",
         token_kind: Some(TokenKind::Ego),
         scope: KeywordScope::Contextual(EXPRESSION_INTRODUCER),
         category: KeywordKind::Object,
     },
     KeywordSpec {
+        id: KeywordId::Finge,
         text: "finge",
         token_kind: Some(TokenKind::Finge),
         scope: KeywordScope::Contextual(EXPRESSION_INTRODUCER),
         category: KeywordKind::Object,
     },
     KeywordSpec {
+        id: KeywordId::Implet,
         text: "implet",
         token_kind: Some(TokenKind::Implet),
         scope: KeywordScope::Contextual(GENUS_HEADER),
@@ -1312,24 +2234,28 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
     },
     // === Keywords: Output ===
     KeywordSpec {
+        id: KeywordId::Mone,
         text: "mone",
         token_kind: Some(TokenKind::Mone),
         scope: KeywordScope::Contextual(SCRIBE_STATEMENT),
         category: KeywordKind::Output,
     },
     KeywordSpec {
+        id: KeywordId::Nota,
         text: "nota",
         token_kind: Some(TokenKind::Nota),
         scope: KeywordScope::Contextual(SCRIBE_STATEMENT),
         category: KeywordKind::Output,
     },
     KeywordSpec {
+        id: KeywordId::Scribe,
         text: "scribe",
         token_kind: Some(TokenKind::Scribe),
         scope: KeywordScope::Alias { canonical: "nota" },
         category: KeywordKind::Output,
     },
     KeywordSpec {
+        id: KeywordId::Vide,
         text: "vide",
         token_kind: Some(TokenKind::Vide),
         scope: KeywordScope::Contextual(SCRIBE_STATEMENT),
@@ -1337,12 +2263,14 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
     },
     // === Keywords: Entry points ===
     KeywordSpec {
+        id: KeywordId::Argumenta,
         text: "argumenta",
         token_kind: Some(TokenKind::Argumenta),
         scope: KeywordScope::Contextual(ENTRY_FUNCTION_OR_PARAM_OR_MEMBER),
         category: KeywordKind::EntryPoint,
     },
     KeywordSpec {
+        id: KeywordId::Incipit,
         text: "incipit",
         token_kind: Some(TokenKind::Incipit),
         scope: KeywordScope::Contextual(DECLARATION_INTRODUCER),
@@ -1357,12 +2285,14 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
     // remain ordinary identifiers in declarations and expressions instead of
     // dispatching as `TokenKind::Ad` route expressions.
     KeywordSpec {
+        id: KeywordId::Responsum,
         text: "responsum",
         token_kind: None,
         scope: KeywordScope::Contextual(ANNOTATION_NAME),
         category: KeywordKind::Endpoint,
     },
     KeywordSpec {
+        id: KeywordId::Ad,
         text: "ad",
         token_kind: Some(TokenKind::Ad),
         scope: KeywordScope::Contextual(ROUTE_EXPRESSION),
@@ -1370,84 +2300,98 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
     },
     // === Keywords: Misc ===
     KeywordSpec {
+        id: KeywordId::Ab,
         text: "ab",
         token_kind: Some(TokenKind::Ab),
         scope: KeywordScope::Contextual(ITERATION_MODE),
         category: KeywordKind::Misc,
     },
     KeywordSpec {
+        id: KeywordId::De,
         text: "de",
         token_kind: Some(TokenKind::De),
         scope: KeywordScope::Contextual(PARAMETER_MODE),
         category: KeywordKind::Misc,
     },
     KeywordSpec {
+        id: KeywordId::Ex,
         text: "ex",
         token_kind: Some(TokenKind::Ex),
         scope: KeywordScope::Contextual(DECLARATION_INTRODUCER),
         category: KeywordKind::Misc,
     },
     KeywordSpec {
+        id: KeywordId::In,
         text: "in",
         token_kind: Some(TokenKind::In),
         scope: KeywordScope::Contextual(MUT_CELL),
         category: KeywordKind::Misc,
     },
     KeywordSpec {
+        id: KeywordId::Own,
         text: "own",
         token_kind: Some(TokenKind::Own),
         scope: KeywordScope::Contextual(PARAMETER_MODE),
         category: KeywordKind::Misc,
     },
     KeywordSpec {
+        id: KeywordId::Copy,
         text: "copy",
         token_kind: Some(TokenKind::Copy),
         scope: KeywordScope::Contextual(PARAMETER_MODE),
         category: KeywordKind::Misc,
     },
     KeywordSpec {
+        id: KeywordId::Axis,
         text: "axis",
         token_kind: Some(TokenKind::Axis),
         scope: KeywordScope::Contextual(PARAMETER_MODE),
         category: KeywordKind::Misc,
     },
     KeywordSpec {
+        id: KeywordId::Lege,
         text: "lege",
         token_kind: Some(TokenKind::Lege),
         scope: KeywordScope::Contextual(BUILTIN_CALL),
         category: KeywordKind::Misc,
     },
     KeywordSpec {
+        id: KeywordId::Lineam,
         text: "lineam",
         token_kind: Some(TokenKind::Lineam),
         scope: KeywordScope::Contextual(BUILTIN_CALL),
         category: KeywordKind::Misc,
     },
     KeywordSpec {
+        id: KeywordId::Omnia,
         text: "omnia",
         token_kind: Some(TokenKind::Omnia),
         scope: KeywordScope::Contextual(DECLARATION_MARKER_OR_REDUCTION_OPERATOR),
         category: KeywordKind::Misc,
     },
     KeywordSpec {
+        id: KeywordId::Gregatim,
         text: "gregatim",
         token_kind: Some(TokenKind::Gregatim),
         scope: KeywordScope::Contextual(FAC_MODIFIER),
         category: KeywordKind::Misc,
     },
     KeywordSpec {
+        id: KeywordId::Idonea,
         text: "idonea",
         token_kind: Some(TokenKind::Idonea),
         scope: KeywordScope::Contextual(FAC_MODIFIER),
         category: KeywordKind::Misc,
     },
     KeywordSpec {
+        id: KeywordId::Machina,
         text: "machina",
         token_kind: Some(TokenKind::Machina),
         scope: KeywordScope::Contextual(FAC_MODIFIER),
         category: KeywordKind::Misc,
     },
     KeywordSpec {
+        id: KeywordId::Praefixum,
         text: "praefixum",
         token_kind: Some(TokenKind::Praefixum),
         scope: KeywordScope::Contextual(EXPRESSION_INTRODUCER),
@@ -1458,24 +2402,28 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
     // as identifiers. Lowering, not keyword lookup, decides whether the use is
     // in an allowed compile-time initializer.
     KeywordSpec {
+        id: KeywordId::Insere,
         text: "insere",
         token_kind: Some(TokenKind::Insere),
         scope: KeywordScope::Contextual(EXPRESSION_INTRODUCER),
         category: KeywordKind::Misc,
     },
     KeywordSpec {
+        id: KeywordId::Scriptum,
         text: "scriptum",
         token_kind: Some(TokenKind::Scriptum),
         scope: KeywordScope::Contextual(BUILTIN_CALL),
         category: KeywordKind::Misc,
     },
     KeywordSpec {
+        id: KeywordId::Sparge,
         text: "sparge",
         token_kind: Some(TokenKind::Sparge),
         scope: KeywordScope::Contextual(SPREAD_EXPRESSION),
         category: KeywordKind::Misc,
     },
     KeywordSpec {
+        id: KeywordId::Ut,
         text: "ut",
         token_kind: Some(TokenKind::Ut),
         scope: KeywordScope::Contextual(ALIAS_MARKER),
@@ -1485,6 +2433,7 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
     // (`x ↦ u32 via hex`) and is also claimed by reduction/scan heads. The
     // owner list keeps these uses contextual instead of reserving the word.
     KeywordSpec {
+        id: KeywordId::Via,
         text: "via",
         token_kind: Some(TokenKind::Via),
         scope: KeywordScope::Contextual(CONVERSION_HINT_REDUCTION_SCAN_HEAD),
@@ -1492,6 +2441,7 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
     },
     // === Keywords: Ranges ===
     KeywordSpec {
+        id: KeywordId::Ante,
         text: "ante",
         token_kind: Some(TokenKind::Ante),
         scope: KeywordScope::Contextual(RANGE_OPERATOR),
@@ -1501,6 +2451,7 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
     // parser claims it only in range-operator position, to emit the migration
     // diagnostic; everywhere else the spelling is an ordinary identifier.
     KeywordSpec {
+        id: KeywordId::Before,
         text: "before",
         token_kind: None,
         scope: KeywordScope::Contextual(RETIRED_RANGE_OPERATOR),
@@ -1510,6 +2461,7 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
     // parser claims it only in operator position, to emit the migration
     // diagnostic; everywhere else the spelling is an ordinary identifier.
     KeywordSpec {
+        id: KeywordId::Inter,
         text: "inter",
         token_kind: None,
         scope: KeywordScope::Contextual(RETIRED_MEMBERSHIP),
@@ -1519,12 +2471,14 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
     // parser claims it only in operator position, to emit the migration
     // diagnostic; everywhere else the spelling is an ordinary identifier.
     KeywordSpec {
+        id: KeywordId::Intra,
         text: "intra",
         token_kind: None,
         scope: KeywordScope::Contextual(RETIRED_MEMBERSHIP),
         category: KeywordKind::Range,
     },
     KeywordSpec {
+        id: KeywordId::Per,
         text: "per",
         token_kind: Some(TokenKind::Per),
         scope: KeywordScope::Contextual(RANGE_OPERATOR),
@@ -1534,12 +2488,14 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
     // parser claims it only in range-operator position, to emit the migration
     // diagnostic; everywhere else the spelling is an ordinary identifier.
     KeywordSpec {
+        id: KeywordId::Until,
         text: "until",
         token_kind: None,
         scope: KeywordScope::Contextual(RETIRED_RANGE_OPERATOR),
         category: KeywordKind::Range,
     },
     KeywordSpec {
+        id: KeywordId::Usque,
         text: "usque",
         token_kind: Some(TokenKind::Usque),
         scope: KeywordScope::Contextual(RANGE_OPERATOR),
@@ -1547,96 +2503,112 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
     },
     // === Keywords: Testing ===
     KeywordSpec {
+        id: KeywordId::Erratur,
         text: "erratur",
         token_kind: Some(TokenKind::Erratur),
         scope: KeywordScope::TestOwned,
         category: KeywordKind::Testing,
     },
     KeywordSpec {
+        id: KeywordId::Fragilis,
         text: "fragilis",
         token_kind: Some(TokenKind::Fragilis),
         scope: KeywordScope::TestOwned,
         category: KeywordKind::Testing,
     },
     KeywordSpec {
+        id: KeywordId::Futurum,
         text: "futurum",
         token_kind: Some(TokenKind::Futurum),
         scope: KeywordScope::TestOwned,
         category: KeywordKind::Testing,
     },
     KeywordSpec {
+        id: KeywordId::Metior,
         text: "metior",
         token_kind: Some(TokenKind::Metior),
         scope: KeywordScope::Contextual(TEST_ANNOTATION_NAME),
         category: KeywordKind::Testing,
     },
     KeywordSpec {
+        id: KeywordId::Omitte,
         text: "omitte",
         token_kind: Some(TokenKind::Omitte),
         scope: KeywordScope::Contextual(TEST_ANNOTATION_NAME),
         category: KeywordKind::Testing,
     },
     KeywordSpec {
+        id: KeywordId::Postpara,
         text: "postpara",
         token_kind: Some(TokenKind::Postpara),
         scope: KeywordScope::TestOwned,
         category: KeywordKind::Testing,
     },
     KeywordSpec {
+        id: KeywordId::Postparabit,
         text: "postparabit",
         token_kind: Some(TokenKind::Postparabit),
         scope: KeywordScope::TestOwned,
         category: KeywordKind::Testing,
     },
     KeywordSpec {
+        id: KeywordId::Praepara,
         text: "praepara",
         token_kind: Some(TokenKind::Praepara),
         scope: KeywordScope::TestOwned,
         category: KeywordKind::Testing,
     },
     KeywordSpec {
+        id: KeywordId::Praeparabit,
         text: "praeparabit",
         token_kind: Some(TokenKind::Praeparabit),
         scope: KeywordScope::TestOwned,
         category: KeywordKind::Testing,
     },
     KeywordSpec {
+        id: KeywordId::Proba,
         text: "proba",
         token_kind: Some(TokenKind::Proba),
         scope: KeywordScope::TestOwned,
         category: KeywordKind::Testing,
     },
     KeywordSpec {
+        id: KeywordId::Probandum,
         text: "probandum",
         token_kind: Some(TokenKind::Probandum),
         scope: KeywordScope::TestOwned,
         category: KeywordKind::Testing,
     },
     KeywordSpec {
+        id: KeywordId::Repete,
         text: "repete",
         token_kind: Some(TokenKind::Repete),
         scope: KeywordScope::TestOwned,
         category: KeywordKind::Testing,
     },
     KeywordSpec {
+        id: KeywordId::Solum,
         text: "solum",
         token_kind: Some(TokenKind::Solum),
         scope: KeywordScope::Contextual(TEST_ANNOTATION_NAME),
         category: KeywordKind::Testing,
     },
     KeywordSpec {
+        id: KeywordId::SolumIn,
         text: "solum_in",
         token_kind: Some(TokenKind::SolumIn),
         scope: KeywordScope::TestOwned,
         category: KeywordKind::Testing,
     },
     KeywordSpec {
+        id: KeywordId::Tag,
         text: "tag",
         token_kind: Some(TokenKind::Tag),
         scope: KeywordScope::Contextual(TEST_ANNOTATION_NAME),
         category: KeywordKind::Testing,
     },
     KeywordSpec {
+        id: KeywordId::Temporis,
         text: "temporis",
         token_kind: Some(TokenKind::Temporis),
         scope: KeywordScope::TestOwned,
@@ -1646,6 +2618,7 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
     // prefix-predicate keyword identity.
     // === Keywords: Annotation ===
     KeywordSpec {
+        id: KeywordId::Brevis,
         text: "brevis",
         token_kind: Some(TokenKind::Brevis),
         scope: KeywordScope::Contextual(ANNOTATION_MODIFIER),
@@ -1657,6 +2630,7 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
     // the canonical `annotatio` family, and annotation-owned status seals the
     // Latin spelling out of translated readers (`wrong_locale_annotation`).
     KeywordSpec {
+        id: KeywordId::Annotatio,
         text: "annotatio",
         token_kind: None,
         scope: KeywordScope::Contextual(ANNOTATION_NAME),
@@ -1667,18 +2641,21 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
     // and normalized to the canonical family; annotation ownership seals the
     // Latin spelling out of translated readers.
     KeywordSpec {
+        id: KeywordId::Versio,
         text: "versio",
         token_kind: None,
         scope: KeywordScope::Contextual(ANNOTATION_NAME),
         category: KeywordKind::Annotation,
     },
     KeywordSpec {
+        id: KeywordId::Imperia,
         text: "imperia",
         token_kind: None,
         scope: KeywordScope::Contextual(ANNOTATION_NAME),
         category: KeywordKind::Annotation,
     },
     KeywordSpec {
+        id: KeywordId::Cli,
         text: "cli",
         token_kind: Some(TokenKind::Cli),
         scope: KeywordScope::Annotation,
@@ -1690,36 +2667,42 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
     // reader packs can carry the localized emit surface (en: `shared`)
     // and re-emission projects it back through `contextual_keyword`.
     KeywordSpec {
+        id: KeywordId::Commune,
         text: "commune",
         token_kind: None,
         scope: KeywordScope::Contextual(ANNOTATION_NAME),
         category: KeywordKind::Annotation,
     },
     KeywordSpec {
+        id: KeywordId::Cursor,
         text: "cursor",
         token_kind: Some(TokenKind::Cursor),
         scope: KeywordScope::Annotation,
         category: KeywordKind::Annotation,
     },
     KeywordSpec {
+        id: KeywordId::Descriptio,
         text: "descriptio",
         token_kind: Some(TokenKind::Descriptio),
         scope: KeywordScope::Contextual(ANNOTATION_MODIFIER),
         category: KeywordKind::Annotation,
     },
     KeywordSpec {
+        id: KeywordId::Futura,
         text: "futura",
         token_kind: Some(TokenKind::Futura),
         scope: KeywordScope::Annotation,
         category: KeywordKind::Annotation,
     },
     KeywordSpec {
+        id: KeywordId::Imperium,
         text: "imperium",
         token_kind: Some(TokenKind::Imperium),
         scope: KeywordScope::Annotation,
         category: KeywordKind::Annotation,
     },
     KeywordSpec {
+        id: KeywordId::Longum,
         text: "longum",
         token_kind: Some(TokenKind::Longum),
         scope: KeywordScope::Contextual(ANNOTATION_MODIFIER),
@@ -1729,36 +2712,42 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
     // kernel head's signature mode slot, so `relaxed` and `unsafe` stay
     // ordinary identifiers everywhere else.
     KeywordSpec {
+        id: KeywordId::Laxus,
         text: "laxus",
         token_kind: Some(TokenKind::Laxus),
         scope: KeywordScope::Contextual(ANNOTATION_MODIFIER_OR_KERNEL_MODE),
         category: KeywordKind::Annotation,
     },
     KeywordSpec {
+        id: KeywordId::Intutus,
         text: "intutus",
         token_kind: Some(TokenKind::Intutus),
         scope: KeywordScope::Contextual(ANNOTATION_MODIFIER_OR_KERNEL_MODE),
         category: KeywordKind::Annotation,
     },
     KeywordSpec {
+        id: KeywordId::Lane,
         text: "lane",
         token_kind: Some(TokenKind::Lane),
         scope: KeywordScope::Contextual(ANNOTATION_MODIFIER),
         category: KeywordKind::Annotation,
     },
     KeywordSpec {
+        id: KeywordId::Operandus,
         text: "operandus",
         token_kind: Some(TokenKind::Operandus),
         scope: KeywordScope::Annotation,
         category: KeywordKind::Annotation,
     },
     KeywordSpec {
+        id: KeywordId::Optio,
         text: "optio",
         token_kind: Some(TokenKind::Optio),
         scope: KeywordScope::Annotation,
         category: KeywordKind::Annotation,
     },
     KeywordSpec {
+        id: KeywordId::Ubique,
         text: "ubique",
         token_kind: Some(TokenKind::Ubique),
         scope: KeywordScope::Contextual(ANNOTATION_MODIFIER),
@@ -1768,6 +2757,7 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
     // identifiers after `@`. Registered so packs can re-spell them (en: kernel,
     // …) while HIR keeps Latin family ids.
     KeywordSpec {
+        id: KeywordId::Conversion,
         text: "conversion",
         token_kind: Some(TokenKind::Conversio),
         scope: KeywordScope::Alias {
@@ -1776,6 +2766,7 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
         category: KeywordKind::Annotation,
     },
     KeywordSpec {
+        id: KeywordId::Conversio,
         text: "conversio",
         token_kind: Some(TokenKind::Conversio),
         scope: KeywordScope::Annotation,
@@ -1785,36 +2776,42 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
     // heads. The parser distinguishes a head by the following declaration
     // name; the registry only exposes the two possible owners.
     KeywordSpec {
+        id: KeywordId::Nucleum,
         text: "nucleum",
         token_kind: Some(TokenKind::Nucleum),
         scope: KeywordScope::Contextual(NUCLEUM_HEAD),
         category: KeywordKind::Annotation,
     },
     KeywordSpec {
+        id: KeywordId::Fragment,
         text: "fragment",
         token_kind: Some(TokenKind::Fragment),
         scope: KeywordScope::Contextual(ANNOTATION_NAME_OR_KERNEL_MODE),
         category: KeywordKind::Annotation,
     },
     KeywordSpec {
+        id: KeywordId::Nondum,
         text: "nondum",
         token_kind: Some(TokenKind::Nondum),
         scope: KeywordScope::Annotation,
         category: KeywordKind::Annotation,
     },
     KeywordSpec {
+        id: KeywordId::Verte,
         text: "verte",
         token_kind: Some(TokenKind::Verte),
         scope: KeywordScope::Annotation,
         category: KeywordKind::Annotation,
     },
     KeywordSpec {
+        id: KeywordId::Nomen,
         text: "nomen",
         token_kind: Some(TokenKind::Nomen),
         scope: KeywordScope::Contextual(ANNOTATION_MODIFIER),
         category: KeywordKind::Annotation,
     },
     KeywordSpec {
+        id: KeywordId::Radix,
         text: "radix",
         token_kind: Some(TokenKind::Radix),
         scope: KeywordScope::Annotation,
@@ -1888,6 +2885,12 @@ fn keyword_by_kind() -> &'static FxHashMap<mem::Discriminant<TokenKind>, &'stati
 #[must_use]
 pub fn lookup_keyword_spec(text: &str) -> Option<&'static KeywordSpec> {
     keyword_by_text().get(text).copied()
+}
+
+/// Look up immutable registry metadata for a typed [`KeywordId`] in O(1) time.
+#[must_use]
+pub const fn lookup_keyword_spec_by_id(id: KeywordId) -> &'static KeywordSpec {
+    &KEYWORD_SPECS[id as usize]
 }
 
 /// Return a cloned keyword token identity for an exact Latin registry spelling.

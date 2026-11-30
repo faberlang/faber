@@ -25,8 +25,8 @@ impl KeywordSurface for LatinSurface {
         }
     }
 
-    fn contextual_keyword(&self, key: &'static str) -> &'static str {
-        key
+    fn contextual_keyword(&self, id: radix_lexer::KeywordId) -> &'static str {
+        id.canonical_key()
     }
 
     fn type_surface(&self, _kind: TypeBindingKind) -> &'static str {
@@ -46,7 +46,8 @@ impl KeywordSurface for EnSurface {
         }
     }
 
-    fn contextual_keyword(&self, key: &'static str) -> &'static str {
+    fn contextual_keyword(&self, id: radix_lexer::KeywordId) -> &'static str {
+        let key = id.canonical_key();
         match key {
             "fac" => "do",
             "omnia" => "all",

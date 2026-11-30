@@ -1846,7 +1846,7 @@ impl FunctionLower<'_, '_> {
         let [MirOperand::Constant(MirConstant::String(symbol))] = call.args.as_slice() else {
             return Err(Decline::new("sermo route operand"));
         };
-        let text = radix_lexer::textus_literal::decode_textus_literal(
+        let text = radix_lexer::string_literal::decode_textus_literal(
             self.state.input.interner.resolve(*symbol),
         );
         let handler = self.state.input.structs.handler_targets.get(&text).copied();

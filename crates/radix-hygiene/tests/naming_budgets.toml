@@ -4,8 +4,8 @@ mixed_pair_identifiers = 129
 mixed_pair_identifiers_public_floor = 110
 # The LLVM runtime carries the byte-identical Magnus twin, including its pre-existing `signum`
 # declaration; that adds one rowless-Latin identifier to the repository-wide Rust scan.
-rowless_latin_identifiers = 237
-rowless_latin_identifiers_public_floor = 218
+rowless_latin_identifiers = 236
+rowless_latin_identifiers_public_floor = 217
 en_message_strings = 0
 # Rust-built lexer/parser message text (catalog_syntax.rs, NAMING R3.4) is held
 # to the same rule: no hard-coded la spelling in user-visible strings.
@@ -19,8 +19,8 @@ en_explain_strings = 0
 # Zone crates (`crates/*` excluding `radix-lexer`) outside allowlisted
 # boundary/spec files (`locale.rs`, `registry.rs`, `types.rs`, `catalog*.rs`,
 # `faults.rs`).
-zone_latin_string_literals = 2751
-zone_latin_string_literals_public = 1574
+zone_latin_string_literals = 2428
+zone_latin_string_literals_public = 1251
 # Seam 2: production `pub enum` definitions across English Zone crates
 # (`crates/*` excluding `radix-lexer`) whose variants mix Latin and English
 # construct spellings.

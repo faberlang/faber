@@ -2,7 +2,7 @@
 //! Proves: compact and spaced hex forms decode correctly; invalid
 //! characters and odd digit counts are rejected.
 
-use crate::octeti_literal::{OctetiLiteralError, decode_hex_bytes};
+use crate::byte_literal::{OctetiLiteralError, decode_hex_bytes};
 
 #[test]
 fn decode_compact_hex_multiple_bytes() {

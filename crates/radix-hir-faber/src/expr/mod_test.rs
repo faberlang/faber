@@ -26,7 +26,7 @@ impl KeywordSurface for ExprTestSurface {
             TokenKind::Vel => "vel",
             TokenKind::Via => "via",
             TokenKind::Cape => "cape",
-            TokenKind::Trap => "capta",
+            TokenKind::Capta => "capta",
             TokenKind::Finge => "finge",
             TokenKind::Sparge => "sparge",
             TokenKind::Adfirma => "adfirma",

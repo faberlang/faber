@@ -2385,7 +2385,7 @@ pub fn sermo_opened_routes_in(
                     continue;
                 };
                 let route =
-                    radix_lexer::textus_literal::decode_textus_literal(interner.resolve(*symbol));
+                    radix_lexer::string_literal::decode_textus_literal(interner.resolve(*symbol));
                 if seen.insert(route.clone()) {
                     routes.push(route);
                 }

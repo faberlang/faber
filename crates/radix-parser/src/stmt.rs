@@ -181,7 +181,7 @@ impl Parser {
     fn missing_block_error(&self) -> ParseError {
         ParseError::structured(ParseErrorKind::BlockAbsent, self.current_span())
             .with_arg("block", "{ ... }")
-            .with_arg("ergo", self.keyword_surface("ergo"))
+            .with_arg("ergo", self.keyword_surface(radix_lexer::KeywordId::Ergo))
             .with_arg("issue", "block_absent")
     }
 
@@ -229,7 +229,7 @@ impl Parser {
         // Lane identity remains locale-aware; semantic lowering owns its meaning.
         let thread = if matches!(
             self.peek().kind,
-            TokenKind::Ident(sym) if self.keyword_claim_key(sym) == Some("filum")
+            TokenKind::Ident(sym) if self.keyword_claim_id(sym) == Some(radix_lexer::KeywordId::Filum)
         ) {
             self.advance();
             Some(self.parse_filum_lane_directive()?)
@@ -268,7 +268,7 @@ impl Parser {
             return Err(
                 ParseError::structured(ParseErrorKind::BlockAbsent, self.current_span())
                     .with_arg("block", "{ ... }")
-                    .with_arg("ergo", self.keyword_surface("ergo"))
+                    .with_arg("ergo", self.keyword_surface(radix_lexer::KeywordId::Ergo))
                     .with_arg("issue", "itera_binder_type_before_name")
                     .with_arg("type", self.interner.resolve(type_ident.name).to_owned())
                     .with_arg("binder", self.interner.resolve(name_sym).to_owned()),
@@ -326,7 +326,7 @@ impl Parser {
                     IteraMode::Ab
                 } else if self.eat_keyword_ident(TokenKind::Ex) {
                     IteraMode::Ex
-                } else if self.eat_identifier_text("ab") {
+                } else if self.eat_identifier_text(radix_lexer::KeywordId::Ab) {
                     IteraMode::Ab
                 } else if self.check_keyword_ident(TokenKind::De) {
                     return Err(ParseError::structured(
@@ -353,7 +353,7 @@ impl Parser {
                     self.parse_itera_source()?
                 };
                 let mut sources = vec![first_source];
-                while self.eat_identifier_text("cum") {
+                while self.eat_identifier_text(radix_lexer::KeywordId::Cum) {
                     let source = if self.check_keyword_ident(TokenKind::Ante)
                         || self.check_keyword_ident(TokenKind::Usque)
                     {
@@ -443,7 +443,8 @@ impl Parser {
             }
             let mutability = self.parse_binder_mutability()?;
             let mutability = if matches!(mutability, AstMutability::Immutable)
-                && self.keyword_surface("sit") != "sit"
+                && self.keyword_surface(radix_lexer::KeywordId::Sit)
+                    != radix_lexer::KeywordId::Sit.canonical_key()
                 && self.eat_keyword_ident(TokenKind::Varia)
             {
                 AstMutability::Mutable
@@ -485,7 +486,7 @@ impl Parser {
                     };
                     tails.push(tail);
                     group.push(binding);
-                    if !self.eat_identifier_text("cum") {
+                    if !self.eat_identifier_text(radix_lexer::KeywordId::Cum) {
                         break;
                     }
                 }
@@ -506,7 +507,7 @@ impl Parser {
         {
             return Err(Self::name_hole_writable_error(
                 span,
-                &self.keyword_surface("varia"),
+                &self.keyword_surface(radix_lexer::KeywordId::Varia),
             ));
         }
         Ok(LoopBinders {
@@ -686,7 +687,7 @@ impl Parser {
             matches!(self.peek_at(1).kind, TokenKind::Ident(_) | TokenKind::Tag);
         let subject_follows = if !next_is_subject_word {
             false
-        } else if self.is_keyword_key_at(1, "cum") {
+        } else if self.is_keyword_key_at(1, radix_lexer::KeywordId::Cum) {
             // `discerne omnia cum other` matches subjects `omnia` and `other`, whereas
             // `discerne omnia cum { ... }`, `discerne omnia cum.x { ... }`,
             // `discerne omnia cum, b { ... }`, and `discerne omnia cum cum other { ... }`
@@ -694,7 +695,7 @@ impl Parser {
             matches!(
                 self.peek_at(2).kind,
                 TokenKind::LBrace | TokenKind::Dot | TokenKind::Comma
-            ) || (self.is_keyword_key_at(2, "cum")
+            ) || (self.is_keyword_key_at(2, radix_lexer::KeywordId::Cum)
                 && matches!(self.peek_at(3).kind, TokenKind::Ident(_) | TokenKind::Tag))
         } else {
             true
@@ -714,7 +715,7 @@ impl Parser {
         let mut comma_reported = false;
         loop {
             subjects.push(self.parse_discerne_subject()?);
-            if self.eat_identifier_text("cum") {
+            if self.eat_identifier_text(radix_lexer::KeywordId::Cum) {
                 continue;
             }
             if self.eat(&TokenKind::Comma) {
@@ -748,7 +749,7 @@ impl Parser {
             let path = self.parse_subject_path()?;
             if self.check(&TokenKind::LBrace)
                 || self.check(&TokenKind::Comma)
-                || self.is_keyword_key("cum")
+                || self.is_keyword_key(radix_lexer::KeywordId::Cum)
             {
                 return Ok(path);
             }
@@ -768,7 +769,7 @@ impl Parser {
         matches!(self.peek().kind, TokenKind::Ident(_) | TokenKind::Tag)
             && !self.check_keyword_ident(TokenKind::Verum)
             && !self.check_keyword_ident(TokenKind::Falsum)
-            && !self.check_keyword_ident(TokenKind::Nihil)
+            && !self.check_keyword_ident(TokenKind::Nulla)
     }
 
     /// Parse `ident ('.' ident)*` into the expression kinds the expression
@@ -953,7 +954,7 @@ impl Parser {
         if !self.raw_newline_before_next_word()
             && matches!(
                 self.peek().kind,
-                TokenKind::Ident(sym) if self.keyword_claim_key(sym) == Some("filum")
+                TokenKind::Ident(sym) if self.keyword_claim_id(sym) == Some(radix_lexer::KeywordId::Filum)
             )
         {
             self.advance();
@@ -1073,7 +1074,7 @@ impl Parser {
         // Guard: only consume `si` when it directly follows the value
         // expression — no intervening newline trivia. A newline before
         // `si` means it is a new statement, not this statement's guard.
-        if self.peek_raw_keyword_is("si") {
+        if self.peek_raw_keyword_is(radix_lexer::KeywordId::Si) {
             self.advance();
             let guard = self.parse_expression()?;
             let inner_span = start.merge(value.span);
@@ -1129,7 +1130,7 @@ impl Parser {
 
         // Guard: only consume `si` when it directly follows the value
         // expression — no intervening newline trivia.
-        if self.peek_raw_keyword_is("si") {
+        if self.peek_raw_keyword_is(radix_lexer::KeywordId::Si) {
             self.advance();
             let guard = self.parse_expression()?;
             let inner_span = start.merge(value.span);
@@ -1305,7 +1306,12 @@ impl Parser {
             return Err(self.expected_issue_with_keywords(
                 "expected_scribe_keyword",
                 self.current_span(),
-                &["scribe", "vide", "mone", "nota"],
+                &[
+                    radix_lexer::KeywordId::Scribe,
+                    radix_lexer::KeywordId::Vide,
+                    radix_lexer::KeywordId::Mone,
+                    radix_lexer::KeywordId::Nota,
+                ],
             ));
         };
 
@@ -1313,7 +1319,12 @@ impl Parser {
             return Err(self.expected_issue_with_keywords(
                 "expected_scribe_keyword",
                 token.span,
-                &["scribe", "vide", "mone", "nota"],
+                &[
+                    radix_lexer::KeywordId::Scribe,
+                    radix_lexer::KeywordId::Vide,
+                    radix_lexer::KeywordId::Mone,
+                    radix_lexer::KeywordId::Nota,
+                ],
             ));
         };
         let word = Ident {
@@ -1354,7 +1365,7 @@ impl Parser {
             return Err(self.expected_issue_with_keywords(
                 "expected_incipit_keyword",
                 self.current_span(),
-                &["incipit"],
+                &[radix_lexer::KeywordId::Incipit],
             ));
         };
 
@@ -1593,8 +1604,8 @@ impl Parser {
             _ => {
                 let expected = format!(
                     "'{}' or '{}'",
-                    self.keyword_surface("sit"),
-                    self.keyword_surface("varia")
+                    self.keyword_surface(radix_lexer::KeywordId::Sit),
+                    self.keyword_surface(radix_lexer::KeywordId::Varia)
                 );
                 return Err(self
                     .expected_statement_error("mutability_marker")

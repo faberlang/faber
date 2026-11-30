@@ -12,8 +12,8 @@ impl KeywordSurface for EnSurface<'_> {
         self.0.keyword(kind)
     }
 
-    fn contextual_keyword(&self, latin_key: &'static str) -> &str {
-        self.0.contextual_keyword(latin_key)
+    fn contextual_keyword(&self, id: radix_lexer::KeywordId) -> &str {
+        self.0.contextual_keyword(id)
     }
 
     fn preserve_template_application_sugar(&self) -> bool {

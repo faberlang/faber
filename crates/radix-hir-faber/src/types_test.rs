@@ -58,7 +58,7 @@ impl KeywordSurface for LatinSurface {
             TokenKind::Custodi => "custodi",
             TokenKind::Varia => "varia",
             TokenKind::Itera => "itera",
-            TokenKind::Nihil => "nihil",
+            TokenKind::Nulla => "nihil",
             TokenKind::Non => "non",
             TokenKind::Est => "est",
             TokenKind::Sponte => "sponte",
@@ -219,7 +219,8 @@ impl KeywordSurface for ProbeSurface {
         "kw"
     }
 
-    fn contextual_keyword(&self, latin_key: &'static str) -> &str {
+    fn contextual_keyword(&self, id: radix_lexer::KeywordId) -> &str {
+        let latin_key = id.canonical_key();
         match latin_key {
             "vacua" => "VACUA_MARKER",
             key => key,

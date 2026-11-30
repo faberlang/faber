@@ -273,7 +273,7 @@ impl super::FaberCodegen<'_> {
 
             Type::ModularWord(width) => format!(
                 "{}<{}>",
-                surface.contextual_keyword("modulus"),
+                surface.contextual_keyword(radix_lexer::KeywordId::Modulus),
                 width.faber_marker()
             ),
 
@@ -429,7 +429,9 @@ impl super::FaberCodegen<'_> {
             Type::InferUnion(_) => "∪".to_owned(),
             Type::MarkerHole { family, .. } => {
                 let head = match family {
-                    MarkerFamily::Modulus => surface.contextual_keyword("modulus"),
+                    MarkerFamily::Modulus => {
+                        surface.contextual_keyword(radix_lexer::KeywordId::Modulus)
+                    }
                     MarkerFamily::Saturatus => {
                         surface.type_surface(TypeBindingKind::SaturatingWord)
                     }
@@ -445,7 +447,10 @@ impl super::FaberCodegen<'_> {
                     .map(|member| self.type_to_faber(*member, names, surface))
                     .collect::<Vec<_>>()
                     .join(", ");
-                format!("{}<{members}>", surface.contextual_keyword("iuncta"))
+                format!(
+                    "{}<{members}>",
+                    surface.contextual_keyword(radix_lexer::KeywordId::Iuncta)
+                )
             }
             Type::Union(members) => self.format_union_type(members, names, surface),
             Type::Intersection(members) => members
@@ -1465,7 +1470,7 @@ impl super::FaberCodegen<'_> {
                 let rendered = self.labeled_iuncta_children(form, members.len(), names, surface)?;
                 Ok(format!(
                     "{}<{}>",
-                    surface.contextual_keyword("iuncta"),
+                    surface.contextual_keyword(radix_lexer::KeywordId::Iuncta),
                     rendered.join(", ")
                 ))
             }
@@ -1821,7 +1826,9 @@ impl super::FaberCodegen<'_> {
     ) -> String {
         let head = match policy {
             radix_types::IntPolicy::Trapping => surface.type_surface(TypeBindingKind::TrappingWord),
-            radix_types::IntPolicy::Wrapping => surface.contextual_keyword("modulus"),
+            radix_types::IntPolicy::Wrapping => {
+                surface.contextual_keyword(radix_lexer::KeywordId::Modulus)
+            }
             radix_types::IntPolicy::Saturating => {
                 surface.type_surface(TypeBindingKind::SaturatingWord)
             }

@@ -145,7 +145,7 @@ impl crate::FaberCodegen<'_> {
         self.write_apud_coordinates(coordinates, env.surface, writer);
         if let Some(group) = group {
             writer.write(" ");
-            writer.write(env.surface.contextual_keyword("pro"));
+            writer.write(env.surface.contextual_keyword(radix_lexer::KeywordId::Pro));
             writer.write(" ");
             self.write_expr_prec_env(group, 12, env, writer);
         }
@@ -169,7 +169,7 @@ impl crate::FaberCodegen<'_> {
         }
         if let Some(identity) = identity {
             writer.write(" ");
-            writer.write(env.surface.contextual_keyword("vel"));
+            writer.write(env.surface.contextual_keyword(radix_lexer::KeywordId::Vel));
             // A grouped extremum's fill was authored as `coalesce each`.
             if self
                 .presentation
@@ -177,7 +177,10 @@ impl crate::FaberCodegen<'_> {
                 .has_flag(expr.id, ExprWitnessFlags::COALESCE_EACH)
             {
                 writer.write(" ");
-                writer.write(env.surface.contextual_keyword("singula"));
+                writer.write(
+                    env.surface
+                        .contextual_keyword(radix_lexer::KeywordId::Singula),
+                );
             }
             writer.write(" ");
             self.write_expr_env(identity, env, writer);
@@ -274,13 +277,17 @@ impl crate::FaberCodegen<'_> {
             writer.write(glyph);
             return;
         }
-        writer.write(surface.contextual_keyword("reducta"));
+        writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Reducta));
         writer.write(" ");
         writer.write(surface.keyword(TokenKind::Via));
         writer.write(" ");
         match op {
             HirReductionOp::Param(sym) => writer.write(self.interner.resolve(sym)),
-            _ => writer.write(surface.contextual_keyword(op.keyword_key())),
+            _ => {
+                if let Some(id) = op.keyword_id() {
+                    writer.write(surface.contextual_keyword(id));
+                }
+            }
         }
     }
 
@@ -326,19 +333,26 @@ impl crate::FaberCodegen<'_> {
             return;
         };
         let conversion = self.find_scan_binder_conversion(expr.id, body);
-        writer.write(env.surface.contextual_keyword("scan"));
+        writer.write(env.surface.contextual_keyword(radix_lexer::KeywordId::Scan));
         writer.write(" ");
         writer.write(env.surface.keyword(TokenKind::Via));
         writer.write(" ");
         match op {
             HirReductionOp::Param(sym) => writer.write(self.interner.resolve(*sym)),
-            _ => writer.write(env.surface.contextual_keyword(op.keyword_key())),
+            _ => {
+                if let Some(id) = op.keyword_id() {
+                    writer.write(env.surface.contextual_keyword(id));
+                }
+            }
         }
         if !matches!(total, HirScanTotal::Inclusive) {
             writer.write(" ");
-            writer.write(env.surface.contextual_keyword("scan_total"));
+            writer.write(
+                env.surface
+                    .contextual_keyword(radix_lexer::KeywordId::ScanTotal),
+            );
             writer.write(" ");
-            writer.write(env.surface.contextual_keyword(total.keyword_key()));
+            writer.write(env.surface.contextual_keyword(total.keyword_id()));
         }
         writer.write(" ");
         writer.write(env.surface.keyword(TokenKind::Ex));
@@ -347,14 +361,19 @@ impl crate::FaberCodegen<'_> {
         self.write_apud_coordinates(coordinates, env.surface, writer);
         if let Some(group) = group {
             writer.write(" ");
-            writer.write(env.surface.contextual_keyword("pro"));
+            writer.write(env.surface.contextual_keyword(radix_lexer::KeywordId::Pro));
             writer.write(" ");
             self.write_expr_prec_env(group, 12, env, writer);
         }
         writer.write(" ");
-        writer.write(env.surface.contextual_keyword("scan_order"));
+        writer.write(
+            env.surface
+                .contextual_keyword(radix_lexer::KeywordId::ScanOrder),
+        );
         writer.write(" ");
-        writer.write(env.surface.contextual_keyword(order.keyword_key()));
+        if let Some(id) = order.keyword_id() {
+            writer.write(env.surface.contextual_keyword(id));
+        }
         // The grammar requires `thread lane` on every scan, so the clause is unconditional.
         self.write_thread_clause(true, env.surface, writer);
         writer.write(" ");
@@ -462,13 +481,20 @@ impl crate::FaberCodegen<'_> {
         else {
             return;
         };
-        writer.write(env.surface.contextual_keyword("ordinata"));
+        writer.write(
+            env.surface
+                .contextual_keyword(radix_lexer::KeywordId::Ordinata),
+        );
         writer.write(" ");
         writer.write(env.surface.keyword(TokenKind::Via));
         writer.write(" ");
         match direction {
             HirSortDirection::Param(sym) => writer.write(self.interner.resolve(*sym)),
-            _ => writer.write(env.surface.contextual_keyword(direction.keyword_key())),
+            _ => {
+                if let Some(id) = direction.keyword_id() {
+                    writer.write(env.surface.contextual_keyword(id));
+                }
+            }
         }
         writer.write(" ");
         writer.write(env.surface.keyword(match source_mode {
@@ -709,7 +735,10 @@ impl crate::FaberCodegen<'_> {
             return;
         };
 
-        writer.write(env.surface.contextual_keyword("reducta"));
+        writer.write(
+            env.surface
+                .contextual_keyword(radix_lexer::KeywordId::Reducta),
+        );
         writer.write(" ");
         for (index, level) in collected.iter().enumerate() {
             if index > 0 {
@@ -725,7 +754,7 @@ impl crate::FaberCodegen<'_> {
         self.write_apud_coordinates(&coordinates, env.surface, writer);
 
         writer.write(" ");
-        writer.write(env.surface.contextual_keyword("fer"));
+        writer.write(env.surface.contextual_keyword(radix_lexer::KeywordId::Fer));
         writer.write(" ");
         self.write_expr_env(spec.init, env, writer);
         writer.write(" ");
@@ -786,7 +815,7 @@ impl crate::FaberCodegen<'_> {
                 for (index, item) in sources.iter().enumerate() {
                     if index > 0 {
                         writer.write(" ");
-                        writer.write(env.surface.contextual_keyword("cum"));
+                        writer.write(env.surface.contextual_keyword(radix_lexer::KeywordId::Cum));
                         writer.write(" ");
                     }
                     self.write_expr_env(item, env, writer);
@@ -797,7 +826,7 @@ impl crate::FaberCodegen<'_> {
                     if index > 0 {
                         writer.write(", ");
                     }
-                    writer.write(env.surface.contextual_keyword("ab"));
+                    writer.write(env.surface.contextual_keyword(radix_lexer::KeywordId::Ab));
                     writer.write(" ");
                     self.write_expr_env(range, env, writer);
                 }
@@ -818,7 +847,10 @@ impl crate::FaberCodegen<'_> {
                 self.write_destructure_pattern(pattern, surface, writer);
             }
             CarriedLevelBinder::Lockstep(bindings) => {
-                let sep = format!(" {} ", surface.contextual_keyword("cum"));
+                let sep = format!(
+                    " {} ",
+                    surface.contextual_keyword(radix_lexer::KeywordId::Cum)
+                );
                 self.write_separated_binders(bindings, &sep, writer);
             }
             CarriedLevelBinder::Ranges(bindings) => {

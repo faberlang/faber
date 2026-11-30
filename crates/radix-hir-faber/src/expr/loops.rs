@@ -20,7 +20,11 @@ use radix_types::TypeId;
 
 /// Localized loop-binder keyword (`sit` / `varia`) for single-word binder slots.
 pub(super) fn loop_binder_keyword(mutable: bool, surface: &impl KeywordSurface) -> &str {
-    surface.contextual_keyword(if mutable { "varia" } else { "sit" })
+    surface.contextual_keyword(if mutable {
+        radix_lexer::KeywordId::Varia
+    } else {
+        radix_lexer::KeywordId::Sit
+    })
 }
 
 /// Emit immutable or mutable loop-binder markers in the selected reader surface.
@@ -33,14 +37,14 @@ pub(super) fn write_loop_binder_marker(
     surface: &impl KeywordSurface,
 ) {
     if mutable {
-        let immutable = surface.contextual_keyword("sit");
-        if immutable != "sit" {
+        let immutable = surface.contextual_keyword(radix_lexer::KeywordId::Sit);
+        if immutable != radix_lexer::KeywordId::Sit.canonical_key() {
             writer.write(immutable);
             writer.write(" ");
         }
-        writer.write(surface.contextual_keyword("varia"));
+        writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Varia));
     } else {
-        writer.write(surface.contextual_keyword("sit"));
+        writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Sit));
     }
 }
 
@@ -69,7 +73,7 @@ impl crate::FaberCodegen<'_> {
         writer: &mut CodeWriter,
     ) {
         if let Some((body_stmts, cond)) = self.as_fac_loop(block) {
-            writer.write(env.surface.contextual_keyword("fac"));
+            writer.write(env.surface.contextual_keyword(radix_lexer::KeywordId::Fac));
             self.write_fac_omnia_marker(block, env.surface, writer);
             writer.writeln(" {");
             writer.indented(|writer| {
@@ -84,7 +88,7 @@ impl crate::FaberCodegen<'_> {
             } else {
                 writer.write(" ");
             }
-            writer.write(env.surface.contextual_keyword("dum"));
+            writer.write(env.surface.contextual_keyword(radix_lexer::KeywordId::Dum));
             writer.write(" ");
             self.write_expr_env(cond, env, writer);
             return;
@@ -107,7 +111,7 @@ impl crate::FaberCodegen<'_> {
         env: &EmitEnv<'_, S>,
         writer: &mut CodeWriter,
     ) {
-        writer.write(env.surface.contextual_keyword("dum"));
+        writer.write(env.surface.contextual_keyword(radix_lexer::KeywordId::Dum));
         writer.write(" ");
         self.write_expr_env(cond, env, writer);
         writer.writeln(" {");
@@ -280,7 +284,7 @@ impl crate::FaberCodegen<'_> {
         for (index, source) in sources.iter().enumerate() {
             if index > 0 {
                 writer.write(" ");
-                writer.write(env.surface.contextual_keyword("cum"));
+                writer.write(env.surface.contextual_keyword(radix_lexer::KeywordId::Cum));
                 writer.write(" ");
                 if let Some((kind, end, step)) = implied_range_parts(source) {
                     self.write_implied_range_clause(kind, end, step, 9, env, writer);
@@ -314,7 +318,10 @@ impl crate::FaberCodegen<'_> {
             writer.write(" ");
             write_loop_binder_marker(writer, *mutable, env.surface);
             writer.write(" ");
-            let sep = format!(" {} ", env.surface.contextual_keyword("cum"));
+            let sep = format!(
+                " {} ",
+                env.surface.contextual_keyword(radix_lexer::KeywordId::Cum)
+            );
             self.write_separated_binders(bindings, &sep, writer);
         }
         writer.writeln(" {");
@@ -396,7 +403,7 @@ impl crate::FaberCodegen<'_> {
             if index > 0 {
                 writer.write(", ");
             }
-            writer.write(env.surface.contextual_keyword("ab"));
+            writer.write(env.surface.contextual_keyword(radix_lexer::KeywordId::Ab));
             writer.write(" ");
             self.write_expr_env(range, env, writer);
         }
@@ -445,7 +452,7 @@ impl crate::FaberCodegen<'_> {
         self.write_expr_env(end, env, writer);
         if let Some(step) = step {
             writer.write(" ");
-            writer.write(env.surface.contextual_keyword("per"));
+            writer.write(env.surface.contextual_keyword(radix_lexer::KeywordId::Per));
             writer.write(" ");
             self.write_expr_env(step, env, writer);
         }
@@ -467,15 +474,15 @@ impl crate::FaberCodegen<'_> {
             writer.write("∞");
         } else {
             writer.write(env.surface.contextual_keyword(match kind {
-                HirRangeKind::Exclusive => "ante",
-                HirRangeKind::Inclusive => "usque",
+                HirRangeKind::Exclusive => radix_lexer::KeywordId::Ante,
+                HirRangeKind::Inclusive => radix_lexer::KeywordId::Usque,
             }));
             writer.write(" ");
             self.write_expr_prec_env(end, bound_prec, env, writer);
         }
         if let Some(step) = step {
             writer.write(" ");
-            writer.write(env.surface.contextual_keyword("per"));
+            writer.write(env.surface.contextual_keyword(radix_lexer::KeywordId::Per));
             writer.write(" ");
             self.write_expr_prec_env(step, bound_prec, env, writer);
         }
@@ -654,7 +661,7 @@ impl crate::FaberCodegen<'_> {
         writer.write(match mode {
             HirIteraMode::Ex => env.surface.keyword(TokenKind::Ex),
             HirIteraMode::De => env.surface.keyword(TokenKind::De),
-            HirIteraMode::Ab => env.surface.contextual_keyword("ab"),
+            HirIteraMode::Ab => env.surface.contextual_keyword(radix_lexer::KeywordId::Ab),
         });
         writer.write(" ");
         if let HirExpressionKind::Path(def_id) = &iter.kind
@@ -675,7 +682,7 @@ impl crate::FaberCodegen<'_> {
     ) {
         if authored {
             writer.write(" ");
-            writer.write(surface.contextual_keyword("filum"));
+            writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Filum));
             writer.write(" lane");
         }
     }

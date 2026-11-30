@@ -382,7 +382,7 @@ impl FaberCodegen<'_> {
             }
             if hir.entry_is_async {
                 writer.write(" ");
-                writer.write(surface.contextual_keyword("fiet"));
+                writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Fiet));
             }
             // The entry block's tail expression is the authored `exitus`
             // value (lowering stores it there). It re-emits in the header,
@@ -462,7 +462,7 @@ impl FaberCodegen<'_> {
         {
             write_leading_trivia(crate::trivia::at_file_start(trivia), self.interner, writer);
         }
-        writer.write(surface.contextual_keyword("regio"));
+        writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Regio));
         writer.write(" ");
         writer.writeln(&self.symbol_to_string(region.name));
         if !self.following_slot_has_trivia(&hir.items) {

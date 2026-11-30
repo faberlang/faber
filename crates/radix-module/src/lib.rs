@@ -87,7 +87,7 @@ pub mod mir;
 /// Focused numeric/tensor assertion helpers, not a compiler analysis phase.
 pub mod tensor_goal_gate;
 /// Hexadecimal byte-literal payload decoding, owned by `radix-lexer`.
-pub use radix_lexer::octeti_literal;
+pub use radix_lexer::byte_literal;
 /// Recursive-descent parser API and recovery contracts from `radix-parser`.
 pub mod parser;
 /// Path compilation and import-contract preparation below package graph ownership.
@@ -104,7 +104,7 @@ pub mod syntax;
 /// Test-only fixture construction and assertions, also available through `test-support`.
 pub mod test_support;
 /// Text-literal escape decoding, owned by `radix-lexer`.
-pub use radix_lexer::textus_literal;
+pub use radix_lexer::string_literal;
 
 use std::path::Path;
 

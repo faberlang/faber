@@ -27,7 +27,8 @@ impl KeywordSurface for EnglishSurface {
         }
     }
 
-    fn contextual_keyword(&self, key: &'static str) -> &str {
+    fn contextual_keyword(&self, id: radix_lexer::KeywordId) -> &str {
+        let key = id.canonical_key();
         match key {
             "reducta" => "reduce",
             "omnia" => "all",
@@ -70,8 +71,8 @@ impl KeywordSurface for LatinSurface {
         }
     }
 
-    fn contextual_keyword(&self, key: &'static str) -> &str {
-        key
+    fn contextual_keyword(&self, id: radix_lexer::KeywordId) -> &'static str {
+        id.canonical_key()
     }
 
     fn type_surface(&self, _kind: TypeBindingKind) -> &'static str {
@@ -569,8 +570,8 @@ fn lockstep_reduction_roundtrips_with_locale_packs() {
         fn keyword(&self, kind: TokenKind) -> &str {
             self.0.keyword(kind)
         }
-        fn contextual_keyword(&self, key: &'static str) -> &str {
-            self.0.contextual_keyword(key)
+        fn contextual_keyword(&self, id: radix_lexer::KeywordId) -> &str {
+            self.0.contextual_keyword(id)
         }
         fn type_surface(&self, kind: TypeBindingKind) -> &str {
             self.0.type_surface(kind)

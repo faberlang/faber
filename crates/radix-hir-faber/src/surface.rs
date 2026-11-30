@@ -7,7 +7,7 @@
 //! is no validation or error channel here: rendering consumes strings and policy values,
 //! while the driver owns locale selection, diagnostics, and output I/O.
 
-use radix_lexer::TokenKind;
+use radix_lexer::{KeywordId, TokenKind};
 
 /// Locale-neutral frame and type identities owned by `radix_semantic::locale`.
 ///
@@ -29,12 +29,13 @@ pub trait KeywordSurface {
     /// owns fallback for missing locale rows; the trait does not check or repair the result.
     fn keyword(&self, kind: TokenKind) -> &str;
 
-    /// Return the spelling of a canonical Latin contextual-keyword key.
+    /// Return the spelling of a typed canonical keyword identity.
     ///
-    /// Keys identify tokenless words used by emission. The default returns `latin_key`
-    /// unchanged; a localized implementation must override this where its reader requires it.
-    fn contextual_keyword(&self, latin_key: &'static str) -> &str {
-        latin_key
+    /// Covers both token-bearing and tokenless words used by emission. The default returns
+    /// `id.canonical_key()`; a localized implementation must override this where its reader
+    /// requires it.
+    fn contextual_keyword(&self, id: KeywordId) -> &str {
+        id.canonical_key()
     }
 
     /// Whether template application (`"template"(args)`) is emitted as the

@@ -27,7 +27,7 @@ use super::keywords::{keyword_specs, keyword_token_kind};
 use super::token::{Span, Symbol, Token, TokenKind};
 use super::{LexError, LexErrorKind, LexResult, LocaleSuggestion, MixedScriptAdvisory};
 use crate::KeywordPack;
-use crate::textus_literal::{TextDelimiter, first_invalid_escape};
+use crate::string_literal::{TextDelimiter, first_invalid_escape};
 use handroll::FxHashMap;
 use radix_diagnostics::DiagnosticArg;
 use std::collections::HashMap;
@@ -1020,7 +1020,7 @@ impl<'a> Lexer<'a> {
         }
 
         let sym = self.finish_delimited_literal(start, 1, 1, terminated);
-        self.emit_token(TokenKind::OctetiString(sym), start);
+        self.emit_token(TokenKind::BytesString(sym), start);
     }
 
     /// Scan a single-line string literal delimited by double quotes.

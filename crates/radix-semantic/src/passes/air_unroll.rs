@@ -1003,7 +1003,7 @@ fn static_length(
             Some(interner.resolve(*sym).len())
         }
         HirExpressionKind::Literal(HirLiteral::Octeti(sym)) => {
-            radix_lexer::octeti_literal::decode_hex_bytes(interner.resolve(*sym))
+            radix_lexer::byte_literal::decode_hex_bytes(interner.resolve(*sym))
                 .ok()
                 .map(|bytes| bytes.len())
         }

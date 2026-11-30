@@ -21,8 +21,8 @@ impl KeywordSurface for TestSurface {
         "keyword"
     }
 
-    fn contextual_keyword(&self, key: &'static str) -> &str {
-        key
+    fn contextual_keyword(&self, id: radix_lexer::KeywordId) -> &'static str {
+        id.canonical_key()
     }
 
     fn type_surface(&self, _kind: TypeBindingKind) -> &'static str {

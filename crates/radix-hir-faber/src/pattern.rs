@@ -47,9 +47,9 @@ impl super::FaberCodegen<'_> {
                 && arm.patterns.len() == 1
                 && matches!(arm.patterns[0], HirPattern::Wildcard);
             if elige_default {
-                writer.write(surface.contextual_keyword("ceterum"));
+                writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Ceterum));
             } else {
-                writer.write(surface.contextual_keyword("casu"));
+                writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Casu));
                 writer.write(" ");
                 self.write_arm_patterns(&arm.patterns, names, surface, writer);
             }
@@ -108,7 +108,7 @@ impl super::FaberCodegen<'_> {
                 writer.write(&spelling);
                 if !patterns.is_empty() {
                     writer.write(" ");
-                    writer.write(surface.contextual_keyword("sit"));
+                    writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Sit));
                     writer.write(" ");
                     self.write_binding_patterns(patterns, names, surface, writer);
                 }
@@ -144,7 +144,7 @@ impl super::FaberCodegen<'_> {
                 }
                 if let Some((def_id, name)) = binding {
                     writer.write(" ");
-                    writer.write(surface.contextual_keyword("sit"));
+                    writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Sit));
                     writer.write(" ");
                     let name = Self::resolved_binding_symbol(*def_id, *name, names);
                     writer.write(&self.symbol_to_string(name));
@@ -212,7 +212,7 @@ impl super::FaberCodegen<'_> {
         for (idx, pattern) in patterns.iter().enumerate() {
             if idx > 0 {
                 writer.write(" ");
-                writer.write(surface.contextual_keyword("cum"));
+                writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Cum));
                 writer.write(" ");
             }
             self.write_pattern(pattern, names, surface, writer);

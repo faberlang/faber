@@ -1196,13 +1196,12 @@ impl<'a> KeywordSurface<'a> {
         self.pack.keyword_surface(kind).unwrap_or("")
     }
 
-    /// Canonical reader spelling for a static contextual keyword registry key.
+    /// Canonical reader spelling for a typed [`radix_lexer::KeywordId`].
     ///
-    /// Returns the key unchanged if it has no row, including unknown keys;
-    /// this is emission fallback, not a source-acceptance check.
+    /// Falls back to the identity's canonical Latin key when the pack omits a row.
     #[must_use]
-    pub fn contextual_keyword(&self, latin_key: &'static str) -> &'a str {
-        self.pack.contextual_keyword_surface(latin_key)
+    pub fn contextual_keyword(&self, id: radix_lexer::KeywordId) -> &'a str {
+        self.pack.contextual_keyword_surface(id.canonical_key())
     }
 
     /// Declared aliases for a contextual registry key, excluding its canonical.

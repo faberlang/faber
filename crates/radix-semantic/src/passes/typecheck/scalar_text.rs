@@ -204,7 +204,7 @@ impl TypeChecker<'_> {
         let Some(interner) = self.interner else {
             return false;
         };
-        radix_lexer::textus_literal::decode_textus_literal(interner.resolve(sym))
+        radix_lexer::string_literal::decode_textus_literal(interner.resolve(sym))
             .chars()
             .count()
             == 1

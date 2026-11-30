@@ -46,7 +46,13 @@ const RETIRED_SUB: &str = "sub";
 
 /// Recognized braced-import field identities: source, visibility, name, alias, and wildcard alias.
 /// This list restricts field identity; it does not impose an order on authored records.
-const IMPORT_FIELD_KEYS: &[&str] = &["ex", "visibilitas", "nomen", "ut", "omnia"];
+const IMPORT_FIELD_KEYS: &[radix_lexer::KeywordId] = &[
+    radix_lexer::KeywordId::Ex,
+    radix_lexer::KeywordId::Visibilitas,
+    radix_lexer::KeywordId::Nomen,
+    radix_lexer::KeywordId::Ut,
+    radix_lexer::KeywordId::Omnia,
+];
 
 /// Whether an otherwise parsed function or type declaration must be dropped from a block.
 ///
@@ -135,7 +141,7 @@ impl Parser {
             // statement-initial position.
             TokenKind::Ident(_) => match self.current_keyword_ident() {
                 None if self.carried_body_depth > 0
-                    && matches!(self.peek().kind, TokenKind::Ident(sym) if self.keyword_claim_key(sym) == Some("siste"))
+                    && matches!(self.peek().kind, TokenKind::Ident(sym) if self.keyword_claim_id(sym) == Some(radix_lexer::KeywordId::Siste))
                     && self.carried_stop_ends_statement() =>
                 {
                     self.advance();
@@ -348,7 +354,7 @@ impl Parser {
                         | TokenKind::String(_)
                         | TokenKind::AsciiString(_)
                         | TokenKind::BacktickString(_)
-                        | TokenKind::OctetiString(_)
+                        | TokenKind::BytesString(_)
                         | TokenKind::RegexString(_)
                         | TokenKind::Underscore(_)
                 )
@@ -459,7 +465,7 @@ impl Parser {
             return Err(self.expected_issue_with_keywords(
                 "expected_mutability_keyword",
                 self.current_span(),
-                &["fixum", "varia"],
+                &[radix_lexer::KeywordId::Fixum, radix_lexer::KeywordId::Varia],
             ));
         };
 
@@ -1516,13 +1522,13 @@ impl Parser {
             .with_arg("issue", "async_generator_retired")
             .with_arg("keyword", "async_generator"));
         }
-        if self.eat_identifier_text("fiet") {
-            if self.eat_identifier_text("fiunt") {
+        if self.eat_identifier_text(radix_lexer::KeywordId::Fiet) {
+            if self.eat_identifier_text(radix_lexer::KeywordId::Fiunt) {
                 Ok(CallablePosture::AsyncStream)
             } else {
                 Ok(CallablePosture::AsyncFinite)
             }
-        } else if self.eat_identifier_text("fiunt") {
+        } else if self.eat_identifier_text(radix_lexer::KeywordId::Fiunt) {
             if self.check_keyword_ident(TokenKind::Fiet) {
                 return Err(ParseError::structured(
                     ParseErrorKind::DeclarationInvalid,
@@ -1975,7 +1981,7 @@ impl Parser {
                 return Err(self.expected_issue_with_keywords(
                     "expected_method_declaration",
                     self.current_span(),
-                    &["functio"],
+                    &[radix_lexer::KeywordId::Functio],
                 ));
             };
             ClassMemberKind::Method(func)
@@ -2785,20 +2791,20 @@ impl Parser {
             // Field names are keyword identities resolved through the reader
             // pack, so only the active locale's own words are accepted.
             match self.import_field_identity(&field_name) {
-                Some("ex") => {
+                Some(radix_lexer::KeywordId::Ex) => {
                     path = Some(self.parse_string()?);
                     path_span = Some(self.previous_span());
                 }
-                Some("visibilitas") => {
+                Some(radix_lexer::KeywordId::Visibilitas) => {
                     visibility = self.parse_import_visibility_value()?;
                 }
-                Some("nomen") => {
+                Some(radix_lexer::KeywordId::Nomen) => {
                     name = Some(self.parse_decl_name()?);
                 }
-                Some("ut") => {
+                Some(radix_lexer::KeywordId::Ut) => {
                     alias = Some(self.parse_ident()?);
                 }
-                Some("omnia") => {
+                Some(radix_lexer::KeywordId::Omnia) => {
                     wildcard_alias = Some(self.parse_ident()?);
                 }
                 _ => return Err(self.unknown_import_field_error(&field_name, field.span)),
@@ -2848,8 +2854,12 @@ impl Parser {
         let span = token.span;
         match token.kind {
             TokenKind::Ident(sym) | TokenKind::Underscore(sym) => Ok(Ident { name: sym, span }),
-            TokenKind::Ex => Ok(self.keyword_ident(&self.keyword_surface("ex"), span)),
-            TokenKind::Ut => Ok(self.keyword_ident(&self.keyword_surface("ut"), span)),
+            TokenKind::Ex => {
+                Ok(self.keyword_ident(&self.keyword_surface(radix_lexer::KeywordId::Ex), span))
+            }
+            TokenKind::Ut => {
+                Ok(self.keyword_ident(&self.keyword_surface(radix_lexer::KeywordId::Ut), span))
+            }
             _ => Err(ParseError::structured(ParseErrorKind::Expected, span)
                 .with_arg("expected", "identifier")
                 .with_arg("issue", "import_field_name")),
@@ -2861,8 +2871,8 @@ impl Parser {
     ///
     /// Resolves through the pack (`from` is `ex` in en), so a word the pack does
     /// not declare for one of the five field identities claims nothing.
-    fn import_field_identity(&self, word: &str) -> Option<&'static str> {
-        let key = self.keyword_claim_key_for_text(word)?;
+    fn import_field_identity(&self, word: &str) -> Option<radix_lexer::KeywordId> {
+        let key = self.keyword_claim_id_for_text(word)?;
         IMPORT_FIELD_KEYS
             .iter()
             .copied()
@@ -2875,7 +2885,7 @@ impl Parser {
         if let Some(latin) = IMPORT_FIELD_KEYS
             .iter()
             .copied()
-            .find(|field| *field == word)
+            .find(|field| field.canonical_key() == word)
         {
             let expected = self.keyword_surface(latin);
             if expected != word {
@@ -3253,7 +3263,12 @@ impl Parser {
                     return Err(self.expected_issue_with_keywords(
                         "expected_praepara_hook",
                         self.current_span(),
-                        &["praepara", "praeparabit", "postpara", "postparabit"],
+                        &[
+                            radix_lexer::KeywordId::Praepara,
+                            radix_lexer::KeywordId::Praeparabit,
+                            radix_lexer::KeywordId::Postpara,
+                            radix_lexer::KeywordId::Postparabit,
+                        ],
                     ));
                 };
                 let all = self.eat_keyword_ident(TokenKind::Omnia);
@@ -3510,14 +3525,14 @@ impl Parser {
         // `conversion` is the English surface of the canonical `conversion`
         // annotation. In registry-direct (Latin) mode the raw fallback would
         // otherwise claim this undeclared alias before the locale gate sees it.
-        if raw == "conversion"
-            && self.reader_keyword_latin_keys.get(raw).map(String::as_str) != Some("conversio")
+        if raw == radix_lexer::KeywordId::Conversion.canonical_key()
+            && self
+                .reader_keyword_latin_keys
+                .get(raw)
+                .and_then(|key| radix_lexer::KeywordId::from_canonical_key(key))
+                != Some(radix_lexer::KeywordId::Conversio)
         {
-            return self
-                .reader_keyword_surfaces
-                .get("conversio")
-                .cloned()
-                .or_else(|| Some("conversio".to_owned()));
+            return Some(self.keyword_surface(radix_lexer::KeywordId::Conversio));
         }
 
         if self.keyword_claim_key_for_text(raw).is_some() {
@@ -3599,9 +3614,9 @@ impl Parser {
             Some(TokenKind::Futura | TokenKind::Cursor)
         ) {
             let (key, issue) = if matches!(annotation_identity.as_ref(), Some(TokenKind::Futura)) {
-                ("futura", "future_annotation_retired")
+                (radix_lexer::KeywordId::Futura, "future_annotation_retired")
             } else {
-                ("cursor", "cursor_annotation_retired")
+                (radix_lexer::KeywordId::Cursor, "cursor_annotation_retired")
             };
             return Err(
                 ParseError::structured(ParseErrorKind::DeclarationInvalid, name.span)
@@ -3641,13 +3656,16 @@ impl Parser {
         // without an annotation row (Latin, which spells the opener and the
         // annotation with one word) keeps dispatching through the shared `ad`
         // identity, and registry-direct surfaces resolve every spelling.
-        let annotation_dispatchable = annotation_claim_key == Some("responsum")
-            || (annotation_claim_key == Some("ad")
+        let annotation_claim_id =
+            annotation_claim_key.and_then(radix_lexer::KeywordId::from_canonical_key);
+        let annotation_dispatchable = annotation_claim_id
+            == Some(radix_lexer::KeywordId::Responsum)
+            || (annotation_claim_id == Some(radix_lexer::KeywordId::Ad)
                 && match self.keyword_surface {
                     KeywordSurfaceMode::RegistryDirect => true,
-                    KeywordSurfaceMode::PackAuthoritative => {
-                        !self.reader_keyword_surfaces.contains_key("responsum")
-                    }
+                    KeywordSurfaceMode::PackAuthoritative => !self
+                        .reader_keyword_surfaces
+                        .contains_key(radix_lexer::KeywordId::Responsum.canonical_key()),
                 });
         if annotation_dispatchable {
             return self.parse_ad_annotation();
@@ -3792,7 +3810,7 @@ impl Parser {
         if self.check_keyword_ident(TokenKind::Functio) {
             let span = self.peek().span;
             self.advance();
-            let name = self.keyword_ident("functio", span);
+            let name = self.keyword_ident_id(radix_lexer::KeywordId::Functio, span);
             return Ok(Self::named_type_annotation_value(name));
         }
         if matches!(
@@ -4079,7 +4097,10 @@ impl Parser {
     fn retired_nucleum_fragment_error(&self, span: Span) -> ParseError {
         ParseError::structured(ParseErrorKind::AnnotationInvalid, span)
             .with_arg("issue", "nucleum_fragment_mode_retired")
-            .with_arg("keyword", self.keyword_surface("fragment"))
+            .with_arg(
+                "keyword",
+                self.keyword_surface(radix_lexer::KeywordId::Fragment),
+            )
     }
 
     /// Reject a second kernel marker in a completed annotation stack.
@@ -4136,8 +4157,8 @@ impl Parser {
                 let latin = self.keyword_claim_key(sym).unwrap_or(source).to_owned();
                 Ok(self.keyword_ident(&latin, span))
             }
-            TokenKind::Ceteri => Ok(self.keyword_ident("ceteri", span)),
-            TokenKind::In => Ok(self.keyword_ident("in", span)),
+            TokenKind::Ceteri => Ok(self.keyword_ident_id(radix_lexer::KeywordId::Ceteri, span)),
+            TokenKind::In => Ok(self.keyword_ident_id(radix_lexer::KeywordId::In, span)),
             _ => Err(ParseError::structured(ParseErrorKind::Expected, span)
                 .with_arg("expected", "identifier")
                 .with_arg("issue", "annotation_field_name")),
@@ -4159,24 +4180,28 @@ impl Parser {
                 // all recognized shared-field spellings must produce one `commune` AST marker.
                 let source = self.interner.resolve(sym);
                 let latin = match self.keyword_claim_key(sym) {
-                    Some("shared" | "commune") => "commune".to_owned(),
+                    Some("shared") => radix_lexer::KeywordId::Commune.canonical_key().to_owned(),
                     Some(latin) => latin.to_owned(),
                     None => source.to_owned(),
                 };
                 Ok(self.keyword_ident(&latin, span))
             }
-            TokenKind::Publica => Ok(self.keyword_ident("publica", span)),
-            TokenKind::Protecta => Ok(self.keyword_ident("protecta", span)),
-            TokenKind::Privata => Ok(self.keyword_ident("privata", span)),
-            TokenKind::Interna => Ok(self.keyword_ident("interna", span)),
-            TokenKind::Futura => Ok(self.keyword_ident("futura", span)),
-            TokenKind::Cursor => Ok(self.keyword_ident("cursor", span)),
-            TokenKind::Tag => Ok(self.keyword_ident("tag", span)),
-            TokenKind::Solum => Ok(self.keyword_ident("solum", span)),
-            TokenKind::Omitte => Ok(self.keyword_ident("omitte", span)),
-            TokenKind::Metior => Ok(self.keyword_ident("metior", span)),
-            TokenKind::Nucleum => Ok(self.keyword_ident("nucleum", span)),
-            TokenKind::Fragment => Ok(self.keyword_ident("fragment", span)),
+            TokenKind::Publica => Ok(self.keyword_ident_id(radix_lexer::KeywordId::Publica, span)),
+            TokenKind::Protecta => {
+                Ok(self.keyword_ident_id(radix_lexer::KeywordId::Protecta, span))
+            }
+            TokenKind::Privata => Ok(self.keyword_ident_id(radix_lexer::KeywordId::Privata, span)),
+            TokenKind::Interna => Ok(self.keyword_ident_id(radix_lexer::KeywordId::Interna, span)),
+            TokenKind::Futura => Ok(self.keyword_ident_id(radix_lexer::KeywordId::Futura, span)),
+            TokenKind::Cursor => Ok(self.keyword_ident_id(radix_lexer::KeywordId::Cursor, span)),
+            TokenKind::Tag => Ok(self.keyword_ident_id(radix_lexer::KeywordId::Tag, span)),
+            TokenKind::Solum => Ok(self.keyword_ident_id(radix_lexer::KeywordId::Solum, span)),
+            TokenKind::Omitte => Ok(self.keyword_ident_id(radix_lexer::KeywordId::Omitte, span)),
+            TokenKind::Metior => Ok(self.keyword_ident_id(radix_lexer::KeywordId::Metior, span)),
+            TokenKind::Nucleum => Ok(self.keyword_ident_id(radix_lexer::KeywordId::Nucleum, span)),
+            TokenKind::Fragment => {
+                Ok(self.keyword_ident_id(radix_lexer::KeywordId::Fragment, span))
+            }
             _ => Err(ParseError::structured(ParseErrorKind::Expected, span)
                 .with_arg("issue", "annotation_name")),
         }
@@ -4289,14 +4314,15 @@ impl Parser {
     /// This creates syntax and fresh node IDs only; it does not evaluate the default.
     fn parse_annotation_default(&mut self) -> Result<Expr, ParseError> {
         if let TokenKind::Ident(sym) = self.peek().kind {
-            let literal = match self.interner.resolve(sym) {
-                "verum" => Some(Literal::Bool(true)),
-                "falsum" => Some(Literal::Bool(false)),
-                // Keep the null value `nulla` separate from type-position `nihil`; other
-                // spellings must use the expression parser's own compatibility diagnostics.
-                "nulla" => Some(Literal::Nil),
-                _ => None,
-            };
+            let literal =
+                match radix_lexer::KeywordId::from_canonical_key(self.interner.resolve(sym)) {
+                    Some(radix_lexer::KeywordId::Verum) => Some(Literal::Bool(true)),
+                    Some(radix_lexer::KeywordId::Falsum) => Some(Literal::Bool(false)),
+                    // Keep the null value `nulla` separate from type-position `nihil`; other
+                    // spellings must use the expression parser's own compatibility diagnostics.
+                    Some(radix_lexer::KeywordId::Nulla) => Some(Literal::Nil),
+                    _ => None,
+                };
 
             if let Some(literal) = literal {
                 let span = self.peek().span;
@@ -4387,7 +4413,7 @@ impl Parser {
                 | TokenKind::Dot
                 | TokenKind::Eq
                 | TokenKind::Assign
-                | TokenKind::Nihil
+                | TokenKind::Nulla
                 | TokenKind::Si
                 | TokenKind::Vel
                 | TokenKind::Verum

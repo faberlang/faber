@@ -184,8 +184,8 @@ pub enum TokenKind {
     /// Raw pipe-delimited byte-literal text, without pipes; `||` stores empty text.
     ///
     /// Whitespace and authored hexadecimal spelling remain intact. Hex-pair
-    /// validation belongs to `octeti_literal`, not to this token's construction.
-    OctetiString(Symbol),
+    /// validation belongs to `byte_literal`, not to this token's construction.
+    BytesString(Symbol),
     /// Raw slash-delimited regex body, without slashes or escape decoding.
     ///
     /// The scanner opens this only after a regex type identifier or standalone `_`,
@@ -308,8 +308,8 @@ pub enum TokenKind {
     Adfirma,
     /// Keyword identity `cape` in error-handler syntax.
     Cape,
-    /// Keyword identity for the registry spelling `capta`, introducing error capture.
-    Trap,
+    /// Keyword identity `capta`, introducing error capture.
+    Capta,
     /// Keyword identity `iace` for throwing an error.
     Iace,
     /// Keyword identity `mori` for panic syntax.
@@ -369,8 +369,8 @@ pub enum TokenKind {
     // === Keywords: Boolean/null ===
     /// Keyword identity `falsum` for the false literal.
     Falsum,
-    /// Keyword identity for the registry spelling `nulla`, representing the null literal.
-    Nihil,
+    /// Keyword identity `nulla`, representing the null literal.
+    Nulla,
     /// Keyword identity `verum` for the true literal.
     Verum,
     // === Keywords: Logical operators ===
@@ -414,10 +414,6 @@ pub enum TokenKind {
     Argumenta,
     /// Keyword identity `incipit` for an entry declaration.
     Incipit,
-    /// Retained outgoing-arm identity; no current keyword-registry row emits this identity.
-    Meus, // `ad` outgoing arm (caller → gateway)
-    /// Retained incoming-arm identity; no current keyword-registry row emits this identity.
-    Tuus, // `ad` incoming arm (gateway → caller)
     // === Keywords: Misc ===
     /// Keyword identity `de` for a parameter passing mode.
     De,
@@ -492,10 +488,6 @@ pub enum TokenKind {
     Tag,
     /// Test-owned keyword identity `temporis` for a timeout.
     Temporis,
-    // === Keywords: Null literal ===
-    /// Retained null-related variant; current `nulla` keyword identity is `Nihil`, not this
-    /// variant.
-    Nulla,
     // === Declaration markers (post-name) ===
     /// Keyword identity `sponte` for a post-name declaration marker.
     Sponte,

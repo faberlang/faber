@@ -25,7 +25,8 @@ impl KeywordSurface for EnglishSurface {
         }
     }
 
-    fn contextual_keyword(&self, key: &'static str) -> &str {
+    fn contextual_keyword(&self, id: radix_lexer::KeywordId) -> &str {
+        let key = id.canonical_key();
         match key {
             "ante" => "exclusive",
             "usque" => "inclusive",

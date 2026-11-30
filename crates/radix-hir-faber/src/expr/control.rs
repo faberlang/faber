@@ -49,8 +49,8 @@ impl crate::FaberCodegen<'_> {
         if let Some(kind) = block.breakable
             && kind.is_scope()
         {
-            writer.write(env.surface.contextual_keyword("fac"));
-            if let Some(modifier) = kind.fac_modifier_key() {
+            writer.write(env.surface.contextual_keyword(radix_lexer::KeywordId::Fac));
+            if let Some(modifier) = kind.fac_modifier_id() {
                 writer.write(" ");
                 writer.write(env.surface.contextual_keyword(modifier));
             }
@@ -110,7 +110,7 @@ impl crate::FaberCodegen<'_> {
         env: &EmitEnv<'_, S>,
         writer: &mut CodeWriter,
     ) {
-        writer.write(env.surface.keyword(TokenKind::Trap));
+        writer.write(env.surface.keyword(TokenKind::Capta));
         writer.writeln(" {");
         writer.indented(|writer| {
             self.write_block(body, env.names, env.surface, writer);
@@ -151,19 +151,24 @@ impl crate::FaberCodegen<'_> {
                 .expr_surface
                 .has_flag(expr_id, ExprWitnessFlags::ELIGE_EXPR);
         writer.write(if authored_elige {
-            env.surface.contextual_keyword("elige")
+            env.surface
+                .contextual_keyword(radix_lexer::KeywordId::Elige)
         } else {
-            env.surface.contextual_keyword("discerne")
+            env.surface
+                .contextual_keyword(radix_lexer::KeywordId::Discerne)
         });
         if exhaustive {
             writer.write(" ");
-            writer.write(env.surface.contextual_keyword("omnia"));
+            writer.write(
+                env.surface
+                    .contextual_keyword(radix_lexer::KeywordId::Omnia),
+            );
         }
         writer.write(" ");
         for (idx, scrutinee) in scrutinees.iter().enumerate() {
             if idx > 0 {
                 writer.write(" ");
-                writer.write(env.surface.contextual_keyword("cum"));
+                writer.write(env.surface.contextual_keyword(radix_lexer::KeywordId::Cum));
                 writer.write(" ");
             }
             self.write_expr_env(scrutinee, env, writer);
@@ -213,7 +218,7 @@ impl crate::FaberCodegen<'_> {
         env: &EmitEnv<'_, S>,
         writer: &mut CodeWriter,
     ) {
-        writer.write(env.surface.contextual_keyword("fac"));
+        writer.write(env.surface.contextual_keyword(radix_lexer::KeywordId::Fac));
         self.write_fac_omnia_marker(loop_block, env.surface, writer);
         writer.writeln(" {");
         writer.indented(|writer| {
@@ -231,7 +236,7 @@ impl crate::FaberCodegen<'_> {
         } else {
             writer.write(" ");
         }
-        writer.write(env.surface.contextual_keyword("dum"));
+        writer.write(env.surface.contextual_keyword(radix_lexer::KeywordId::Dum));
         writer.write(" ");
         self.write_expr_env(cond, env, writer);
     }
@@ -248,13 +253,13 @@ impl crate::FaberCodegen<'_> {
             match body.expr.as_deref().map(|expr| &expr.kind) {
                 Some(HirExpressionKind::Block(inner)) => inner
                     .breakable
-                    .and_then(radix_hir::HirBreakableKind::fac_modifier_key),
+                    .and_then(radix_hir::HirBreakableKind::fac_modifier_id),
                 _ => None,
             }
         } else {
             None
         };
-        writer.write(env.surface.contextual_keyword("fac"));
+        writer.write(env.surface.contextual_keyword(radix_lexer::KeywordId::Fac));
         if let Some(modifier) = modifier {
             writer.write(" ");
             writer.write(env.surface.contextual_keyword(modifier));
@@ -423,7 +428,7 @@ impl crate::FaberCodegen<'_> {
             self.write_sponte_marker(param.sponte, env.surface, writer);
             if let Some(default) = &param.default {
                 writer.write(" ");
-                writer.write(env.surface.contextual_keyword("vel"));
+                writer.write(env.surface.contextual_keyword(radix_lexer::KeywordId::Vel));
                 writer.write(" ");
                 self.write_expr_env(default, env, writer);
             }
@@ -442,10 +447,12 @@ impl crate::FaberCodegen<'_> {
         writer: &mut CodeWriter,
     ) {
         writer.write(match kind {
-            HirScribeKind::Vide => env.surface.contextual_keyword("vide"),
-            HirScribeKind::Mone => env.surface.contextual_keyword("mone"),
+            HirScribeKind::Vide => env.surface.contextual_keyword(radix_lexer::KeywordId::Vide),
+            HirScribeKind::Mone => env.surface.contextual_keyword(radix_lexer::KeywordId::Mone),
             // `scribe` is an alias of `nota`; both canonicalize to nota.
-            HirScribeKind::Nota | HirScribeKind::Scribe => env.surface.contextual_keyword("nota"),
+            HirScribeKind::Nota | HirScribeKind::Scribe => {
+                env.surface.contextual_keyword(radix_lexer::KeywordId::Nota)
+            }
         });
         writer.write(" ");
         for (idx, arg) in args.iter().enumerate() {
@@ -495,7 +502,7 @@ impl crate::FaberCodegen<'_> {
         env: &EmitEnv<'_, S>,
         writer: &mut CodeWriter,
     ) {
-        writer.write(env.surface.contextual_keyword("ad"));
+        writer.write(env.surface.contextual_keyword(radix_lexer::KeywordId::Ad));
         writer.write(" '");
         writer.write(self.interner.resolve(route));
         writer.write("'");

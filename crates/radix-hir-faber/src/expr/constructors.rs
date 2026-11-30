@@ -78,7 +78,7 @@ impl crate::FaberCodegen<'_> {
     ) -> String {
         let hint_text = self.symbol_to_string(hint);
         radix_syntax::ConversioPolicy::from_key(&hint_text).map_or(hint_text, |policy| {
-            surface.contextual_keyword(policy.keyword_key()).to_owned()
+            surface.contextual_keyword(policy.keyword_id()).to_owned()
         })
     }
 
@@ -183,7 +183,10 @@ impl crate::FaberCodegen<'_> {
         env: &EmitEnv<'_, S>,
         writer: &mut CodeWriter,
     ) {
-        writer.write(env.surface.contextual_keyword("iuncta"));
+        writer.write(
+            env.surface
+                .contextual_keyword(radix_lexer::KeywordId::Iuncta),
+        );
         writer.write("<");
         for (idx, ty) in prefix_tys.iter().enumerate() {
             if idx > 0 {
@@ -222,7 +225,10 @@ impl crate::FaberCodegen<'_> {
             self.write_template_actuals(&refs, authored, env, writer);
             return;
         }
-        writer.write(env.surface.contextual_keyword("scriptum"));
+        writer.write(
+            env.surface
+                .contextual_keyword(radix_lexer::KeywordId::Scriptum),
+        );
         writer.write("(");
         self.write_text_literal(template, writer);
         for arg in args {
@@ -298,10 +304,10 @@ impl crate::FaberCodegen<'_> {
         self.write_expr_prec_env(spec.operand, 4, env, writer);
         writer.write(" ");
         if !spec.positive {
-            writer.write(env.surface.contextual_keyword("non"));
+            writer.write(env.surface.contextual_keyword(radix_lexer::KeywordId::Non));
             writer.write(" ");
         }
-        writer.write(env.surface.contextual_keyword("est"));
+        writer.write(env.surface.contextual_keyword(radix_lexer::KeywordId::Est));
         writer.write(" ");
         if matches!(self.types.get(spec.ty), Type::Primitive(Primitive::Nihil)) {
             writer.write(

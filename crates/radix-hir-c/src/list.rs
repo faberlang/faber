@@ -36,7 +36,7 @@ use radix_hir::{
 };
 use radix_intrinsics::{IntrinsicMirKind, IntrinsicReturnKind};
 use radix_lexer::Symbol;
-use radix_lexer::octeti_literal::decode_hex_bytes;
+use radix_lexer::byte_literal::decode_hex_bytes;
 use radix_types::{BitsWidth, MirCollectionOp, Type, TypeId};
 use std::fmt::Write as _;
 

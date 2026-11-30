@@ -40,8 +40,8 @@ pub use error::{ParseError, ParseErrorKind};
 
 use radix_diagnostics::PhaseErrorKind;
 use radix_lexer::{
-    Interner, KeywordOwner, KeywordScope, KeywordSurfaceMode, LexResult, Span, Symbol, Token,
-    TokenKind, keyword_allowed_as_ident, keyword_spelling_for_token, lookup_keyword_spec,
+    Interner, KeywordId, KeywordOwner, KeywordScope, KeywordSurfaceMode, LexResult, Span, Symbol,
+    Token, TokenKind, keyword_allowed_as_ident, lookup_keyword_spec,
 };
 use radix_syntax::{CommentLine, Ident, Newline, NodeId, Program, RegionDecl, Trivia};
 use std::collections::{HashMap, HashSet};
@@ -800,7 +800,7 @@ impl Parser {
         let TokenKind::Ident(sym) = self.peek().kind else {
             return None;
         };
-        if self.keyword_claim_key(sym) != Some("regio") {
+        if self.keyword_claim_id(sym) != Some(KeywordId::Regio) {
             return None;
         }
         match self.peek_at(1).kind {
@@ -1052,6 +1052,21 @@ impl Parser {
     /// registry. Pack-authoritative (non-`la` pack): only pack-declared
     /// spellings — those the lexer recorded a latin key for — may claim; an
     /// undeclared spelling stays an ordinary identifier (`None`).
+    fn keyword_claim_id(&self, sym: Symbol) -> Option<KeywordId> {
+        self.keyword_claim_key(sym)
+            .and_then(KeywordId::from_canonical_key)
+    }
+
+    /// Resolve a text spelling to its typed canonical keyword identity under the active
+    /// reader-surface gate.
+    fn keyword_claim_id_for_text(&self, text: &str) -> Option<KeywordId> {
+        self.keyword_claim_key_for_text(text)
+            .and_then(KeywordId::from_canonical_key)
+    }
+
+    /// Resolve an identifier's canonical Latin key under the active reader-surface gate.
+    ///
+    /// Returns `None` for spellings the active pack does not claim.
     fn keyword_claim_key(&self, sym: Symbol) -> Option<&str> {
         self.keyword_claim_key_for_text(self.interner.resolve(sym))
     }
@@ -1185,7 +1200,8 @@ impl Parser {
     /// no trivia skipping. Used for same-line guards (`iace … si cond`,
     /// `mori … si cond`) where an intervening newline means the word starts a
     /// new statement instead of this statement's guard.
-    fn peek_raw_keyword_is(&self, latin_key: &str) -> bool {
+    fn peek_raw_keyword_is(&self, id: KeywordId) -> bool {
+        let latin_key = id.canonical_key();
         match self.peek_raw().kind {
             TokenKind::Ident(sym) => {
                 let source = self.interner.resolve(sym);
@@ -1197,7 +1213,7 @@ impl Parser {
                     KeywordSurfaceMode::PackAuthoritative => false,
                 }
             }
-            ref kind => keyword_spelling_for_token(kind) == Some(latin_key),
+            ref kind => KeywordId::from_token_kind(kind) == Some(id),
         }
     }
 
@@ -1368,7 +1384,7 @@ impl Parser {
                 | TokenKind::String(_)
                 | TokenKind::AsciiString(_)
                 | TokenKind::BacktickString(_)
-                | TokenKind::OctetiString(_)
+                | TokenKind::BytesString(_)
                 | TokenKind::RegexString(_)
                 | TokenKind::LParen
                 | TokenKind::LBrace
@@ -1448,10 +1464,11 @@ impl Parser {
     /// Reader maps translate authored spellings before comparison; only registry-direct mode
     /// permits raw-source fallback. No general keyword-owner reservation is applied here, so
     /// the caller must invoke this only in the grammar slot that owns the contextual word.
-    fn eat_identifier_text(&mut self, text: &str) -> bool {
+    fn eat_identifier_text(&mut self, id: KeywordId) -> bool {
         let TokenKind::Ident(sym) = self.peek().kind else {
             return false;
         };
+        let text = id.canonical_key();
         let source = self.interner.resolve(sym);
         let matches_text = if let Some(latin_key) = self.reader_keyword_latin_keys.get(source) {
             latin_key == text
@@ -1542,7 +1559,7 @@ impl Parser {
     fn current_ident_source(&self) -> String {
         match self.peek().kind {
             TokenKind::Ident(sym) => self.interner.resolve(sym).to_owned(),
-            _ => "nulla".to_owned(),
+            _ => KeywordId::Nulla.canonical_key().to_owned(),
         }
     }
 
@@ -1581,11 +1598,12 @@ impl Parser {
             .unwrap_or_else(|| "nihil".to_owned())
     }
 
-    /// Active surface spelling of a canonical Latin keyword.
+    /// Active surface spelling of a typed canonical keyword identity.
     ///
     /// Falls back to the canonical word when the active surface declares no
     /// keyword rows (registry-direct Latin).
-    fn keyword_surface(&self, latin: &str) -> String {
+    fn keyword_surface(&self, id: KeywordId) -> String {
+        let latin = id.canonical_key();
         self.reader_keyword_surfaces
             .get(latin)
             .cloned()
@@ -1597,10 +1615,7 @@ impl Parser {
     /// The pack word whose identity is `nulla`; the canonical Latin `nulla`
     /// when the active surface declares no keyword rows (registry-direct Latin).
     fn null_value_surface(&self) -> String {
-        self.reader_keyword_surfaces
-            .get("nulla")
-            .cloned()
-            .unwrap_or_else(|| "nulla".to_owned())
+        self.keyword_surface(KeywordId::Nulla)
     }
 
     /// Whether `source` is a canonical Latin type word.
@@ -1617,7 +1632,7 @@ impl Parser {
             || self.reader_type_surfaces.contains_key(source)
             || matches!(
                 lookup_keyword_spec(source).and_then(|spec| spec.token_kind.clone()),
-                Some(TokenKind::Nihil | TokenKind::Modulus | TokenKind::Iuncta)
+                Some(TokenKind::Nulla | TokenKind::Modulus | TokenKind::Iuncta)
             )
     }
 
@@ -1674,7 +1689,7 @@ impl Parser {
     fn expect_keyword_ident(&mut self, identity: TokenKind) -> Result<(), ParseError> {
         // The static registry gives every keyword identity a canonical
         // spelling; the fallback only guards non-keyword misuse.
-        let spelling = keyword_spelling_for_token(&identity);
+        let keyword_id = KeywordId::from_token_kind(&identity);
         if self.check_keyword_ident(identity) {
             self.advance();
             Ok(())
@@ -1683,7 +1698,7 @@ impl Parser {
                 return Err(error);
             }
             let keyword =
-                spelling.map_or_else(|| "keyword".to_owned(), |latin| self.keyword_surface(latin));
+                keyword_id.map_or_else(|| "keyword".to_owned(), |id| self.keyword_surface(id));
             Err(
                 ParseError::structured(ParseErrorKind::Expected, self.current_span())
                     .with_arg("issue", "expected_keyword")
@@ -1750,11 +1765,11 @@ impl Parser {
         &self,
         issue: &'static str,
         span: Span,
-        keywords: &[&'static str],
+        keywords: &[KeywordId],
     ) -> ParseError {
         let mut error = Self::expected_issue_error(issue, span);
-        for latin in keywords {
-            error = error.with_arg(latin, self.keyword_surface(latin));
+        for &id in keywords {
+            error = error.with_arg(id.canonical_key(), self.keyword_surface(id));
         }
         error
     }
@@ -1916,7 +1931,7 @@ impl Parser {
     /// `nota`, `mone`, and `vide` are not included; recovery may skip them too.
     fn is_recovery_boundary(&self, kind: &TokenKind) -> bool {
         if self.carried_body_depth > 0
-            && matches!(kind, TokenKind::Ident(sym) if self.keyword_claim_key(*sym) == Some("siste"))
+            && matches!(kind, TokenKind::Ident(sym) if self.keyword_claim_id(*sym) == Some(KeywordId::Siste))
             && self.carried_stop_ends_statement()
         {
             return true;
@@ -2127,6 +2142,11 @@ impl Parser {
     fn keyword_ident(&mut self, name: &str, span: Span) -> Ident {
         let sym = self.interner.intern(name);
         Ident { name: sym, span }
+    }
+
+    /// Intern a typed canonical keyword identity with the source span that prompted it.
+    fn keyword_ident_id(&mut self, id: KeywordId, span: Span) -> Ident {
+        self.keyword_ident(id.canonical_key(), span)
     }
 
     /// Consume an ordinary string token and return its existing symbol.

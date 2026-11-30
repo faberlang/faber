@@ -3330,7 +3330,7 @@ fn constant_equals_value(constant: &MirConstant, value: &Value, interner: &Inter
             handroll::Magnus::parse_decimal(digits).is_ok_and(|left| left == **right)
         }
         (MirConstant::String(symbol), Value::Str(right)) => {
-            radix_lexer::textus_literal::decode_textus_literal(interner.resolve(*symbol)).as_str()
+            radix_lexer::string_literal::decode_textus_literal(interner.resolve(*symbol)).as_str()
                 == right.as_str()
         }
         (MirConstant::Ascii(symbol), Value::Str(right)) => {

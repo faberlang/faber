@@ -102,7 +102,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             return cached.clone();
         }
         let decoded =
-            radix_lexer::textus_literal::decode_textus_literal(self.interner.resolve(symbol));
+            radix_lexer::string_literal::decode_textus_literal(self.interner.resolve(symbol));
         cache.insert(symbol, decoded.clone());
         decoded
     }

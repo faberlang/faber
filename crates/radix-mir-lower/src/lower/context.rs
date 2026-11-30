@@ -1551,7 +1551,7 @@ fn json_annotation_nomen(annotations: &[HirAnnotation], interner: &Interner) -> 
         },
         _ => return None,
     };
-    Some(radix_lexer::textus_literal::decode_textus_literal(interner.resolve(symbol)))
+    Some(radix_lexer::string_literal::decode_textus_literal(interner.resolve(symbol)))
 }
 
 /// Common signature input for HIR parameters and resolver-owned imported parameters.

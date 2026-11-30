@@ -1262,16 +1262,26 @@ impl HirBreakableKind {
         )
     }
 
+    /// Typed keyword identity of the modifier the authored `fac` carried, for the
+    /// re-emitter (`omnia`, `gregatim`, `machina`, or `idonea`); `None` for a plain `fac`.
+    #[must_use]
+    pub const fn fac_modifier_id(self) -> Option<radix_lexer::KeywordId> {
+        match self {
+            Self::Fac => None,
+            Self::FacOmnia | Self::FacOmniaLoop => Some(radix_lexer::KeywordId::Omnia),
+            Self::FacBatch | Self::FacBatchLoop => Some(radix_lexer::KeywordId::Gregatim),
+            Self::FacMachina | Self::FacMachinaLoop => Some(radix_lexer::KeywordId::Machina),
+            Self::FacIdonea | Self::FacIdoneaLoop => Some(radix_lexer::KeywordId::Idonea),
+        }
+    }
+
     /// Latin keyword key of the modifier the authored `fac` carried, for the
     /// re-emitter (`omnia`, `gregatim`, `machina`, or `idonea`); `None` for a plain `fac`.
     #[must_use]
-    pub fn fac_modifier_key(self) -> Option<&'static str> {
-        match self {
-            Self::Fac => None,
-            Self::FacOmnia | Self::FacOmniaLoop => Some("omnia"),
-            Self::FacBatch | Self::FacBatchLoop => Some("gregatim"),
-            Self::FacMachina | Self::FacMachinaLoop => Some("machina"),
-            Self::FacIdonea | Self::FacIdoneaLoop => Some("idonea"),
+    pub const fn fac_modifier_key(self) -> Option<&'static str> {
+        match self.fac_modifier_id() {
+            Some(id) => Some(id.canonical_key()),
+            None => None,
         }
     }
 
@@ -2657,15 +2667,24 @@ pub enum HirSortDirection {
 }
 
 impl HirSortDirection {
+    /// Typed keyword identity (`ascendens` / `descendens`); `None` for a `Param`.
+    #[must_use]
+    pub const fn keyword_id(self) -> Option<radix_lexer::KeywordId> {
+        match self {
+            Self::Ascending => Some(radix_lexer::KeywordId::Ascendens),
+            Self::Descending => Some(radix_lexer::KeywordId::Descendens),
+            Self::Param(_) => None,
+        }
+    }
+
     /// Canonical keyword identity (`ascendens` / `descendens`); the Faber
     /// re-emitter renders it through the output locale's contextual-keyword
     /// lookup. Not the rendered word itself.
     #[must_use]
     pub const fn keyword_key(self) -> &'static str {
-        match self {
-            Self::Ascending => "ascendens",
-            Self::Descending => "descendens",
-            Self::Param(_) => "",
+        match self.keyword_id() {
+            Some(id) => id.canonical_key(),
+            None => "",
         }
     }
 }
@@ -2681,14 +2700,20 @@ pub enum HirSortSource {
 }
 
 impl HirSortSource {
+    /// Typed keyword identity (`ex` / `de`).
+    #[must_use]
+    pub const fn keyword_id(self) -> radix_lexer::KeywordId {
+        match self {
+            Self::Values => radix_lexer::KeywordId::Ex,
+            Self::Keys => radix_lexer::KeywordId::De,
+        }
+    }
+
     /// Canonical keyword identity (`ex` / `de`), rendered through the output
     /// locale like [`HirSortDirection::keyword_key`].
     #[must_use]
     pub const fn keyword_key(self) -> &'static str {
-        match self {
-            Self::Values => "ex",
-            Self::Keys => "de",
-        }
+        self.keyword_id().canonical_key()
     }
 }
 
@@ -2740,15 +2765,21 @@ pub enum HirScanTotal {
 }
 
 impl HirScanTotal {
+    /// Typed keyword identity (`scan_inclusive` / `scan_exclusive`).
+    #[must_use]
+    pub const fn keyword_id(self) -> radix_lexer::KeywordId {
+        match self {
+            Self::Inclusive => radix_lexer::KeywordId::ScanInclusive,
+            Self::Exclusive => radix_lexer::KeywordId::ScanExclusive,
+        }
+    }
+
     /// Canonical keyword-table key (`scan_inclusive` / `scan_exclusive`),
     /// rendered through the output locale like
     /// [`HirSortDirection::keyword_key`].
     #[must_use]
     pub const fn keyword_key(self) -> &'static str {
-        match self {
-            Self::Inclusive => "scan_inclusive",
-            Self::Exclusive => "scan_exclusive",
-        }
+        self.keyword_id().canonical_key()
     }
 }
 
@@ -2772,22 +2803,31 @@ pub enum HirScanKeyDomain {
 }
 
 impl HirReductionOp {
+    /// Typed keyword identity for the reduction word; `None` for a `Param`.
+    #[must_use]
+    pub const fn keyword_id(self) -> Option<radix_lexer::KeywordId> {
+        match self {
+            Self::Sum => Some(radix_lexer::KeywordId::Summa),
+            Self::Product => Some(radix_lexer::KeywordId::Factum),
+            Self::Max => Some(radix_lexer::KeywordId::Maxima),
+            Self::Min => Some(radix_lexer::KeywordId::Minima),
+            Self::ArgMax => Some(radix_lexer::KeywordId::Argmaxima),
+            Self::ArgMin => Some(radix_lexer::KeywordId::Argminima),
+            Self::All => Some(radix_lexer::KeywordId::Omnia),
+            Self::Any => Some(radix_lexer::KeywordId::Quilibet),
+            Self::Count => Some(radix_lexer::KeywordId::Numeratio),
+            Self::First => Some(radix_lexer::KeywordId::Prima),
+            Self::Param(_) => None,
+        }
+    }
+
     /// Canonical keyword identity for the reduction word, rendered through
     /// the output locale like [`HirSortDirection::keyword_key`].
     #[must_use]
     pub const fn keyword_key(self) -> &'static str {
-        match self {
-            Self::Sum => "summa",
-            Self::Product => "factum",
-            Self::Max => "maxima",
-            Self::Min => "minima",
-            Self::ArgMax => "argmaxima",
-            Self::ArgMin => "argminima",
-            Self::All => "omnia",
-            Self::Any => "quilibet",
-            Self::Count => "numeratio",
-            Self::First => "prima",
-            Self::Param(_) => "",
+        match self.keyword_id() {
+            Some(id) => id.canonical_key(),
+            None => "",
         }
     }
 }

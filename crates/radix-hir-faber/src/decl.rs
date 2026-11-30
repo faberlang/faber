@@ -104,7 +104,7 @@ impl super::FaberCodegen<'_> {
                 self.generate_interface(i, names, surface, writer);
             }
             HirItemKind::TypeAlias(a) => {
-                writer.write(surface.contextual_keyword("typus"));
+                writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Typus));
                 writer.write(" ");
                 writer.write(&self.symbol_to_string(a.name));
                 self.write_generic_params(&a.type_params, names, surface, writer);
@@ -184,7 +184,7 @@ impl super::FaberCodegen<'_> {
             .as_ref()
             .is_some_and(|statica| statica.size_decl);
         if size_decl {
-            writer.write(surface.contextual_keyword("fixum"));
+            writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Fixum));
             writer.write(" ");
             writer.write(surface.keyword(TokenKind::Magnitudo));
             writer.write(" ");
@@ -192,9 +192,9 @@ impl super::FaberCodegen<'_> {
             // Compile-time module constants use `fixum`, like genus constant members.
             writer.write(surface.contextual_keyword(
                 if constant.statica.is_none() && constant.mutable {
-                    "varia"
+                    radix_lexer::KeywordId::Varia
                 } else {
-                    "fixum"
+                    radix_lexer::KeywordId::Fixum
                 },
             ));
             writer.write(" ");
@@ -408,9 +408,9 @@ impl super::FaberCodegen<'_> {
         // semantic role is represented by the keyword head instead.
         let kernel_head = self.emits_kernel_head(annotations, owner);
         if kernel_head {
-            writer.write(surface.contextual_keyword("nucleum"));
+            writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Nucleum));
         } else {
-            writer.write(surface.contextual_keyword("functio"));
+            writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Functio));
         }
         writer.write(" ");
         writer.write(&self.symbol_to_string(func.name));
@@ -495,10 +495,9 @@ impl super::FaberCodegen<'_> {
         let Some(marker) = annotations.iter().find(|a| self.is_nucleum_annotation(a)) else {
             return;
         };
-        let identity = marker.kernel_tier(self.interner).identity();
-        if let Some(identity) = identity {
+        if let Some(keyword_id) = marker.kernel_tier(self.interner).keyword_id() {
             writer.write(" ");
-            writer.write(surface.contextual_keyword(identity));
+            writer.write(surface.contextual_keyword(keyword_id));
         }
     }
 
@@ -718,7 +717,7 @@ impl super::FaberCodegen<'_> {
         surface: &impl KeywordSurface,
         writer: &mut CodeWriter,
     ) {
-        writer.write(surface.contextual_keyword("genus"));
+        writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Genus));
         writer.write(" ");
         writer.write(&self.symbol_to_string(s.name));
 
@@ -726,7 +725,7 @@ impl super::FaberCodegen<'_> {
 
         if !s.implements.is_empty() {
             writer.write(" ");
-            writer.write(surface.contextual_keyword("implet"));
+            writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Implet));
             writer.write(" ");
             for (i, contract) in s.implements.iter().enumerate() {
                 if i > 0 {
@@ -899,7 +898,7 @@ impl super::FaberCodegen<'_> {
         writer.write(if ordo_members.is_some() {
             surface.keyword(TokenKind::Ordo)
         } else {
-            surface.contextual_keyword("discretio")
+            surface.contextual_keyword(radix_lexer::KeywordId::Discretio)
         });
         writer.write(" ");
         writer.write(&self.symbol_to_string(e.name));
@@ -914,7 +913,7 @@ impl super::FaberCodegen<'_> {
                 // that annotation so they remain in a legal attachment slot.
                 self.write_union_shared_field_trivia(def_id, 0, writer);
                 writer.write("@ ");
-                writer.write(surface.contextual_keyword("commune"));
+                writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Commune));
                 writer.newline();
                 for (ordinal, field) in e.commune_fields.iter().enumerate() {
                     if ordinal > 0 {
@@ -1012,7 +1011,7 @@ impl super::FaberCodegen<'_> {
     ) {
         // Interface methods are declarations only. Bodies belong to concrete
         // functions and methods, so the backend emits signatures and effects.
-        writer.write(surface.contextual_keyword("implendum"));
+        writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Implendum));
         writer.write(" ");
         writer.write(&self.symbol_to_string(i.name));
 
@@ -1025,7 +1024,7 @@ impl super::FaberCodegen<'_> {
                 for availability in &method.availability {
                     self.write_availability(availability, surface, writer);
                 }
-                writer.write(surface.contextual_keyword("functio"));
+                writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Functio));
                 writer.write(" ");
                 writer.write(&self.symbol_to_string(method.name));
                 writer.write("(");
@@ -1071,7 +1070,7 @@ impl super::FaberCodegen<'_> {
                 // Surface-projected spelling: the availability family is a
                 // contextual keyword (`unstable` under `en`, `nondum` under
                 // `la`); a hardcoded Latin spelling fails PARSE018 on re-parse.
-                writer.write(surface.contextual_keyword("nondum"));
+                writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Nondum));
                 if target.is_none() && reason.is_none() {
                     // Bare `@ nondum` is the legal spelling when neither field
                     // is authored; an empty braced record is not the canonical
@@ -1140,7 +1139,7 @@ impl super::FaberCodegen<'_> {
         self.write_sponte_marker(param.sponte, surface, writer);
         if let Some(default) = &param.default {
             writer.write(" ");
-            writer.write(surface.contextual_keyword("vel"));
+            writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Vel));
             writer.write(" ");
             self.write_expr(default, names, surface, writer);
         }
@@ -1159,7 +1158,7 @@ impl super::FaberCodegen<'_> {
     ) {
         if sponte {
             writer.write(" ");
-            writer.write(surface.contextual_keyword("sponte"));
+            writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Sponte));
         }
     }
 
@@ -1271,17 +1270,17 @@ impl super::FaberCodegen<'_> {
             CallablePosture::SyncFinite => {}
             CallablePosture::AsyncFinite => {
                 writer.write(" ");
-                writer.write(surface.contextual_keyword("fiet"));
+                writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Fiet));
             }
             CallablePosture::SyncStream => {
                 writer.write(" ");
-                writer.write(surface.contextual_keyword("fiunt"));
+                writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Fiunt));
             }
             CallablePosture::AsyncStream => {
                 writer.write(" ");
-                writer.write(surface.contextual_keyword("fiet"));
+                writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Fiet));
                 writer.write(" ");
-                writer.write(surface.contextual_keyword("fiunt"));
+                writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Fiunt));
             }
         }
     }
@@ -1364,7 +1363,7 @@ impl super::FaberCodegen<'_> {
                     writer.write(&self.symbol_to_string(param.name));
                     if let HirTypeParamConstraint::Implet(bounds) = &param.constraint {
                         writer.write(" ");
-                        writer.write(surface.contextual_keyword("implet"));
+                        writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Implet));
                         writer.write(" ");
                         for (i, bound) in bounds.iter().enumerate() {
                             if i > 0 {

@@ -639,7 +639,8 @@ fn match_separators_and_alternatives_use_the_output_locale() {
         fn keyword(&self, kind: TokenKind) -> &str {
             if kind == TokenKind::Aut { "or" } else { "kw" }
         }
-        fn contextual_keyword(&self, key: &'static str) -> &str {
+        fn contextual_keyword(&self, id: radix_lexer::KeywordId) -> &str {
+            let key = id.canonical_key();
             match key {
                 "discerne" => "match",
                 "casu" => "case",

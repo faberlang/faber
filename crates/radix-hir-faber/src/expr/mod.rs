@@ -151,7 +151,10 @@ impl super::FaberCodegen<'_> {
             .expr_surface
             .has_flag(expr.id, ExprWitnessFlags::EMPTY_DENSE)
         {
-            writer.write(env.surface.contextual_keyword("vacua"));
+            writer.write(
+                env.surface
+                    .contextual_keyword(radix_lexer::KeywordId::Vacua),
+            );
             return;
         }
 
@@ -255,7 +258,11 @@ impl super::FaberCodegen<'_> {
             // `lege`/`lineam` are two distinct reads: bare whole-input `lege`
             // versus the line-oriented `lineam`.
             HirExpressionKind::ReadLine(is_line) => {
-                let key = if *is_line { "lineam" } else { "lege" };
+                let key = if *is_line {
+                    radix_lexer::KeywordId::Lineam
+                } else {
+                    radix_lexer::KeywordId::Lege
+                };
                 writer.write(env.surface.contextual_keyword(key));
             }
             HirExpressionKind::Assign(..)
@@ -369,7 +376,10 @@ impl super::FaberCodegen<'_> {
                 writer,
             ),
             HirExpressionKind::Array(elements) => self.write_array_expr(elements, env, writer),
-            HirExpressionKind::Vacua => writer.write(env.surface.contextual_keyword("vacua")),
+            HirExpressionKind::Vacua => writer.write(
+                env.surface
+                    .contextual_keyword(radix_lexer::KeywordId::Vacua),
+            ),
             HirExpressionKind::Struct(def_id, fields) => {
                 self.write_struct_expr(*def_id, fields, env, writer);
             }
@@ -413,14 +423,23 @@ impl super::FaberCodegen<'_> {
                 self.write_expr_env(inner, env, writer);
             }
             HirExpressionKind::ReturnAwait(inner) => {
-                writer.write(env.surface.contextual_keyword("redde"));
+                writer.write(
+                    env.surface
+                        .contextual_keyword(radix_lexer::KeywordId::Redde),
+                );
                 writer.write(" ");
-                writer.write(env.surface.contextual_keyword("tacebit"));
+                writer.write(
+                    env.surface
+                        .contextual_keyword(radix_lexer::KeywordId::Tacebit),
+                );
                 writer.write(" ");
                 self.write_expr_env(inner, env, writer);
             }
             HirExpressionKind::Await(inner) => {
-                writer.write(env.surface.contextual_keyword("tacebit"));
+                writer.write(
+                    env.surface
+                        .contextual_keyword(radix_lexer::KeywordId::Tacebit),
+                );
                 writer.write(" ");
                 self.write_expr_env(inner, env, writer);
             }
@@ -543,7 +562,10 @@ impl super::FaberCodegen<'_> {
                     radix_codegen_shared::carried_reduce_target_unsupported_named("HirFaber"),
                 );
             }
-            HirExpressionKind::Error => writer.write(env.surface.contextual_keyword("nulla")),
+            HirExpressionKind::Error => writer.write(
+                env.surface
+                    .contextual_keyword(radix_lexer::KeywordId::Nulla),
+            ),
         }
     }
 
@@ -652,7 +674,10 @@ impl super::FaberCodegen<'_> {
                 .has_flag(expr_id, ExprWitnessFlags::COALESCE_EACH)
         {
             writer.write(" ");
-            writer.write(env.surface.contextual_keyword("singula"));
+            writer.write(
+                env.surface
+                    .contextual_keyword(radix_lexer::KeywordId::Singula),
+            );
         }
         writer.write(" ");
         self.write_expr_prec_env(rhs, op_prec, env, writer);

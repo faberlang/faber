@@ -607,7 +607,7 @@ fn token_to_source(token: &Token, interner: &Interner) -> String {
         TokenKind::FloatText { value, .. } => value.to_string(),
         TokenKind::Verum => "verum".to_owned(),
         TokenKind::Falsum => "falsum".to_owned(),
-        TokenKind::Nihil => "nihil".to_owned(),
+        TokenKind::Nulla => "nihil".to_owned(),
         TokenKind::LParen => "(".to_owned(),
         TokenKind::RParen => ")".to_owned(),
         TokenKind::Comma => ",".to_owned(),

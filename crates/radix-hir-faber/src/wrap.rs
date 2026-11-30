@@ -34,8 +34,7 @@
 //! This conservative filter is not a proof that arbitrary lexically valid input preserves meaning.
 
 use radix_lexer::{
-    KeywordPack, KeywordSurfaceMode, LexResult, Token, TokenKind, keyword_spelling_for_token, lex,
-    lex_with_locale_pack,
+    KeywordPack, KeywordSurfaceMode, LexResult, Token, TokenKind, lex, lex_with_locale_pack,
 };
 use unicode_width::UnicodeWidthStr;
 
@@ -169,19 +168,21 @@ impl<'a> Wrapper<'a> {
     /// `None` rather than being guessed from its spelling. Registry-direct input uses identifier
     /// text, including ordinary names, so the line-protection heuristic can overprotect them.
     /// Non-identifier keyword tokens use the registry spelling; other token kinds return `None`.
-    fn latin_key(&self, token: &Token) -> Option<String> {
+    fn keyword_id(&self, token: &Token) -> Option<radix_lexer::KeywordId> {
         match token.kind {
             TokenKind::Ident(symbol) => {
                 let text = self.lexed.interner.resolve(symbol);
                 if let Some(key) = self.lexed.reader_keyword_latin_keys.get(text) {
-                    return Some(key.clone());
+                    return radix_lexer::KeywordId::from_canonical_key(key);
                 }
                 match self.lexed.keyword_surface {
-                    KeywordSurfaceMode::RegistryDirect => Some(text.to_owned()),
+                    KeywordSurfaceMode::RegistryDirect => {
+                        radix_lexer::KeywordId::from_canonical_key(text)
+                    }
                     KeywordSurfaceMode::PackAuthoritative => None,
                 }
             }
-            ref kind => keyword_spelling_for_token(kind).map(str::to_owned),
+            ref kind => radix_lexer::KeywordId::from_token_kind(kind),
         }
     }
 
@@ -201,13 +202,16 @@ impl<'a> Wrapper<'a> {
     /// positions remove candidates rather than forcing a break. Even wholly protected lines must
     /// update nesting so following lines see the right bracket depth.
     fn pieces(&self, line: &[&Token], nesting: &mut Nesting) -> Vec<Piece<'a>> {
+        use radix_lexer::KeywordId;
+
         let source: &'a str = self.source;
-        let keys: Vec<Option<String>> = line.iter().map(|token| self.latin_key(token)).collect();
-        let key_at = |i: usize| keys[i].as_deref();
+        let keys: Vec<Option<KeywordId>> =
+            line.iter().map(|token| self.keyword_id(token)).collect();
+        let key_at = |i: usize| keys[i];
         // These productions consume a whole logical line, so protecting individual gaps is not
         // enough: any inserted newline could end the annotation or schema field prematurely.
         let annotation_line = line.first().is_some_and(|t| t.kind == TokenKind::At);
-        let schema_line = keys.iter().any(|key| key.as_deref() == Some("columna"));
+        let schema_line = keys.contains(&Some(KeywordId::Columna));
         // A physical source newline ends these lists even when bracket depth carries across it.
         // Added continuation rows do not run this reset: they still belong to this original line.
         nesting.list_depth = None;
@@ -231,7 +235,7 @@ impl<'a> Wrapper<'a> {
                 && !schema_line;
             if breakable {
                 let here = key_at(i);
-                breakable = !matches!(here, Some("si" | "ex" | "via"))
+                breakable = !matches!(here, Some(KeywordId::Si | KeywordId::Ex | KeywordId::Via))
                     && !matches!(
                         token.kind,
                         TokenKind::RegexString(_)
@@ -242,7 +246,7 @@ impl<'a> Wrapper<'a> {
                     );
             }
             if breakable && let Some(p) = previous {
-                breakable = !matches!(key_at(p), Some("redde" | "via"))
+                breakable = !matches!(key_at(p), Some(KeywordId::Redde | KeywordId::Via))
                     && !self.is_math_prefix_word(line[p]);
                 if breakable && line[p].kind == TokenKind::Comma {
                     // Outside every bracket a comma belongs to a declaration
@@ -272,7 +276,16 @@ impl<'a> Wrapper<'a> {
                 }
                 _ => {}
             }
-            if matches!(key_at(i), Some("scribe" | "vide" | "mone" | "nota" | "ex")) {
+            if matches!(
+                key_at(i),
+                Some(
+                    KeywordId::Scribe
+                        | KeywordId::Vide
+                        | KeywordId::Mone
+                        | KeywordId::Nota
+                        | KeywordId::Ex
+                )
+            ) {
                 nesting.list_depth = Some(nesting.depth);
             }
 

@@ -78,7 +78,7 @@ fn text_literal_payload_writes_nul_as_unicode_escape() {
     let payload = crate::insere::textus_literal_payload("a\0b");
     assert_eq!(payload, "a\\u{0}b");
     assert_eq!(
-        radix_lexer::textus_literal::decode_textus_literal(&payload),
+        radix_lexer::string_literal::decode_textus_literal(&payload),
         "a\0b"
     );
 }

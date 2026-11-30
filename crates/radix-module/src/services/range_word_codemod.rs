@@ -66,7 +66,11 @@ pub fn rewrite_zero_start_range_heads(pack: &LocalePack, source: &str) -> Result
     for site in &before.sites {
         let start = body_offset + site.splice_start as usize;
         let end = body_offset + site.end_start as usize;
-        let word = surfaces.contextual_keyword(if site.inclusive { "usque" } else { "ante" });
+        let word = surfaces.contextual_keyword(if site.inclusive {
+            radix_lexer::KeywordId::Usque
+        } else {
+            radix_lexer::KeywordId::Ante
+        });
         rewritten.push_str(&source[cursor..start]);
         rewritten.push_str(word);
         rewritten.push(' ');

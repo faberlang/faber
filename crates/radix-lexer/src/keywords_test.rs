@@ -4,9 +4,9 @@
 //! Tests lock registry lookup and owner-based identifier-like policy against drift.
 
 use super::{
-    KeywordKind, KeywordOwner, KeywordScope, keyword_allowed_as_ident, keyword_group_specs,
-    keyword_specs, keyword_spelling_for_token, keyword_token_kind, lookup_keyword_spec,
-    validate_keyword_groups,
+    KeywordId, KeywordKind, KeywordOwner, KeywordScope, keyword_allowed_as_ident,
+    keyword_group_specs, keyword_specs, keyword_spelling_for_token, keyword_token_kind,
+    lookup_keyword_spec, lookup_keyword_spec_by_id, validate_keyword_groups,
 };
 use crate::TokenKind;
 
@@ -664,4 +664,47 @@ fn generis_is_owned_by_function_modifier_and_genus_member() {
         keyword_allowed_as_ident(KeywordOwner::GenusHeader, &TokenKind::Generis),
         None
     );
+}
+
+#[test]
+fn keyword_id_round_trips_every_keyword_spec_row() {
+    let specs = keyword_specs();
+    assert_eq!(
+        KeywordId::ALL.len(),
+        specs.len(),
+        "KeywordId::ALL must match KEYWORD_SPECS 1-to-1"
+    );
+    let mut seen = std::collections::HashSet::new();
+    for (index, (id, spec)) in KeywordId::ALL.iter().zip(specs.iter()).enumerate() {
+        assert_eq!(*id as usize, index, "KeywordId discriminant matches index");
+        assert_eq!(spec.id, *id, "spec.id matches KeywordId::ALL");
+        assert!(seen.insert(*id), "duplicate KeywordId variant: {id:?}");
+        assert_eq!(id.canonical_key(), spec.text);
+        assert_eq!(KeywordId::from_canonical_key(spec.text), Some(*id));
+        assert_eq!(lookup_keyword_spec_by_id(*id).text, spec.text);
+        assert_eq!(id.token_kind(), spec.token_kind);
+    }
+    assert_eq!(KeywordId::from_canonical_key("not_a_keyword"), None);
+}
+
+#[test]
+fn keyword_id_snake_case_and_token_reconciliations_match_contract() {
+    assert_eq!(KeywordId::SolumIn.canonical_key(), "solum_in");
+    assert_eq!(KeywordId::HalfEven.canonical_key(), "half_even");
+    assert_eq!(KeywordId::ScanTotal.canonical_key(), "scan_total");
+    assert_eq!(KeywordId::ScanInclusive.canonical_key(), "scan_inclusive");
+    assert_eq!(KeywordId::ScanExclusive.canonical_key(), "scan_exclusive");
+    assert_eq!(KeywordId::ScanOrder.canonical_key(), "scan_order");
+
+    assert_eq!(KeywordId::Capta.token_kind(), Some(TokenKind::Capta));
+    assert_eq!(
+        KeywordId::from_token_kind(&TokenKind::Capta),
+        Some(KeywordId::Capta)
+    );
+    assert_eq!(KeywordId::Nulla.token_kind(), Some(TokenKind::Nulla));
+    assert_eq!(
+        KeywordId::from_token_kind(&TokenKind::Nulla),
+        Some(KeywordId::Nulla)
+    );
+    assert_eq!(KeywordId::Reducta.token_kind(), None);
 }

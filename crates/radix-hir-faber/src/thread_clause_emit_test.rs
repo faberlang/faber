@@ -29,7 +29,8 @@ impl KeywordSurface for LocalizedSurface {
         }
     }
 
-    fn contextual_keyword(&self, key: &'static str) -> &str {
+    fn contextual_keyword(&self, id: radix_lexer::KeywordId) -> &str {
+        let key = id.canonical_key();
         match key {
             "filum" => "luồng",
             // The vi pack row for the word `lane`; the directive must never

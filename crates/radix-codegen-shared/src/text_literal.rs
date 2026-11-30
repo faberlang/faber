@@ -7,10 +7,10 @@
 //!
 //! This is a permissive, pure renderer, not source validation: unknown escapes and malformed
 //! Unicode prefixes are retained rather than diagnosed. Unicode scalar acceptance is delegated
-//! to `radix_lexer::textus_literal::try_decode_textus_literal`; delimiter-specific validation
+//! to `radix_lexer::string_literal::try_decode_textus_literal`; delimiter-specific validation
 //! belongs upstream. There is no I/O, shared state mutation or process execution.
 
-use radix_lexer::textus_literal::try_decode_textus_literal;
+use radix_lexer::string_literal::try_decode_textus_literal;
 
 /// Decode one layer of escapes from a raw `textus` payload into an owned string.
 ///

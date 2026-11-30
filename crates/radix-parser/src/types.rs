@@ -122,9 +122,9 @@ impl Parser {
             return Err(error);
         }
         let literal = if self.check_keyword_ident(TokenKind::Verum) {
-            Some("verum")
+            Some(radix_lexer::KeywordId::Verum)
         } else if self.check_keyword_ident(TokenKind::Falsum) {
-            Some("falsum")
+            Some(radix_lexer::KeywordId::Falsum)
         } else {
             None
         };
@@ -133,7 +133,7 @@ impl Parser {
         };
         let span = self.current_span();
         self.advance();
-        let name = self.keyword_ident(latin, span);
+        let name = self.keyword_ident_id(latin, span);
         Ok(TypeExpr {
             nullable: false,
             mode: None,
@@ -151,7 +151,7 @@ impl Parser {
     /// not that the token is a valid type. A leading minus extends the value text but
     /// the diagnostic span remains the current token's span.
     fn est_value_literal_error(&self) -> Option<ParseError> {
-        let (value, span) = if self.check_keyword_ident(TokenKind::Nihil) {
+        let (value, span) = if self.check_keyword_ident(TokenKind::Nulla) {
             (self.current_ident_source(), self.current_span())
         } else {
             let sign = matches!(self.peek().kind, TokenKind::Minus);
@@ -370,7 +370,7 @@ impl Parser {
     /// prefix must retain its binding spelling even when it resembles a built-in type.
     fn parse_type_head(&mut self) -> Result<(Ident, Vec<Ident>, String, String), ParseError> {
         let mut authored_word = String::new();
-        let name = if self.check_keyword_ident(TokenKind::Nihil) {
+        let name = if self.check_keyword_ident(TokenKind::Nulla) {
             // The null type is an ordinary type word. `Nihil` keyword identity
             // instead denotes the null value, so accepting it here would erase
             // the distinction and hide the targeted type-position diagnostic.
@@ -386,18 +386,18 @@ impl Parser {
             let span = self.peek().span;
             let source = self.current_ident_source();
             self.advance();
-            if source == "modulus" {
-                self.reject_latin_type_word("modulus", span);
+            if source == radix_lexer::KeywordId::Modulus.canonical_key() {
+                self.reject_latin_type_word(radix_lexer::KeywordId::Modulus.canonical_key(), span);
             }
-            self.keyword_ident("modulus", span)
+            self.keyword_ident_id(radix_lexer::KeywordId::Modulus, span)
         } else if self.check_keyword_ident(TokenKind::Iuncta) {
             let span = self.peek().span;
             let source = self.current_ident_source();
             self.advance();
-            if source == "iuncta" {
-                self.reject_latin_type_word("iuncta", span);
+            if source == radix_lexer::KeywordId::Iuncta.canonical_key() {
+                self.reject_latin_type_word(radix_lexer::KeywordId::Iuncta.canonical_key(), span);
             }
-            self.keyword_ident("iuncta", span)
+            self.keyword_ident_id(radix_lexer::KeywordId::Iuncta, span)
         } else {
             // A token that cannot start a type name is a type-name error, not a
             // missing identifier: a construct retired from type position

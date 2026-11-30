@@ -2,7 +2,7 @@
 //! Proves: basic escapes, `\u{…}` scalar escapes, unknown escape passthrough,
 //! boundary cases (trailing backslash, empty string).
 
-use crate::textus_literal::{
+use crate::string_literal::{
     TextDelimiter, TextusLiteralError, decode_textus_literal, first_invalid_escape,
     try_decode_textus_literal,
 };

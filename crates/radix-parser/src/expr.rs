@@ -731,10 +731,12 @@ impl Parser {
             _ => String::new(),
         };
         let (replacement_key, kind) = match self.peek().kind {
-            TokenKind::Ident(sym) if self.keyword_claim_key(sym) == Some("until") => {
-                ("usque", RangeKind::Inclusive)
+            TokenKind::Ident(sym)
+                if self.keyword_claim_id(sym) == Some(radix_lexer::KeywordId::Until) =>
+            {
+                (radix_lexer::KeywordId::Usque, RangeKind::Inclusive)
             }
-            _ => ("ante", RangeKind::Exclusive),
+            _ => (radix_lexer::KeywordId::Ante, RangeKind::Exclusive),
         };
         // A speculative sub-parse that is re-run must not report the same word twice.
         if self.errors.iter().any(|err| {
@@ -1248,7 +1250,7 @@ impl Parser {
         while self.check_keyword_ident(TokenKind::Vel) {
             self.advance();
             // `vel singula v` reaches one level in: each none cell becomes `v`.
-            let op = if self.is_keyword_key("singula") {
+            let op = if self.is_keyword_key(radix_lexer::KeywordId::Singula) {
                 self.advance();
                 BinOp::CoalesceEach
             } else {
@@ -1497,7 +1499,7 @@ impl Parser {
                 | TokenKind::String(_)
                 | TokenKind::AsciiString(_)
                 | TokenKind::BacktickString(_)
-                | TokenKind::OctetiString(_)
+                | TokenKind::BytesString(_)
                 | TokenKind::RegexString(_)
                 | TokenKind::LParen
                 | TokenKind::LBracket
@@ -1593,7 +1595,7 @@ impl Parser {
             Some(("verum", "value ≡ verum"))
         } else if self.check_keyword_ident(TokenKind::Falsum) {
             Some(("falsum", "value ≡ falsum"))
-        } else if self.check_keyword_ident(TokenKind::Nihil) {
+        } else if self.check_keyword_ident(TokenKind::Nulla) {
             Some(("nulla", "value est nihil"))
         } else {
             None
@@ -2224,8 +2226,8 @@ impl Parser {
             let span = self.current_span();
             self.advance();
             let policy = self
-                .keyword_claim_key(name)
-                .and_then(ConversioPolicy::from_key);
+                .keyword_claim_id(name)
+                .and_then(ConversioPolicy::from_keyword_id);
             return Ok(Some(ViaClause {
                 word: Ident { name, span },
                 policy,
@@ -2405,13 +2407,13 @@ impl Parser {
     }
 
     /// Return whether the current token claims a registry keyword identity.
-    pub(super) fn is_keyword_key(&self, key: &str) -> bool {
-        self.is_keyword_key_at(0, key)
+    pub(super) fn is_keyword_key(&self, id: radix_lexer::KeywordId) -> bool {
+        self.is_keyword_key_at(0, id)
     }
 
     /// Return whether the token at `offset` claims a registry keyword identity.
-    pub(super) fn is_keyword_key_at(&self, offset: usize, key: &str) -> bool {
-        matches!(self.peek_at(offset).kind, TokenKind::Ident(sym) if self.keyword_claim_key(sym) == Some(key))
+    pub(super) fn is_keyword_key_at(&self, offset: usize, id: radix_lexer::KeywordId) -> bool {
+        matches!(self.peek_at(offset).kind, TokenKind::Ident(sym) if self.keyword_claim_id(sym) == Some(id))
     }
 
     /// Parse `reducta ex … fer init ut carry …` without lowering its carried state.
@@ -2423,13 +2425,13 @@ impl Parser {
             apud,
             de_mode,
         } = self.parse_loop_clauses()?;
-        if self.is_keyword_key("pro") {
+        if self.is_keyword_key(radix_lexer::KeywordId::Pro) {
             return Err(self.reducta_named_error("reducta_carry_group_refused"));
         }
-        if self.is_keyword_key("filum") {
+        if self.is_keyword_key(radix_lexer::KeywordId::Filum) {
             return Err(self.reducta_named_error("reducta_carry_filum_refused"));
         }
-        if !self.is_keyword_key("fer") {
+        if !self.is_keyword_key(radix_lexer::KeywordId::Fer) {
             return Err(self.reducta_operator_error("reducta_requires_via"));
         }
         self.advance();
@@ -2465,7 +2467,7 @@ impl Parser {
         let body_result = self.parse_reducta_body();
         self.carried_body_depth = previous_depth;
         let body = body_result?;
-        if self.is_keyword_key("vel") {
+        if self.is_keyword_key(radix_lexer::KeywordId::Vel) {
             return Err(self.reducta_named_error("reducta_carry_coalesce_refused"));
         }
         let span = start.merge(self.previous_span());
@@ -2498,17 +2500,17 @@ impl Parser {
             return Err(self.reducta_operator_error("reducta_requires_via"));
         }
         let op = match self.peek().kind {
-            TokenKind::Ident(sym) => match self.keyword_claim_key(sym) {
-                Some("summa") => ReductaOp::Sum,
-                Some("factum") => ReductaOp::Product,
-                Some("maxima") => ReductaOp::Max,
-                Some("minima") => ReductaOp::Min,
-                Some("argmaxima") => ReductaOp::ArgMax,
-                Some("argminima") => ReductaOp::ArgMin,
-                Some("omnia") => ReductaOp::All,
-                Some("quilibet") => ReductaOp::Any,
-                Some("numeratio") => ReductaOp::Count,
-                Some("prima") => ReductaOp::First,
+            TokenKind::Ident(sym) => match self.keyword_claim_id(sym) {
+                Some(radix_lexer::KeywordId::Summa) => ReductaOp::Sum,
+                Some(radix_lexer::KeywordId::Factum) => ReductaOp::Product,
+                Some(radix_lexer::KeywordId::Maxima) => ReductaOp::Max,
+                Some(radix_lexer::KeywordId::Minima) => ReductaOp::Min,
+                Some(radix_lexer::KeywordId::Argmaxima) => ReductaOp::ArgMax,
+                Some(radix_lexer::KeywordId::Argminima) => ReductaOp::ArgMin,
+                Some(radix_lexer::KeywordId::Omnia) => ReductaOp::All,
+                Some(radix_lexer::KeywordId::Quilibet) => ReductaOp::Any,
+                Some(radix_lexer::KeywordId::Numeratio) => ReductaOp::Count,
+                Some(radix_lexer::KeywordId::Prima) => ReductaOp::First,
                 _ => return Err(self.reducta_operator_error("reducta_unknown_operator")),
             },
             _ => return Err(self.reducta_operator_error("reducta_unknown_operator")),
@@ -2537,7 +2539,7 @@ impl Parser {
                 lockstep.push(extra);
             }
         }
-        if self.is_keyword_key("fer") {
+        if self.is_keyword_key(radix_lexer::KeywordId::Fer) {
             return Err(self.reducta_named_error("reducta_carry_via_exclusive"));
         }
         // A comma clause (`, ex …`) belongs to a loop head, never a reduction head.
@@ -2555,7 +2557,7 @@ impl Parser {
         } else {
             Vec::new()
         };
-        let group = if self.is_keyword_key("pro") {
+        let group = if self.is_keyword_key(radix_lexer::KeywordId::Pro) {
             if lockstep_active {
                 return Err(self.reducta_named_error("reducta_lockstep_group_refused"));
             }
@@ -2571,7 +2573,7 @@ impl Parser {
         } else {
             None
         };
-        let thread = if self.is_keyword_key("filum") {
+        let thread = if self.is_keyword_key(radix_lexer::KeywordId::Filum) {
             if lockstep_active {
                 return Err(self.reducta_named_error("reducta_lockstep_filum_refused"));
             }
@@ -2594,7 +2596,7 @@ impl Parser {
             return Err(
                 ParseError::structured(ParseErrorKind::BlockAbsent, self.peek_at(2).span)
                     .with_arg("block", "{ ... }")
-                    .with_arg("ergo", self.keyword_surface("ergo"))
+                    .with_arg("ergo", self.keyword_surface(radix_lexer::KeywordId::Ergo))
                     .with_arg("issue", "reducta_binder_type_before_name")
                     .with_arg("type", self.interner.resolve(ty).to_owned())
                     .with_arg("binder", self.interner.resolve(binder).to_owned()),
@@ -2703,28 +2705,28 @@ impl Parser {
         self.advance();
         self.expect_keyword_ident(TokenKind::Via)?;
         let op = match self.peek().kind {
-            TokenKind::Ident(sym) => match self.keyword_claim_key(sym) {
-                Some("summa") => ReductaOp::Sum,
-                Some("factum") => ReductaOp::Product,
-                Some("maxima") => ReductaOp::Max,
-                Some("minima") => ReductaOp::Min,
-                Some("argmaxima") => ReductaOp::ArgMax,
-                Some("argminima") => ReductaOp::ArgMin,
-                Some("prima") => ReductaOp::First,
-                Some("omnia") => ReductaOp::All,
-                Some("quilibet") => ReductaOp::Any,
-                Some("numeratio") => ReductaOp::Count,
+            TokenKind::Ident(sym) => match self.keyword_claim_id(sym) {
+                Some(radix_lexer::KeywordId::Summa) => ReductaOp::Sum,
+                Some(radix_lexer::KeywordId::Factum) => ReductaOp::Product,
+                Some(radix_lexer::KeywordId::Maxima) => ReductaOp::Max,
+                Some(radix_lexer::KeywordId::Minima) => ReductaOp::Min,
+                Some(radix_lexer::KeywordId::Argmaxima) => ReductaOp::ArgMax,
+                Some(radix_lexer::KeywordId::Argminima) => ReductaOp::ArgMin,
+                Some(radix_lexer::KeywordId::Prima) => ReductaOp::First,
+                Some(radix_lexer::KeywordId::Omnia) => ReductaOp::All,
+                Some(radix_lexer::KeywordId::Quilibet) => ReductaOp::Any,
+                Some(radix_lexer::KeywordId::Numeratio) => ReductaOp::Count,
                 _ => return Err(self.scan_operator_error()),
             },
             _ => return Err(self.scan_operator_error()),
         };
         self.advance();
 
-        let total = if self.is_keyword_key("scan_total") {
+        let total = if self.is_keyword_key(radix_lexer::KeywordId::ScanTotal) {
             self.advance();
-            let total = if self.current_is_scan_total("scan_inclusive") {
+            let total = if self.current_is_scan_total(radix_lexer::KeywordId::ScanInclusive) {
                 ScanTotal::Inclusive
-            } else if self.current_is_scan_total("scan_exclusive") {
+            } else if self.current_is_scan_total(radix_lexer::KeywordId::ScanExclusive) {
                 ScanTotal::Exclusive
             } else {
                 return Err(self.scan_total_error());
@@ -2738,21 +2740,21 @@ impl Parser {
         self.expect_keyword_ident(TokenKind::Ex)?;
         let source = Box::new(self.parse_expression()?);
         if !self.eat_keyword_ident(TokenKind::Apud) {
-            return Err(self.scan_expected_keyword_error(&["apud"]));
+            return Err(self.scan_expected_keyword_error(&[radix_lexer::KeywordId::Apud]));
         }
         let apud = self.parse_apud_clause()?;
-        let group = if self.is_keyword_key("pro") {
+        let group = if self.is_keyword_key(radix_lexer::KeywordId::Pro) {
             self.advance();
             Some(Box::new(self.parse_expression()?))
         } else {
             None
         };
-        let order = if self.is_keyword_key("scan_order") {
+        let order = if self.is_keyword_key(radix_lexer::KeywordId::ScanOrder) {
             self.advance();
             let order = match self.peek().kind {
-                TokenKind::Ident(sym) => match self.keyword_claim_key(sym) {
-                    Some("ascendens") => SortDirection::Ascending,
-                    Some("descendens") => SortDirection::Descending,
+                TokenKind::Ident(sym) => match self.keyword_claim_id(sym) {
+                    Some(radix_lexer::KeywordId::Ascendens) => SortDirection::Ascending,
+                    Some(radix_lexer::KeywordId::Descendens) => SortDirection::Descending,
                     _ => return Err(self.scan_order_error()),
                 },
                 _ => return Err(self.scan_order_error()),
@@ -2763,8 +2765,8 @@ impl Parser {
             SortDirection::Ascending
         };
 
-        if !self.is_keyword_key("filum") {
-            return Err(self.scan_expected_keyword_error(&["filum"]));
+        if !self.is_keyword_key(radix_lexer::KeywordId::Filum) {
+            return Err(self.scan_expected_keyword_error(&[radix_lexer::KeywordId::Filum]));
         }
         self.advance();
         let thread = self.parse_filum_lane_directive()?;
@@ -2783,7 +2785,7 @@ impl Parser {
             return Err(
                 ParseError::structured(ParseErrorKind::BlockAbsent, self.current_span())
                     .with_arg("block", "{ ... }")
-                    .with_arg("ergo", self.keyword_surface("ergo"))
+                    .with_arg("ergo", self.keyword_surface(radix_lexer::KeywordId::Ergo))
                     .with_arg("issue", "scan_binder_type_before_name")
                     .with_arg("type", self.interner.resolve(binding.name).to_owned())
                     .with_arg("binder", self.interner.resolve(name).to_owned()),
@@ -2811,23 +2813,27 @@ impl Parser {
 
     /// Report the reduction words recognized in the scan operator slot.
     fn scan_operator_error(&self) -> ParseError {
+        use radix_lexer::KeywordId;
         self.scan_expected_keyword_error(&[
-            "summa",
-            "factum",
-            "maxima",
-            "minima",
-            "argmaxima",
-            "argminima",
-            "prima",
-            "omnia",
-            "quilibet",
-            "numeratio",
+            KeywordId::Summa,
+            KeywordId::Factum,
+            KeywordId::Maxima,
+            KeywordId::Minima,
+            KeywordId::Argmaxima,
+            KeywordId::Argminima,
+            KeywordId::Prima,
+            KeywordId::Omnia,
+            KeywordId::Quilibet,
+            KeywordId::Numeratio,
         ])
     }
 
     /// Report the two reader spellings accepted after the scan-total introducer.
     fn scan_total_error(&self) -> ParseError {
-        self.scan_expected_keyword_error(&["scan_inclusive", "scan_exclusive"])
+        self.scan_expected_keyword_error(&[
+            radix_lexer::KeywordId::ScanInclusive,
+            radix_lexer::KeywordId::ScanExclusive,
+        ])
     }
 
     /// Whether the word at the cursor spells the given scan-total identity.
@@ -2836,29 +2842,35 @@ impl Parser {
     /// (`inclusive` is both `usque` and `scan_inclusive`), and the reverse map
     /// gives that spelling to the range word. Accept the scan key's pack surface
     /// as well as its claim key so a shared spelling still fills this slot.
-    fn current_is_scan_total(&self, key: &str) -> bool {
+    fn current_is_scan_total(&self, key: radix_lexer::KeywordId) -> bool {
         let TokenKind::Ident(sym) = self.peek().kind else {
             return false;
         };
-        self.keyword_claim_key(sym) == Some(key)
+        self.keyword_claim_id(sym) == Some(key)
             || self.interner.resolve(sym) == self.keyword_surface(key).as_str()
     }
 
     /// Report the ascending/descending choices for an explicit scan-order clause.
     fn scan_order_error(&self) -> ParseError {
-        self.scan_expected_keyword_error(&["ascendens", "descendens"])
+        self.scan_expected_keyword_error(&[
+            radix_lexer::KeywordId::Ascendens,
+            radix_lexer::KeywordId::Descendens,
+        ])
     }
 
     /// Build a current-span `Expected` error listing reader-specific keyword choices.
     ///
-    /// `keys` contains canonical registry keys, not authored spellings. Alternatives
+    /// `keys` contains typed canonical keyword identities, not authored spellings. Alternatives
     /// are joined with the reader's logical-OR word for the shared diagnostic row.
-    fn scan_expected_keyword_error(&self, keys: &[&str]) -> ParseError {
+    fn scan_expected_keyword_error(&self, keys: &[radix_lexer::KeywordId]) -> ParseError {
         let keyword = keys
             .iter()
-            .map(|key| self.keyword_surface(key))
+            .map(|&key| self.keyword_surface(key))
             .collect::<Vec<_>>()
-            .join(&format!(" {} ", self.keyword_surface("aut")));
+            .join(&format!(
+                " {} ",
+                self.keyword_surface(radix_lexer::KeywordId::Aut)
+            ));
         ParseError::structured(ParseErrorKind::Expected, self.current_span())
             .with_arg("issue", "expected_keyword")
             .with_arg("keyword", keyword)
@@ -2880,9 +2892,9 @@ impl Parser {
             return Err(self.sort_error("sort_requires_via", "directions"));
         }
         let direction = match self.peek().kind {
-            TokenKind::Ident(sym) => match self.keyword_claim_key(sym) {
-                Some("ascendens") => SortDirection::Ascending,
-                Some("descendens") => SortDirection::Descending,
+            TokenKind::Ident(sym) => match self.keyword_claim_id(sym) {
+                Some(radix_lexer::KeywordId::Ascendens) => SortDirection::Ascending,
+                Some(radix_lexer::KeywordId::Descendens) => SortDirection::Descending,
                 _ => return Err(self.sort_error("sort_unknown_direction", "directions")),
             },
             _ => return Err(self.sort_error("sort_unknown_direction", "directions")),
@@ -2926,18 +2938,15 @@ impl Parser {
     /// Malformed sort expression: a named `PARSE001` issue listing the words
     /// the active locale pack accepts in the failing slot.
     fn sort_error(&self, issue: &'static str, list: &'static str) -> ParseError {
-        let keys: &[&str] = if list == "directions" {
-            &["ascendens", "descendens"]
+        use radix_lexer::KeywordId;
+        let keys: &[KeywordId] = if list == "directions" {
+            &[KeywordId::Ascendens, KeywordId::Descendens]
         } else {
-            &["ex", "de"]
+            &[KeywordId::Ex, KeywordId::De]
         };
         let words = keys
             .iter()
-            .map(|key| {
-                self.reader_keyword_surfaces
-                    .get(*key)
-                    .map_or(*key, String::as_str)
-            })
+            .map(|&key| self.keyword_surface(key))
             .collect::<Vec<_>>()
             .join(", ");
         ParseError::structured(ParseErrorKind::Expected, self.current_span())
@@ -2947,24 +2956,21 @@ impl Parser {
 
     /// Build a named reduction error with the reader's admitted operator spellings.
     fn reducta_operator_error(&self, issue: &'static str) -> ParseError {
+        use radix_lexer::KeywordId;
         let operators = [
-            "summa",
-            "factum",
-            "maxima",
-            "minima",
-            "argmaxima",
-            "argminima",
-            "omnia",
-            "quilibet",
-            "numeratio",
-            "prima",
+            KeywordId::Summa,
+            KeywordId::Factum,
+            KeywordId::Maxima,
+            KeywordId::Minima,
+            KeywordId::Argmaxima,
+            KeywordId::Argminima,
+            KeywordId::Omnia,
+            KeywordId::Quilibet,
+            KeywordId::Numeratio,
+            KeywordId::Prima,
         ]
         .iter()
-        .map(|key| {
-            self.reader_keyword_surfaces
-                .get(*key)
-                .map_or(*key, String::as_str)
-        })
+        .map(|&key| self.keyword_surface(key))
         .collect::<Vec<_>>()
         .join(", ");
         ParseError::structured(ParseErrorKind::Expected, self.current_span())
@@ -3115,8 +3121,12 @@ impl Parser {
             return None;
         };
         (matches!(
-            self.keyword_claim_key(sym),
-            Some("summa" | "maxima" | "minima")
+            self.keyword_claim_id(sym),
+            Some(
+                radix_lexer::KeywordId::Summa
+                    | radix_lexer::KeywordId::Maxima
+                    | radix_lexer::KeywordId::Minima
+            )
         ) && self.keyword_ident_at(1) == Some(TokenKind::Ex))
         .then_some(sym)
     }
@@ -3131,7 +3141,7 @@ impl Parser {
         if self.eat_keyword_ident(TokenKind::Apud) {
             self.parse_apud_clause()?;
         }
-        if self.is_keyword_key("filum") {
+        if self.is_keyword_key(radix_lexer::KeywordId::Filum) {
             self.advance();
             self.parse_ident()?;
         }
@@ -3171,7 +3181,7 @@ impl Parser {
     /// Recognized forms propagate their syntax errors; an unmatched token returns
     /// `expected_expression` rather than synthesizing a recovery expression.
     fn parse_primary(&mut self) -> Result<Expr, ParseError> {
-        if self.is_keyword_key("scan")
+        if self.is_keyword_key(radix_lexer::KeywordId::Scan)
             && matches!(
                 self.keyword_ident_at(1),
                 Some(TokenKind::Via | TokenKind::Ex)
@@ -3179,7 +3189,9 @@ impl Parser {
         {
             return self.parse_scan_expr();
         }
-        if self.is_keyword_key("reducta") && self.keyword_ident_at(1) == Some(TokenKind::Via) {
+        if self.is_keyword_key(radix_lexer::KeywordId::Reducta)
+            && self.keyword_ident_at(1) == Some(TokenKind::Via)
+        {
             return self.parse_reducta_expr();
         }
         if let Some(op) = match self.peek().kind {
@@ -3193,7 +3205,7 @@ impl Parser {
             self.advance();
             return self.parse_reducta_after_op(start, op);
         }
-        if self.is_keyword_key("reducta")
+        if self.is_keyword_key(radix_lexer::KeywordId::Reducta)
             && matches!(
                 self.keyword_ident_at(1),
                 Some(
@@ -3207,7 +3219,7 @@ impl Parser {
         {
             return self.parse_carried_reducta_expr();
         }
-        if self.is_keyword_key("ordinata")
+        if self.is_keyword_key(radix_lexer::KeywordId::Ordinata)
             && matches!(
                 self.keyword_ident_at(1),
                 Some(TokenKind::Via | TokenKind::Ex)
@@ -3396,7 +3408,7 @@ impl Parser {
                 self.advance();
                 ExprKind::Literal(Literal::Forma(s))
             }
-            TokenKind::OctetiString(s) => {
+            TokenKind::BytesString(s) => {
                 self.advance();
                 ExprKind::Literal(Literal::Octeti(s))
             }
@@ -3435,7 +3447,7 @@ impl Parser {
                 // in expression-primary position directly followed by a
                 // block, so calls `capta(…)` and bare identifier uses keep
                 // their ordinary meaning.
-                if self.check_keyword_ident(TokenKind::Trap)
+                if self.check_keyword_ident(TokenKind::Capta)
                     && self.peek_at(1).kind == TokenKind::LBrace
                 {
                     return self.parse_trap_expr();
@@ -3460,7 +3472,7 @@ impl Parser {
                 }
                 if self.check_keyword_ident(TokenKind::Verum)
                     || self.check_keyword_ident(TokenKind::Falsum)
-                    || self.check_keyword_ident(TokenKind::Nihil)
+                    || self.check_keyword_ident(TokenKind::Nulla)
                 {
                     let literal = if self.check_keyword_ident(TokenKind::Verum) {
                         Literal::Bool(true)
@@ -3487,7 +3499,7 @@ impl Parser {
                 // Locale-aware `nonnumerus` claim: NaN is a literal only in
                 // the primary literal slot. A following `(` keeps the
                 // spelling available for ordinary `nan(...)` calls.
-                if self.keyword_claim_key(ident.name) == Some("nonnumerus")
+                if self.keyword_claim_id(ident.name) == Some(radix_lexer::KeywordId::Nonnumerus)
                     && self.peek().kind != TokenKind::LParen
                 {
                     ExprKind::KeywordLiteral(KeywordLiteralExpr {
@@ -3501,7 +3513,7 @@ impl Parser {
                 // the lexer recorded a latin key for (the pack's own `vacua`
                 // row) claims — an undeclared Latin `vacua` stays an ordinary
                 // identifier.
-                } else if self.keyword_claim_key(ident.name) == Some("vacua") {
+                } else if self.keyword_claim_id(ident.name) == Some(radix_lexer::KeywordId::Vacua) {
                     ExprKind::Vacua(ident)
                 } else if self.is_ratio_constructor_surface(ident.name)
                     && self.check(&TokenKind::LtAscii)
@@ -4002,7 +4014,7 @@ impl Parser {
         if self.check_keyword_ident(TokenKind::Solum) {
             let span = self.peek().span;
             self.advance();
-            return Ok(self.keyword_ident("solum", span));
+            return Ok(self.keyword_ident_id(radix_lexer::KeywordId::Solum, span));
         }
 
         self.parse_ident()
@@ -5206,8 +5218,11 @@ impl Parser {
             return Err(
                 ParseError::structured(ParseErrorKind::Expected, self.current_span())
                     .with_arg("issue", "lege_lineam")
-                    .with_arg("lege", self.keyword_surface("lege"))
-                    .with_arg("lineam", self.keyword_surface("lineam")),
+                    .with_arg("lege", self.keyword_surface(radix_lexer::KeywordId::Lege))
+                    .with_arg(
+                        "lineam",
+                        self.keyword_surface(radix_lexer::KeywordId::Lineam),
+                    ),
             );
         };
 
@@ -5287,7 +5302,7 @@ impl Parser {
     /// Those continuations are parsed with `fac`, not as part of this node.
     fn parse_trap_expr(&mut self) -> Result<Expr, ParseError> {
         let start = self.current_span();
-        self.expect_keyword_ident(TokenKind::Trap)?;
+        self.expect_keyword_ident(TokenKind::Capta)?;
         let body = self.parse_block()?;
         let span = start.merge(self.previous_span());
         let id = self.next_id();

@@ -1,7 +1,7 @@
 //! Hexadecimal payload decoding for pipe-delimited byte literals.
 //!
 //! The scanner in `scan.rs` matches pipes and interns their raw interior as
-//! `TokenKind::OctetiString`; this module accepts the interior without pipes
+//! `TokenKind::BytesString`; this module accepts the interior without pipes
 //! and returns owned bytes in digit-pair order. ASCII whitespace is ignored,
 //! even between two nibbles of a byte; the remaining text must be even-length
 //! ASCII hexadecimal. Empty or whitespace-only input produces no bytes.

@@ -407,7 +407,7 @@ impl FunctionLower<'_, '_> {
             Literal(String),
             Argument(usize),
         }
-        let template = radix_lexer::textus_literal::decode_textus_literal(
+        let template = radix_lexer::string_literal::decode_textus_literal(
             self.state.input.interner.resolve(template),
         );
         let mut rendered: Vec<Value> = Vec::with_capacity(args.len());

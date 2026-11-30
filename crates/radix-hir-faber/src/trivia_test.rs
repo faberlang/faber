@@ -55,7 +55,7 @@ impl KeywordSurface for TestSurface {
             TokenKind::Itera => "itera",
             TokenKind::Ex => "ex",
             TokenKind::De => "de",
-            TokenKind::Nihil => "nihil",
+            TokenKind::Nulla => "nihil",
             _ => "?",
         }
     }

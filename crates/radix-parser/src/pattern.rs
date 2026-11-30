@@ -62,7 +62,7 @@ impl Parser {
                 }
                 continue;
             }
-            if self.eat_identifier_text("cum") {
+            if self.eat_identifier_text(radix_lexer::KeywordId::Cum) {
                 continue;
             }
             if self.check(&TokenKind::LBrace) || self.check_keyword_ident(TokenKind::Ergo) {
@@ -133,7 +133,7 @@ impl Parser {
         // null-value literal here: it selects the scrutinee's null union member. A following dot
         // instead keeps even a known type spelling in the unresolved path branch. Reusing the
         // full type parser preserves bounded-family and tensor-figure arguments for analysis.
-        if (self.check_keyword_ident(TokenKind::Nihil)
+        if (self.check_keyword_ident(TokenKind::Nulla)
             || self.check_null_type_word()
             || self.peek_starts_type_name())
             && !matches!(self.peek_at(1).kind, TokenKind::Dot)
@@ -259,7 +259,7 @@ impl Parser {
                 let comma_span = self.previous_span();
                 if self.check(&TokenKind::LBrace)
                     || self.check_keyword_ident(TokenKind::Ergo)
-                    || self.is_keyword_key("cum")
+                    || self.is_keyword_key(radix_lexer::KeywordId::Cum)
                 {
                     return Err(ParseError::structured(ParseErrorKind::Expected, comma_span)
                         .with_arg("issue", "item_list_trailing_comma")
@@ -270,7 +270,7 @@ impl Parser {
             }
             if self.check(&TokenKind::LBrace)
                 || self.check_keyword_ident(TokenKind::Ergo)
-                || self.is_keyword_key("cum")
+                || self.is_keyword_key(radix_lexer::KeywordId::Cum)
                 || self.check_keyword_ident(TokenKind::Aut)
             {
                 break;
@@ -358,7 +358,7 @@ impl Parser {
                 self.advance();
                 Some(Pattern::Literal(Literal::Ascii(sym), span))
             }
-            TokenKind::OctetiString(sym) => {
+            TokenKind::BytesString(sym) => {
                 let span = self.peek().span;
                 self.advance();
                 Some(Pattern::Literal(Literal::Octeti(sym), span))
@@ -397,7 +397,7 @@ impl Parser {
         let TokenKind::Ident(sym) = self.peek().kind else {
             return false;
         };
-        self.keyword_claim_key(sym) == Some("nonnumerus")
+        self.keyword_claim_id(sym) == Some(radix_lexer::KeywordId::Nonnumerus)
             && self.peek_at(1).kind != TokenKind::LParen
     }
 }

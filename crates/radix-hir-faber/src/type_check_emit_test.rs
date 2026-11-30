@@ -21,7 +21,8 @@ impl KeywordSurface for EnSurface {
         "keyword"
     }
 
-    fn contextual_keyword(&self, key: &'static str) -> &str {
+    fn contextual_keyword(&self, id: radix_lexer::KeywordId) -> &str {
+        let key = id.canonical_key();
         match key {
             "est" => "is",
             "non" => "not",

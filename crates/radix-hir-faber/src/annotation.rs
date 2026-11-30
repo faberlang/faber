@@ -152,9 +152,9 @@ impl super::FaberCodegen<'_> {
         // (en `answer`); packs without a `responsum` row (such as Latin) keep `ad`.
         if let Some(route) = annotation.ad_route(self.interner) {
             writer.write("@ ");
-            let spelling = surface.contextual_keyword("responsum");
-            if spelling == "responsum" {
-                writer.write(surface.contextual_keyword("ad"));
+            let spelling = surface.contextual_keyword(radix_lexer::KeywordId::Responsum);
+            if spelling == radix_lexer::KeywordId::Responsum.canonical_key() {
+                writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Ad));
             } else {
                 writer.write(spelling);
             }
@@ -171,9 +171,9 @@ impl super::FaberCodegen<'_> {
         // after the family, spelled in the source locale. The parser admits
         // no braced tier, so the sugar form is the only round trip.
         let tier = annotation.kernel_tier(self.interner);
-        if let Some(identity) = tier.identity() {
+        if let Some(keyword_id) = tier.keyword_id() {
             writer.write(" ");
-            writer.write(surface.contextual_keyword(identity));
+            writer.write(surface.contextual_keyword(keyword_id));
             return;
         }
 
@@ -230,7 +230,7 @@ impl super::FaberCodegen<'_> {
     fn annotation_surface_spelling(&self, symbol: Symbol, surface: &impl KeywordSurface) -> String {
         let spelling = self.symbol_to_string(symbol);
         if let Some(spec) = lookup_keyword_spec(&spelling) {
-            surface.contextual_keyword(spec.text).to_owned()
+            surface.contextual_keyword(spec.id).to_owned()
         } else {
             spelling
         }
@@ -293,11 +293,17 @@ impl super::FaberCodegen<'_> {
         match value {
             HirAnnotationValue::String(sym) => self.write_text_literal(*sym, writer),
             HirAnnotationValue::Symbol(sym) => writer.write(&self.symbol_to_string(*sym)),
-            HirAnnotationValue::Bool(true) => writer.write(surface.contextual_keyword("verum")),
-            HirAnnotationValue::Bool(false) => writer.write(surface.contextual_keyword("falsum")),
+            HirAnnotationValue::Bool(true) => {
+                writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Verum))
+            }
+            HirAnnotationValue::Bool(false) => {
+                writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Falsum))
+            }
             HirAnnotationValue::Int(n) => writer.write(&n.to_string()),
             HirAnnotationValue::Float(n) => writer.write(&self.format_float_literal(*n)),
-            HirAnnotationValue::Nihil => writer.write(surface.contextual_keyword("nulla")),
+            HirAnnotationValue::Nihil => {
+                writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Nulla))
+            }
             HirAnnotationValue::Type(ty) => {
                 let rendered = match (owner, field_ordinal) {
                     (Some(owner), Some(field)) => {
@@ -379,7 +385,7 @@ impl super::FaberCodegen<'_> {
                 if let Some(spec) = lookup_keyword_spec(spelling)
                     && spec.token_kind.is_none()
                 {
-                    writer.write(surface.contextual_keyword(spec.text));
+                    writer.write(surface.contextual_keyword(spec.id));
                     return;
                 }
                 writer.write(spelling);

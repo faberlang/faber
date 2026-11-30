@@ -62,7 +62,7 @@ pub fn decode_ascii_literal(raw: &str) -> Result<String, AsciiLiteralError> {
                 'u' => {
                     // Share Unicode escape syntax with text literals, but enforce the
                     // narrower ASCII range before admitting escaped controls below.
-                    let Some(scalar) = crate::textus_literal::unicode_escape(&mut chars) else {
+                    let Some(scalar) = crate::string_literal::unicode_escape(&mut chars) else {
                         return Err(AsciiLiteralError::InvalidEscape);
                     };
                     if scalar as u32 > 0x7F {

@@ -1258,9 +1258,9 @@ impl TypeChecker<'_> {
         let Some(raw) = self.interned_literal_payload(sym) else {
             return self.bytes_type();
         };
-        match radix_lexer::octeti_literal::decode_hex_bytes(raw) {
+        match radix_lexer::byte_literal::decode_hex_bytes(raw) {
             Ok(_) => self.bytes_type(),
-            Err(radix_lexer::octeti_literal::OctetiLiteralError::InvalidCharacter(ch)) => {
+            Err(radix_lexer::byte_literal::OctetiLiteralError::InvalidCharacter(ch)) => {
                 self.invalid_operand_types_with_args(
                     ISSUE_BYTES_LITERAL_INVALID_CHARACTER,
                     span,
@@ -1268,7 +1268,7 @@ impl TypeChecker<'_> {
                 );
                 self.error_type
             }
-            Err(radix_lexer::octeti_literal::OctetiLiteralError::OddDigitCount) => {
+            Err(radix_lexer::byte_literal::OctetiLiteralError::OddDigitCount) => {
                 self.invalid_operand_types(ISSUE_BYTES_LITERAL_ODD_DIGIT_COUNT, span);
                 self.error_type
             }

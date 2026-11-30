@@ -161,7 +161,8 @@ impl crate::surface::KeywordSurface for Locale {
             (_, k) => panic!("unexpected {k:?}"),
         }
     }
-    fn contextual_keyword(&self, key: &'static str) -> &str {
+    fn contextual_keyword(&self, id: radix_lexer::KeywordId) -> &str {
+        let key = id.canonical_key();
         if self.0 {
             match key {
                 "sit" => "let",

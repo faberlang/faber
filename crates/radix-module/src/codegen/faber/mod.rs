@@ -131,8 +131,8 @@ impl LeafKeywordSurface for LocaleKeywordBridge<'_> {
 
     /// Preserve the canonical-key fallback for missing or unknown contextual rows.
     /// Returning the key is emission policy, not permission to accept it as source.
-    fn contextual_keyword(&self, latin_key: &'static str) -> &str {
-        locale::KeywordSurface::contextual_keyword(&self.0, latin_key)
+    fn contextual_keyword(&self, id: radix_lexer::KeywordId) -> &str {
+        locale::KeywordSurface::contextual_keyword(&self.0, id)
     }
 
     /// Retain the chosen locale view's sugar posture instead of inferring it from HIR.

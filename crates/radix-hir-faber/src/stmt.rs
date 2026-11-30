@@ -40,7 +40,7 @@ impl super::FaberCodegen<'_> {
         if let Some(kind) = loop_block
             .breakable
             .filter(|kind| kind.is_loop_marker())
-            .and_then(radix_hir::HirBreakableKind::fac_modifier_key)
+            .and_then(radix_hir::HirBreakableKind::fac_modifier_id)
         {
             writer.write(" ");
             writer.write(surface.contextual_keyword(kind));
@@ -165,7 +165,7 @@ impl super::FaberCodegen<'_> {
         surface: &impl KeywordSurface,
         writer: &mut CodeWriter,
     ) {
-        writer.write(surface.contextual_keyword("si"));
+        writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Si));
         writer.write(" ");
         self.write_expr(cond, names, surface, writer);
         self.write_si_branch_body(then_block, names, surface, writer);
@@ -179,7 +179,7 @@ impl super::FaberCodegen<'_> {
             writer.newline();
             self.write_continuation_trivia(block, writer);
             if let Some((sin_cond, sin_then, sin_catch, sin_else)) = self.as_sin_arm(block) {
-                writer.write(surface.contextual_keyword("sin"));
+                writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Sin));
                 writer.write(" ");
                 self.write_expr(sin_cond, names, surface, writer);
                 self.write_si_branch_body(sin_then, names, surface, writer);
@@ -191,7 +191,7 @@ impl super::FaberCodegen<'_> {
                 // The handled body is the authored arm block itself; bracing
                 // it keeps the handler attached to the `secus` arm instead of
                 // compacting the synthetic tail into `ergo redde fac …`.
-                writer.write(surface.contextual_keyword("secus"));
+                writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Secus));
                 writer.writeln(" {");
                 writer.indented(|writer| {
                     self.write_block(body, names, surface, writer);
@@ -201,7 +201,7 @@ impl super::FaberCodegen<'_> {
                 self.write_arm_cape(else_catch, names, surface, writer);
                 break;
             } else {
-                writer.write(surface.contextual_keyword("secus"));
+                writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Secus));
                 self.write_si_branch_body(block, names, surface, writer);
                 break;
             }
@@ -409,9 +409,9 @@ impl super::FaberCodegen<'_> {
     ) {
         if let Some(return_expr) = self.ergo_return_expr(block) {
             writer.write(" ");
-            writer.write(surface.contextual_keyword("ergo"));
+            writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Ergo));
             writer.write(" ");
-            writer.write(surface.contextual_keyword("redde"));
+            writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Redde));
             writer.write(" ");
             self.write_expr(return_expr, names, surface, writer);
             return;
@@ -835,11 +835,13 @@ impl super::FaberCodegen<'_> {
                 // lowering drops the declaration, so presentation facts restore it.
                 if let Some(discard) = self.presentation.bindings.discards.get(&expr.id) {
                     let keyword = match (discard.is_await(), discard.mutable) {
-                        (true, false) => surface.contextual_keyword("sit"),
-                        (true, true) => surface.contextual_keyword("varia"),
-                        (false, false) if discard.ty.is_some() => surface.contextual_keyword("sit"),
-                        (false, false) => surface.contextual_keyword("fixum"),
-                        (false, true) => surface.contextual_keyword("varia"),
+                        (true, false) => surface.contextual_keyword(radix_lexer::KeywordId::Sit),
+                        (true, true) => surface.contextual_keyword(radix_lexer::KeywordId::Varia),
+                        (false, false) if discard.ty.is_some() => {
+                            surface.contextual_keyword(radix_lexer::KeywordId::Sit)
+                        }
+                        (false, false) => surface.contextual_keyword(radix_lexer::KeywordId::Fixum),
+                        (false, true) => surface.contextual_keyword(radix_lexer::KeywordId::Varia),
                     };
                     writer.write(keyword);
                     writer.write(" ");
@@ -870,15 +872,15 @@ impl super::FaberCodegen<'_> {
                     ..
                 }) = value
                 {
-                    writer.write(surface.contextual_keyword("redde"));
+                    writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Redde));
                     writer.write(" ");
-                    writer.write(surface.contextual_keyword("tacebit"));
+                    writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Tacebit));
                     writer.write(" ");
                     self.write_expr(future, names, surface, writer);
                     writer.newline();
                     return;
                 }
-                writer.write(surface.contextual_keyword("redde"));
+                writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Redde));
                 if let Some(expr) = value {
                     writer.write(" ");
                     self.write_expr(expr, names, surface, writer);
@@ -886,9 +888,9 @@ impl super::FaberCodegen<'_> {
                 writer.newline();
             }
             HirStatementKind::ReddeFilum(value) => {
-                writer.write(surface.contextual_keyword("redde"));
+                writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Redde));
                 writer.write(" ");
-                writer.write(surface.contextual_keyword("filum"));
+                writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Filum));
                 if let Some(expr) = value {
                     writer.write(" ");
                     self.write_expr(expr, names, surface, writer);
@@ -896,7 +898,7 @@ impl super::FaberCodegen<'_> {
                 writer.newline();
             }
             HirStatementKind::ReduceNext(value) => {
-                writer.write(surface.contextual_keyword("redde"));
+                writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Redde));
                 writer.write(" ");
                 self.write_expr(value, names, surface, writer);
                 writer.newline();
@@ -907,16 +909,16 @@ impl super::FaberCodegen<'_> {
                 );
             }
             HirStatementKind::ReduceStop => {
-                writer.writeln(surface.contextual_keyword("siste"));
+                writer.writeln(surface.contextual_keyword(radix_lexer::KeywordId::Siste));
             }
             HirStatementKind::Rumpe => {
-                writer.writeln(surface.contextual_keyword("rumpe"));
+                writer.writeln(surface.contextual_keyword(radix_lexer::KeywordId::Rumpe));
             }
             HirStatementKind::Perge => {
-                writer.writeln(surface.contextual_keyword("perge"));
+                writer.writeln(surface.contextual_keyword(radix_lexer::KeywordId::Perge));
             }
             HirStatementKind::Tacet => {
-                writer.writeln(surface.contextual_keyword("tacet"));
+                writer.writeln(surface.contextual_keyword(radix_lexer::KeywordId::Tacet));
             }
             HirStatementKind::IncDec(inc_dec) => {
                 self.write_expr(&inc_dec.target, names, surface, writer);
@@ -931,7 +933,7 @@ impl super::FaberCodegen<'_> {
                 writer.writeln(" {");
                 writer.indented(|writer| {
                     for clause in &custodi.clauses {
-                        writer.write(surface.contextual_keyword("si"));
+                        writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Si));
                         writer.write(" ");
                         self.write_expr(&clause.cond, names, surface, writer);
                         writer.writeln(" {");
@@ -990,9 +992,9 @@ impl super::FaberCodegen<'_> {
             // annotation, no generic params; the glyph law picks `=` for the
             // compile-time natural and `←` for the runtime lift.
             writer.write(surface.contextual_keyword(if local.size.is_static() {
-                "fixum"
+                radix_lexer::KeywordId::Fixum
             } else {
-                "sit"
+                radix_lexer::KeywordId::Sit
             }));
             writer.write(" ");
             writer.write(surface.keyword(TokenKind::Magnitudo));
@@ -1034,10 +1036,10 @@ impl super::FaberCodegen<'_> {
                     .starts_with(&ref_prefix)
             });
         let keyword = match (local.is_await, local.mutable) {
-            (_, false) if !compile_time => surface.contextual_keyword("sit"),
-            (_, false) => surface.contextual_keyword("fixum"),
+            (_, false) if !compile_time => surface.contextual_keyword(radix_lexer::KeywordId::Sit),
+            (_, false) => surface.contextual_keyword(radix_lexer::KeywordId::Fixum),
             (false, true) if ref_local => "",
-            (_, true) => surface.contextual_keyword("varia"),
+            (_, true) => surface.contextual_keyword(radix_lexer::KeywordId::Varia),
         };
         if !keyword.is_empty() {
             writer.write(keyword);
@@ -1141,9 +1143,9 @@ pub(super) fn destructure_keyword<'s>(
     surface: &'s impl KeywordSurface,
 ) -> &'s str {
     if binding.mutable {
-        surface.contextual_keyword("varia")
+        surface.contextual_keyword(radix_lexer::KeywordId::Varia)
     } else {
-        surface.contextual_keyword("sit")
+        surface.contextual_keyword(radix_lexer::KeywordId::Sit)
     }
 }
 

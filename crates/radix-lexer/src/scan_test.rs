@@ -8,7 +8,7 @@
 use super::{HOMOGLYPH_ISSUE, Interner};
 use crate::{
     KeywordPack, KeywordScope, LexErrorKind, LexResult, TokenKind, keyword_specs, lex,
-    lex_with_locale_pack, lookup_keyword_spec, textus_literal::decode_textus_literal,
+    lex_with_locale_pack, lookup_keyword_spec, string_literal::decode_textus_literal,
 };
 
 fn has_arg(err: &crate::LexError, name: &str, value: &str) -> bool {
@@ -1811,14 +1811,14 @@ fn backtick_template_lexes_multiline_payload() {
 fn byte_literal_lexes_hex_payload_and_empty_form() {
     let spaced = lex("|48 65 6c 6c 6f|");
     assert!(spaced.errors.is_empty());
-    let TokenKind::OctetiString(sym) = spaced.tokens[0].kind else {
+    let TokenKind::BytesString(sym) = spaced.tokens[0].kind else {
         panic!("expected OctetiString, got {:?}", spaced.tokens[0].kind);
     };
     assert_eq!(spaced.interner.resolve(sym), "48 65 6c 6c 6f");
 
     let empty = lex("||");
     assert!(empty.errors.is_empty());
-    let TokenKind::OctetiString(empty_sym) = empty.tokens[0].kind else {
+    let TokenKind::BytesString(empty_sym) = empty.tokens[0].kind else {
         panic!("expected OctetiString, got {:?}", empty.tokens[0].kind);
     };
     assert_eq!(empty.interner.resolve(empty_sym), "");
