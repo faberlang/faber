@@ -84,6 +84,21 @@ fn packed_view_signatures_match_runtime() {
     }
 }
 
+/// Edge resolution symbols the host bridge serves have no `runtime/clif` export, so the table
+/// must not declare them: a declaration there would fail the reverse direction above.
+#[test]
+fn embedder_only_edge_symbols_stay_outside_the_table() {
+    use radix_mir_clif::abi::device;
+    let table: BTreeSet<&str> = RUNTIME_SYMBOLS.iter().map(|symbol| symbol.name).collect();
+    for symbol in [&device::TENSOR_LIMES_BUILTIN, &device::TENSOR_LIMES_CUSTOM] {
+        assert!(
+            !table.contains(symbol.name),
+            "{} is embedder-only but the table declares it",
+            symbol.name
+        );
+    }
+}
+
 #[test]
 fn runtime_import_names_are_unique() {
     let mut names = BTreeSet::new();
