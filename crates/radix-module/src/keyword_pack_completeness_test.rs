@@ -20,13 +20,35 @@ const CONTEXTUAL_SUMMA_KEYWORDS: &[&str] = &["summa", "filum"];
 /// ruling 2026-10-27) plus the project's own name. Every other identity row
 /// leaks a Latin spelling into a native-language source.
 const TRANSLATED_KEPT_IDENTITY: &[&str] = &[
-    "cli", "cursor", "scan",  // English keywords.
+    "cli",
+    "cursor",
+    "scan",  // English keywords.
     "radix", // The project's own name, kept by default.
-    "ascii", "regex", "json", // Settled programming terms of art.
+    "ascii",
+    "regex",
+    "json", // Settled programming terms of art.
     // Byte-order and radix conversion policy abbreviations kept as identity
     // in translated packs that have no established short native term
     // (`le`/`be` in ar/hi/th-TH/vi; `hex`/`bin`/`oct` in hi).
-    "le", "be", "hex", "bin", "oct",
+    "le",
+    "be",
+    "hex",
+    "bin",
+    "oct",
+    // Tensor method policy words (operator ruling 2026-10-27) have no
+    // established short native spelling, so every pack keeps the source
+    // spelling as identity.
+    "interleaved",
+    "half",
+    "full",
+    "causal",
+    // Built-in fault union members: the family words use the shared source
+    // spelling in every reader pack.
+    "ConversioFault",
+    "IndexFault",
+    "MapFault",
+    "RangeFault",
+    "ArithmeticaFault",
 ];
 
 // The registry retains `conversion` as an identity alias row
