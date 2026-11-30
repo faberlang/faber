@@ -621,11 +621,20 @@ pub enum MirCollectionOp {
     /// measured Gradus replacement runs within the campaign bound. No new
     /// packed layout, recipe or type id is admitted until then.
     TensorGroupedMatMul,
-    /// Internal head-batched attention primitive. This is compiler-owned,
-    /// not a source intrinsic: the target-neutral contract resolves explicit
-    /// group/head axes, GQA mapping, strides, dispatch, and layout. Tensor
-    /// peers are followed by shape/layout constants; cache-aware
-    /// projections may add rope, bias, cache, and cursor operands.
+    /// Head-batched attention. This is the collection identity the source
+    /// method `.attention` (same spelling in both locales) is to lower to;
+    /// no checked source spelling reaches it yet, so it stays internal
+    /// target-lane vocabulary. The receiver is the query tensor; the uncached
+    /// form takes key and value peers plus an explicit f32 `scale`, the
+    /// cached form adds `valid_len` and `query_pos` cursors. Its
+    /// `<via full | causal>` policy selects the mask mode
+    /// (`BuiltinAttentionPolicy`); `full` and an omitted policy fail closed.
+    /// GQA group/head mapping is inferred from the operand shapes; rope and
+    /// QK-norm remain separate pre-attention steps. The target-neutral
+    /// contract resolves explicit group/head axes, strides, dispatch, and
+    /// layout. Tensor peers are followed by shape/layout constants;
+    /// cache-aware projections may add rope, bias, cache, and cursor
+    /// operands.
     TensorBatchedAttention,
     /// Hybrid SSM conv1d. Trailing GGML type-id const (`[input, kernel,
     /// layout_id]`).
