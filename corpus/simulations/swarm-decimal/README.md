@@ -70,7 +70,7 @@ not a source-build verification.
 | Reference | 16.4 s (16.3, 16.6 over 2 runs) | 2026-11-30, Apple M5 Max, macOS 27.2.1 | `python3 reference/swarm.py`, 500 ticks; its 501 hash lines match `reference/golden/hashes.txt` byte for byte |
 | CPU device | not reported | — | no retained timing receipt |
 | Metal | not reported | — | no retained timing receipt |
-| Rust (release) | 9.6 s (9.5, 9.6, 9.9 over 3 runs) | 2026-11-30, Apple M5 Max, macOS 27.2.1 | the release binary `cargo test --locked -p radix-hir-rust swarm_decimal` emits and builds (`compile_emitted_rust_binary_release`, cargo `--release` profile), timed with `/usr/bin/time -p`; all five output sections match the goldens byte for byte. A `faber`-built receipt still uses `compare.py --faber <release faber built with --features hir-rust> --targets rust --release` |
+| Rust (release) | 9.6 s (9.5, 9.6, 9.9 over 3 runs) | 2026-11-30, Apple M5 Max, macOS 27.2.1; one-minute load not recorded | the release binary `cargo test --locked -p radix-hir-rust swarm_decimal` emits and builds (`compile_emitted_rust_binary_release`, cargo `--release` profile), timed with `/usr/bin/time -p`; all five output sections match the goldens byte for byte. A `faber`-built receipt still uses `compare.py --faber <release faber built with --features hir-rust> --targets rust --release` |
 
 On that host the Rust release run is about 1.7x the Python reference (9.6 s against 16.4 s); the
 row is an observation, not a build gate.
@@ -79,7 +79,8 @@ The before receipt is in `corpus/acceptance/swarm-decimal/GAPS.md`: a release bu
 Rust ran the 500 ticks in 10.3 s against 17.8 s for the Python reference. The GAPS.md campaign
 was measured on 2026-10-28 on the Apple arm64 studio, with a load average of 18 to 30, so its
 wall times are upper bounds. The emitting commit is not separately recorded for this receipt. The
-9.6 s row above is the after value; both rows are observations, not build gates.
+9.6 s row above is the after value; its one-minute load was not recorded, so unlike the before leg
+it is not qualified as a loaded upper bound. Both rows are observations, not build gates.
 
 The STT E1 mel probe (`exempla/stt-mel-probe`) lives in the external gradus repo
 (`peer/stt-e1-mel`), not in this tree, so its Rust-target timing cannot be taken from here.
