@@ -30,6 +30,11 @@ fn negative() → int {
     return -3
 }
 
+fn zero() → int {
+    print "zero"
+    return 0
+}
+
 main {
     print reduce via sum from lower_bound() ‥ upper_bound() step stride()
     print reduce via sum exclusive negative() step stride()
@@ -40,6 +45,8 @@ main {
     print reduce via sum exclusive lower_bound(), reduce via sum exclusive negative()
     print reduce via sum from lower_bound() ‥ upper_bound() step stride(), reduce via sum exclusive lower_bound()
     print reduce via sum exclusive 0, reduce via sum inclusive negative()
+    print reduce via count inclusive zero() step stride()
+    print reduce via count exclusive zero() step stride()
 }
 
 +++ text stdout
@@ -65,3 +72,9 @@ start
 6 3
 negative
 0 0
+zero
+step
+1
+zero
+step
+0
