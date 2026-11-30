@@ -14,10 +14,14 @@
 //!   explicit `mut` parameters: assignments (`←`, `↤`, `⇇`), postfix `↑`/`↓`, and
 //!   receiver-mutating method calls that target a binding declared in an
 //!   enclosing callable or closure are rejected (`pure_capture_mutation_forbidden`).
+//! - `immutata` (`readonly`): this pass currently protects declared functions' and
+//!   methods' parameter and receiver roots, including in nested closures. Calls
+//!   require a readonly contract; imported and interface method contracts and
+//!   explicitly readonly closures require additional enforcement.
 
 use super::method_receiver_mutation::{self, MutatingMethods, class_def, place_root};
 use crate::{Resolver, SemanticError, SemanticErrorKind, SymbolKind, Type, TypeId, TypeTable};
-use handroll::FxHashMap;
+use handroll::{FxHashMap, FxHashSet};
 use radix_hir::visit::{HirVisitor, walk_block, walk_expr, walk_local, walk_stmt};
 use radix_hir::{
     DefId, HirArgMarker, HirBlock, HirExpression, HirExpressionKind, HirFunction, HirItemKind,
@@ -30,6 +34,7 @@ const ISSUE_PURE_ASYNC_FORBIDDEN: &str = "pure_async_forbidden";
 const ISSUE_PURE_HOST_EFFECT_FORBIDDEN: &str = "pure_host_effect_forbidden";
 const ISSUE_PURE_IMPURE_CALL_FORBIDDEN: &str = "pure_impure_call_forbidden";
 const ISSUE_PURE_CAPTURE_MUTATION_FORBIDDEN: &str = "pure_capture_mutation_forbidden";
+const ISSUE_READONLY_MUTATION_FORBIDDEN: &str = "readonly_mutation_forbidden";
 const ISSUE_FREE_CLOSURE_CAPTURE_FORBIDDEN: &str = "free_closure_capture_forbidden";
 
 /// Check all functions, struct methods, interface methods, and nested closures in
@@ -42,6 +47,7 @@ pub fn check(
     interner: &Interner,
 ) -> Vec<SemanticError> {
     let mut func_purity: FxHashMap<DefId, bool> = FxHashMap::default();
+    let mut method_readonly: FxHashSet<(DefId, Symbol)> = FxHashSet::default();
     let mut method_purity: FxHashMap<(DefId, Symbol), bool> = FxHashMap::default();
     let mut interface_method_purity: FxHashMap<(DefId, Symbol), bool> = FxHashMap::default();
     let mut field_types: FxHashMap<(DefId, Symbol), TypeId> = FxHashMap::default();
@@ -72,6 +78,9 @@ pub fn check(
                     field_types.insert((item.def_id, field.name), field.ty);
                 }
                 for method in &struct_item.methods {
+                    if resolver.is_readonly_callable(method.def_id) {
+                        method_readonly.insert((item.def_id, method.func.name));
+                    }
                     method_purity.insert((item.def_id, method.func.name), method.func.is_pure);
                 }
             }
@@ -92,6 +101,7 @@ pub fn check(
         interner,
         func_purity,
         method_purity,
+        method_readonly,
         interface_method_purity,
         field_types,
         mutating_methods,
@@ -100,16 +110,25 @@ pub fn check(
         closure_depth: 0,
         free_depths: Vec::new(),
         in_pure: false,
+        readonly_roots: FxHashSet::default(),
+        readonly_aliases: FxHashSet::default(),
+        block_depth: 0,
+        loop_analysis_depth: 0,
     };
 
     for item in &hir.items {
         match &item.kind {
             HirItemKind::Function(func) => {
-                checker.check_function(func, item.span, None);
+                checker.check_function(func, item.def_id, item.span, None);
             }
             HirItemKind::Struct(struct_item) => {
                 for method in &struct_item.methods {
-                    checker.check_function(&method.func, method.span, Some(item.def_id));
+                    checker.check_function(
+                        &method.func,
+                        method.def_id,
+                        method.span,
+                        Some(item.def_id),
+                    );
                 }
             }
             HirItemKind::Interface(iface) => {
@@ -137,6 +156,7 @@ struct PurityChecker<'a> {
     interner: &'a Interner,
     func_purity: FxHashMap<DefId, bool>,
     method_purity: FxHashMap<(DefId, Symbol), bool>,
+    method_readonly: FxHashSet<(DefId, Symbol)>,
     interface_method_purity: FxHashMap<(DefId, Symbol), bool>,
     field_types: FxHashMap<(DefId, Symbol), TypeId>,
     mutating_methods: MutatingMethods,
@@ -145,6 +165,12 @@ struct PurityChecker<'a> {
     closure_depth: u32,
     free_depths: Vec<u32>,
     in_pure: bool,
+    /// Authored readonly declaration parameters and receivers, not local bindings.
+    readonly_roots: FxHashSet<DefId>,
+    // Conservative provenance for reference locals, retained across control-flow joins.
+    readonly_aliases: FxHashSet<DefId>,
+    block_depth: u32,
+    loop_analysis_depth: u32,
 }
 
 impl PurityChecker<'_> {
@@ -153,9 +179,19 @@ impl PurityChecker<'_> {
         self.closure_depth = 0;
         self.free_depths.clear();
         self.in_pure = in_pure;
+        self.readonly_roots.clear();
+        self.readonly_aliases.clear();
+        self.block_depth = 0;
+        self.loop_analysis_depth = 0;
     }
 
-    fn check_function(&mut self, func: &HirFunction, span: Span, receiver: Option<DefId>) {
+    fn check_function(
+        &mut self,
+        func: &HirFunction,
+        def_id: DefId,
+        span: Span,
+        receiver: Option<DefId>,
+    ) {
         if func.is_pure && (func.is_async || func.is_generator) {
             self.report(ISSUE_PURE_ASYNC_FORBIDDEN, span);
         }
@@ -174,7 +210,26 @@ impl PurityChecker<'_> {
         if let Some(cli_args) = &func.cli_args {
             self.declared.insert(cli_args.def_id, 0);
         }
+        if self.resolver.is_readonly_callable(def_id) {
+            self.readonly_roots.extend(receiver);
+            self.readonly_roots
+                .extend(func.params.iter().map(|param| param.def_id));
+            self.readonly_roots
+                .extend(func.cli_args.iter().map(|param| param.def_id));
+        }
         self.visit_block(body);
+    }
+
+    fn is_readonly_place(&self, place: &HirExpression) -> bool {
+        place_root(place).is_some_and(|root| {
+            self.readonly_roots.contains(&root) || self.readonly_aliases.contains(&root)
+        })
+    }
+
+    fn check_readonly_mutation(&mut self, place: &HirExpression, span: Span) {
+        if self.is_readonly_place(place) {
+            self.report(ISSUE_READONLY_MUTATION_FORBIDDEN, span);
+        }
     }
 
     fn report(&mut self, issue: &'static str, span: Span) {
@@ -306,6 +361,27 @@ impl PurityChecker<'_> {
         }
     }
 
+    /// A protected receiver may only be passed to a known readonly contract.
+    fn method_is_readonly(
+        &self,
+        receiver: &HirExpression,
+        method: Symbol,
+        arg_count: usize,
+    ) -> bool {
+        let Some(ty) = receiver.ty else {
+            return false;
+        };
+        if let Some(def) = self.struct_def_from_type(ty) {
+            return self.method_readonly.contains(&(def, method));
+        }
+        if self.interface_def_from_type(ty).is_some() {
+            // Interface and imported signatures do not yet preserve readonly.
+            return false;
+        }
+        lookup_method_for_type_id(ty, self.types, self.interner.resolve(method), arg_count)
+            .is_some_and(|entry| !is_mutating_receiver(entry))
+    }
+
     /// Whether a method call writes its receiver: a mutating intrinsic row or a
     /// locally declared method known to write its receiver.
     fn method_mutates_receiver(
@@ -340,23 +416,94 @@ impl HirVisitor for PurityChecker<'_> {
                 .map_or(Span::default(), |init| init.span);
             self.report(ISSUE_PURE_ASYNC_FORBIDDEN, span);
         }
+        if local
+            .ty
+            .is_some_and(|ty| matches!(self.types.get(ty), Type::Ref(..)))
+            && local
+                .init
+                .as_ref()
+                .is_some_and(|init| self.is_readonly_place(init))
+        {
+            self.readonly_aliases.insert(local.def_id);
+        }
         walk_local(self, local);
     }
 
     fn visit_stmt(&mut self, stmt: &HirStatement) {
+        if let HirStatementKind::IncDec(inc_dec) = &stmt.kind {
+            self.check_readonly_mutation(&inc_dec.target, stmt.span);
+        }
         if self.in_pure
             && let HirStatementKind::IncDec(inc_dec) = &stmt.kind
         {
             self.check_outer_capture_mutation(&inc_dec.target, stmt.span);
         }
+        // Only a direct statement in the callable body is known to execute
+        // unconditionally. Keep aliases at nested control-flow joins.
+        let local_rebind = match &stmt.kind {
+            HirStatementKind::Expr(expr) if self.block_depth == 1 && self.closure_depth == 0 => {
+                if let HirExpressionKind::Assign(target, value) = &expr.kind
+                    && let HirExpressionKind::Path(id) = &target.kind
+                    && matches!(value.kind, HirExpressionKind::Path(_))
+                    && target
+                        .ty
+                        .is_some_and(|ty| matches!(self.types.get(ty), Type::Ref(..)))
+                    && !self.readonly_roots.contains(id)
+                    && !self.is_readonly_place(value)
+                {
+                    Some(*id)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        };
         walk_stmt(self, stmt);
+        if let Some(id) = local_rebind {
+            self.readonly_aliases.remove(&id);
+        }
     }
 
     fn visit_block(&mut self, block: &HirBlock) {
+        self.block_depth += 1;
         walk_block(self, block);
+        self.block_depth -= 1;
     }
 
     fn visit_expr(&mut self, expr: &HirExpression) {
+        // Loop-carried reference aliases may need more than one traversal to
+        // reach a later statement in an earlier iteration.  Compute the
+        // incoming provenance before emitting diagnostics for the loop.
+        if !self.readonly_roots.is_empty()
+            && self.loop_analysis_depth == 0
+            && matches!(
+                &expr.kind,
+                HirExpressionKind::Loop(_)
+                    | HirExpressionKind::Dum(..)
+                    | HirExpressionKind::Itera { .. }
+                    | HirExpressionKind::IteraLockstep { .. }
+                    | HirExpressionKind::IteraCampi { .. }
+                    | HirExpressionKind::IteraRange { .. }
+                    | HirExpressionKind::Reduction { .. }
+                    | HirExpressionKind::CarriedReduction { .. }
+                    | HirExpressionKind::CarriedReduce { .. }
+                    | HirExpressionKind::Scan { .. }
+            )
+        {
+            loop {
+                let before = self.readonly_aliases.clone();
+                let diagnostic_count = self.diagnostics.len();
+                self.loop_analysis_depth += 1;
+                walk_expr(self, expr);
+                self.loop_analysis_depth -= 1;
+                self.diagnostics.truncate(diagnostic_count);
+                self.readonly_aliases.extend(before.iter().copied());
+                if self.readonly_aliases == before {
+                    break;
+                }
+            }
+        }
+
         if let HirExpressionKind::Clausura(params, _, _, body) = &expr.kind {
             let qualifiers = self.resolver.clausura_qualifiers(expr.id);
             let prev_pure = self.in_pure;
@@ -386,6 +533,46 @@ impl HirVisitor for PurityChecker<'_> {
                 .any(|&free_depth| decl_depth < free_depth)
         {
             self.report(ISSUE_FREE_CLOSURE_CAPTURE_FORBIDDEN, expr.span);
+        }
+
+        match &expr.kind {
+            HirExpressionKind::Assign(target, value) => {
+                // Rebinding a reference local does not write through its referent.
+                if !matches!(&target.kind, HirExpressionKind::Path(id) if self.readonly_aliases.contains(id))
+                {
+                    self.check_readonly_mutation(target, expr.span);
+                }
+                if target
+                    .ty
+                    .is_some_and(|ty| matches!(self.types.get(ty), Type::Ref(..)))
+                    && self.is_readonly_place(value)
+                    && let HirExpressionKind::Path(root) = &target.kind
+                    && !self.readonly_roots.contains(root)
+                {
+                    self.readonly_aliases.insert(*root);
+                }
+            }
+            HirExpressionKind::ConversioAssign { target, .. }
+            | HirExpressionKind::CopyInto { target, .. } => {
+                self.check_readonly_mutation(target, expr.span)
+            }
+            HirExpressionKind::SinkInto { sink, .. } => {
+                self.check_readonly_mutation(sink, expr.span)
+            }
+            HirExpressionKind::Call(_, _, args, _)
+            | HirExpressionKind::MethodCall(_, _, _, args, _) => {
+                for arg in args {
+                    if matches!(arg.marker, Some(HirArgMarker::Mut | HirArgMarker::Own)) {
+                        self.check_readonly_mutation(&arg.expr, arg.span);
+                    }
+                }
+                if let HirExpressionKind::MethodCall(receiver, method, _, args, _) = &expr.kind
+                    && !self.method_is_readonly(receiver, *method, args.len())
+                {
+                    self.check_readonly_mutation(receiver, expr.span);
+                }
+            }
+            _ => {}
         }
 
         if self.in_pure {

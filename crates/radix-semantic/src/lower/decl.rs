@@ -671,6 +671,9 @@ impl Lowerer<'_> {
         let posture = self.resolve_callable_posture(decl.posture, &annotations, stmt.span);
         let qualifiers = callable_qualifiers_from_modifiers(&decl.modifiers);
         self.check_readonly_params(qualifiers.is_readonly, &params, &decl.params);
+        if qualifiers.is_readonly {
+            self.resolver.record_readonly_callable(def_id);
+        }
 
         if let Some(marker_span) = stmt
             .annotations
@@ -997,6 +1000,9 @@ impl Lowerer<'_> {
         };
 
         let method_def_id = self.next_def_id();
+        if qualifiers.is_readonly {
+            self.resolver.record_readonly_callable(method_def_id);
+        }
         // The authored kernel declaration head is presentation data; methods
         // carry it the same way free functions do.
         if method.kernel_head {

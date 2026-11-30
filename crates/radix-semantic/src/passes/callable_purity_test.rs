@@ -354,6 +354,32 @@ fn pure_checks_imported_method_contracts() {
                 ("Contract".into(), VisibilityTier::Publica),
             ]),
         )]);
+        let mut readonly_config = PassConfig::for_target(radix_target::Target::HirRust);
+        readonly_config.locale_pack = Some(
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
+                "en",
+            ))
+            .unwrap(),
+        );
+        readonly_config.namespace_exports = config.namespace_exports.clone();
+        readonly_config.file_interfaces = BTreeMap::from([("lib".into(), interface.clone())]);
+        let readonly_result = analyze_source_with_config(
+            r#"import from "./lib" lib
+fn first(lib.Widget w) readonly → int { return w.read() }
+fn second(lib.Contract w) readonly → int { return w.read() }
+main {}"#,
+            readonly_config,
+        );
+        assert_eq!(
+            readonly_result
+                .diagnostics
+                .iter()
+                .filter(|d| has_issue(d, "readonly_mutation_forbidden"))
+                .count(),
+            2,
+            "{:?}",
+            readonly_result.diagnostics
+        );
         config.file_interfaces = BTreeMap::from([("lib".into(), interface)]);
         let result = analyze_source_with_config(
             r#"import from "./lib" lib
@@ -893,4 +919,212 @@ fn readonly_rejects_mutable_axis_parameter_in_english() {
         "diagnostics: {:?}",
         result.diagnostics
     );
+}
+
+#[test]
+fn readonly_rejects_parameter_and_receiver_writes_but_allows_locals() {
+    for source in [
+        "functio inspice(numerus x) immutata → numerus { x ← 2 redde x }",
+        "functio inspice(numerus x) immutata → numerus { x ↑ redde x }",
+        "genus Capsa { varia numerus valor functio muta() immutata → numerus { ego.valor ← 2 redde ego.valor } }",
+        "genus Capsa { varia numerus valor functio muta() immutata → numerus { ego.valor ↑ redde ego.valor } }",
+    ] {
+        assert_issue_la(source, "readonly_mutation_forbidden");
+    }
+    assert_ok_la(
+        "functio inspice(numerus x) immutata → numerus { varia numerus y ← x y ↑ redde y }",
+    );
+    assert_ok_la(
+        "genus Capsa { varia numerus valor functio lege() immutata → numerus { redde ego.valor } }",
+    );
+}
+
+#[test]
+fn readonly_rejects_forwarding_and_mutating_calls_in_english() {
+    fn analyze(source: &str) -> Vec<SemanticError> {
+        let mut config = crate::PassConfig::base();
+        config.locale_pack = Some(
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
+                "en",
+            ))
+            .unwrap(),
+        );
+        crate::test_support::analyze_source_with_config(source, config)
+            .diagnostics
+            .clone()
+    }
+    for source in [
+        "fn change(mut int x) → void { x ↑ } fn inspect(int x) readonly → void { change(mut x) }",
+        "fn take(own list<int> x) → void {} fn inspect(list<int> x) readonly → void { take(own x) }",
+        "fn inspect(list<int> x) readonly → void { x.append(1) }",
+        "class Box { mut int value fn change() → void { self.value ↑ } fn inspect() readonly → void { self.change() } }",
+        "fn change(mut Box b) → void { b.value ↑ } class Box { mut int value fn inspect() readonly → void { change(mut self) } }",
+        "fn inspect(list<int> x) readonly → void { x[0] ← 2 }",
+    ] {
+        let diagnostics = analyze(source);
+        assert!(
+            diagnostics
+                .iter()
+                .any(|d| has_issue(d, "readonly_mutation_forbidden")),
+            "{source}: {diagnostics:?}"
+        );
+    }
+    let diagnostics =
+        analyze("fn inspect(int x) readonly → int { mut int y ← x y ↑ print y return y }");
+    assert!(diagnostics.iter().all(|d| !d.is_error()), "{diagnostics:?}");
+    let diagnostics = analyze("class Box { mut int value fn change() → void { self.value ↑ } }");
+    assert!(
+        diagnostics
+            .iter()
+            .all(|d| !has_issue(d, "readonly_mutation_forbidden")),
+        "{diagnostics:?}"
+    );
+    let diagnostics = analyze(
+        "fn inspect(int x) readonly → int { return x } fn change(mut int x) → void { x ↑ }",
+    );
+    assert!(diagnostics.iter().all(|d| !d.is_error()), "{diagnostics:?}");
+}
+
+#[test]
+fn readonly_protects_parameter_captured_by_nested_closure() {
+    assert_issue_la(
+        r"functio inspice(numerus x) immutata → numerus {
+    sit () → numerus g ← () → numerus ∴ fac {
+        x ↑
+        redde x
+    }
+    redde g()
+}",
+        "readonly_mutation_forbidden",
+    );
+    assert_ok_la(
+        r"functio inspice(numerus x) immutata → numerus {
+    sit () → numerus g ← () → numerus ∴ fac {
+        varia numerus y ← x
+        y ↑
+        redde y
+    }
+    redde g()
+}",
+    );
+}
+
+#[test]
+fn readonly_protects_reference_aliases() {
+    for source in [
+        "class Cell { mut int value } fn inspect(Cell x) readonly { ref Cell y ← x y.value ← 2 }",
+        "class Cell { mut int value } fn change(mut Cell x) { x.value ↑ } fn inspect(Cell x) readonly { ref Cell y ← x change(mut y) }",
+        "class Cell { mut int value } fn inspect(Cell x) readonly { ref Cell y ← x ref Cell z ← y z.value ↑ }",
+        "class Cell { mut int value } fn inspect(Cell x, Cell other) readonly { ref Cell y ← other y ← x y.value ↑ }",
+    ] {
+        let mut config = crate::PassConfig::base();
+        config.locale_pack = Some(
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
+                "en",
+            ))
+            .unwrap(),
+        );
+        let diagnostics =
+            &crate::test_support::analyze_source_with_config(source, config).diagnostics;
+        assert!(
+            diagnostics
+                .iter()
+                .any(|d| has_issue(d, "readonly_mutation_forbidden")),
+            "{source}: {diagnostics:?}"
+        );
+    }
+}
+
+#[test]
+fn readonly_reference_rebind_respects_control_flow() {
+    for (rebind, readonly_error) in [("y ← local", false), ("if again { y ← local }", true)] {
+        let source = format!(
+            "class Cell {{ mut int value = 0 }} fn inspect(Cell x, bool again) readonly {{ mut Cell local ← Cell {{}} ref Cell y ← x {rebind} y.value ↑ }}"
+        );
+        let mut config = crate::PassConfig::base();
+        config.locale_pack = Some(
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
+                "en",
+            ))
+            .unwrap(),
+        );
+        let diagnostics =
+            &crate::test_support::analyze_source_with_config(&source, config).diagnostics;
+        assert_eq!(
+            diagnostics
+                .iter()
+                .any(|d| has_issue(d, "readonly_mutation_forbidden")),
+            readonly_error,
+            "{source}: {diagnostics:?}"
+        );
+        // The independent borrow checker still forbids writing through `ref`.
+        assert!(
+            diagnostics
+                .iter()
+                .any(|d| has_issue(d, "assign_through_ref"))
+        );
+    }
+}
+
+#[test]
+fn readonly_tracks_loop_carried_reference_aliases() {
+    for (operation, head, tail) in [
+        ("z.value ↑", "", ""),
+        ("change(mut z)", "", ""),
+        ("z.value ↑", "while again {", "}"),
+    ] {
+        let source = format!(
+            "class Cell {{ mut int value = 0 }} fn change(mut Cell x) {{ x.value ↑ }} fn inspect(Cell x, bool again) readonly {{ mut Cell local ← Cell {{}} ref Cell y ← local ref Cell z ← local while again {{ {head} {operation} z ← y y ← x {tail} }} }}"
+        );
+        let mut config = crate::PassConfig::base();
+        config.locale_pack = Some(
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
+                "en",
+            ))
+            .unwrap(),
+        );
+        let diagnostics =
+            &crate::test_support::analyze_source_with_config(&source, config).diagnostics;
+        assert!(
+            diagnostics
+                .iter()
+                .any(|d| has_issue(d, "readonly_mutation_forbidden")),
+            "{source}: {diagnostics:?}"
+        );
+    }
+}
+
+#[test]
+fn readonly_requires_receiver_contract() {
+    for (source, rejected) in [
+        (
+            "class Cell { fn unknown() {} fn inspect() readonly { self.unknown() } }",
+            true,
+        ),
+        (
+            "class Cell { fn inspect() readonly {} fn reader() readonly { self.inspect() } }",
+            false,
+        ),
+        (
+            "interface Cell { fn change() } fn inspect(Cell x) readonly { x.change() }",
+            true,
+        ),
+    ] {
+        let mut config = crate::PassConfig::base();
+        config.locale_pack = Some(
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
+                "en",
+            ))
+            .unwrap(),
+        );
+        let diagnostics =
+            &crate::test_support::analyze_source_with_config(source, config).diagnostics;
+        assert_eq!(
+            diagnostics
+                .iter()
+                .any(|d| has_issue(d, "readonly_mutation_forbidden")),
+            rejected,
+            "{source}: {diagnostics:?}"
+        );
+    }
 }

@@ -1056,6 +1056,15 @@ impl Resolver {
         }
     }
 
+    /// Remember a declaration's explicitly authored readonly modifier for body checks.
+    pub(crate) fn record_readonly_callable(&mut self, def_id: DefId) {
+        self.side_tables.readonly_callables.insert(def_id);
+    }
+
+    pub(crate) fn is_readonly_callable(&self, def_id: DefId) -> bool {
+        self.side_tables.readonly_callables.contains(&def_id)
+    }
+
     /// Record authored `liber`/`purus` qualifiers for a lowered closure expression.
     pub(crate) fn record_clausura_qualifiers(
         &mut self,

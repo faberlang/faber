@@ -865,6 +865,7 @@ pub(super) struct DeclarationMetadata {
 #[derive(Clone, Default)]
 pub(super) struct AnalysisSideTables {
     pub(super) clausura_qualifiers: FxHashMap<radix_hir::HirId, CallableQualifiers>,
+    pub(super) readonly_callables: FxHashSet<DefId>,
     pub(super) module_static_sizes: FxHashMap<LexSymbol, u64>,
     pub(super) shadowed_builtins: FxHashMap<radix_syntax::NodeId, DefId>,
     pub(super) tuple_element_labels: FxHashMap<DefId, Vec<Option<LexSymbol>>>,
