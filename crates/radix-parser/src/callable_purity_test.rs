@@ -3,7 +3,7 @@
 
 use crate::{ParseErrorKind, ParseResult, parse};
 use radix_lexer::{KeywordPack, TokenKind, lex, lex_with_locale_pack};
-use radix_syntax::{ExprKind, FuncModifier, StmtKind, TypeExprKind};
+use radix_syntax::{ClassMemberKind, ExprKind, FuncModifier, StmtKind, TypeExprKind};
 
 struct EnPurityPack;
 
@@ -17,6 +17,8 @@ impl KeywordPack for EnPurityPack {
             "let" => Some(TokenKind::Sit),
             "fn" => Some(TokenKind::Functio),
             "type" => Some(TokenKind::Typus),
+            "class" => Some(TokenKind::Genus),
+            "interface" => Some(TokenKind::Implendum),
             "return" => Some(TokenKind::Redde),
             _ => None,
         }
@@ -26,10 +28,13 @@ impl KeywordPack for EnPurityPack {
         match text {
             "let" => Some("sit"),
             "fn" => Some("functio"),
+            "class" => Some("genus"),
+            "interface" => Some("implendum"),
             "type" => Some("typus"),
             "return" => Some("redde"),
             "free" => Some("liber"),
             "pure" => Some("purus"),
+            "readonly" => Some("immutata"),
             _ => None,
         }
     }
@@ -65,6 +70,54 @@ fn parse_ok_la(source: &str) -> ParseResult {
         result.errors
     );
     result
+}
+
+#[test]
+fn parses_readonly_function_modifier_en_and_la() {
+    for result in [
+        parse_ok_en("fn inspect(int x) readonly → int { return x }"),
+        parse_ok_la("functio inspice(numerus x) immutata → numerus { redde x }"),
+    ] {
+        let program = result.program.expect("program");
+        let StmtKind::Func(func) = &program.statements[0].kind else {
+            panic!("expected function declaration");
+        };
+        assert!(matches!(
+            func.modifiers.as_slice(),
+            [FuncModifier::Immutata]
+        ));
+    }
+}
+
+#[test]
+fn parses_readonly_method_modifiers_en_and_la() {
+    for result in [
+        parse_ok_en(
+            "class Reader { fn read() readonly → int { return 1 } }\ninterface Readable { fn read() readonly → int }",
+        ),
+        parse_ok_la(
+            "genus Lector { functio lege() immutata → numerus { redde 1 } }\nimplendum Lectum { functio lege() immutata → numerus }",
+        ),
+    ] {
+        let program = result.program.expect("program");
+        let StmtKind::Class(class) = &program.statements[0].kind else {
+            panic!("expected class declaration");
+        };
+        let ClassMemberKind::Method(method) = &class.members[0].kind else {
+            panic!("expected method");
+        };
+        assert!(matches!(
+            method.modifiers.as_slice(),
+            [FuncModifier::Immutata]
+        ));
+        let StmtKind::Interface(interface) = &program.statements[1].kind else {
+            panic!("expected interface declaration");
+        };
+        assert!(matches!(
+            interface.methods[0].modifiers.as_slice(),
+            [FuncModifier::Immutata]
+        ));
+    }
 }
 
 #[test]
