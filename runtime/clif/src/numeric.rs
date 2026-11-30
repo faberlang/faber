@@ -691,8 +691,8 @@ pub unsafe extern "C" fn __faber_clif_v1_list_rewidth(
     list_new_from(arena, &out)
 }
 
-/// Convert integer list cells to a checked signed or unsigned integer width.
-/// Returns null if any cell is not an integer or does not fit. This helper is
+/// Convert numeric list cells to a checked signed or unsigned integer width.
+/// Floats are truncated; returns null if any cell is nonnumeric or does not fit. This helper is
 /// not yet exposed to generated code.
 ///
 /// # Safety
@@ -722,6 +722,13 @@ pub unsafe extern "C" fn __faber_clif_v1_list_convert_integer(
         let value = match tag {
             TAG_INT => i128::from(bits),
             TAG_U64 => i128::from(bits.cast_unsigned()),
+            TAG_FLOAT | TAG_FLOAT32 => {
+                let value = f64::from_bits(bits.cast_unsigned());
+                if !value.is_finite() {
+                    return std::ptr::null_mut();
+                }
+                value.trunc() as i128
+            }
             TAG_INF => match unsafe { crate::inf::as_i64(bits as *const u8) } {
                 Some(value) => i128::from(value),
                 None => return std::ptr::null_mut(),
