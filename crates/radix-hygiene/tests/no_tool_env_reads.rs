@@ -20,6 +20,8 @@ use radix_hygiene::{ScanConfig, collect_production_files, scan_tool_env_reads};
 use std::path::{Path, PathBuf};
 
 fn workspace() -> PathBuf {
+    // Cargo runs integration tests in the package directory, even when a cached
+    // test binary was compiled in a different checkout.
     std::env::current_dir()
         .expect("read the test working directory")
         .parent()
@@ -47,6 +49,37 @@ fn member_source_roots(workspace: &Path) -> Vec<PathBuf> {
         .into_iter()
         .map(|member| member.dir.join("src"))
         .collect()
+}
+
+#[test]
+fn workspace_is_the_current_checkout() {
+    let root = workspace();
+    assert!(root.join("Cargo.toml").is_file());
+    assert_eq!(
+        root.join("crates/radix-hygiene"),
+        std::env::current_dir().unwrap()
+    );
+}
+
+#[test]
+fn workspace_uses_runtime_working_directory() {
+    let fixture = workspace()
+        .join("target")
+        .join(format!("hygiene-relocation-{}", std::process::id()));
+    let crate_dir = fixture.join("crates/radix-hygiene");
+    std::fs::create_dir_all(&crate_dir).unwrap();
+    std::fs::write(fixture.join("Cargo.toml"), "").unwrap();
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "workspace_is_the_current_checkout"])
+        .current_dir(&crate_dir)
+        .output()
+        .unwrap();
+    std::fs::remove_dir_all(&fixture).unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
 }
 
 #[test]
