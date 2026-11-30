@@ -34,11 +34,33 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 fn workspace() -> PathBuf {
-    PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("manifest directory"))
+    let manifest_dir = std::env::var_os("CARGO_MANIFEST_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")));
+    workspace_from_manifest_dir(&manifest_dir)
+}
+
+fn workspace_from_manifest_dir(manifest_dir: &Path) -> PathBuf {
+    manifest_dir
         .parent()
         .and_then(Path::parent)
         .expect("radix-hygiene lives under crates/")
         .to_path_buf()
+}
+
+#[test]
+fn workspace_root_tracks_manifest_dir() {
+    assert_eq!(
+        workspace_from_manifest_dir(Path::new("/another/checkout/crates/radix-hygiene")),
+        Path::new("/another/checkout")
+    );
+    if let Some(manifest_dir) = std::env::var_os("CARGO_MANIFEST_DIR") {
+        assert_eq!(
+            workspace(),
+            workspace_from_manifest_dir(Path::new(&manifest_dir))
+        );
+    }
+    assert!(workspace().join("Cargo.toml").is_file());
 }
 
 /// Discover emit/lowering package roots from the workspace manifests' membership,
