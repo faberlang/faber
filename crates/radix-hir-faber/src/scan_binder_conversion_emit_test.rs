@@ -30,6 +30,7 @@ impl KeywordSurface for LaSurface {
         match kind {
             TypeBindingKind::Primitive(Primitive::Numerus) => "numerus",
             TypeBindingKind::Primitive(Primitive::Fractus) => "fractus",
+            TypeBindingKind::Primitive(Primitive::Littera) => "littera",
             _ => "type",
         }
     }
@@ -51,6 +52,28 @@ fn scan_head_conversion_reemits_tail_and_skips_only_its_local() {
         .code;
     assert!(emitted.contains("sit value ↦ fractus"), "{emitted}");
     assert!(!emitted.contains("__scan_element_"), "{emitted}");
+    let reparsed = parse(lex(&emitted));
+    assert!(reparsed.success(), "{:?}\n{emitted}", reparsed.errors);
+}
+
+#[test]
+fn conversion_tail_preserves_hint_and_recovery() {
+    let source = "functio f(numerus n) → littera { redde n ↦ littera via code ⊥ '?' }";
+    let mut parsed = parse(lex(source));
+    assert!(parsed.success(), "{:?}", parsed.errors);
+    let program = parsed.program.take().expect("program");
+    let mut interner = parsed.interner;
+    let analysis = radix_semantic::analyze(&program, &PassConfig::base(), &mut interner);
+    assert!(analysis.success(), "{:?}", analysis.diagnostics);
+    let emitted = FaberCodegen::new(&analysis.types, &interner)
+        .generate(
+            analysis.hir.as_ref().expect("HIR"),
+            &analysis.presentation,
+            &LaSurface,
+        )
+        .expect("emission")
+        .code;
+    assert!(emitted.contains("n ↦ littera via code ⊥ '?'"), "{emitted}");
     let reparsed = parse(lex(&emitted));
     assert!(reparsed.success(), "{:?}\n{emitted}", reparsed.errors);
 }

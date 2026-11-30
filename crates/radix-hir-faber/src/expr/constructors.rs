@@ -249,19 +249,40 @@ impl crate::FaberCodegen<'_> {
         // but looser than additive; `⊥` default binds at unary strength.
         self.write_expr_prec_env(spec.source, 10, env, writer);
         writer.write(" ↦ ");
+        self.write_conversion_target_tail(
+            spec.owner,
+            spec.target,
+            spec.params,
+            spec.recovery,
+            env,
+            writer,
+        );
+    }
+
+    /// Emit the target and optional policy of a conversion without its source or arrow.
+    pub(super) fn write_conversion_target_tail<S: KeywordSurface>(
+        &self,
+        owner: HirId,
+        target: &HirConversioTarget,
+        params: &[Symbol],
+        recovery: Option<&HirExpression>,
+        env: &EmitEnv<'_, S>,
+        writer: &mut CodeWriter,
+    ) {
+        let HirConversioTarget::Type(ty) = *target;
         let site = HirTypeSite {
-            owner: HirOwnerRef::Hir(spec.owner),
+            owner: HirOwnerRef::Hir(owner),
             slot: HirTypeSlot::ConversionTarget,
         };
         let mut target_str = self.render_type_at(&site, ty, env.names, env.surface);
-        if let Some(hint) = spec.params.first() {
+        if let Some(hint) = params.first() {
             target_str.push(' ');
             target_str.push_str(env.surface.keyword(TokenKind::Via));
             target_str.push(' ');
             target_str.push_str(&self.conversion_hint_spelling(*hint, env.surface));
         }
         writer.write(&target_str);
-        if let Some(recovery) = spec.recovery {
+        if let Some(recovery) = recovery {
             writer.write(" ⊥ ");
             self.write_expr_prec_env(recovery, 12, env, writer);
         }

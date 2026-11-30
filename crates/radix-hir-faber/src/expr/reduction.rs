@@ -13,9 +13,8 @@ use crate::surface::KeywordSurface;
 use radix_codegen_shared::{CodeWriter, CodegenError};
 use radix_diagnostics::DiagnosticArg;
 use radix_hir::{
-    DefId, HirBlock, HirConversioTarget, HirExpression, HirExpressionKind, HirId, HirIteraMode,
-    HirLocal, HirOwnerRef, HirReductionOp, HirScanTotal, HirSortSource, HirStatementKind,
-    HirTypeSite, HirTypeSlot,
+    DefId, HirBlock, HirExpression, HirExpressionKind, HirId, HirIteraMode, HirLocal,
+    HirReductionOp, HirScanTotal, HirSortSource, HirStatementKind,
 };
 use radix_lexer::{Symbol, TokenKind};
 
@@ -346,23 +345,14 @@ impl crate::FaberCodegen<'_> {
         else {
             return;
         };
-        let HirConversioTarget::Type(ty) = *target;
-        let site = HirTypeSite {
-            owner: HirOwnerRef::Hir(expr.id),
-            slot: HirTypeSlot::ConversionTarget,
-        };
-        let mut target_str = self.render_type_at(&site, ty, env.names, env.surface);
-        if let Some(hint) = params.first() {
-            target_str.push(' ');
-            target_str.push_str(env.surface.keyword(TokenKind::Via));
-            target_str.push(' ');
-            target_str.push_str(&self.conversion_hint_spelling(*hint, env.surface));
-        }
-        writer.write(&target_str);
-        if let Some(recovery) = recovery {
-            writer.write(" ⊥ ");
-            self.write_expr_prec_env(recovery, 12, env, writer);
-        }
+        self.write_conversion_target_tail(
+            expr.id,
+            target,
+            params,
+            recovery.as_deref(),
+            env,
+            writer,
+        );
     }
 
     /// Emit a `Sort` expression (`ordinata via <dir> ex/de <source> [binder body]`).
