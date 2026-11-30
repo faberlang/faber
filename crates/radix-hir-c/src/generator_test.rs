@@ -188,26 +188,6 @@ fn generator_consumed_with_arguments_interleaves() {
 }
 
 #[test]
-fn generator_consuming_a_generator_through_two_levels_stays_lazy() {
-    assert_eq!(
-        run_c(
-            "fn naturals() generator → int {\n    mut int i ← 0\n    while true {\n        yield i\n        i ← i + 1\n    }\n}\nfn evens() generator → int {\n    for from naturals() let n {\n        if n % 2 ≡ 0 { yield n }\n    }\n}\nfn every_fourth() generator → int {\n    for from evens() let n {\n        if n % 4 ≡ 0 { yield n }\n    }\n}\nmain {\n    for from every_fourth() let n {\n        print n\n        if n ≥ 8 { break }\n    }\n}"
-        ),
-        "0\n4\n8\n",
-    );
-}
-
-#[test]
-fn generator_consuming_a_generator_twice_interleaves() {
-    assert_eq!(
-        run_c(
-            "fn pair() generator → int {\n    yield 1\n    yield 2\n}\nfn twice() generator → int {\n    for from pair() let n { yield n }\n    for from pair() let n { yield n + 10 }\n}\nmain { for from twice() let n { print n } }"
-        ),
-        "1\n2\n11\n12\n",
-    );
-}
-
-#[test]
 fn generator_consuming_a_generator_declared_later_orders_frames() {
     let code = program(
         "generator-consuming-later.fab",
@@ -512,6 +492,30 @@ fn generator_parameter_and_yield_nested_in_range_and_while_resume() {
 fn lazy_cursor_corpus_cases_pass_on_c() {
     let cases = [
         (
+            "direct-empty-generator-call-prints-an-empty-list",
+            include_str!(
+                "../../../corpus/behavior/lazy-cursor/direct-empty-generator-call-prints-an-empty-list/main.fab"
+            ),
+        ),
+        (
+            "direct-text-generator-call-prints-and-converts-quoted-elements",
+            include_str!(
+                "../../../corpus/behavior/lazy-cursor/direct-text-generator-call-prints-and-converts-quoted-elements/main.fab"
+            ),
+        ),
+        (
+            "generator-consuming-a-generator-through-two-levels-stays-lazy",
+            include_str!(
+                "../../../corpus/behavior/lazy-cursor/generator-consuming-a-generator-through-two-levels-stays-lazy/main.fab"
+            ),
+        ),
+        (
+            "generator-consuming-a-generator-twice-interleaves",
+            include_str!(
+                "../../../corpus/behavior/lazy-cursor/generator-consuming-a-generator-twice-interleaves/main.fab"
+            ),
+        ),
+        (
             "generator-consuming-an-infinite-generator-stays-lazy",
             include_str!(
                 "../../../corpus/behavior/lazy-cursor/generator-consuming-an-infinite-generator-stays-lazy/main.fab"
@@ -574,23 +578,5 @@ fn async_generator_consuming_an_async_generator_interleaves() {
             "fn naturals() async generator → int {\n    mut int i ← 0\n    while true {\n        print \"produce §\"(i)\n        yield i\n        i ← i + 1\n    }\n}\nfn evens() async generator → int {\n    for from naturals() let n {\n        if n % 2 ≡ 0 { yield n }\n    }\n}\nmain async {\n    for from evens() let n {\n        print \"consume §\"(n)\n        if n ≥ 4 { break }\n    }\n}"
         ),
         "produce 0\nconsume 0\nproduce 1\nproduce 2\nconsume 2\nproduce 3\nproduce 4\nconsume 4\n",
-    );
-}
-
-#[test]
-fn direct_text_generator_call_prints_and_converts_quoted_elements() {
-    assert_eq!(
-        run_c(
-            "fn words() generator → string {\n    yield \"alpha\"\n    yield \"beta\"\n}\nmain {\n    print words()\n    let list<string> all ← words() ↦ list<string>\n    print all\n}"
-        ),
-        "[\"alpha\", \"beta\"]\n[\"alpha\", \"beta\"]\n",
-    );
-}
-
-#[test]
-fn direct_empty_generator_call_prints_an_empty_list() {
-    assert_eq!(
-        run_c("fn none() generator → int {}\nmain { print none() }"),
-        "[]\n",
     );
 }
