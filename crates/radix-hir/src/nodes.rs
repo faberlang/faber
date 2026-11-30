@@ -2669,6 +2669,16 @@ pub enum HirSortDirection {
 }
 
 impl HirSortDirection {
+    /// Resolve a built-in policy identity during specialization, rejecting other words.
+    #[must_use]
+    pub const fn from_keyword_id(id: radix_lexer::KeywordId) -> Option<Self> {
+        match id {
+            radix_lexer::KeywordId::Ascendens => Some(Self::Ascending),
+            radix_lexer::KeywordId::Descendens => Some(Self::Descending),
+            _ => None,
+        }
+    }
+
     /// Typed keyword identity (`ascendens` / `descendens`); `None` for a `Param`.
     #[must_use]
     pub const fn keyword_id(self) -> Option<radix_lexer::KeywordId> {
@@ -2805,6 +2815,24 @@ pub enum HirScanKeyDomain {
 }
 
 impl HirReductionOp {
+    /// Resolve a built-in policy identity during specialization, rejecting other words.
+    #[must_use]
+    pub const fn from_keyword_id(id: radix_lexer::KeywordId) -> Option<Self> {
+        match id {
+            radix_lexer::KeywordId::Summa => Some(Self::Sum),
+            radix_lexer::KeywordId::Factum => Some(Self::Product),
+            radix_lexer::KeywordId::Maxima => Some(Self::Max),
+            radix_lexer::KeywordId::Minima => Some(Self::Min),
+            radix_lexer::KeywordId::Argmaxima => Some(Self::ArgMax),
+            radix_lexer::KeywordId::Argminima => Some(Self::ArgMin),
+            radix_lexer::KeywordId::Omnia => Some(Self::All),
+            radix_lexer::KeywordId::Quilibet => Some(Self::Any),
+            radix_lexer::KeywordId::Numeratio => Some(Self::Count),
+            radix_lexer::KeywordId::Prima => Some(Self::First),
+            _ => None,
+        }
+    }
+
     /// Typed keyword identity for the reduction word; `None` for a `Param`.
     #[must_use]
     pub const fn keyword_id(self) -> Option<radix_lexer::KeywordId> {

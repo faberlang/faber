@@ -312,6 +312,39 @@ fn shaped_conversion_carriers_preserve_operands_and_tails() {
 }
 
 #[test]
+fn policy_keyword_identities_resolve_only_for_their_operation() {
+    use super::{HirReductionOp as Op, HirSortDirection as Direction};
+    use radix_lexer::KeywordId;
+
+    for (op, id) in [
+        (Op::Sum, KeywordId::Summa),
+        (Op::Product, KeywordId::Factum),
+        (Op::Max, KeywordId::Maxima),
+        (Op::Min, KeywordId::Minima),
+        (Op::ArgMax, KeywordId::Argmaxima),
+        (Op::ArgMin, KeywordId::Argminima),
+        (Op::All, KeywordId::Omnia),
+        (Op::Any, KeywordId::Quilibet),
+        (Op::Count, KeywordId::Numeratio),
+        (Op::First, KeywordId::Prima),
+    ] {
+        assert_eq!(op.keyword_id(), Some(id));
+        assert_eq!(Op::from_keyword_id(id), Some(op));
+        assert_eq!(Direction::from_keyword_id(id), None);
+    }
+    for (direction, id) in [
+        (Direction::Ascending, KeywordId::Ascendens),
+        (Direction::Descending, KeywordId::Descendens),
+    ] {
+        assert_eq!(direction.keyword_id(), Some(id));
+        assert_eq!(Direction::from_keyword_id(id), Some(direction));
+        assert_eq!(Op::from_keyword_id(id), None);
+    }
+    assert_eq!(Op::from_keyword_id(KeywordId::Via), None);
+    assert_eq!(Direction::from_keyword_id(KeywordId::Via), None);
+}
+
+#[test]
 fn policy_param_roundtrips_without_a_keyword_identity() {
     use super::{HirReductionOp, HirSortDirection};
     use radix_lexer::Symbol;
