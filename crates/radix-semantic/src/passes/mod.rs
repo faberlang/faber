@@ -550,3 +550,7 @@ mod byte_slice_view_test;
 #[cfg(test)]
 #[path = "borrow_bounded_capture_test.rs"]
 mod borrow_bounded_capture_test;
+
+#[cfg(test)]
+#[path = "bounded_value_inventory_test.rs"]
+mod bounded_value_inventory_test;
