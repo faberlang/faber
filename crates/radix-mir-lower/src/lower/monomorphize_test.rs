@@ -283,25 +283,29 @@ fn monomorphization_runaway_local() {
         let index = MirFunctionIndex::for_functions(&lowerer.functions);
         let mut state = MonomorphizationState {
             lowerer: &mut lowerer,
-            templates: FxHashMap::from_iter([(source, template)]),
-            prelaunch_templates: Default::default(),
-            generic_param_order: FxHashMap::from_iter([(
-                source,
-                vec![OrderedParam { name, kind: ParamKind::Typus, runtime_witness: None }],
-            )]),
-            struct_fields: Arc::new(FxHashMap::default()),
-            type_index: ExistingTypeIndex::build(&types),
-            monomorphizations: vec![],
-            instance_index: Default::default(),
+            templates: TemplateTables {
+                templates: FxHashMap::from_iter([(source, template)]),
+                prelaunch_templates: Default::default(),
+                generic_param_order: FxHashMap::from_iter([(
+                    source,
+                    vec![OrderedParam { name, kind: ParamKind::Typus, runtime_witness: None }],
+                )]),
+            },
+            field_types: FieldTypeIndex {
+                struct_fields: Arc::new(FxHashMap::default()),
+                type_index: ExistingTypeIndex::build(&types),
+            },
+            contracts: ContractDispatchTables {
+                contract_methods: Default::default(),
+                genus_methods: Default::default(),
+            },
+            worklist: SpecializationWorklist::new(MAX_MONOMORPHIZATIONS, Some(MirFunctionId(2))),
             function_index: index,
-            next_id: MirFunctionId(2),
-            contract_methods: Default::default(),
-            genus_methods: Default::default(),
         };
         state.run();
         if growing {
-            assert_eq!(state.monomorphizations.len(), MAX_MONOMORPHIZATIONS);
-            assert_eq!(state.instance_index.len(), MAX_MONOMORPHIZATIONS);
+            assert_eq!(state.worklist.published().len(), MAX_MONOMORPHIZATIONS);
+            assert_eq!(state.worklist.instance_index_len(), MAX_MONOMORPHIZATIONS);
             assert_eq!(state.lowerer.errors.len(), 1);
             assert_eq!(
                 state.lowerer.errors[0].issue,
@@ -309,8 +313,8 @@ fn monomorphization_runaway_local() {
             );
         } else {
             assert!(state.lowerer.errors.is_empty(), "{:?}", state.lowerer.errors);
-            assert_eq!(state.monomorphizations.len(), 1);
-            let id = state.monomorphizations[0].function;
+            assert_eq!(state.worklist.published().len(), 1);
+            let id = state.worklist.published()[0].1;
             let instance = state.lowerer.functions.iter().find(|f| f.id == id).unwrap();
             let MirStatementKind::Call { callee: MirCallee::Function(target), .. } =
                 &instance.blocks[0].statements[0].kind
