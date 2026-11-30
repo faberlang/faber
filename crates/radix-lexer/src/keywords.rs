@@ -390,7 +390,8 @@ enum KeywordGroupValidationError {
 // Shared owner slices keep multi-slot spellings on one policy row rather than
 // duplicating a text key. They are metadata; the parser still checks its grammar.
 const GENUS_HEADER: &[KeywordOwner] = &[KeywordOwner::GenusHeader];
-const GENUS_MEMBER: &[KeywordOwner] = &[KeywordOwner::GenusMember];
+const GENUS_MEMBER_OR_FUNCTION_MODIFIER: &[KeywordOwner] =
+    &[KeywordOwner::GenusMember, KeywordOwner::FunctionModifier];
 const IMPORT_VISIBILITY_ANNOTATION_OR_MEMBER: &[KeywordOwner] = &[
     KeywordOwner::ImportVisibility,
     KeywordOwner::AnnotationName,
@@ -665,7 +666,7 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
     KeywordSpec {
         text: "generis",
         token_kind: Some(TokenKind::Generis),
-        scope: KeywordScope::Contextual(GENUS_MEMBER),
+        scope: KeywordScope::Contextual(GENUS_MEMBER_OR_FUNCTION_MODIFIER),
         category: KeywordKind::Modifier,
     },
     KeywordSpec {

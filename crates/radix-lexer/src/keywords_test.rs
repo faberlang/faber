@@ -649,3 +649,19 @@ fn keyword_group_lookup_returns_empty_for_unknown_id() {
         .find(|group| group.id == "nonexistent_group");
     assert!(unknown.is_none(), "unknown group id should not exist");
 }
+
+#[test]
+fn generis_is_owned_by_function_modifier_and_genus_member() {
+    assert_eq!(
+        keyword_allowed_as_ident(KeywordOwner::FunctionModifier, &TokenKind::Generis),
+        Some("generis")
+    );
+    assert_eq!(
+        keyword_allowed_as_ident(KeywordOwner::GenusMember, &TokenKind::Generis),
+        Some("generis")
+    );
+    assert_eq!(
+        keyword_allowed_as_ident(KeywordOwner::GenusHeader, &TokenKind::Generis),
+        None
+    );
+}
