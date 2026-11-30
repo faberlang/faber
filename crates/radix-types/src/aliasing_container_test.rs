@@ -180,6 +180,7 @@ fn bounded_explicit_values_are_not_aliasing_containers() {
         let marked = types.access_marker(crate::AccessMarker::Ref, ty);
         let optional = types.option(ty);
         let optional_alias = types.option(alias);
+        let alias_option = types.intern(crate::Type::Alias(crate::DefId(200 + i as u32), optional));
         assert!(!types.is_aliasing_container(alias));
         assert!(!types.binds_by_sharing(alias));
         assert!(!types.is_aliasing_container(ty));
@@ -188,6 +189,7 @@ fn bounded_explicit_values_are_not_aliasing_containers() {
         assert!(!types.binds_by_sharing_through_option(optional));
         assert!(!types.is_aliasing_container_through_option(optional_alias));
         assert!(!types.binds_by_sharing_through_option(optional_alias));
+        assert!(!types.binds_by_sharing_through_option(alias_option));
         assert!(!types.binds_by_sharing(marked));
     }
     let shareable = [

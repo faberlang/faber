@@ -1229,15 +1229,12 @@ impl TypeTable {
     /// Whether an unmarked bind of `ty` shares its source's storage instead of
     /// taking a value of its own.
     ///
-    /// This is the predicate the bind rules consume — the semantic borrow
-    /// pass, the shared-payload check and the Rust alias-bind emitter. It is
-    /// [`Self::is_aliasing_container`]: a `vector`/`matrix` is a register
-    /// value, so `b ← a` copies exactly as it does for a scalar, and only a
-    /// `ref`-marked bind would name the same storage — which the marker rules
-    /// refuse outright.
+    /// This independently excludes bounded explicit values. Register-class
+    /// values also copy rather than share; Pages and unbounded containers
+    /// remain sharing.
     #[must_use]
     pub fn binds_by_sharing(&self, ty: TypeId) -> bool {
-        self.is_aliasing_container(ty)
+        self.is_aliasing_container(ty) && !self.is_explicit_value(ty)
     }
 
     /// [`Self::binds_by_sharing`] peeled through `T ∪ nihil`: an unmarked bind

@@ -42,6 +42,33 @@ fn workspace_resolves_from_the_running_checkout() {
     assert!(root.join("crates/radix-hygiene/Cargo.toml").is_file());
 }
 
+#[test]
+fn workspace_uses_the_running_checkout_in_an_alternate_tree() {
+    let root = std::env::temp_dir().join(format!("hygiene-workspace-{}", std::process::id()));
+    let manifest_dir = root.join("crates/radix-hygiene");
+    std::fs::create_dir_all(&manifest_dir).expect("create alternate worktree");
+    std::fs::write(root.join("Cargo.toml"), "[workspace]\n").expect("write manifest");
+    let expected = root.canonicalize().expect("resolve alternate workspace");
+    assert_ne!(expected, workspace().canonicalize().unwrap());
+    let result = std::process::Command::new(std::env::current_exe().expect("test binary"))
+        .args(["--exact", "running_checkout_probe"])
+        .env("HYGIENE_EXPECTED_WORKSPACE", &expected)
+        .current_dir(&manifest_dir)
+        .status()
+        .expect("run probe");
+    std::fs::remove_dir_all(&root).expect("remove alternate worktree");
+    assert!(result.success());
+}
+
+#[test]
+fn running_checkout_probe() {
+    let root = workspace();
+    if let Some(expected) = std::env::var_os("HYGIENE_EXPECTED_WORKSPACE") {
+        assert_eq!(root.canonicalize().unwrap(), PathBuf::from(expected));
+    }
+    assert!(root.join("Cargo.toml").is_file());
+}
+
 /// The `src` directory of every workspace member.
 fn member_source_roots(workspace: &Path) -> Vec<PathBuf> {
     radix_hygiene::workspace_members(workspace)
