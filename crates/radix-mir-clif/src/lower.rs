@@ -1054,7 +1054,17 @@ fn lower_function(state: &mut ModuleState<'_>, function: &MirFunction) -> Lowere
     state
         .module
         .define_function(func_id, &mut context)
-        .map_err(|error| Decline::new(format!("cranelift: {error:?}")))
+        .map_err(|error| {
+            let name = match function.name {
+                Some(name) => format!(
+                    "{} (f{})",
+                    state.input.interner.resolve(name),
+                    function.id.0
+                ),
+                None => format!("f{}", function.id.0),
+            };
+            Decline::new(format!("cranelift: {error:?} in {name}"))
+        })
 }
 
 impl FunctionLower<'_, '_> {

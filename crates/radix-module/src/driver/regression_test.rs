@@ -2108,6 +2108,19 @@ fn optional_cursor_persistence_lowers_on_clif() {
     );
 }
 
+#[cfg(feature = "mir-clif")]
+#[test]
+fn optional_failable_return_lowers_on_clif() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/behavior/optional-failable-return/main.fab");
+    let result = crate::program::compile_cli_path(&path, false, Target::MirClif);
+    assert!(
+        result.success(),
+        "failable optional return must lower on clif: {:?}",
+        result.diagnostics
+    );
+}
+
 /// The gradus LM-cursor save/load call graph with local failable stand-ins:
 /// a propagated failable call returned by a `none ⇥` writer wrapper, a
 /// discarded failable call inside its do/catch, and a load whose catch arm
@@ -2211,7 +2224,8 @@ fn lm_cursor_save(string path, LmCursor cursor) → bool {
     return true
 }
 
-fn lm_cursor_load(string path) → LmCursor ∪ none {
+fn lm_cursor_load(string path) → LmCursor ∪ none ⇥ string {
+    require path ≢ "invalid" throw "invalid"
     mut string wire ← ""
 
     do {
@@ -2227,13 +2241,17 @@ fn lm_cursor_load(string path) → LmCursor ∪ none {
 main {
     let LmCursor cursor ← LmCursor { corpus = "lm-cursor-v1", split = "training", document = -1, window = 0 }
     print lm_cursor_save("cursor.tmp", cursor)
-    let LmCursor ∪ none found ← lm_cursor_load("lm-cursor-v1")
-
-    if found is none {
-        print "none"
+    do {
+        let LmCursor ∪ none found ← lm_cursor_load("lm-cursor-v1")
+        if found is none {
+            print "none"
+        }
+        else {
+            print found.corpus
+        }
     }
-    else {
-        print found.corpus
+    catch err {
+        print "error"
     }
 }
 "##;

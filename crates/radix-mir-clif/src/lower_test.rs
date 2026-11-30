@@ -6684,3 +6684,45 @@ fn complex_tensor_bytes_declines_by_name() {
         assert!(!crate::capability::classify_with_types(&program, &types).is_capable());
     }
 }
+
+#[test]
+fn verifier_decline_names_function_and_id() {
+    let mut types = TypeTable::new();
+    let value = types.primitive(Primitive::Numerus);
+    let nil = types.primitive(Primitive::Nihil);
+    let optional = MirType::semantic(types.intern(Type::Union(vec![value, nil])));
+    let mut interner = Interner::new();
+    let name = interner.intern("cursor_load");
+    let mut program = single_function(FunctionShape {
+        params: vec![],
+        locals: vec![],
+        temps: vec![],
+        statements: vec![],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: optional,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    for named in [true, false] {
+        program.functions[0].name = named.then_some(name);
+        let input = ProgramInput {
+            structs: &StructMeta::default(),
+            program: &program,
+            types: &types,
+            interner: &interner,
+            entry: Some(MirFunctionId(0)),
+            tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+            cli_help: None,
+            device: None,
+        };
+        let error = lower_program(&input).expect_err("missing return value must fail verification");
+        assert!(error.shape.contains("Verifier"), "{error:?}");
+        assert!(
+            error
+                .shape
+                .contains(if named { "cursor_load (f0)" } else { "in f0" }),
+            "{error:?}"
+        );
+    }
+}
