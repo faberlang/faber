@@ -153,16 +153,20 @@ main {}
         }),
         "inlined helper operation x + 1.0 must appear in the entry body"
     );
+    let calls_helper = |callee: &MirCallee| match callee {
+        MirCallee::Function(id) => *id == helper.id || *id == helper_fragment.0,
+        MirCallee::Definition { source, .. } => Some(*source) == helper.source,
+        MirCallee::Closure(_) | MirCallee::Value(_) => false,
+    };
     assert!(
-        !entry_statements.iter().any(|statement| matches!(
-            &statement.kind,
-            MirStatementKind::Call { callee, .. }
-                if match callee {
-                    MirCallee::Function(id) => *id == helper.id || *id == helper_fragment.0,
-                    MirCallee::Definition { source, .. } => Some(*source) == helper.source,
-                    MirCallee::Closure(_) | MirCallee::Value(_) => false,
-                }
-        )),
+        launch.blocks.iter().all(|block| {
+            block.statements.iter().all(
+                |statement| !matches!(&statement.kind, MirStatementKind::Call { callee, .. } if calls_helper(callee)),
+            ) && !matches!(
+                &block.terminator.kind,
+                radix_mir::MirTerminatorKind::TryCall { callee, .. } if calls_helper(callee)
+            )
+        }),
         "neither the host helper nor its internal device fragment may remain called from the entry"
     );
 }
