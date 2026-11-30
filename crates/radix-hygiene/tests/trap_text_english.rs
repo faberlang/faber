@@ -1067,6 +1067,15 @@ fn raw_trap_ranges(source: &str, language: Language, depth: usize) -> Vec<(usize
         }
         let rest = &source[offset..];
         let mut matched = false;
+        // Racket permits whitespace, including newlines, after the callee.
+        if let Some(after) = rest.strip_prefix("(faber-trap") {
+            if after.starts_with(char::is_whitespace) {
+                let end = balanced_end(&chars, offset, language).unwrap_or(source.len());
+                ranges.push((offset, end));
+                index = char_index_at(&chars, end);
+                continue;
+            }
+        }
         for callee in PAREN_TRAP_CALLEES {
             if rest.starts_with(callee) {
                 let open = if callee.starts_with('(') {
@@ -2733,6 +2742,17 @@ fn planted_homographs_are_enforced_only_inside_trap_calls() {
     let sexp = "(error \"in\" (detail 1))\n(display \"in\")";
     assert_eq!(
         hit_words(gate_hits(sexp, Language::Rust, &core, &functions)),
+        ["in"]
+    );
+    // Multiline s-expressions end at their closing parenthesis, not the line.
+    let sexp = "(faber-trap\n \"in\")\n(display \"in\")";
+    assert_eq!(
+        hit_words(gate_hits(sexp, Language::Rust, &core, &functions)),
+        ["in"]
+    );
+    let same_line = "(faber-trap \"in\") (display \"in\")";
+    assert_eq!(
+        hit_words(gate_hits(same_line, Language::Rust, &core, &functions)),
         ["in"]
     );
     // The same prose inside a decoded C trap argument is trap context too.
