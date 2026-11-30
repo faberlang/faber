@@ -480,6 +480,25 @@ impl FloatFormat {
         self.round_f64(value)
     }
 
+    /// Round to a finite endpoint on overflow, preserving NaN for the caller to reject.
+    ///
+    /// Exponent-only formats retain their existing domain rounding. This helper does not
+    /// enforce a store policy; callers must separately trap on NaN.
+    #[must_use]
+    pub fn finite_saturating_round_f64(self, value: f64) -> f64 {
+        let rounded = self.saturating_round_f64(value);
+        if rounded.is_infinite() {
+            let max = self.max_finite();
+            if rounded.is_sign_negative() {
+                -max
+            } else {
+                max
+            }
+        } else {
+            rounded
+        }
+    }
+
     /// Compute exact single-rounded `x * 2^k` in this format for any integer exponent `k`.
     ///
     /// Never narrows or wraps `k`: extreme positive or negative exponents saturate cleanly

@@ -204,6 +204,24 @@ fn narrow_ieee_e4m3_and_e2m1_encodings() {
     assert_eq!(ue4m3.saturating_round_f64(f64::NEG_INFINITY), 0.0);
     assert_eq!(ue4m3.saturating_round_f64(1000.0), f64::INFINITY);
 
+    for x in [1000.0, f64::INFINITY] {
+        assert_eq!(e4m3.finite_saturating_round_f64(x), 240.0);
+        assert_eq!(e4m3.finite_saturating_round_f64(-x), -240.0);
+        assert_eq!(ue4m3.finite_saturating_round_f64(x), 240.0);
+    }
+    assert_eq!(ue4m3.finite_saturating_round_f64(f64::NEG_INFINITY), 0.0);
+    assert_eq!(
+        e4m3.finite_saturating_round_f64(-0.0).to_bits(),
+        (-0.0_f64).to_bits()
+    );
+    assert!(e4m3.finite_saturating_round_f64(f64::NAN).is_nan());
+    let ue8m0 = FloatFormat::new(false, 8, 0).expect("valid ue8m0");
+    assert_eq!(ue8m0.finite_saturating_round_f64(0.0), ue8m0.min_finite());
+    assert_eq!(
+        ue8m0.finite_saturating_round_f64(f64::INFINITY),
+        ue8m0.max_finite()
+    );
+
     let e2m1 = FloatFormat::new(true, 2, 1).expect("valid e2m1");
     assert_eq!(e2m1.total_bits(), 4);
     assert_eq!(e2m1.max_finite(), 3.0);
