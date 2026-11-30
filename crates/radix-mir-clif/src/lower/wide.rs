@@ -53,8 +53,9 @@ pub(super) fn cap_int(table: &TypeTable, ty: MirType) -> bool {
         resolve(table, ty.semantic_id()),
         Type::Primitive(Primitive::Numerus)
             | Type::SizedNumeric(Primitive::Numerus, NumericWidth::I64 | NumericWidth::U64)
-            // A saturating 64-bit successor at its maximum is an exact value its store clamps.
-            | Type::SaturatingWord(NumericWidth::I64)
+            // A saturating 64-bit successor at its maximum is an exact value its store clamps,
+            // and the saturating `u64` word keeps its clamp endpoint `u64::MAX` whole.
+            | Type::SaturatingWord(NumericWidth::I64 | NumericWidth::U64)
     )
 }
 
@@ -125,8 +126,8 @@ fn wrapping_u64_to_u64(table: &TypeTable, conversion: &radix_mir::MirConversion)
         )
 }
 
-/// Whether a statement converts the tracked exact `u64` to a trapping integer: a consumer that
-/// range-checks the full value, so it ends the exact flow without narrowing anything.
+/// Whether a statement converts the tracked exact `u64` to a trapping integer or the unbounded
+/// integer: a consumer that keeps the full value, so it ends the exact flow without narrowing it.
 fn exact_u64_consumer(
     table: &TypeTable,
     statement: &radix_mir::MirStatement,
@@ -141,12 +142,13 @@ fn exact_u64_consumer(
     };
     if conversion.store.is_some()
         || call.args.len() != 1
-        || super::u64_to_trapping_int(
+        || (super::u64_to_trapping_int(
             table,
             conversion.source_ty.semantic_id(),
             conversion.target_ty.semantic_id(),
         )
         .is_none()
+            && !u64_to_unbounded_int(table, conversion))
     {
         return false;
     }
@@ -162,7 +164,18 @@ fn exact_u64_consumer(
     !recovery.hit
 }
 
-/// Whether a runtime call is a checked store of a `u64` into a `u64` slot (`c ↑`).
+/// Whether a conversion hands the exact `u64` to the unbounded integer, whose lowering reads the
+/// wide carrier whole, so the conversion consumes the exact value without narrowing it.
+fn u64_to_unbounded_int(table: &TypeTable, conversion: &radix_mir::MirConversion) -> bool {
+    matches!(
+        resolve(table, conversion.target_ty.semantic_id()),
+        Type::SizedNumeric(Primitive::Numerus, NumericWidth::Inf)
+            | Type::ModularWord(NumericWidth::Inf)
+            | Type::SaturatingWord(NumericWidth::Inf)
+    )
+}
+
+/// Whether a runtime call is a checked store of a `u64` into a slot carried as `u64` (`c ↑`).
 fn u64_store_convert(table: &TypeTable, call: &radix_mir::MirRuntimeCall) -> bool {
     let MirIntrinsic::Convert(conversion) = &call.intrinsic else {
         return false;
@@ -170,7 +183,17 @@ fn u64_store_convert(table: &TypeTable, call: &radix_mir::MirRuntimeCall) -> boo
     conversion.store.is_some()
         && call.args.len() == 1
         && is_u64_sized(table, conversion.source_ty)
-        && is_u64_sized(table, conversion.target_ty)
+        && is_u64_carried(table, conversion.target_ty)
+}
+
+/// Whether a type holds an exact `u64`: the sized `u64` itself or its saturating word, whose
+/// clamp endpoint `u64::MAX` still exceeds `i64::MAX`.
+fn is_u64_carried(table: &TypeTable, ty: MirType) -> bool {
+    matches!(
+        resolve(table, ty.semantic_id()),
+        Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)
+            | Type::SaturatingWord(NumericWidth::U64)
+    )
 }
 
 /// Whether a type is the sized `u64`, whose exact value needs more than the `i64` carrier.

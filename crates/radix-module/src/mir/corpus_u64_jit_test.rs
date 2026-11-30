@@ -102,6 +102,7 @@ fn u64_corpus_neighbors_execute_clif_jit() {
         "operator-group/u64-mut-call-writeback/u64-mut-call-writeback.fab",
         "operator-group/numerus/wrapping-store-rule.fab",
         "smoke/sinistrata/u64-shift-high-bit.fab",
+        "../behavior/saturating-word/saturating-word-shifts-saturate-at-the-store/main.fab",
     ];
 
     for case in cases {
@@ -169,5 +170,42 @@ fn u64_corpus_neighbors_execute_clif_jit() {
             "{case} needs runtime symbols the harness does not provide"
         );
         assert_eq!(printed.join("\n"), expected_stdout, "{case} stdout mismatch");
+    }
+}
+
+/// A value-returning shift wider than the store's slot hands an exact `u64` across a call before
+/// the slot stores it. The conversion to `int`/`numerus` and the checked store into a saturating
+/// word both keep that exact value, so the program compiles instead of declining at the call
+/// boundary.
+#[cfg(feature = "mir-clif")]
+#[test]
+fn u64_shift_result_store_regressions_compile_through_clif() {
+    for case in [
+        "exact-integer/power-and-shift-methods-hold-at-every-word-width/main.fab",
+        "saturating-word/saturating-word-shifts-saturate-at-the-store/main.fab",
+    ] {
+        let path = format!("{}/../../corpus/behavior/{case}", env!("CARGO_MANIFEST_DIR"));
+        let fixture = std::fs::read_to_string(&path).unwrap_or_else(|_| panic!("{case} unreadable"));
+        let source = fixture
+            .split_once("+++ faber\n")
+            .map(|(prefix, rest)| format!("{prefix}+++ faber\n{rest}"))
+            .unwrap_or_else(|| panic!("{case} has no faber section"));
+        let session = crate::Session::new(
+            crate::Config::default()
+                .with_target(crate::Target::MirClif)
+                .with_latin_locale()
+                .with_dev_locale_root(),
+        );
+        let result =
+            crate::driver::compile(&session, "corpus.fab", &source, crate::driver::ModuleCompileRequest::default());
+        assert!(
+            result.success(),
+            "{case} declined to compile: {:?}",
+            result
+                .diagnostics
+                .iter()
+                .map(|d| format!("{:?}", d.code))
+                .collect::<Vec<_>>()
+        );
     }
 }
