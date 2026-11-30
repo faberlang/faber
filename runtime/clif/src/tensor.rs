@@ -2959,6 +2959,12 @@ impl StoreFloat for f64 {
     }
 }
 
+/// Round a lift operand to its binary32 element width and widen it back to the
+/// binary64 carrier, so the operation sees the interpreter's operand value.
+fn round_binary32_operand(value: f64) -> f64 {
+    f64::from(value as f32)
+}
+
 /// Store one exact integer under a result kind's width; the store is where a
 /// width applies, as the replaced cell store narrowed a finished element.
 trait StoreInt {
@@ -3138,7 +3144,9 @@ fn lift_int_series<O: StoreInt>(
 /// Two tensors must share one shape, as the interpreter's lift requires; a
 /// scalar broadcasts over the tensor's shape. Each element follows the scalar
 /// operator in the wider domain (float when the result is float or either
-/// operand is) and stores under the result kind, where the width applies.
+/// operand is). A binary32 result rounds every operand to binary32 before the
+/// operator, as the interpreter's numeric law does, then stores under the
+/// result kind, where the width applies again.
 ///
 /// # Safety
 ///
@@ -3188,6 +3196,19 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_lift(
                 LIFT_SUB => |a, b| a - b,
                 LIFT_MUL => |a, b| a * b,
                 _ => |a, b| a / b,
+            };
+            // WHY: a binary32 result rounds each operand before the operation,
+            // not only the stored result, so a wider scalar cannot carry extra
+            // precision into arithmetic the interpreter performs at element width.
+            let operator: fn(f64, f64) -> f64 = if kind == DenseKind::F32 {
+                match op {
+                    LIFT_ADD => |a, b| round_binary32_operand(a) + round_binary32_operand(b),
+                    LIFT_SUB => |a, b| round_binary32_operand(a) - round_binary32_operand(b),
+                    LIFT_MUL => |a, b| round_binary32_operand(a) * round_binary32_operand(b),
+                    _ => |a, b| round_binary32_operand(a) / round_binary32_operand(b),
+                }
+            } else {
+                operator
             };
             match &mut cells {
                 Cells::F32(values, _) => {

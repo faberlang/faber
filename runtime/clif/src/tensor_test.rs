@@ -282,6 +282,39 @@ fn tensor_lift_f32_result_rounds_once() {
     assert_eq!(element(arena, narrowed, &[0]), 16_777_216.0);
 }
 
+/// A binary32 lift rounds a wider scalar operand to binary32 before the
+/// operation, so excess carrier precision never reaches the arithmetic.
+#[test]
+fn tensor_lift_rounds_wide_scalar_operands_to_binary32() {
+    let arena = arena();
+    let wide = 1.0_f64 + 2_f64.powi(-24);
+    #[allow(clippy::cast_possible_truncation)]
+    let rounded = f64::from(wide as f32);
+    assert_eq!(rounded, 1.0, "the scalar is a binary32 tie");
+    // The four operand values mirror the native binary32 probe: without operand
+    // rounding, add and subtract keep a nonzero residue, multiply gains a bit,
+    // and divide loses one.
+    let cases = [
+        (0, -1.0_f64, 0.0_f64),
+        (1, 1.0, 0.0),
+        (2, 1.5, 1.5),
+        (3, 1.0, 1.0),
+    ];
+    for (op, input, expected) in cases {
+        let tensor = float_tensor(arena, 0, &[input], &[1]);
+        // SAFETY: live arena; the handle names a registry tensor and the scalar
+        // cell carries binary64 bits.
+        let result = unsafe {
+            __faber_clif_v1_tensor_lift(arena, op, 19, tensor, TAG_FLOAT, wide.to_bits() as i64, 0)
+        };
+        assert_eq!(
+            element(arena, result, &[0]).to_bits(),
+            expected.to_bits(),
+            "operator {op}"
+        );
+    }
+}
+
 /// One tensor of `kind` filled from binary64 cells in row-major order.
 fn float_tensor(arena: *const Arena, kind: i64, values: &[f64], shape: &[i64]) -> i64 {
     // SAFETY: live arena; the shape list is a live handle.

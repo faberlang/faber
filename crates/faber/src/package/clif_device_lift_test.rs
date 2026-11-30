@@ -522,3 +522,90 @@ fn tensor_matmul_trap_probes_match_existing_diagnostics() {
         );
     }
 }
+
+#[test]
+fn tensor_lift_bridge_rounds_wide_scalar_for_f32_only() {
+    unsafe extern "C" fn entry(pointer: *const std::ffi::c_void) -> i32 {
+        // SAFETY: run_program supplies the live arena for this invocation.
+        let arena = unsafe { &*pointer.cast::<Arena>() };
+        install_host_tensors(
+            Vec::new(),
+            PathBuf::from("clif-device-lift-wide-scalar-test"),
+            FailureRendering {
+                mode: radix::services::DiagnosticMode::Normal,
+                pack: None,
+            },
+        );
+        let tensor = with_bridge(arena, |state| {
+            let value = TensorValue::try_contiguous_typed(
+                DenseStorage::F32(vec![-1.0, 1.0, 1.5, 1.0]),
+                vec![4],
+            )
+            .expect("contiguous tensor");
+            tensor_handle(state, &Rc::new(RefCell::new(value)))
+        });
+        let scalar = 1.0_f64 + 2.0_f64.powi(-24);
+        let bits = i64::from_ne_bytes(scalar.to_bits().to_ne_bytes());
+        let tensor_tag = abi::TAG_TENSOR as i32;
+        let float_tag = abi::TAG_FLOAT as i32;
+        let mut failures = 0;
+        // SAFETY: the arena and tensor handle belong to this installed bridge.
+        unsafe {
+            for (op, index, expected) in [(0, 0, 0.0), (1, 1, 0.0), (2, 2, 1.5), (3, 3, 1.0)] {
+                let result = tensor_lift(
+                    arena,
+                    op,
+                    tensor_tag,
+                    tensor,
+                    float_tag,
+                    bits,
+                    device::DENSE_KIND_F32,
+                );
+                let (shape, values, kind) = read_tensor_values_and_shape(arena, result);
+                if shape != [4]
+                    || kind != Some(DenseKind::F32)
+                    || values.get(index) != Some(&Value::Float(expected))
+                {
+                    failures += 1;
+                }
+            }
+            // Division also reaches the bridge's arithmetic ABI.
+            for op in [3, 6] {
+                let result = tensor_arithmetic(
+                    arena,
+                    op,
+                    tensor_tag,
+                    tensor,
+                    float_tag,
+                    bits,
+                    device::DENSE_KIND_F32,
+                );
+                let (shape, values, kind) = read_tensor_values_and_shape(arena, result);
+                if shape != [4]
+                    || kind != Some(DenseKind::F32)
+                    || values.get(3) != Some(&Value::Float(1.0))
+                {
+                    failures += 1;
+                }
+            }
+            // Also exercise scalar-on-left dispatch and preserve the wider value for f64.
+            for (kind_code, expected, kind) in [
+                (device::DENSE_KIND_F32, 0.0, DenseKind::F32),
+                (device::DENSE_KIND_F64, scalar - 1.0, DenseKind::F64),
+            ] {
+                let result = tensor_lift(arena, 1, float_tag, bits, tensor_tag, tensor, kind_code);
+                let (shape, values, actual_kind) = read_tensor_values_and_shape(arena, result);
+                if shape != [4]
+                    || actual_kind != Some(kind)
+                    || values.get(1) != Some(&Value::Float(expected))
+                {
+                    failures += 1;
+                }
+            }
+        }
+        BRIDGE.with(|bridge| *bridge.borrow_mut() = None);
+        failures
+    }
+    // SAFETY: entry obeys the runtime ABI and retains no arena pointers.
+    assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);
+}

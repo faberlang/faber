@@ -186,6 +186,12 @@ pub(super) fn narrow_f64(value: f64) -> f32 {
     f32::from_bits(f64_to_f32_bits(value))
 }
 
+/// Round a lift operand to its binary32 element width and widen it back to the
+/// binary64 carrier, so a wider scalar cannot carry precision into the operation.
+fn narrow_operand(value: f64) -> f64 {
+    f64::from(narrow_f64(value))
+}
+
 /// Build one result cell value under the result kind, applying the store width.
 #[allow(clippy::cast_precision_loss)]
 pub(super) fn lift_result_value(
@@ -1309,6 +1315,7 @@ fn dense_float_matmul(
 
 /// Apply one floating operator to all cells after selecting it once for the whole lift.
 /// Monomorphized operators keep division out of the existing add/subtract/multiply cell loops.
+/// A binary32 result rounds each operand before the operator, then the cell at its store.
 fn lift_float_values(
     arena: &Arena,
     kind_code: i64,
@@ -1317,9 +1324,16 @@ fn lift_float_values(
     count: usize,
     operator: impl Fn(f64, f64) -> f64,
 ) -> Vec<Value> {
+    let round_operands = kind_code == device::DENSE_KIND_F32;
     (0..count)
         .map(|index| {
-            let value = operator(left[index], right[index]);
+            let (a, b) = (left[index], right[index]);
+            let (a, b) = if round_operands {
+                (narrow_operand(a), narrow_operand(b))
+            } else {
+                (a, b)
+            };
+            let value = operator(a, b);
             lift_result_value(arena, kind_code, Some(value), None)
         })
         .collect()
@@ -1536,9 +1550,15 @@ pub(super) unsafe extern "C" fn tensor_arithmetic(
         let data: Vec<Value> = if float_domain || op == 6 {
             let left = lift_floats(arena, &left, count);
             let right = lift_floats(arena, &right, count);
+            let round_operands = kind == DenseKind::F32;
             (0..count)
                 .map(|index| {
                     let (a, b) = (left[index], right[index]);
+                    let (a, b) = if round_operands {
+                        (narrow_operand(a), narrow_operand(b))
+                    } else {
+                        (a, b)
+                    };
                     let value = match op {
                         3 | 6 => {
                             // Integer true division traps on zero; float division stays IEEE.
