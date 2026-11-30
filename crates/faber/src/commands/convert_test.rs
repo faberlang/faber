@@ -1823,3 +1823,123 @@ fn convert_en_to_la_to_en_preserves_inline_comments() {
         );
     }
 }
+
+/// A target reader pack with a partial library-member table still converts.
+///
+/// The `ar` pack lists only a few `norma` library members (`fs.digest_file`, the
+/// `sink` methods, `crypto.digest`/`hmac`); every other `norma:fs` and
+/// `norma:process` export is absent from its member table. The Faber emitter
+/// writes canonical member names, so reemit reanalysis must install imported
+/// interfaces at their canonical surface instead of skipping each row as
+/// `WARN014` and reporting the emitted calls as unresolved (`CODEGEN006`).
+#[test]
+fn convert_to_sparse_library_pack_emits_full_document() {
+    for (example, ar_golden, la_golden) in [
+        (
+            "reference/operator-group/transpose/glyph-transpose.fab",
+            "format/convert-transpose-ar.expected",
+            "format/convert-transpose-la.expected",
+        ),
+        (
+            "reference/concept/async-fs-leget/async-solum-leget.fab",
+            "format/convert-async-ar.expected",
+            "format/convert-async-la.expected",
+        ),
+    ] {
+        let path = example_path(example);
+        let source = fs::read_to_string(&path).expect("read exemplar");
+        for (to, golden) in [("ar", ar_golden), ("la", la_golden)] {
+            let converted = super::super::format::convert_single_doc(
+                &path,
+                to,
+                None,
+                &source,
+                radix::services::DiagnosticMode::Normal,
+                false,
+            )
+            .unwrap_or_else(|status| panic!("{example} -> {to}: refused with status {status}"));
+            let expected =
+                fs::read_to_string(example_path(golden)).expect("read conversion golden");
+            assert_eq!(
+                converted, expected,
+                "{example} -> {to}: complete converted document"
+            );
+        }
+    }
+    // The emitted Arabic text keeps canonical library member names, which is why
+    // reanalysis resolves the interface at that surface.
+    let path = example_path("reference/concept/async-fs-leget/async-solum-leget.fab");
+    let source = fs::read_to_string(&path).expect("read exemplar");
+    let converted = super::super::format::convert_single_doc(
+        &path,
+        "ar",
+        None,
+        &source,
+        radix::services::DiagnosticMode::Normal,
+        false,
+    )
+    .expect("convert async exemplar to Arabic");
+    assert!(
+        converted.contains("charta.write_file") && converted.contains("charta.read_file_async"),
+        "canonical library member names must survive conversion:\n{converted}"
+    );
+}
+
+/// The sparse-`ar` conversions through the real `faber convert --to ar --stdout`
+/// command: exit status 0, the full converted document on stdout, pinned to a
+/// golden, and no error line on stderr — reanalysis tolerates the partial table.
+#[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
+fn convert_to_sparse_ar_stdout_command_exit_status_and_streams() {
+    for (example, golden) in [
+        (
+            "reference/operator-group/transpose/glyph-transpose.fab",
+            "format/convert-transpose-ar.expected",
+        ),
+        (
+            "reference/concept/async-fs-leget/async-solum-leget.fab",
+            "format/convert-async-ar.expected",
+        ),
+    ] {
+        let path = example_path(example);
+        let output = run_faber_capture(
+            &[
+                "convert",
+                "--to",
+                "ar",
+                "--stdout",
+                path.to_str().expect("utf8 path"),
+            ],
+            None,
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success(),
+            "{example}: --to ar --stdout must exit 0:\n{stderr}"
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let expected = fs::read_to_string(example_path(golden)).expect("read conversion golden");
+        assert_eq!(stdout, expected, "{example}: complete converted stdout");
+        assert!(
+            stderr.lines().all(|line| !line.starts_with("error[")),
+            "{example}: tolerated warnings must not escalate to errors:\n{stderr}"
+        );
+    }
+    // The async exemplar's canonical library member names survive the command.
+    let path = example_path("reference/concept/async-fs-leget/async-solum-leget.fab");
+    let output = run_faber_capture(
+        &[
+            "convert",
+            "--to",
+            "ar",
+            "--stdout",
+            path.to_str().expect("utf8 path"),
+        ],
+        None,
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains("charta.write_file"),
+        "canonical library member names must survive the ar conversion:\n{stdout}"
+    );
+}

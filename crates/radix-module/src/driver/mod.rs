@@ -3408,6 +3408,7 @@ fn analyze_semantic_program(input: SemanticAnalysisInput<'_>) -> Result<semantic
         session.config.lint_annotation_bindings.clone()
     };
     pass_config.locale_pack = lex_pack;
+    pass_config.identity_library_member_surfaces = session.config.identity_library_member_surfaces;
     pass_config.import_path_templates = session.config.import_path_templates.clone();
     pass_config.complexity_budget = session.config.complexity_budget;
     pass_config.kernel_complexity_budget = session.config.kernel_complexity_budget;

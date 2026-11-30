@@ -1,0 +1,47 @@
++++ toml
+term = "async fs leget"
+kind = "concept"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "importa_decl", "importa_sugar", "named_import", "fixum_decl", "sit_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "expr_stmt", "call_expr", "call_suffix", "call_type_args", "member_suffix", "argument_list", "argument", "expression", "literal", "adfirma_stmt", "equality_tail"]
+category = "endpoint"
+canonical = true
+summary = "Async fs.read_file_async<T> uses the same fs:lege route as sync fs.read_file<T>."
+syntax = "fs.read_file_async<textus>(via)"
+related = ["ad", "fs", "futura", "sermo"]
+locale = "ar"
+
++++ faber
+# =============================================================================
+# async solum leget — async solum.read_file_async<T> uses the same solum:lege route as
+# sync solum.read_file<T>.
+# =============================================================================
+#
+# What this teaches:
+#   • Async/sync proof pair — `solum.read_file_async<T>` and `solum.read_file<T>` share the
+#     same host route; the async callable posture selects the async receive path
+#   • Import syntax — `importa ex "norma:fs"` brings in standard library
+#     modules
+#
+# Common mistakes:
+#   • using an ad expression outside the AIR lane or confusing the async route syntax — `solum.read_file_async<T>` must be awaited from `main async`
+#
+# See also: ad, solum, futura, sermo
+# =============================================================================
+
+# Async `ad` materialization through a standard-library proof pair.
+#
+# `solum.read_file_async<T>` is the async-posture twin of `solum.read_file<T>`. Norma currently
+# declares the wrapper with an `async` posture; callers consume it through
+# the composed `sit`/`varia … ↢` await-binding forms.
+
+استورد من "norma:fs" ليكن charta
+
+استورد من "norma:process"
+
+بداية غيرمتزامن {
+    ليكن نص textPath ← "§/faber-async-fs-leget-§.txt"(charta.temp_dir(), process.pid())
+    charta.write_file(textPath, "async fs\n")
+    ليكن نص body ↢ charta.read_file_async<نص>(textPath)
+    أكد body ≡ "async fs\n"
+}
+
++++ text stdout

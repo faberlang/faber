@@ -493,6 +493,13 @@ pub struct PassConfig {
     /// intrinsic families, imported surface projection, and diagnostic names.
     /// `None` supplies no additional pack bindings; this is not locale discovery.
     pub locale_pack: Option<LocalePack>,
+    /// Install imported library interfaces at their canonical member names instead of
+    /// projecting them through [`Self::locale_pack`]'s library-member table.
+    ///
+    /// Re-emission of emitted Faber text sets this: the emitter writes canonical member
+    /// names, so a target pack with a partial library-member table must not skip those
+    /// exports during reanalysis. Source analysis keeps the strict projection.
+    pub identity_library_member_surfaces: bool,
     /// Import template name -> path mapping used by path validation.
     /// `None` supplies no configured templates; analysis does not resolve files.
     pub import_path_templates: Option<BTreeMap<String, String>>,
@@ -589,6 +596,7 @@ impl PassConfig {
             namespace_declarations: BTreeMap::new(),
             file_interfaces: BTreeMap::new(),
             locale_pack: None,
+            identity_library_member_surfaces: false,
             import_path_templates: None,
             complexity_budget: None,
             kernel_complexity_budget: None,
@@ -770,11 +778,18 @@ pub fn analyze_with_cli(
             }
         };
 
+    // Re-emission reanalysis opts out: the Faber emitter writes canonical member names, so a
+    // target pack with a partial library-member table must not skip those exports here.
+    let interface_locale_pack = if config.identity_library_member_surfaces {
+        None
+    } else {
+        config.locale_pack.as_ref()
+    };
     match resolver.set_file_interfaces_from_snapshots_with_locale(
         &config.file_interfaces,
         interner,
         &mut types,
-        config.locale_pack.as_ref(),
+        interface_locale_pack,
     ) {
         Ok(skipped) => {
             for skip in skipped {

@@ -104,8 +104,10 @@ impl FaberReemitResult {
 ///
 /// Failure is represented by `output: None` and diagnostics, not a `Result`. Preparation and
 /// analysis failures return directly; emitter failures append a codegen diagnostic. Reanalysis,
-/// spelling/type/HIR differences, and inventory loss append a `CODEGEN006` refusal. Success
-/// retains input-analysis diagnostics but not warnings from successful output reanalysis.
+/// spelling/type/HIR differences, and inventory loss append a `CODEGEN006` refusal. Emitted-text
+/// reanalysis installs imported library interfaces at their canonical member names, because the
+/// emitter writes that surface. Success retains input-analysis diagnostics but not warnings from
+/// successful output reanalysis.
 #[must_use]
 pub fn reemit_faber(source_session: &Session, emit_pack: &LocalePack, name: &str, source: &str) -> FaberReemitResult {
     // Discovery runs only for names that identify existing files: those may carry package
@@ -663,12 +665,16 @@ pub(crate) fn revalidate_emitted_output(
     input: &AnalyzedModule,
     emit_pack: &LocalePack,
 ) -> Result<(), Box<Diagnostic>> {
-    let revalidation_session = Session::new(
-        session
-            .config
-            .clone()
-            .with_resolved_locale_pack(emit_pack.clone()),
-    );
+    let mut config = session
+        .config
+        .clone()
+        .with_resolved_locale_pack(emit_pack.clone());
+    // The emitter writes canonical library member names, so reanalysis resolves imported
+    // interfaces at their canonical surface. A target pack with a partial library-member
+    // table (for example `ar`) would otherwise skip every canonical row as WARN014 and
+    // report the emitted program as unresolved.
+    config.identity_library_member_surfaces = true;
+    let revalidation_session = Session::new(config);
     let expected_variants = variant_path_spelling_multiset(&input.presentation, &input.interner);
     let expected_types = authored_type_form_fingerprint(input);
     let prepared = prepare_program_module_for_name(name, emitted, &revalidation_session).map_err(|diagnostic| {

@@ -1,0 +1,52 @@
++++ toml
+term = "⊺"
+explains = ["⊺"]
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "shape_suffix", "expression", "call_expr", "member_suffix", "literal", "redde_stmt"]
+category = "tensor"
+summary = "Postfix ⊺ transpose: rank-2 tensor [M,N] becomes [N,M]."
+syntax = "<rank-2 tensor expression> ⊺"
+related = ["tensor", "⋅"]
+locale = "ar"
+
++++ faber
+# =============================================================================
+# ⊺ — rank-2 postfix transpose.
+# =============================================================================
+#
+# What this teaches:
+#   • `⊺` is postfix sugar for the existing `transpone` intrinsic and
+#     TensorTranspose plan, not a new runtime operation.
+#   • v1 admits rank-2 tensors only: `[M,N] → [N,M]`.
+#   • Rank-1 has no row/column distinction and rank-3+ waits for a batched
+#     transpose consumer; both are named semantic declines.
+#
+# Precedence is settled: `a ⋅ b ⊺ ∇ [x]` parses `(a ⋅ b ⊺) ∇ [x]`; the transpose
+# suffix binds inside the selected multiplicative value, while ∇ remains
+# parse-only.
+#
+# EXPECTED stdout:
+#   [[1.0, 3.0], [2.0, 4.0]]
+#
+# See also: tensor, ⋅, ⊺
+# =============================================================================
+
+دالة transpose_demo(موتر<f32, [2, 2]> input) → موتر<f32, [2, 2]> {
+    أعد input ⊺.materialize()
+}
+
+بداية {
+    ليكن قائمة<f32> flat ← [1.0, 2.0, 3.0, 4.0]
+    قابل_للتغيير tf32[2, 2] input ← flat ↦ موتر<f32, [2, 2]>
+    قابل_للتغيير tf32[2, 2] output ← transpose_demo(input)
+    اعرض output.اجلب([0, 0])
+    اعرض output.اجلب([0, 1])
+    اعرض output.اجلب([1, 0])
+    اعرض output.اجلب([1, 1])
+}
+
++++ text stdout
+1.0
+3.0
+2.0
+4.0

@@ -2525,3 +2525,133 @@ fn format_check_resolves_a_package_files_import_templates() {
         "template-form imports must resolve from the manifest [paths]: {stderr}"
     );
 }
+
+/// Warning-only analysis never refuses formatting.
+///
+/// Both exemplars draw `WARN013` (`unnecessary_varia`) for a `varia` binding that is
+/// never reassigned. `faber format --stdout` must exit 0 on them: the canonical
+/// pipeline returns the whole document, with the warning left on stderr. The
+/// output is asserted against the pinned `corpus/format` goldens (each exemplar
+/// is byte-identical to its golden's source fixture), so a stable but unintended
+/// transformation or a loss of content fails instead of passing a self-comparison.
+#[test]
+fn warning_only_exemplars_format_with_full_output() {
+    for (example, golden) in [
+        (
+            "reference/modifier/purus/purus.fab",
+            "format/modifier-purus.format.expected",
+        ),
+        (
+            "reference/modifier/free-pure/free-pure.fab",
+            "format/modifier-free-pure.format.expected",
+        ),
+    ] {
+        let path = example_path(example);
+        let source = fs::read_to_string(&path).expect("read exemplar");
+        // Prove the case is warning-only through the driver entry point the
+        // formatter uses, so a future error diagnostic fails here first.
+        let session = format_session(&path, None, &source).expect("format session");
+        let result = reemit_faber(
+            &session,
+            session
+                .config
+                .locale_pack
+                .as_ref()
+                .expect("format emission locale pack"),
+            &path.display().to_string(),
+            &source,
+        );
+        assert!(result.output.is_some(), "{example}: no canonical output");
+        assert!(
+            !result
+                .diagnostics
+                .iter()
+                .any(radix::module::diagnostics::Diagnostic::is_error),
+            "{example}: expected warning-only analysis, got {:?}",
+            result
+                .diagnostics
+                .iter()
+                .map(|d| (d.severity, d.code, d.issue()))
+                .collect::<Vec<_>>()
+        );
+        assert!(
+            result.diagnostics.iter().any(|d| d.code == Some("WARN013")),
+            "{example}: expected WARN013, got {:?}",
+            result
+                .diagnostics
+                .iter()
+                .map(|d| (d.severity, d.code, d.issue()))
+                .collect::<Vec<_>>()
+        );
+
+        let formatted = match super::format::format_single_doc_with_pack(
+            &path,
+            &source,
+            None,
+            radix::services::DiagnosticMode::Normal,
+            None,
+            &radix::module::driver::WarnPolicy::default(),
+            false,
+        ) {
+            Ok(super::format::FormatDoc::Full(formatted)) => formatted,
+            Ok(other) => panic!("{example}: expected full output, got {other:?}"),
+            Err(status) => panic!("{example}: warning-only source refused with status {status}"),
+        };
+        // Anchor the output to the pinned canonical golden rather than to a
+        // second formatting pass: a stable drift or a loss of content must
+        // fail, not survive a self-comparison.
+        let expected = fs::read_to_string(example_path(golden)).expect("read format golden");
+        assert_eq!(
+            formatted, expected,
+            "{example}: warning-only format must return the pinned canonical document"
+        );
+    }
+}
+
+/// The warning-only exemplars through the real `faber format --stdout`
+/// command: exit status 0, the whole canonical document on stdout (byte-equal
+/// to the pinned golden), and the `WARN013` warning on stderr — warnings never
+/// refuse, and no error line ever appears.
+#[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
+fn warning_only_exemplars_format_stdout_command_exit_status_and_streams() {
+    for (example, golden) in [
+        (
+            "reference/modifier/purus/purus.fab",
+            "format/modifier-purus.format.expected",
+        ),
+        (
+            "reference/modifier/free-pure/free-pure.fab",
+            "format/modifier-free-pure.format.expected",
+        ),
+    ] {
+        let path = example_path(example);
+        let expected = fs::read_to_string(example_path(golden)).expect("read format golden");
+        let output = run_faber_capture(
+            &["format", "--stdout", path.to_str().expect("utf8 path")],
+            None,
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success(),
+            "{example}: warning-only --stdout must exit 0:\n{stderr}"
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            expected,
+            "{example}: --stdout must print the full canonical document"
+        );
+        // The warning must land on stderr with its coded identity: this is a
+        // subprocess CLI contract, not an in-process diagnostic assertion.
+        assert!(
+            // ALLOW_DIAGNOSTIC_RENDER_TEXT: subprocess CLI stderr renderer contract
+            // (`faber format` has no structured diagnostics; this pins the code).
+            stderr.contains("WARN013"),
+            "{example}: the warning must land on stderr:\n{stderr}"
+        );
+        assert!(
+            stderr.lines().all(|line| !line.starts_with("error[")),
+            "{example}: warnings must not escalate to errors:\n{stderr}"
+        );
+    }
+}

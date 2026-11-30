@@ -159,6 +159,16 @@ pub struct Config {
     /// takes precedence over the session pack.
     pub locale_pack_explicit: bool,
 
+    /// Install imported library interfaces at their canonical member names instead of
+    /// projecting them through [`Config::locale_pack`]'s library-member table.
+    ///
+    /// Re-emission validates text the Faber emitter produced, and that emitter writes
+    /// canonical library member names. A target reader pack whose library-member table
+    /// omits rows would otherwise skip those exports during reanalysis and report the
+    /// emitted program as unresolved. Source analysis keeps the strict projection unless
+    /// a caller opts out here. Defaults to `false`.
+    pub identity_library_member_surfaces: bool,
+
     /// Permit signature-only top-level functions for library contract analysis.
     pub allow_bodyless_functions: bool,
 
@@ -324,6 +334,7 @@ impl Default for Config {
             warn_policy: WarnPolicy::default(),
             locale_pack: None,
             locale_pack_explicit: false,
+            identity_library_member_surfaces: false,
             allow_bodyless_functions: false,
             output_mode: OutputMode::Application,
             module_name: None,
