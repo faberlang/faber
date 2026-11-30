@@ -127,10 +127,11 @@
 # 2026-12-01: -2 each to the measured live-pack counts; the 2026-11-30
 # reconciliation set every budget two above the packs it measured (verified
 # by recounting the absent rows per pack; no pack rows changed).
+# +2 for the browser glue unresolved-import message and help.
 [budget]
-ar = 1057
-hi = 1058
-"th-TH" = 1058
-vi = 1059
-"zh-Hans" = 1064
-"zh-Hant" = 1066
+ar = 1059
+hi = 1060
+"th-TH" = 1060
+vi = 1061
+"zh-Hans" = 1066
+"zh-Hant" = 1068

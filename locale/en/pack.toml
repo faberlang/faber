@@ -7251,6 +7251,10 @@ help = "Check the reason and use a kernel form supported by the selected device.
 message = "kernel `{kernel}`: its {kind} across the {partitions} partitions is avoidable: {avoidable} ({reason})"
 help = "Follow the audit reason to find the dependency. Keep partitioned reads and writes lane-local and use matching buffer layouts where possible."
 
+[diagnostics.PKG001.issues.wasm_browser_glue_unresolved_import]
+message = "browser glue cannot bind import {module}::{field}"
+help = "Use a browser host import supported by the generated glue."
+
 [diagnostics.PKG001.issues.evm_unsupported]
 message = "EVM spike refuses {shape} ({reason})"
 help = "Use only the bounded scalar evm_entry subset; this experimental target has no package or execution surface."

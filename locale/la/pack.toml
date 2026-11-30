@@ -6515,6 +6515,10 @@ help = "Causam inspice et forma nuclei utere quam machina electa sustinet."
 message = "kernel `{kernel}`: its {kind} across the {partitions} partitions is avoidable: {avoidable} ({reason})"
 help = "Sequere causam inspectionis ut dependentiam invenias. Lectiones et scripturas per partitiones divisas intra singulas vias contine, et dispositionibus bufferorum congruentibus utere si fieri potest."
 
+[diagnostics.PKG001.issues.wasm_browser_glue_unresolved_import]
+message = "glutinum navigatorii importationem {module}::{field} ligare non potest"
+help = "Utere importatione hospitis navigatorii quam glutinum generatum sustinet."
+
 [diagnostics.PKG001.issues.evm_unsupported]
 message = "Experimentum EVM recusat {shape} ({reason})"
 help = "Utere tantum parte scalari evm_entry; hoc experimentum nec fasciculos nec exsecutionem sustinet."
