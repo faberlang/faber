@@ -982,13 +982,15 @@ pub(crate) enum BuiltinWord {
     Output(&'static str),
 }
 
-/// Authored purity and capture-freedom qualifiers on a closure expression.
+/// Authored callable qualifiers on a closure expression.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct CallableQualifiers {
     /// Capture-free modifier (`liber` / `free`).
     pub is_free: bool,
     /// Effect-free modifier (`purus` / `pure`).
     pub is_pure: bool,
+    /// Explicit read-only modifier (`immutata` / `readonly`).
+    pub is_readonly: bool,
 }
 
 #[derive(Clone)]
@@ -1060,7 +1062,7 @@ impl Resolver {
         hir_id: radix_hir::HirId,
         qualifiers: CallableQualifiers,
     ) {
-        if qualifiers.is_free || qualifiers.is_pure {
+        if qualifiers.is_free || qualifiers.is_pure || qualifiers.is_readonly {
             self.side_tables
                 .clausura_qualifiers
                 .insert(hir_id, qualifiers);

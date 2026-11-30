@@ -1722,7 +1722,7 @@ impl HirVisitor for ConversionPurityGate {
     }
 }
 
-/// Extract `liber` (`free`) and `purus` (`pure`) qualifiers from parsed function modifiers.
+/// Extract authored callable qualifiers from parsed function modifiers.
 fn callable_qualifiers_from_modifiers(
     modifiers: &[radix_syntax::FuncModifier],
 ) -> crate::scope::CallableQualifiers {
@@ -1731,6 +1731,7 @@ fn callable_qualifiers_from_modifiers(
         match modifier {
             radix_syntax::FuncModifier::Liber => qualifiers.is_free = true,
             radix_syntax::FuncModifier::Purus => qualifiers.is_pure = true,
+            radix_syntax::FuncModifier::Immutata => qualifiers.is_readonly = true,
             _ => {}
         }
     }

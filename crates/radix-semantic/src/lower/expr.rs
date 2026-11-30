@@ -2469,6 +2469,7 @@ impl Lowerer<'_> {
             crate::scope::CallableQualifiers {
                 is_free: closure.is_free,
                 is_pure: closure.is_pure,
+                is_readonly: false,
             },
         );
         HirExpressionKind::Clausura(params, ret, err, Box::new(body))

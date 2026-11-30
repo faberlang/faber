@@ -209,3 +209,33 @@ fn control_flow_without_mutation_stays_pure() {
         fixture.diagnostics
     );
 }
+
+#[test]
+fn readonly_modifier_is_explicit_in_callable_qualifiers() {
+    use radix_syntax::FuncModifier;
+
+    let plain = super::callable_qualifiers_from_modifiers(&[]);
+    assert!(!plain.is_readonly);
+    let pure = super::callable_qualifiers_from_modifiers(&[FuncModifier::Purus]);
+    assert!(pure.is_pure);
+    assert!(!pure.is_readonly);
+    let readonly = super::callable_qualifiers_from_modifiers(&[FuncModifier::Immutata]);
+    assert!(readonly.is_readonly);
+    assert!(!readonly.is_pure);
+    assert!(!readonly.is_free);
+}
+
+#[test]
+fn readonly_qualifier_survives_closure_side_table() {
+    let mut resolver = crate::Resolver::new();
+    let id = radix_hir::HirId(1);
+    let qualifiers =
+        super::callable_qualifiers_from_modifiers(&[radix_syntax::FuncModifier::Immutata]);
+    resolver.record_clausura_qualifiers(id, qualifiers);
+    assert_eq!(resolver.clausura_qualifiers(id), qualifiers);
+    assert!(
+        !resolver
+            .clausura_qualifiers(radix_hir::HirId(2))
+            .is_readonly
+    );
+}
