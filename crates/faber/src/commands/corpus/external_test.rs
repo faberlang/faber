@@ -563,6 +563,31 @@ fn api_emit_failure_judges_a_rejects_row_on_diagnostic_identity() {
             "{code}:{issue}"
         );
     }
+    for issue in [
+        "go_bare_conversio_in_failable_context",
+        "go_size_value_unbound",
+    ] {
+        let diagnostic = radix::Diagnostic::error("declined by Go")
+            .with_code("CODEGEN001")
+            .with_arg("issue", issue);
+        let summary = super::emit_diagnostic_summary(&diagnostic);
+        assert_eq!(
+            super::super::named_capability_refusal(&summary),
+            Some((
+                diagnostic.lookup_key().expect("lookup key"),
+                super::super::RefusalClass::Never
+            ))
+        );
+        let (status, _, refusal) =
+            super::judge_api_emit_failure(&case(Outcome::Pass, None), &summary);
+        assert_eq!(status, "refused");
+        assert_eq!(refusal, Some(super::super::RefusalClass::Never));
+        let wrong_code = summary.replace("CODEGEN001", "CODEGEN002");
+        assert_eq!(
+            super::judge_api_emit_failure(&case(Outcome::Pass, None), &wrong_code).0,
+            "fail"
+        );
+    }
     // The not-yet suffix makes the same device refusal a not-yet capability, not a failure.
     let not_yet = radix::Diagnostic::error("device lacks float64")
         .with_code("PKG001")

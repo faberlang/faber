@@ -2788,6 +2788,10 @@ pub(super) fn named_capability_refusal(diagnostics: &str) -> Option<(String, Ref
                 ("ENGINE001" | "ENGINE002", "refused")
                     | ("CODEGEN001", "emitted_kernel_parallel_lowering_unavailable")
                     | (
+                        "CODEGEN001",
+                        "go_bare_conversio_in_failable_context" | "go_size_value_unbound"
+                    )
+                    | (
                         "SEM017",
                         "import_target_bound" | "nondum_function_for_target"
                     )
