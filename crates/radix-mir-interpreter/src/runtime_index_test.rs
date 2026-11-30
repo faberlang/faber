@@ -840,6 +840,8 @@ fn complex_list_dynamic_extraction_refuses_by_name() {
     let component = types.sized_numeric(Primitive::Fractus, radix_types::NumericWidth::F32);
     let element = types.complex(component);
     let list = types.array(element);
+    let dynamic = types.primitive(Primitive::Valor);
+    let dynamic_list = types.array(dynamic);
     let extent = types.intern_index(IndexExpr::Literal(0));
     let tensor = types.tensor_with_shape(element, extent);
     let context = MirValidationContext::new(&types);
@@ -868,6 +870,42 @@ fn complex_list_dynamic_extraction_refuses_by_name() {
             "runner_complex_list_dynamic_extraction_unsupported"
         );
     }
+    let packed = Value::ComplexList(Rc::new(RefCell::new(
+        crate::dense::ComplexListCell::from_values(
+            radix_types::FloatFormat::F32,
+            vec![Value::Complex(1.0, 2.0)],
+        )
+        .unwrap(),
+    )));
+    // A recovery operand must not mask an unsupported packed extraction.
+    let recovery = MirOperand::Value(MirValueId(999));
+    let error = runner
+        .convert_to_array(
+            Value::Array(Rc::new(RefCell::new(vec![packed]))),
+            dynamic_list,
+            list,
+            Some(&recovery),
+            &[],
+            Span::default(),
+        )
+        .unwrap_err();
+    assert_eq!(error.code, "runner_internal");
+    assert_eq!(
+        error.issue,
+        "runner_complex_list_dynamic_extraction_unsupported"
+    );
+    // Ordinary invalid dynamic values retain the conversion-failure boundary.
+    let error = runner
+        .convert_to_array(
+            Value::Array(Rc::new(RefCell::new(vec![Value::Bool(true)]))),
+            dynamic_list,
+            list,
+            None,
+            &[],
+            Span::default(),
+        )
+        .unwrap_err();
+    assert_ne!(error.code, "runner_internal");
     let result = runner
         .extract_dynamic_value_for_type(
             Value::Array(Rc::new(RefCell::new(vec![]))),

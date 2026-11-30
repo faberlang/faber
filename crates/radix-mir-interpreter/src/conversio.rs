@@ -202,6 +202,11 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 MissingFieldPolicy::Valor,
             ) {
                 Ok(value) => Ok(value),
+                Err(error)
+                    if error.issue == "runner_complex_list_dynamic_extraction_unsupported" =>
+                {
+                    Err(error)
+                }
                 Err(_) => self.recover_or_fail(recovery, span, dynamic_conversion_error(&target)),
             };
         }
@@ -541,6 +546,9 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                     span,
                     format!("matrix cell conversion produced {other:?}"),
                 ));
+            }
+            Err(error) if error.issue == "runner_complex_list_dynamic_extraction_unsupported" => {
+                return Err(error);
             }
             Err(_) => {
                 return self.recover_or_fail(

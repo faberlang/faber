@@ -299,6 +299,11 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 .collect::<Result<Vec<_>, _>>();
             return match converted {
                 Ok(items) => Ok(Value::Array(Rc::new(RefCell::new(items)))),
+                Err(error)
+                    if error.issue == "runner_complex_list_dynamic_extraction_unsupported" =>
+                {
+                    Err(error)
+                }
                 Err(_) => self.recover_or_fail(
                     recovery,
                     span,
@@ -321,6 +326,9 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         }
         match self.convert_to_array_inner(value, source_ty, element, struct_defaults, span) {
             Ok(value) => Ok(value),
+            Err(error) if error.issue == "runner_complex_list_dynamic_extraction_unsupported" => {
+                Err(error)
+            }
             Err(_) => self.recover_or_fail(
                 recovery,
                 span,
@@ -591,8 +599,9 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
     ///
     /// # Errors
     ///
-    /// All inner failures, including wrong source carrier or key type, become one map-conversion
-    /// failure with optional whole-map recovery. Recovery evaluation errors propagate.
+    /// Inner failures become one map-conversion failure with optional whole-map recovery,
+    /// except the named packed complex extraction refusal, which propagates unchanged.
+    /// Recovery evaluation errors propagate.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn convert_to_map(
         &mut self,
@@ -606,6 +615,9 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
     ) -> Result<Value, RunnerError> {
         match self.convert_to_map_inner(value, source_ty, key, value_ty, struct_defaults, span) {
             Ok(value) => Ok(value),
+            Err(error) if error.issue == "runner_complex_list_dynamic_extraction_unsupported" => {
+                Err(error)
+            }
             Err(_) => self.recover_or_fail(
                 recovery,
                 span,
@@ -1206,6 +1218,12 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                     );
                     match converted {
                         Ok(value) => value,
+                        Err(error)
+                            if error.issue
+                                == "runner_complex_list_dynamic_extraction_unsupported" =>
+                        {
+                            return Err(error);
+                        }
                         Err(_) => {
                             return self.recover_or_fail(
                                 recovery,
@@ -1281,6 +1299,12 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                         missing_policy,
                     ) {
                         Ok(value) => value,
+                        Err(error)
+                            if error.issue
+                                == "runner_complex_list_dynamic_extraction_unsupported" =>
+                        {
+                            return Err(error);
+                        }
                         Err(_) => {
                             return Err(RunnerError::conversion(
                                 span,
