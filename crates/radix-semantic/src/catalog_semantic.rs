@@ -416,6 +416,11 @@ pub fn semantic_help(kind: SemanticErrorKind, args: &[DiagnosticArg]) -> Option<
     // TypeMismatch spans independent rules; issue-specific advice keeps ordinary
     // compatibility help from obscuring the remedy for a named restriction.
     if kind == SemanticErrorKind::TypeMismatch
+        && let Some(help) = semantic_via_slot_help(args)
+    {
+        return Some(help);
+    }
+    if kind == SemanticErrorKind::TypeMismatch
         && let Some(help) = semantic_range_reduction_help(args)
     {
         return Some(help);
@@ -525,6 +530,22 @@ pub fn semantic_help(kind: SemanticErrorKind, args: &[DiagnosticArg]) -> Option<
         SemanticErrorKind::Warning(
             WarningKind::UnionNoCommonMembers | WarningKind::UnionMethodSignatureShadowed,
         ) => semantic_union_guardrail_help(args),
+        _ => None,
+    }
+}
+
+/// Return remediation for an unrecognized word in a built-in via slot.
+fn semantic_via_slot_help(args: &[DiagnosticArg]) -> Option<String> {
+    match arg_value(args, "issue")? {
+        "reducta_unknown_operator" => {
+            Some("use a reduction operator or an enclosing via policy parameter".to_owned())
+        }
+        "scan_unknown_operator" => {
+            Some("use a scan operator or an enclosing via policy parameter".to_owned())
+        }
+        "sort_unknown_direction" => {
+            Some("use a sort direction or an enclosing via policy parameter".to_owned())
+        }
         _ => None,
     }
 }

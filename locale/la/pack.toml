@@ -7077,3 +7077,15 @@ help = "utere scopo cum visibus sectionis octetorum: Rust vel CLIF"
 [diagnostics.SEM010.issues.scan_operator_unsupported]
 message = "scan non admittit prima, argmaxima, aut argminima"
 help = "ad scan utere summa, factum, maxima, minima, omnia, quilibet, aut numeratio"
+
+[diagnostics.SEM010.issues.reducta_unknown_operator]
+message = "operator reductionis ignotus"
+help = "utere operatore reductionis vel parametro via includente"
+
+[diagnostics.SEM010.issues.scan_unknown_operator]
+message = "operator scan ignotus"
+help = "utere operatore scan vel parametro via includente"
+
+[diagnostics.SEM010.issues.sort_unknown_direction]
+message = "directio ordinationis ignota"
+help = "utere directione ordinationis vel parametro via includente"

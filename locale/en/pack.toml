@@ -7648,3 +7648,15 @@ help = "this target does not emit reduction binder conversions yet"
 [diagnostics.SEM011.issues.slice_view_target_unsupported]
 message = "byte slice views are not implemented for this target"
 help = "use a target with byte slice view support: Rust or CLIF"
+
+[diagnostics.SEM010.issues.reducta_unknown_operator]
+message = "unknown reduction operator"
+help = "use a reduction operator or an enclosing via policy parameter"
+
+[diagnostics.SEM010.issues.scan_unknown_operator]
+message = "unknown scan operator"
+help = "use a scan operator or an enclosing via policy parameter"
+
+[diagnostics.SEM010.issues.sort_unknown_direction]
+message = "unknown sort direction"
+help = "use a sort direction or an enclosing via policy parameter"

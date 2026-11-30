@@ -602,3 +602,44 @@ fn conversio_via_policy_param_mismatch_has_catalog_and_pack_rows() {
         assert!(!row["help"].as_str().unwrap().is_empty());
     }
 }
+
+#[test]
+fn via_slot_unknown_words_have_semantic_catalog_and_pack_rows() {
+    assert_eq!(
+        super::semantic_spec(SemanticErrorKind::TypeMismatch).code,
+        "SEM010"
+    );
+    for (issue, expected) in [
+        (
+            "reducta_unknown_operator",
+            "use a reduction operator or an enclosing via policy parameter",
+        ),
+        (
+            "scan_unknown_operator",
+            "use a scan operator or an enclosing via policy parameter",
+        ),
+        (
+            "sort_unknown_direction",
+            "use a sort direction or an enclosing via policy parameter",
+        ),
+    ] {
+        let args = [DiagnosticArg::new("issue", issue)];
+        assert_eq!(
+            super::semantic_help(SemanticErrorKind::TypeMismatch, &args).as_deref(),
+            Some(expected)
+        );
+        for lang in ["en", "la"] {
+            let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join(format!("../../locale/{lang}/pack.toml"));
+            let text = fs::read_to_string(path).expect("read locale pack");
+            let pack: toml::Table = text.parse().expect("locale pack parses");
+            let row = &pack["diagnostics"]["SEM010"]["issues"][issue];
+            for field in ["message", "help"] {
+                assert!(
+                    row[field].as_str().is_some_and(|text| !text.is_empty()),
+                    "{lang}: {issue} {field}"
+                );
+            }
+        }
+    }
+}
