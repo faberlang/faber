@@ -150,7 +150,7 @@ fn lane_loop(statement: &HirStatement) -> Option<&HirExpression> {
         HirStatementKind::Local(local) => local
             .init
             .as_ref()
-            .and_then(|expr| grouped_grid_reduction(expr).map(|_| expr)),
+            .filter(|expr| grid_reduction_from_expr(expr).is_some()),
         HirStatementKind::Redde(Some(expr)) if grid_reduction_from_expr(expr).is_some() => {
             Some(expr)
         }
