@@ -3048,6 +3048,16 @@ fn validate_linked_metadata(
 ) -> Result<(), Vec<Diagnostic>> {
     let (structs, variants) = program_aggregate_defs(program);
     let (arena_structs, arena_enums) = arena_nominal_defs(context.types.as_table());
+    // Variant payload types also use Type::Struct. Their schemas live in the
+    // variant tables, not the struct tables.
+    let arena_variants: Vec<_> = arena_structs
+        .iter()
+        .copied()
+        .filter(|def| context.variant_parents.contains_key(def))
+        .collect();
+    let arena_structs = arena_structs.into_iter().filter(|def| {
+        !context.variant_parents.contains_key(def) || context.struct_fields.contains_key(def)
+    });
     radix_mir::validate::validate_link_metadata(
         context,
         structs
@@ -3055,7 +3065,11 @@ fn validate_linked_metadata(
             .filter(|def| !def.is_builtin())
             .chain(arena_structs),
         arena_enums,
-        variants.iter().copied().filter(|def| !def.is_builtin()),
+        variants
+            .iter()
+            .copied()
+            .filter(|def| !def.is_builtin())
+            .chain(arena_variants),
     )
     .map_err(|error| vec![link_metadata_diag(path, error.def, error.table)])?;
     let mut call_defs = program_call_defs(program);

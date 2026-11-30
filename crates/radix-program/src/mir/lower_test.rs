@@ -1102,3 +1102,36 @@ fn rebuild_merged_validated_rejects_unresolved_template_callee() {
             .any(|arg| (arg.name, arg.value.as_str()) == ("table", "functions"))
     );
 }
+
+#[test]
+fn linked_arena_variant_requires_variant_companions() {
+    let variant = DefId(5801);
+    let parent = DefId(5802);
+    let mut types = TypeTable::new();
+    types.intern(Type::Struct(variant));
+    let mut context = radix_mir::MirValidationContext::new(&types);
+    context.variant_parents.insert(variant, parent);
+    context.enum_variants.insert(parent, vec![variant]);
+    let program = MirProgram { functions: vec![] };
+    let check = |context: &radix_mir::MirValidationContext<'_>| {
+        validate_linked_metadata(&program, &[], context, Path::new("linked.fab"))
+    };
+    let errors = check(&context).unwrap_err();
+    assert!(
+        errors[0]
+            .args
+            .iter()
+            .any(|arg| arg.name == "table" && arg.value == "variant_fields")
+    );
+    context.variant_fields.insert(variant, Default::default());
+    context.variant_field_order.insert(variant, vec![]);
+    check(&context).expect("complete variant metadata");
+    context.struct_fields.insert(variant, Default::default());
+    let errors = check(&context).unwrap_err();
+    assert!(
+        errors[0]
+            .args
+            .iter()
+            .any(|arg| arg.name == "table" && arg.value == "struct_field_order")
+    );
+}
