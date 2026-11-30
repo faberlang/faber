@@ -1092,7 +1092,7 @@ fn build_type_fallbacks(type_surfaces: &HashMap<TypeBindingKind, String>) -> Vec
 /// primitive, collection, and tensor-family kind has exactly one registry
 /// spelling. If a primitive/collection/tensor registry entry is missing,
 /// returns `ignotum` defensively rather than failing during emission.
-fn latin_type_surface(kind: TypeBindingKind) -> &'static str {
+pub(crate) fn latin_type_surface(kind: TypeBindingKind) -> &'static str {
     match kind {
         TypeBindingKind::Primitive(primitive) => primitive_type_specs()
             .iter()

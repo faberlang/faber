@@ -82,7 +82,7 @@ main {
     print id<float>(x)
 }",
         "float_param_type_arg_not_float",
-        "fractus",
+        "float",
         "F",
     );
 
@@ -96,7 +96,7 @@ main {
     print id(x)
 }",
         "float_param_type_arg_not_float",
-        "fractus",
+        "float",
         "F",
     );
 
@@ -109,7 +109,7 @@ main {
     print 0
 }",
         "float_param_default_not_float",
-        "fractus",
+        "float",
         "F",
     );
 
@@ -122,7 +122,7 @@ main {
     print 0
 }",
         "float_param_default_not_float",
-        "fractus",
+        "float",
         "F",
     );
 }
@@ -173,7 +173,7 @@ main {
     print id<trapping<f32>>(x)
 }",
         "float_param_type_arg_not_float",
-        "exactus<f32>",
+        "trapping<f32>",
         "F",
     );
 
@@ -187,7 +187,7 @@ main {
     print id(x)
 }",
         "float_param_type_arg_not_float",
-        "saturatus<f32>",
+        "saturating<f32>",
         "F",
     );
 }
@@ -283,7 +283,7 @@ main {
     print 0
 }",
         "float_param_default_not_float",
-        "exactus<f32>",
+        "trapping<f32>",
         "F",
     );
 }

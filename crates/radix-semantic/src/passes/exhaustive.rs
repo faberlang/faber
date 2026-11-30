@@ -624,7 +624,13 @@ fn render_ctor(ctor: Option<Ctor>, types: &TypeTable, names: Option<&CoverageNam
         Some(Ctor::Variant(def_id)) => def_name(def_id),
         Some(Ctor::Member(member)) if type_is_nil(member, types) => nil_type_surface(names),
         Some(Ctor::Member(member)) => match names {
-            Some(names) => crate::format_faber_type(member, types, names.interner, &def_name),
+            Some(names) => crate::format_faber_type_for_locale(
+                member,
+                types,
+                names.interner,
+                names.locale_pack,
+                &def_name,
+            ),
             None => format!("Type{}", member.0),
         },
     }

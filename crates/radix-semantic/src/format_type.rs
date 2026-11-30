@@ -4,7 +4,9 @@
 //! nominal definitions and aliases. Returns owned text for semantic diagnostics and artifact
 //! constraint descriptions, not a type identity for import or linking. Shape/index spelling belongs
 //! to `figura.rs`; declaration emission and locale/presentation recovery belong to their respective
-//! consumers. Constructor and primitive words here are fixed, not selected from a reader locale.
+//! consumers. [`format_faber_type_for_locale`] projects built-in type heads and qualifier keywords
+//! through the active [`LocalePack`] so non-`la` diagnostics never leak raw Latin spellings;
+//! [`format_faber_type`] retains fixed canonical spellings for internal mangling and artifacts.
 //!
 //! Inputs must be coherent and recursively traversable. The formatter itself only reads arenas,
 //! emits no diagnostics, and accesses no files or tools; nominal-name callback effects belong to
@@ -12,36 +14,22 @@
 //! inference substitutions are not consulted. Not every output is parseable source or a lossless
 //! type encoding.
 
-use super::{MarkerFamily, Primitive, SemanticMutability, Type, TypeId, TypeTable, format_figura};
+use super::{
+    CollectionKind, MarkerFamily, Primitive, SemanticMutability, TensorFamilyKind, Type, TypeId,
+    TypeTable, format_figura,
+};
+use crate::locale::{LocalePack, TypeBindingKind, latin_type_surface};
 use handroll::FxHashMap;
 use radix_hir::DefId;
-use radix_lexer::{Interner, Symbol};
-use radix_types::{AppliedArg, IndexExpr, IndexId};
+use radix_lexer::{Interner, Symbol, TokenKind, keyword_spelling_for_token};
+use radix_types::{AppliedArg, FloatPolicy, IndexExpr, IndexId, IntPolicy};
 
-/// Render one semantic type as Faber-oriented display text using the supplied nominal-name
-/// callback.
+/// Render one semantic type as canonical Faber display text using the supplied nominal-name
+/// callback, independent of any reader locale pack.
 ///
-/// `type_id` and all reachable types, indices, and symbols must belong to `types` and `interner`.
-/// `resolve_def` names struct, enum, interface, and alias definitions from that same analysis; its
-/// result is inserted verbatim, without escaping, qualification, or validation. Aliases retain
-/// their name rather than displaying the resolved target. The callback can be called repeatedly for
-/// the same definition; this walk does not cache its results or constrain its side effects. No
-/// inference substitution or declaration lookup runs here; callers needing resolved inference
-/// variables must arrange that before formatting.
-///
-/// Record labels are sorted by spelling for deterministic output independent of hash iteration.
-/// Tuple elements, applied arguments, and intersection members retain the type table's stored
-/// order; only the first two are positional. Nested options collapse to one `∪ nihil`. Function
-/// text includes parameter/return/error types, but omits parameter modes, optionality, generic
-/// declarations, and async/generator flags.
-///
-/// This infallible display API is not a round-trip serializer: inference yields `_` or `∪`, marker
-/// holes retain their family spelling, general unions and unsupported sized numeric families yield
-/// `ignotum`, and error types yield `<error>`. Runtime shape origins use `format_figura`'s
-/// debug-style marker, and symbolic interval steps are omitted. An empty intersection renders as an
-/// empty string; an empty tuple or record retains its container spelling. Union and intersection
-/// display does not attempt source precedence reconstruction. None of these spellings proves a
-/// type valid, and different semantic types can have the same display text.
+/// Use [`format_faber_type_for_locale`] for user-facing compiler diagnostics so built-in type and
+/// qualifier words match the active reader locale. Keep this canonical entry point for internal
+/// symbol mangling, artifact constraint strings, and canonical unit tests.
 ///
 /// # Panics
 ///
@@ -53,154 +41,237 @@ pub fn format_faber_type<F: Fn(DefId) -> String>(
     interner: &Interner,
     resolve_def: &F,
 ) -> String {
+    format_faber_type_for_locale(type_id, types, interner, None, resolve_def)
+}
+
+/// Render one semantic type as Faber-oriented display text, projecting built-in type heads and
+/// qualifier keywords through `locale_pack` when present.
+///
+/// `type_id` and all reachable types, indices, and symbols must belong to `types` and `interner`.
+/// `resolve_def` names struct, enum, interface, and alias definitions from that same analysis; its
+/// result is inserted verbatim, without escaping, qualification, or validation. Aliases retain
+/// their name rather than displaying the resolved target. The callback can be called repeatedly for
+/// the same definition; this walk does not cache its results or constrain its side effects. No
+/// inference substitution or declaration lookup runs here; callers needing resolved inference
+/// variables must arrange that before formatting.
+///
+/// Record labels are sorted by spelling for deterministic output independent of hash iteration.
+/// Tuple elements, applied arguments, and intersection members retain the type table's stored
+/// order; only the first two are positional. Nested options collapse to one `∪ <none>`. Function
+/// text includes parameter/return/error types, but omits parameter modes, optionality, generic
+/// declarations, and async/generator flags.
+///
+/// This infallible display API is not a round-trip serializer: inference yields `_` or `∪`, marker
+/// holes retain their family spelling, general unions and unsupported sized numeric families yield
+/// the locale's unknown type spelling, and error types yield `<error>`. Runtime shape origins use
+/// `format_figura`'s debug-style marker, and symbolic interval steps are omitted. An empty
+/// intersection renders as an empty string; an empty tuple or record retains its container
+/// spelling. Union and intersection display does not attempt source precedence reconstruction.
+/// None of these spellings proves a type valid, and different semantic types can have the same
+/// display text.
+///
+/// # Panics
+///
+/// Panics if a visited type/index ID or symbol is outside its arena, or if `resolve_def` panics.
+/// Recursive traversal assumes finite type/index structure; cyclic data is not detected.
+pub fn format_faber_type_for_locale<F: Fn(DefId) -> String>(
+    type_id: TypeId,
+    types: &TypeTable,
+    interner: &Interner,
+    locale_pack: Option<&LocalePack>,
+    resolve_def: &F,
+) -> String {
     let ty = types.get(type_id);
+    let rec =
+        |id: TypeId| format_faber_type_for_locale(id, types, interner, locale_pack, resolve_def);
+    let type_word = |kind: TypeBindingKind| surface_for_type(locale_pack, kind);
+    let kw_word = |kind: TokenKind| surface_for_keyword(locale_pack, kind);
 
     match ty {
-        Type::Primitive(prim) => primitive_to_faber(*prim),
-        Type::TensorEdgePolicy(policy) => policy.latin().to_owned(),
+        Type::Primitive(prim) => primitive_to_surface(*prim, locale_pack),
+        Type::TensorEdgePolicy(policy) => {
+            type_word(TypeBindingKind::TensorEdgePolicy(*policy)).to_owned()
+        }
 
-        Type::SizedInstans(precision) => format!("instans<{}>", precision.faber_marker()),
+        Type::SizedInstans(precision) => format!(
+            "{}<{}>",
+            type_word(TypeBindingKind::Primitive(Primitive::Instans)),
+            precision.faber_marker()
+        ),
 
         Type::Array(elem) => format!(
-            "lista<{}>",
-            format_faber_type(*elem, types, interner, resolve_def)
+            "{}<{}>",
+            type_word(TypeBindingKind::Collection(CollectionKind::Lista)),
+            rec(*elem)
         ),
 
         Type::BoundedArray { element, capacity } => format!(
-            "lista<{}, {}>",
-            format_faber_type(*element, types, interner, resolve_def),
-            format_capacity(*capacity, types, interner)
+            "{}<{}, {}>",
+            type_word(TypeBindingKind::Collection(CollectionKind::Lista)),
+            rec(*element),
+            format_capacity(*capacity, types, interner, locale_pack)
         ),
         Type::RangedArray { element, min, max } => format!(
-            "lista<{}, {min} … {}>",
-            format_faber_type(*element, types, interner, resolve_def),
+            "{}<{}, {min} … {}>",
+            type_word(TypeBindingKind::Collection(CollectionKind::Lista)),
+            rec(*element),
             max.map_or_else(|| "∞".to_owned(), |max| max.to_string())
         ),
         Type::Queue(elem) => format!(
-            "queue<{}>",
-            format_faber_type(*elem, types, interner, resolve_def)
+            "{}<{}>",
+            type_word(TypeBindingKind::Collection(CollectionKind::Queue)),
+            rec(*elem)
         ),
         Type::BoundedQueue { element, capacity } => format!(
-            "queue<{}, {}>",
-            format_faber_type(*element, types, interner, resolve_def),
-            format_capacity(*capacity, types, interner)
+            "{}<{}, {}>",
+            type_word(TypeBindingKind::Collection(CollectionKind::Queue)),
+            rec(*element),
+            format_capacity(*capacity, types, interner, locale_pack)
         ),
         Type::Stack(elem) => format!(
-            "stack<{}>",
-            format_faber_type(*elem, types, interner, resolve_def)
+            "{}<{}>",
+            type_word(TypeBindingKind::Collection(CollectionKind::Stack)),
+            rec(*elem)
         ),
         Type::BoundedStack { element, capacity } => format!(
-            "stack<{}, {}>",
-            format_faber_type(*element, types, interner, resolve_def),
-            format_capacity(*capacity, types, interner)
+            "{}<{}, {}>",
+            type_word(TypeBindingKind::Collection(CollectionKind::Stack)),
+            rec(*element),
+            format_capacity(*capacity, types, interner, locale_pack)
         ),
-        Type::BoundedTextus { capacity } => {
-            format!("textus<{}>", format_capacity(*capacity, types, interner))
-        }
-        Type::BoundedAscii { capacity } => {
-            format!("ascii<{}>", format_capacity(*capacity, types, interner))
-        }
-        Type::BoundedOcteti { capacity } => {
-            format!("lista<b8, {}>", format_capacity(*capacity, types, interner))
-        }
+        Type::BoundedTextus { capacity } => format!(
+            "{}<{}>",
+            type_word(TypeBindingKind::Primitive(Primitive::Textus)),
+            format_capacity(*capacity, types, interner, locale_pack)
+        ),
+        Type::BoundedAscii { capacity } => format!(
+            "{}<{}>",
+            type_word(TypeBindingKind::Primitive(Primitive::Ascii)),
+            format_capacity(*capacity, types, interner, locale_pack)
+        ),
+        Type::BoundedOcteti { capacity } => format!(
+            "{}<b8, {}>",
+            type_word(TypeBindingKind::Collection(CollectionKind::Lista)),
+            format_capacity(*capacity, types, interner, locale_pack)
+        ),
         Type::Words { count } => match types.get_index(*count) {
-            radix_types::IndexExpr::Literal(n)
+            IndexExpr::Literal(n)
                 if (1..=radix_types::numeric_width::MAX_WORDS_COUNT).contains(n) =>
             {
                 format!("w{n}")
             }
-            _ => format!("verba<{}>", format_capacity(*count, types, interner)),
+            _ => format!(
+                "{}<{}>",
+                type_word(TypeBindingKind::Words),
+                format_capacity(*count, types, interner, locale_pack)
+            ),
         },
         Type::Pages { count } => match types.get_index(*count) {
-            radix_types::IndexExpr::Literal(n)
+            IndexExpr::Literal(n)
                 if (1..=radix_types::numeric_width::MAX_PAGES_COUNT).contains(n) =>
             {
                 format!("p{n}")
             }
-            _ => format!("paginae<{}>", format_capacity(*count, types, interner)),
+            _ => format!(
+                "{}<{}>",
+                type_word(TypeBindingKind::Pages),
+                format_capacity(*count, types, interner, locale_pack)
+            ),
         },
 
         Type::Map(key, value) => format!(
-            "tabula<{}, {}>",
-            format_faber_type(*key, types, interner, resolve_def),
-            format_faber_type(*value, types, interner, resolve_def)
+            "{}<{}, {}>",
+            type_word(TypeBindingKind::Collection(CollectionKind::Tabula)),
+            rec(*key),
+            rec(*value)
         ),
 
         Type::Ledger(key, value) => format!(
-            "tabulae<{}, {}>",
-            format_faber_type(*key, types, interner, resolve_def),
-            format_faber_type(*value, types, interner, resolve_def)
+            "{}<{}, {}>",
+            type_word(TypeBindingKind::Collection(CollectionKind::Tabulae)),
+            rec(*key),
+            rec(*value)
         ),
 
-        Type::Record(fields) => format_record_type(fields, types, interner, resolve_def),
+        Type::Record(fields) => {
+            format_record_type(fields, types, interner, locale_pack, resolve_def)
+        }
 
         Type::Set(elem) => format!(
-            "copia<{}>",
-            format_faber_type(*elem, types, interner, resolve_def)
+            "{}<{}>",
+            type_word(TypeBindingKind::Collection(CollectionKind::Copia)),
+            rec(*elem)
         ),
 
         Type::Promissum(inner) => format!(
-            "promissum<{}>",
-            format_faber_type(*inner, types, interner, resolve_def)
+            "{}<{}>",
+            type_word(TypeBindingKind::Collection(CollectionKind::Promissum)),
+            rec(*inner)
         ),
 
         Type::PromissumFailable(success, alternate) => format!(
-            "promissum<{} ⇥ {}>",
-            format_faber_type(*success, types, interner, resolve_def),
-            format_faber_type(*alternate, types, interner, resolve_def)
+            "{}<{} ⇥ {}>",
+            type_word(TypeBindingKind::Collection(CollectionKind::Promissum)),
+            rec(*success),
+            rec(*alternate)
         ),
 
         Type::Cursor(inner) => format!(
-            "cursor<{}>",
-            format_faber_type(*inner, types, interner, resolve_def)
+            "{}<{}>",
+            type_word(TypeBindingKind::Collection(CollectionKind::Cursor)),
+            rec(*inner)
         ),
 
         Type::AsyncCursor(item, alternate) => format!(
-            "async cursor<{} ⇥ {}>",
-            format_faber_type(*item, types, interner, resolve_def),
-            format_faber_type(*alternate, types, interner, resolve_def)
+            "async {}<{} ⇥ {}>",
+            type_word(TypeBindingKind::Collection(CollectionKind::Cursor)),
+            rec(*item),
+            rec(*alternate)
         ),
 
         Type::Tensor(elem, shape) => format!(
-            "tensor<{}, {}>",
-            format_faber_type(*elem, types, interner, resolve_def),
+            "{}<{}, {}>",
+            type_word(TypeBindingKind::TensorFamily(TensorFamilyKind::Tensor)),
+            rec(*elem),
             format_figura(*shape, types, interner)
         ),
 
         Type::Vector(elem, width) => format!(
-            "vector<{}, {}>",
-            format_faber_type(*elem, types, interner, resolve_def),
-            format_capacity(*width, types, interner)
+            "{}<{}, {}>",
+            type_word(TypeBindingKind::TensorFamily(TensorFamilyKind::Vector)),
+            rec(*elem),
+            format_capacity(*width, types, interner, locale_pack)
         ),
 
         Type::Matrix(elem, shape) => format!(
-            "matrix<{}, {}>",
-            format_faber_type(*elem, types, interner, resolve_def),
+            "{}<{}, {}>",
+            type_word(TypeBindingKind::TensorFamily(TensorFamilyKind::Matrix)),
+            rec(*elem),
             format_figura(*shape, types, interner)
         ),
 
         Type::Sparsa(elem, shape) => format!(
-            "sparsa<{}, {}>",
-            format_faber_type(*elem, types, interner, resolve_def),
+            "{}<{}, {}>",
+            type_word(TypeBindingKind::TensorFamily(TensorFamilyKind::Sparsa)),
+            rec(*elem),
             format_figura(*shape, types, interner)
         ),
 
         Type::Atomic(elem) => format!(
-            "atomic<{}>",
-            format_faber_type(*elem, types, interner, resolve_def)
+            "{}<{}>",
+            type_word(TypeBindingKind::TensorFamily(TensorFamilyKind::Atomic)),
+            rec(*elem)
         ),
-        Type::Complex(elem) => format!(
-            "complexus<{}>",
-            format_faber_type(*elem, types, interner, resolve_def)
-        ),
+        Type::Complex(elem) => format!("{}<{}>", type_word(TypeBindingKind::Complex), rec(*elem)),
 
         Type::Intervallum(bound, step) => {
-            let bound = format_faber_type(*bound, types, interner, resolve_def);
-            // A literal step other than 1 renders as `intervallum<T, S>`; the
+            let head = type_word(TypeBindingKind::TensorFamily(TensorFamilyKind::Intervallum));
+            let bound = rec(*bound);
+            // A literal step other than 1 renders as `<interval><T, S>`; the
             // canonical step 1 and any symbolic term keep the bare spelling.
             match types.get_index(*step) {
-                IndexExpr::Literal(s) if *s != 1 => format!("intervallum<{bound}, {s}>"),
-                _ => format!("intervallum<{bound}>"),
+                IndexExpr::Literal(s) if *s != 1 => format!("{head}<{bound}, {s}>"),
+                _ => format!("{head}<{bound}>"),
             }
         }
 
@@ -208,19 +279,29 @@ pub fn format_faber_type<F: Fn(DefId) -> String>(
         // An unexpected primitive/width pairing remains a display fallback, not a repaired type.
         Type::SizedNumeric(prim, width) => match prim {
             Primitive::Numerus | Primitive::Fractus => width.display_marker().into_owned(),
-            _ => "ignotum".to_owned(),
+            _ => type_word(TypeBindingKind::Primitive(Primitive::Ignotum)).to_owned(),
         },
 
         Type::Bits(width) => width.faber_marker().to_owned(),
 
-        Type::ModularWord(width) => format!("modulus<{}>", width.faber_marker()),
-        Type::SaturatingWord(width) => format!("saturatus<{}>", width.faber_marker()),
+        Type::ModularWord(width) => {
+            format!("{}<{}>", kw_word(TokenKind::Modulus), width.faber_marker())
+        }
+        Type::SaturatingWord(width) => format!(
+            "{}<{}>",
+            type_word(TypeBindingKind::SaturatingWord),
+            width.faber_marker()
+        ),
         Type::RangedInt {
             policy,
             width,
             lo,
             hi,
-        } => format!("{}<{}, {lo} … {hi}>", policy.latin(), width.faber_marker()),
+        } => format!(
+            "{}<{}, {lo} … {hi}>",
+            surface_for_int_policy(locale_pack, *policy),
+            width.faber_marker()
+        ),
         Type::WitnessRangedInt {
             policy,
             width,
@@ -228,66 +309,56 @@ pub fn format_faber_type<F: Fn(DefId) -> String>(
             hi,
         } => format!(
             "{}<{}, {} … {}>",
-            policy.latin(),
+            surface_for_int_policy(locale_pack, *policy),
             width.faber_marker(),
-            format_capacity(*lo, types, interner),
-            format_capacity(*hi, types, interner)
+            format_capacity(*lo, types, interner, locale_pack),
+            format_capacity(*hi, types, interner, locale_pack)
         ),
-        Type::PolicyFloat(policy, width) => {
-            let word = match policy {
-                radix_types::FloatPolicy::Trapping => "exactus",
-                radix_types::FloatPolicy::Saturating => "saturatus",
-            };
-            format!("{word}<{}>", width.display_marker())
-        }
+        Type::PolicyFloat(policy, width) => format!(
+            "{}<{}>",
+            type_word(float_policy_binding(*policy)),
+            width.display_marker()
+        ),
         Type::RangedFloat {
             policy,
             width,
             lo,
             hi,
             hi_inclusive,
-        } => {
-            let word = match policy {
-                radix_types::FloatPolicy::Trapping => "exactus",
-                radix_types::FloatPolicy::Saturating => "saturatus",
-            };
-            format!(
-                "{word}<{}, {}>",
-                width.display_marker(),
-                radix_types::ranged_float_range_display(*lo, *hi, *hi_inclusive)
-            )
-        }
+        } => format!(
+            "{}<{}, {}>",
+            type_word(float_policy_binding(*policy)),
+            width.display_marker(),
+            radix_types::ranged_float_range_display(*lo, *hi, *hi_inclusive)
+        ),
         Type::SymbolicFloat { sign, exp, mant } => {
-            let exp_s = format_capacity(*exp, types, interner);
-            let mant_s = format_capacity(*mant, types, interner);
+            let head = type_word(TypeBindingKind::Primitive(Primitive::Fractus));
+            let exp_s = format_capacity(*exp, types, interner, locale_pack);
+            let mant_s = format_capacity(*mant, types, interner, locale_pack);
             if matches!(types.get_index(*sign), IndexExpr::Literal(1)) {
-                format!("fractus[{exp_s}, {mant_s}]")
+                format!("{head}[{exp_s}, {mant_s}]")
             } else {
-                let sign_s = format_capacity(*sign, types, interner);
-                format!("fractus[{sign_s}, {exp_s}, {mant_s}]")
+                let sign_s = format_capacity(*sign, types, interner, locale_pack);
+                format!("{head}[{sign_s}, {exp_s}, {mant_s}]")
             }
         }
 
         Type::Option(inner) => {
-            // Optionality is idempotent in this display: repeating `∪ nihil` would obscure the
+            // Optionality is idempotent in this display: repeating `∪ <none>` would obscure the
             // type.
-            let inner =
-                format_faber_type(flatten_option(*inner, types), types, interner, resolve_def);
-            format!("{inner} ∪ nihil")
+            let inner = rec(flatten_option(*inner, types));
+            let nil = type_word(TypeBindingKind::Primitive(Primitive::Nihil));
+            format!("{inner} ∪ {nil}")
         }
 
         Type::Ref(mutability, inner) => {
             let prefix = match mutability {
-                SemanticMutability::Immutable => "de",
-                SemanticMutability::Mutable => "in",
-                SemanticMutability::Own => "own",
-                SemanticMutability::Copy => "copy",
+                SemanticMutability::Immutable => kw_word(TokenKind::De),
+                SemanticMutability::Mutable => kw_word(TokenKind::In),
+                SemanticMutability::Own => kw_word(TokenKind::Own),
+                SemanticMutability::Copy => kw_word(TokenKind::Copy),
             };
-            format!(
-                "{} {}",
-                prefix,
-                format_faber_type(*inner, types, interner, resolve_def)
-            )
+            format!("{prefix} {}", rec(*inner))
         }
 
         Type::Struct(def_id) | Type::Enum(def_id) | Type::Interface(def_id) => resolve_def(*def_id),
@@ -296,21 +367,19 @@ pub fn format_faber_type<F: Fn(DefId) -> String>(
 
         Type::Func(sig) => {
             // This is a type summary, not a declaration: source-only parameter metadata is omitted.
-            let params: Vec<String> = sig
-                .params
-                .iter()
-                .map(|p| format_faber_type(p.ty, types, interner, resolve_def))
-                .collect();
-            let ret = format_faber_type(sig.ret, types, interner, resolve_def);
+            let params: Vec<String> = sig.params.iter().map(|p| rec(p.ty)).collect();
+            let ret = rec(sig.ret);
             let mut qualifiers = String::new();
             if sig.is_free {
-                qualifiers.push_str(" liber");
+                qualifiers.push(' ');
+                qualifiers.push_str(kw_word(TokenKind::Liber));
             }
             if sig.is_pure {
-                qualifiers.push_str(" purus");
+                qualifiers.push(' ');
+                qualifiers.push_str(kw_word(TokenKind::Purus));
             }
             if let Some(err) = sig.err {
-                let err = format_faber_type(err, types, interner, resolve_def);
+                let err = rec(err);
                 format!("({}){} → {} ⇥ {}", params.join(", "), qualifiers, ret, err)
             } else {
                 format!("({}){} → {}", params.join(", "), qualifiers, ret)
@@ -320,16 +389,17 @@ pub fn format_faber_type<F: Fn(DefId) -> String>(
         Type::Param(sym) => interner.resolve(*sym).to_owned(),
 
         Type::Applied(base, args) => {
-            let base_str = format_faber_type(*base, types, interner, resolve_def);
+            let base_str = rec(*base);
+            let via = kw_word(TokenKind::Via);
             let args_str: Vec<String> = args
                 .iter()
                 .map(|arg| match arg {
-                    AppliedArg::Type(id) => format_faber_type(*id, types, interner, resolve_def),
+                    AppliedArg::Type(id) => rec(*id),
                     AppliedArg::Size(id) => format_figura(*id, types, interner),
                     AppliedArg::Via(
                         radix_types::GenericPolicyArg::Policy(sym)
                         | radix_types::GenericPolicyArg::Param(sym),
-                    ) => format!("via {}", interner.resolve(*sym)),
+                    ) => format!("{via} {}", interner.resolve(*sym)),
                 })
                 .collect();
             format!("{}<{}>", base_str, args_str.join(", "))
@@ -337,26 +407,55 @@ pub fn format_faber_type<F: Fn(DefId) -> String>(
 
         Type::Infer(_) => "_".to_owned(),
         Type::InferUnion(_) => "∪".to_owned(),
-        Type::MarkerHole { family, .. } => match family {
-            MarkerFamily::Modulus => "modulus<_>",
-            MarkerFamily::Saturatus => "saturatus<_>",
-            MarkerFamily::Instans => "instans<_>",
+        Type::MarkerHole { family, .. } => {
+            let head = match family {
+                MarkerFamily::Modulus => kw_word(TokenKind::Modulus),
+                MarkerFamily::Saturatus => type_word(TypeBindingKind::SaturatingWord),
+                MarkerFamily::Instans => type_word(TypeBindingKind::Primitive(Primitive::Instans)),
+            };
+            format!("{head}<_>")
         }
-        .to_owned(),
         Type::Tuple(elements) => {
-            let args: Vec<String> = elements
-                .iter()
-                .map(|e| format_faber_type(*e, types, interner, resolve_def))
-                .collect();
-            format!("iuncta<{}>", args.join(", "))
+            let args: Vec<String> = elements.iter().map(|e| rec(*e)).collect();
+            format!("{}<{}>", kw_word(TokenKind::Iuncta), args.join(", "))
         }
-        Type::Union(_) => "ignotum".to_owned(),
+        Type::Union(_) => type_word(TypeBindingKind::Primitive(Primitive::Ignotum)).to_owned(),
         Type::Intersection(members) => members
             .iter()
-            .map(|member| format_faber_type(*member, types, interner, resolve_def))
+            .map(|member| rec(*member))
             .collect::<Vec<_>>()
             .join(" ∩ "),
         Type::Error => "<error>".to_owned(),
+    }
+}
+
+fn surface_for_type(locale_pack: Option<&LocalePack>, kind: TypeBindingKind) -> &str {
+    match locale_pack {
+        Some(pack) => pack.type_surface(kind),
+        None => latin_type_surface(kind),
+    }
+}
+
+fn surface_for_keyword(locale_pack: Option<&LocalePack>, kind: TokenKind) -> &str {
+    let fallback = keyword_spelling_for_token(&kind);
+    match locale_pack {
+        Some(pack) => pack.keyword_surface(kind).or(fallback).unwrap_or(""),
+        None => fallback.unwrap_or(""),
+    }
+}
+
+fn surface_for_int_policy(locale_pack: Option<&LocalePack>, policy: IntPolicy) -> &str {
+    match policy {
+        IntPolicy::Wrapping => surface_for_keyword(locale_pack, TokenKind::Modulus),
+        IntPolicy::Saturating => surface_for_type(locale_pack, TypeBindingKind::SaturatingWord),
+        IntPolicy::Trapping => surface_for_type(locale_pack, TypeBindingKind::TrappingWord),
+    }
+}
+
+const fn float_policy_binding(policy: FloatPolicy) -> TypeBindingKind {
+    match policy {
+        FloatPolicy::Trapping => TypeBindingKind::TrappingWord,
+        FloatPolicy::Saturating => TypeBindingKind::SaturatingWord,
     }
 }
 
@@ -373,13 +472,14 @@ fn sorted_record_fields(
     ordered
 }
 
-/// Render structural fields as a deterministic `ratio<name: type, ...>` type summary.
+/// Render structural fields as a deterministic `<record><name: type, ...>` type summary.
 ///
-/// Empty fields produce `ratio<>`; labels are inserted verbatim, without identifier escaping.
+/// Empty fields produce `<record><>`; labels are inserted verbatim, without identifier escaping.
 fn format_record_type<F: Fn(DefId) -> String>(
     fields: &FxHashMap<Symbol, TypeId>,
     types: &TypeTable,
     interner: &Interner,
+    locale_pack: Option<&LocalePack>,
     resolve_def: &F,
 ) -> String {
     let entries: Vec<String> = sorted_record_fields(fields, interner)
@@ -388,11 +488,15 @@ fn format_record_type<F: Fn(DefId) -> String>(
             format!(
                 "{}: {}",
                 interner.resolve(name),
-                format_faber_type(ty, types, interner, resolve_def)
+                format_faber_type_for_locale(ty, types, interner, locale_pack, resolve_def)
             )
         })
         .collect();
-    format!("ratio<{}>", entries.join(", "))
+    format!(
+        "{}<{}>",
+        surface_for_type(locale_pack, TypeBindingKind::Ratio),
+        entries.join(", ")
+    )
 }
 
 /// Find the first non-option child so the caller emits the optionality suffix exactly once.
@@ -406,37 +510,40 @@ fn flatten_option(mut type_id: TypeId, types: &TypeTable) -> TypeId {
     type_id
 }
 
-/// Choose the fixed Latin/display spelling, independent of any reader locale pack.
+/// Spell a primitive type using the active locale pack, or its canonical Latin identity when no
+/// pack is supplied.
 ///
-/// Byte buffers use their `lista<b8>` surface form. The internal match-result carrier has only a
+/// Byte buffers use their `<list><b8>` surface form. The internal match-result carrier has only a
 /// display name; this mapping does not promise parseable source syntax for every primitive.
-fn primitive_to_faber(prim: Primitive) -> String {
+fn primitive_to_surface(prim: Primitive, locale_pack: Option<&LocalePack>) -> String {
     match prim {
-        Primitive::Ascii => "ascii",
-        Primitive::Littera => "littera",
-        Primitive::Textus => "textus",
-        Primitive::Numerus => "numerus",
-        Primitive::Fractus => "fractus",
-        Primitive::Bivalens => "bivalens",
-        Primitive::Nihil => "nihil",
-        Primitive::Vacuum => "vacuum",
-        Primitive::Numquam => "numquam",
-        Primitive::Ignotum => "ignotum",
-        Primitive::Json => "json",
-        Primitive::Valor => "valor",
-        Primitive::Octeti => "lista<b8>",
-        Primitive::Regex => "regex",
+        Primitive::Octeti => format!(
+            "{}<b8>",
+            surface_for_type(
+                locale_pack,
+                TypeBindingKind::Collection(CollectionKind::Lista)
+            )
+        ),
         // Internal display name only; there is no source spelling.
-        Primitive::Match => "match",
-        Primitive::Instans => "instans",
+        Primitive::Match => "match".to_owned(),
+        other => surface_for_type(locale_pack, TypeBindingKind::Primitive(other)).to_owned(),
     }
-    .to_owned()
 }
 
-/// Prefix every bounded container capacity, including an inferred capacity, with `size`.
+/// Prefix every bounded container capacity, including an inferred capacity, with the locale's
+/// `size` (la `magnitudo`) keyword.
 ///
-/// Capacity holes are spelled `size _`; bare `_` is reserved for a type hole.
-fn format_capacity(capacity: IndexId, types: &TypeTable, interner: &Interner) -> String {
+/// Without a locale pack, retains `"size"` so canonical display output stays unchanged.
+fn format_capacity(
+    capacity: IndexId,
+    types: &TypeTable,
+    interner: &Interner,
+    locale_pack: Option<&LocalePack>,
+) -> String {
     let figura = format_figura(capacity, types, interner);
-    format!("size {figura}")
+    let size_word = match locale_pack {
+        Some(pack) => surface_for_keyword(Some(pack), TokenKind::Magnitudo),
+        None => "size",
+    };
+    format!("{size_word} {figura}")
 }

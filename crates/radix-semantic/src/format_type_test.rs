@@ -3,8 +3,12 @@
 //! These tests prove that `format_faber_type` produces correct surface syntax
 //! for tensor, indexed, numeric, and collection types.
 
-use super::format_faber_type;
-use crate::{NumericWidth, Primitive, Type, TypeTable, index::IndexExpr};
+use super::{format_faber_type, format_faber_type_for_locale};
+use crate::locale::{LocalePack, workspace_locale_pack_path};
+use crate::{
+    FuncSig, NumericWidth, ParamType, Primitive, SemanticMutability, Type, TypeTable,
+    index::IndexExpr,
+};
 use radix_lexer::Interner;
 use radix_parser::parse;
 
@@ -282,4 +286,204 @@ fn format_faber_type_pads_the_ranged_policy_glyph() {
         format_faber_type(trapping, &types, &interner, &name),
         "exactus<i32, -2 … 2>"
     );
+}
+
+fn load_pack(locale: &str) -> LocalePack {
+    LocalePack::from_toml_path(workspace_locale_pack_path(locale))
+        .unwrap_or_else(|err| panic!("failed to load {locale} pack: {err}"))
+}
+
+#[test]
+fn format_faber_type_for_locale_projects_en_and_la_surfaces() {
+    use radix_types::{FloatPolicy, InstansPrecision, IntPolicy};
+
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+    let n64 = types.intern_index(IndexExpr::Literal(64));
+    let n_sym = interner.intern("N");
+    let n_param = types.intern_index(IndexExpr::Param(n_sym));
+    let int_ty = types.primitive(Primitive::Numerus);
+    let str_ty = types.primitive(Primitive::Textus);
+    let bool_ty = types.primitive(Primitive::Bivalens);
+    let float_ty = types.primitive(Primitive::Fractus);
+    let list_int = types.array(int_ty);
+    let bounded_str = types.bounded_textus(n64);
+    let map_str_int = types.map(str_ty, int_ty);
+    let set_str = types.set(str_ty);
+    let opt_int = types.option(int_ty);
+    let words_n = types.words(n_param);
+    let pages_n = types.pages(n_param);
+    let instant_ms = types.sized_instans(InstansPrecision::Millis);
+    let trap_f32 = types.intern(Type::PolicyFloat(FloatPolicy::Trapping, NumericWidth::F32));
+    let wrap_range = types.ranged_int(IntPolicy::Wrapping, NumericWidth::U32, 0, 5);
+    let tuple_ty = types.tuple(vec![int_ty, str_ty]);
+    let field_a = interner.intern("a");
+    let field_b = interner.intern("b");
+    let record_ty = types.record([(field_a, int_ty), (field_b, bool_ty)]);
+    let ref_int = types.reference(SemanticMutability::Immutable, int_ty);
+    let mut_str = types.reference(SemanticMutability::Mutable, str_ty);
+    let func_ty = types.intern(Type::Func(FuncSig {
+        type_params: Vec::new(),
+        params: vec![ParamType {
+            ty: int_ty,
+            mode: crate::SemanticParamMode::Owned,
+            optional: false,
+            sponte: false,
+        }],
+        ret: bool_ty,
+        err: None,
+        is_async: false,
+        is_generator: false,
+        is_free: true,
+        is_pure: true,
+    }));
+
+    let en = load_pack("en");
+    let la = load_pack("la");
+    let name = |_| "unused".to_owned();
+    let fmt = |ty, pack: &LocalePack| {
+        format_faber_type_for_locale(ty, &types, &interner, Some(pack), &name)
+    };
+
+    assert_eq!(fmt(list_int, &en), "list<int>");
+    assert_eq!(fmt(bounded_str, &en), "string<size 64>");
+    assert_eq!(fmt(map_str_int, &en), "map<string, int>");
+    assert_eq!(fmt(set_str, &en), "set<string>");
+    assert_eq!(fmt(bool_ty, &en), "bool");
+    assert_eq!(fmt(float_ty, &en), "float");
+    assert_eq!(fmt(opt_int, &en), "int ∪ none");
+    assert_eq!(fmt(words_n, &en), "words<size N>");
+    assert_eq!(fmt(pages_n, &en), "pages<size N>");
+    assert_eq!(fmt(instant_ms, &en), "instant<ms>");
+    assert_eq!(fmt(trap_f32, &en), "trapping<f32>");
+    assert_eq!(fmt(wrap_range, &en), "wrapping<u32, 0 … 5>");
+    assert_eq!(fmt(tuple_ty, &en), "tuple<int, string>");
+    assert_eq!(fmt(record_ty, &en), "record<a: int, b: bool>");
+    assert_eq!(fmt(ref_int, &en), "ref int");
+    assert_eq!(fmt(mut_str, &en), "mut string");
+    assert_eq!(fmt(func_ty, &en), "(int) free pure → bool");
+
+    assert_eq!(fmt(list_int, &la), "lista<numerus>");
+    assert_eq!(fmt(bounded_str, &la), "textus<magnitudo 64>");
+    assert_eq!(fmt(map_str_int, &la), "tabula<textus, numerus>");
+    assert_eq!(fmt(set_str, &la), "copia<textus>");
+    assert_eq!(fmt(bool_ty, &la), "bivalens");
+    assert_eq!(fmt(float_ty, &la), "fractus");
+    assert_eq!(fmt(opt_int, &la), "numerus ∪ nihil");
+    assert_eq!(fmt(words_n, &la), "verba<magnitudo N>");
+    assert_eq!(fmt(pages_n, &la), "paginae<magnitudo N>");
+    assert_eq!(fmt(instant_ms, &la), "instans<ms>");
+    assert_eq!(fmt(trap_f32, &la), "exactus<f32>");
+    assert_eq!(fmt(wrap_range, &la), "modulus<u32, 0 … 5>");
+    assert_eq!(fmt(tuple_ty, &la), "iuncta<numerus, textus>");
+    assert_eq!(fmt(record_ty, &la), "ratio<a: numerus, b: bivalens>");
+    assert_eq!(fmt(ref_int, &la), "de numerus");
+    assert_eq!(fmt(mut_str, &la), "varia textus");
+    assert_eq!(fmt(func_ty, &la), "(numerus) liber purus → bivalens");
+}
+
+#[test]
+fn format_faber_type_for_locale_avoids_latin_leaks_in_non_latin_packs() {
+    use radix_types::InstansPrecision;
+
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+    let n64 = types.intern_index(IndexExpr::Literal(64));
+    let n_sym = interner.intern("N");
+    let n_param = types.intern_index(IndexExpr::Param(n_sym));
+    let int_ty = types.primitive(Primitive::Numerus);
+    let str_ty = types.primitive(Primitive::Textus);
+    let bool_ty = types.primitive(Primitive::Bivalens);
+    let float_ty = types.primitive(Primitive::Fractus);
+    let samples = [
+        types.array(int_ty),
+        types.bounded_textus(n64),
+        types.map(str_ty, int_ty),
+        types.set(str_ty),
+        bool_ty,
+        float_ty,
+        types.option(int_ty),
+        types.words(n_param),
+        types.pages(n_param),
+        types.sized_instans(InstansPrecision::Millis),
+    ];
+    let forbidden_latin = [
+        "lista", "tabula", "copia", "textus", "numerus", "fractus", "bivalens", "instans", "verba",
+        "paginae", "nihil",
+    ];
+    let name = |_| "unused".to_owned();
+
+    for locale in ["en", "zh-Hans", "ar"] {
+        let pack = load_pack(locale);
+        for ty in samples {
+            let rendered = format_faber_type_for_locale(ty, &types, &interner, Some(&pack), &name);
+            for latin in forbidden_latin {
+                assert!(
+                    !rendered.contains(latin),
+                    "locale {locale} leaked Latin '{latin}' in rendered type {rendered:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn semantic_type_mismatch_diagnostic_formats_types_in_reader_locale() {
+    let en_config = crate::PassConfig {
+        locale_pack: Some(load_pack("en")),
+        ..crate::PassConfig::base()
+    };
+    let en_result = crate::test_support::analyze_source_with_config(
+        r#"main {
+    let list<int> ∪ none xs ← null
+    let list<int> plain ← xs
+}"#,
+        en_config,
+    );
+    let en_error = en_result
+        .diagnostics
+        .iter()
+        .find(|diag| diag.is_error() && diag.args.iter().any(|arg| arg.name == "found"))
+        .expect("expected English type mismatch diagnostic");
+    let en_found = en_error
+        .args
+        .iter()
+        .find(|arg| arg.name == "found")
+        .map(|arg| arg.value.as_str());
+    let en_expected = en_error
+        .args
+        .iter()
+        .find(|arg| arg.name == "expected")
+        .map(|arg| arg.value.as_str());
+    assert_eq!(en_found, Some("list<int> ∪ none"));
+    assert_eq!(en_expected, Some("list<int>"));
+
+    let la_config = crate::PassConfig {
+        locale_pack: Some(load_pack("la")),
+        ..crate::PassConfig::base()
+    };
+    let la_result = crate::test_support::analyze_source_with_config(
+        r#"incipit {
+    sit lista<numerus> ∪ nihil xs ← nulla
+    sit lista<numerus> plain ← xs
+}"#,
+        la_config,
+    );
+    let la_error = la_result
+        .diagnostics
+        .iter()
+        .find(|diag| diag.is_error() && diag.args.iter().any(|arg| arg.name == "found"))
+        .expect("expected Latin type mismatch diagnostic");
+    let la_found = la_error
+        .args
+        .iter()
+        .find(|arg| arg.name == "found")
+        .map(|arg| arg.value.as_str());
+    let la_expected = la_error
+        .args
+        .iter()
+        .find(|arg| arg.name == "expected")
+        .map(|arg| arg.value.as_str());
+    assert_eq!(la_found, Some("lista<numerus> ∪ nihil"));
+    assert_eq!(la_expected, Some("lista<numerus>"));
 }

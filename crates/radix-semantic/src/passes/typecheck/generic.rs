@@ -36,7 +36,7 @@
 // parent module provides shared imports for typechecking
 use super::*;
 use crate::IndexId;
-use crate::format_faber_type;
+use crate::format_faber_type_for_locale;
 use radix_hir::HirCallArg;
 use radix_syntax::NumericParamKind;
 use radix_types::{add_index_constant, divide_index_exact};
@@ -1314,9 +1314,13 @@ impl TypeChecker<'_> {
         let Some(interner) = self.interner else {
             return format!("{:?}", self.types.get(ty));
         };
-        format_faber_type(ty, self.types, interner, &|def_id| {
-            format!("Def{}", def_id.0)
-        })
+        format_faber_type_for_locale(
+            ty,
+            self.types,
+            interner,
+            self.config.locale_pack,
+            &|def_id| format!("Def{}", def_id.0),
+        )
     }
 
     /// Freshen anonymous extent holes in signature parameter types per call.

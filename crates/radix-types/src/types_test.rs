@@ -2204,10 +2204,14 @@ fn list_accepts_one_or_two_applied_arguments() {
     assert!(CollectionKind::Lista.accepts_arity(2));
     assert!(!CollectionKind::Lista.accepts_arity(0));
     assert!(!CollectionKind::Lista.accepts_arity(3));
-    assert_eq!(
-        CollectionKind::Lista.arity_error(),
-        "lista requires one or two type parameters"
-    );
+    assert_eq!(CollectionKind::Lista.arity_issue(), "lista_arity");
+    assert_eq!(CollectionKind::Tabula.arity_issue(), "tabula_arity");
+    assert_eq!(CollectionKind::Tabulae.arity_issue(), "tabulae_arity");
+    assert_eq!(CollectionKind::Copia.arity_issue(), "copia_arity");
+    assert_eq!(CollectionKind::Promissum.arity_issue(), "promissum_arity");
+    assert_eq!(CollectionKind::Cursor.arity_issue(), "cursor_arity");
+    assert_eq!(CollectionKind::Queue.arity_issue(), "queue_arity");
+    assert_eq!(CollectionKind::Stack.arity_issue(), "stack_arity");
     assert!(!CollectionKind::Tabula.accepts_arity(1));
 }
 

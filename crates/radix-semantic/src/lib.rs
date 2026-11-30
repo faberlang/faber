@@ -269,8 +269,8 @@ pub use figura::{
     SPARSA_INCOMPLETE_MSG, SPARSA_MISSING_FIGURA_MSG, TENSOR_INCOMPLETE_MSG,
     TENSOR_MISSING_FIGURA_MSG, format_figura, i64s_from_literal_index, lower_figura_expr,
 };
-/// Canonical semantic type renderer owned by [`format_type`].
-pub use format_type::format_faber_type;
+/// Canonical and locale-projected semantic type renderers owned by [`format_type`].
+pub use format_type::{format_faber_type, format_faber_type_for_locale};
 /// Function effect/capture/call fact API owned by [`function_facts`].
 pub use function_facts::{
     CaptureFact, CaptureMode, FunctionFact, FunctionFactTable, analyze_function_facts,

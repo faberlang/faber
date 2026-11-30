@@ -3569,18 +3569,18 @@ impl CollectionKind {
         }
     }
 
-    /// Diagnostic text for incorrect generic arity.
+    /// Structured semantic diagnostic issue ID for incorrect generic arity.
     #[must_use]
-    pub fn arity_error(self) -> &'static str {
+    pub const fn arity_issue(self) -> &'static str {
         match self {
-            Self::Lista => "lista requires one or two type parameters",
-            Self::Tabula => "tabula requires two type parameters",
-            Self::Tabulae => "tabulae requires two type parameters",
-            Self::Copia => "copia requires one type parameter",
-            Self::Promissum => "promissum requires one type parameter",
-            Self::Cursor => "cursor requires one type parameter",
-            Self::Queue => "queue requires one or two type parameters",
-            Self::Stack => "stack requires one or two type parameters",
+            Self::Lista => "lista_arity",
+            Self::Tabula => "tabula_arity",
+            Self::Tabulae => "tabulae_arity",
+            Self::Copia => "copia_arity",
+            Self::Promissum => "promissum_arity",
+            Self::Cursor => "cursor_arity",
+            Self::Queue => "queue_arity",
+            Self::Stack => "stack_arity",
         }
     }
 

@@ -39,7 +39,7 @@ use super::store::{StoreSite, argument_site};
 #[allow(clippy::wildcard_imports)]
 // The checker context and shared semantic types are owned by the parent module.
 use super::*;
-use crate::format_faber_type;
+use crate::format_faber_type_for_locale;
 use radix_hir::{HirCallArg, HirStoreKind};
 
 /// Direction carried by a registered `meus<T>` or `tuus<T>` receiver.
@@ -2299,12 +2299,18 @@ impl TypeChecker<'_> {
         let Some(interner) = self.interner else {
             return format!("{:?}", self.types.get(ty));
         };
-        format_faber_type(ty, self.types, interner, &|def_id| {
-            self.resolver.get_symbol(def_id).map_or_else(
-                || format!("Def{}", def_id.0),
-                |symbol| interner.resolve(symbol.name).to_owned(),
-            )
-        })
+        format_faber_type_for_locale(
+            ty,
+            self.types,
+            interner,
+            self.config.locale_pack,
+            &|def_id| {
+                self.resolver.get_symbol(def_id).map_or_else(
+                    || format!("Def{}", def_id.0),
+                    |symbol| interner.resolve(symbol.name).to_owned(),
+                )
+            },
+        )
     }
 
     /// Return the first constituent's signature only if every constituent exposes an agreeing one.

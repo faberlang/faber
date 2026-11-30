@@ -342,15 +342,5 @@ fn lowering_collection_arity_error(
     collection: CollectionKind,
     span: radix_lexer::Span,
 ) -> SemanticError {
-    let issue = match collection {
-        CollectionKind::Lista => "lista_arity",
-        CollectionKind::Tabula => "tabula_arity",
-        CollectionKind::Tabulae => "tabulae_arity",
-        CollectionKind::Copia => "copia_arity",
-        CollectionKind::Promissum => "promissum_arity",
-        CollectionKind::Cursor => "cursor_arity",
-        CollectionKind::Queue => "queue_arity",
-        CollectionKind::Stack => "stack_arity",
-    };
-    lowering_error(issue, span)
+    lowering_error(collection.arity_issue(), span)
 }

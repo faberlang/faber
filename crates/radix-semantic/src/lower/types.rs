@@ -1940,7 +1940,7 @@ impl Lowerer<'_> {
             return self.lower_queue_stack_type(collection, params);
         }
         if !collection.accepts_arity(params.len()) {
-            self.error_from_message(collection.arity_error());
+            self.error(collection.arity_issue());
             return self.types.intern(Type::Error);
         }
         let lowered = params
@@ -1980,7 +1980,7 @@ impl Lowerer<'_> {
                 self.types.bounded_array(elem, capacity)
             }
             _ => {
-                self.error_from_message(CollectionKind::Lista.arity_error());
+                self.error(CollectionKind::Lista.arity_issue());
                 self.types.intern(Type::Error)
             }
         }
@@ -2002,7 +2002,7 @@ impl Lowerer<'_> {
                     CollectionKind::Queue => self.types.queue(elem),
                     CollectionKind::Stack => self.types.stack(elem),
                     _ => {
-                        self.error_from_message(collection.arity_error());
+                        self.error(collection.arity_issue());
                         self.types.intern(Type::Error)
                     }
                 }
@@ -2016,13 +2016,13 @@ impl Lowerer<'_> {
                     CollectionKind::Queue => self.types.bounded_queue(elem, capacity),
                     CollectionKind::Stack => self.types.bounded_stack(elem, capacity),
                     _ => {
-                        self.error_from_message(collection.arity_error());
+                        self.error(collection.arity_issue());
                         self.types.intern(Type::Error)
                     }
                 }
             }
             _ => {
-                self.error_from_message(collection.arity_error());
+                self.error(collection.arity_issue());
                 self.types.intern(Type::Error)
             }
         }

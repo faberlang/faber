@@ -21,7 +21,7 @@
 //! process I/O. A traversed module is not a success certificate: the semantic coordinator must
 //! reject error-bearing analysis before output consumers or HIR-to-MIR lowering use it.
 
-use crate::{WarningKind, format_faber_type};
+use crate::{WarningKind, format_faber_type_for_locale};
 use radix_hir::HirField;
 use radix_hir::visit::{
     HirVisitorMut, walk_expr_mut, walk_field_mut, walk_function_mut, walk_local_mut, walk_stmt_mut,
@@ -590,9 +590,13 @@ impl TypeChecker<'_> {
     /// result is the type's debug representation, not source syntax.
     fn format_type_value(&self, ty: TypeId) -> String {
         match self.interner {
-            Some(interner) => format_faber_type(ty, self.types, interner, &|def_id| {
-                format!("Def{}", def_id.0)
-            }),
+            Some(interner) => format_faber_type_for_locale(
+                ty,
+                self.types,
+                interner,
+                self.config.locale_pack,
+                &|def_id| format!("Def{}", def_id.0),
+            ),
             None => format!("{:?}", self.types.get(ty)),
         }
     }
