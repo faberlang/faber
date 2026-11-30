@@ -98,4 +98,26 @@ main {
             > 1,
         "{streamed_stats}"
     );
+
+    // The manifest enables streaming without a CLI flag; a larger CLI value
+    // overrides it and makes this backing too small to stream.
+    let manifest_path = package.path().join("faber.toml");
+    let manifest = fs::read_to_string(&manifest_path).expect("read manifest");
+    fs::write(
+        &manifest_path,
+        format!("{manifest}\n[device]\nstream_chunk_bytes = 1024\n"),
+    )
+    .expect("write streaming manifest");
+    let (manifest_output, manifest_stats) = run(None, "manifest.json");
+    assert_eq!(whole, manifest_output);
+    assert!(
+        manifest_stats["device"]["stream"]["launches"]
+            .as_u64()
+            .unwrap()
+            > 0,
+        "{manifest_stats}"
+    );
+    let (override_output, override_stats) = run(Some("16384"), "override.json");
+    assert_eq!(whole, override_output);
+    assert_eq!(override_stats["device"]["stream"]["launches"], 0);
 }
