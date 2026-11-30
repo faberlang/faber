@@ -22,28 +22,29 @@ use radix_hir::DefId;
 use radix_lexer::Symbol;
 use radix_types::{AppliedArg, MirCollectionOp, Type, TypeTable};
 
-/// Materialize field types for class applications already present in the type table.
+/// Depth bound on applied-class field substitution lineage.
 ///
-/// Upper bound on distinct applied-class applications whose fields one pass sequence
-/// materializes. It matches the generic monomorphization limit
-/// (`MAX_MONOMORPHIZATIONS` in `radix-mir-lower`, `MAX_FIELD_WALK_MONOMORPHIZATIONS` in
-/// `radix-semantic`): a well-formed program's reachable applications are finite and the
-/// sibling passes refuse at the same scale.
-pub const MAX_APPLIED_CLASS_FIELD_MATERIALIZATIONS: usize = 64;
+/// Applications already interned when the pass starts sit at depth 0; an application
+/// first interned while substituting another application's fields sits one level deeper
+/// than that application. The bound is on that lineage depth, not on how many distinct
+/// applications a package holds: a finite package terminates at shallow depth however many
+/// applications it interns, while a cyclic applied-class field graph interns a structurally
+/// larger application every substitution and is refused at the bound.
+pub const MAX_APPLIED_CLASS_FIELD_SUBSTITUTION_DEPTH: usize = 64;
 
 /// Why applied-class field materialization refused the unit.
 ///
-/// The fixed-point closure terminates only when the distinct `(def, args)` applications
-/// reachable through field substitution are finite. A cyclic applied-class field graph —
-/// a generic genus whose field applies its own genus to a compound built from its own
-/// parameters — interns a structurally larger application every pass, so the closure never
-/// empties and the loop would intern without bound. The bound refuses such programs with a
+/// The fixed-point closure terminates only when no substitution reaches a fresh
+/// `(def, args)` application. A cyclic applied-class field graph — a generic genus whose
+/// field applies its own genus to a compound built from its own parameters — interns a
+/// structurally larger application every substitution, so its substitution lineage grows
+/// without bound and the closure never empties. The bound refuses such programs with a
 /// named diagnostic instead of looping.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MaterializationLimitError {
-    /// The first application still unmaterialized when the limit was hit.
+    /// The first application whose substitution depth reached the bound.
     pub application: (DefId, Vec<AppliedArg>),
-    /// The application limit that was exceeded.
+    /// The substitution-depth bound that was reached.
     pub limit: usize,
 }
 
@@ -62,93 +63,113 @@ impl MaterializationLimitError {
     }
 }
 
+/// Every applied class application in `entries`, with aliases peeled.
+fn applied_class_applications(
+    types: &TypeTable,
+    entries: &[Type],
+) -> Vec<(DefId, Vec<AppliedArg>)> {
+    entries
+        .iter()
+        .filter_map(|ty| {
+            let Type::Applied(base, args) = ty else {
+                return None;
+            };
+            let mut base = *base;
+            while let Type::Alias(_, target) = types.get(base) {
+                base = *target;
+            }
+            let Type::Struct(def) = types.get(base) else {
+                return None;
+            };
+            Some((*def, args.clone()))
+        })
+        .collect()
+}
+
 /// Materialize field types for class applications already present in the type table.
 ///
 /// Run after specialization and shape finalization, before constructing immutable validation
 /// contexts or layouts. Declaration metadata remains unchanged. Unbound templates are ignored;
 /// their concrete applications are handled when they are specialized. Substituting an
 /// application's fields can intern further applications (an `Outer<f32>` field of type
-/// `Inner<T>` materializes `Inner<f32>`), so the table is rescanned after each pass until no
-/// unprocessed application remains: every application reachable from the table has its fields
-/// interned, and each distinct application is substituted at most once. At most
-/// [`MAX_APPLIED_CLASS_FIELD_MATERIALIZATIONS`] distinct applications are substituted; a
-/// reachable application past that bound is refused, including growing recursive generic
-/// genus fields; the pass reports [`MaterializationLimitError`] instead of looping.
+/// `Inner<T>` materializes `Inner<f32>`), so each substitution is followed by a scan of the
+/// entries it appended: every application reachable from the table has its fields interned,
+/// and each distinct application is substituted at most once. Each application carries the
+/// substitution depth at which it was first interned: applications present at entry are depth
+/// 0, and an application first interned while substituting a depth-`d` application is depth
+/// `d + 1`. A discovered application at depth
+/// [`MAX_APPLIED_CLASS_FIELD_SUBSTITUTION_DEPTH`] is refused, which catches growing recursive
+/// generic genus fields without refusing a finite package that merely holds many distinct
+/// applications; the pass reports [`MaterializationLimitError`] instead of looping.
 ///
 /// # Errors
-/// Returns [`MaterializationLimitError`] when the reachable-application bound is exceeded.
+/// Returns [`MaterializationLimitError`] when a substitution lineage reaches the depth bound.
 pub fn materialize_applied_class_fields(
     types: &mut TypeTable,
     params: &FxHashMap<DefId, Vec<Symbol>>,
     fields: &FxHashMap<DefId, FxHashMap<Symbol, MirType>>,
 ) -> Result<(), MaterializationLimitError> {
     let index = ExistingTypeIndex::build(types);
-    let mut materialized: FxHashSet<(DefId, Vec<AppliedArg>)> = FxHashSet::default();
-    loop {
-        let pending: Vec<(DefId, Vec<AppliedArg>)> = types
-            .types()
-            .iter()
-            .filter_map(|ty| {
-                let Type::Applied(base, args) = ty else {
-                    return None;
-                };
-                let mut base = *base;
-                while let Type::Alias(_, target) = types.get(base) {
-                    base = *target;
-                }
-                let Type::Struct(def) = types.get(base) else {
-                    return None;
-                };
-                Some((*def, args.clone()))
-            })
-            .filter(|application| !materialized.contains(application))
-            .collect();
-        if pending.is_empty() {
-            return Ok(());
-        }
-        for (def, args) in pending {
-            if materialized.contains(&(def, args.clone())) {
-                continue;
-            }
-            if materialized.len() >= MAX_APPLIED_CLASS_FIELD_MATERIALIZATIONS {
-                return Err(MaterializationLimitError {
-                    application: (def, args),
-                    limit: MAX_APPLIED_CLASS_FIELD_MATERIALIZATIONS,
-                });
-            }
-            materialized.insert((def, args.clone()));
-            let (Some(params), Some(fields)) = (params.get(&def), fields.get(&def)) else {
-                continue;
-            };
-            if params.len() != args.len() {
-                continue;
-            }
-            let mut type_bindings = MirGenericBindings::default();
-            let mut shape_bindings = MirShapeBindings::default();
-            for (param, arg) in params.iter().zip(args) {
-                match arg {
-                    AppliedArg::Type(ty) => {
-                        type_bindings.insert(*param, MirType::semantic(ty));
-                    }
-                    AppliedArg::Size(size) => {
-                        shape_bindings.insert(*param, size);
-                    }
-                    AppliedArg::Via(_) => {}
-                }
-            }
-            for field in fields.values() {
-                // Unbound template fields cannot yet be materialized; lookup remains fail-closed.
-                drop(instantiate_generic_type_with_shapes_with_index(
-                    types,
-                    *field,
-                    &type_bindings,
-                    &shape_bindings,
-                    radix_lexer::Span::default(),
-                    &index,
-                ));
-            }
+    let mut depths: FxHashMap<(DefId, Vec<AppliedArg>), usize> = FxHashMap::default();
+    let mut worklist: Vec<(DefId, Vec<AppliedArg>)> = Vec::new();
+    for application in applied_class_applications(types, types.types()) {
+        if depths.insert(application.clone(), 0).is_none() {
+            worklist.push(application);
         }
     }
+    // Process newly discovered applications before unrelated roots or siblings, so a
+    // branching recursive lineage reaches the depth guard without exponential breadth.
+    while let Some(application) = worklist.pop() {
+        let depth = depths[&application];
+        let (def, args) = application;
+        let (Some(params), Some(fields)) = (params.get(&def), fields.get(&def)) else {
+            continue;
+        };
+        if params.len() != args.len() {
+            continue;
+        }
+        let mut type_bindings = MirGenericBindings::default();
+        let mut shape_bindings = MirShapeBindings::default();
+        for (param, arg) in params.iter().zip(args) {
+            match arg {
+                AppliedArg::Type(ty) => {
+                    type_bindings.insert(*param, MirType::semantic(ty));
+                }
+                AppliedArg::Size(size) => {
+                    shape_bindings.insert(*param, size);
+                }
+                AppliedArg::Via(_) => {}
+            }
+        }
+        let entries_before = types.types().len();
+        for field in fields.values() {
+            // Unbound template fields cannot yet be materialized; lookup remains fail-closed.
+            drop(instantiate_generic_type_with_shapes_with_index(
+                types,
+                *field,
+                &type_bindings,
+                &shape_bindings,
+                radix_lexer::Span::default(),
+                &index,
+            ));
+        }
+        let discovered = applied_class_applications(types, &types.types()[entries_before..]);
+        for application in discovered {
+            if depths.contains_key(&application) {
+                continue;
+            }
+            let application_depth = depth.saturating_add(1);
+            if application_depth >= MAX_APPLIED_CLASS_FIELD_SUBSTITUTION_DEPTH {
+                return Err(MaterializationLimitError {
+                    application,
+                    limit: MAX_APPLIED_CLASS_FIELD_SUBSTITUTION_DEPTH,
+                });
+            }
+            depths.insert(application.clone(), application_depth);
+            worklist.push(application);
+        }
+    }
+    Ok(())
 }
 
 /// One live `tensor` field of a flattened class kernel parameter.
