@@ -6,8 +6,8 @@ use super::{
     IndexExpr, MirConstant, MirOperand, MirType, NumericWidth, Rc, RefCell, Runner, RunnerError,
     Span, Type, TypeId, Value, dense_kind_of_type, dimension_to_usize, extract_f64s, extract_i64s,
     extract_u64s, matmul_f64, matmul_i64, matmul_u64, matmul_values, numeric_add, numeric_as_f64,
-    numeric_mul, require_rank1_extent, shape_product, sum_axis_cell, tensor_kind,
-    tensor_value_kind, tensor_value_typed,
+    numeric_max, numeric_min, numeric_mul, require_rank1_extent, shape_product, sum_axis_cell,
+    tensor_kind, tensor_value_kind, tensor_value_typed,
 };
 
 /// Copy indexed slices in logical row-major order. The caller validates IDs against
@@ -44,13 +44,25 @@ fn gather_axis_values(
     Some(output)
 }
 
-/// Add indexed slices in row-major logical order, including repeated IDs.
-fn scatter_add_axis_values(
+// The non-sum policies are building blocks until MIR represents indexed scatter.
+#[allow(dead_code)]
+#[derive(Clone, Copy)]
+enum ScatterPolicy {
+    Overwrite,
+    Sum,
+    Product,
+    Max,
+    Min,
+}
+
+/// Apply indexed slices in row-major logical order, including repeated IDs.
+fn scatter_axis_values(
     output: &mut [Value],
     shape: &[usize],
     axis: usize,
     indices: &[usize],
     updates: &[Value],
+    policy: ScatterPolicy,
     width: NumericWidth,
     span: Span,
 ) -> Result<(), RunnerError> {
@@ -86,12 +98,15 @@ fn scatter_add_axis_values(
             let source = (prefix * indices.len() + lane) * inner;
             let target = (prefix * extent + index) * inner;
             for column in 0..inner {
-                output[target + column] = numeric_add(
-                    &output[target + column],
-                    &updates[source + column],
-                    width,
-                    span,
-                )?;
+                let current = &output[target + column];
+                let update = &updates[source + column];
+                output[target + column] = match policy {
+                    ScatterPolicy::Overwrite => update.clone(),
+                    ScatterPolicy::Sum => numeric_add(current, update, width, span)?,
+                    ScatterPolicy::Product => numeric_mul(current, update, width, span)?,
+                    ScatterPolicy::Max => numeric_max(current, update, width, span)?,
+                    ScatterPolicy::Min => numeric_min(current, update, width, span)?,
+                };
             }
         }
     }
@@ -877,12 +892,13 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
             .ok_or_else(|| RunnerError::internal(span, "tensor scatter-add invalid shape"))?;
         let mut output = vec![zero; output_len];
         let update_values = self.tensor_logical_values(&updates, span)?;
-        scatter_add_axis_values(
+        scatter_axis_values(
             &mut output,
             &[destination_rows, cols],
             0,
             &indices,
             &update_values,
+            ScatterPolicy::Sum,
             add_width,
             span,
         )?;
