@@ -74,8 +74,12 @@ fn generate_lifecycle_retains_config_and_replaces_presentation_atomically() {
         .with_kernel_head_normalization(true);
 
     let mut pres1 = empty_presentation();
-    pres1.guard_si_ids.push(HirId(42));
-    pres1.kernel_head_defs.push(DefId(43));
+    pres1
+        .exprs
+        .mark(HirId(42), radix_hir::HirExprMarkKind::GuardSi);
+    pres1
+        .decls
+        .mark(DefId(43), radix_hir::HirDefMarkKind::KernelHead);
 
     codegen
         .generate(&empty_module(), &pres1, &ProofSurface)
@@ -103,7 +107,9 @@ fn generate_lifecycle_retains_config_and_replaces_presentation_atomically() {
 
     // Preflight rejection (legacy Cede) must leave the previous presentation installed.
     let mut pres_rejected = empty_presentation();
-    pres_rejected.glyph_ids.push(HirId(99));
+    pres_rejected
+        .exprs
+        .mark(HirId(99), radix_hir::HirExprMarkKind::Glyph);
     assert!(
         codegen
             .generate(&legacy_cede_module(), &pres_rejected, &ProofSurface)
@@ -125,7 +131,9 @@ fn generate_lifecycle_retains_config_and_replaces_presentation_atomically() {
 
     // A later valid generate replaces presentation wholesale while retaining caller config.
     let mut pres2 = empty_presentation();
-    pres2.glyph_ids.push(HirId(100));
+    pres2
+        .exprs
+        .mark(HirId(100), radix_hir::HirExprMarkKind::Glyph);
     codegen
         .generate(&empty_module(), &pres2, &ProofSurface)
         .expect("second valid generate should succeed");

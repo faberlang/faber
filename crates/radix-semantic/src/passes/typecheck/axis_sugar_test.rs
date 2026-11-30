@@ -14,7 +14,7 @@ functio m(tf32[2, 3] g) → tf32[2] { redde g.mean(axis 1) }\n\
 functio a(tf32[2, 3] g) → tensor<numerus ∪ nihil, [2]> { redde g.argmaxima(axis 1) }\n\
 incipit { }";
     let analyzed = analyze_ok_la(source);
-    let sugar = &analyzed.presentation.axis_sugar;
+    let sugar = &analyzed.presentation.loops.axis_sugar;
     assert_eq!(sugar.len(), 3, "sugar: {sugar:?}");
     assert!(
         sugar
@@ -42,8 +42,8 @@ fn non_axis_reduction_records_no_sugar() {
 incipit { }";
     let analyzed = analyze_ok_la(source);
     assert!(
-        analyzed.presentation.axis_sugar.is_empty(),
+        analyzed.presentation.loops.axis_sugar.is_empty(),
         "sugar: {:?}",
-        analyzed.presentation.axis_sugar
+        analyzed.presentation.loops.axis_sugar
     );
 }

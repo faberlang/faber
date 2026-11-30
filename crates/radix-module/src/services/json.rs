@@ -71,8 +71,12 @@ pub(crate) fn presentation_json(
     out.push_str("{\n");
 
     out.push_str("  \"owners\": [\n");
-    for (i, owner) in presentation.owners.iter().enumerate() {
-        let comma = if i + 1 < presentation.owners.len() { "," } else { "" };
+    for (i, owner) in presentation.trivia.owners.iter().enumerate() {
+        let comma = if i + 1 < presentation.trivia.owners.len() {
+            ","
+        } else {
+            ""
+        };
         let semantic = match &owner.semantic {
             Some(radix_hir::HirOwnerRef::Hir(id)) => format!("{{ \"hir\": {} }}", id.0),
             Some(radix_hir::HirOwnerRef::Def(def)) => format!("{{ \"def\": {} }}", def.0),
@@ -91,8 +95,8 @@ pub(crate) fn presentation_json(
     out.push_str("  ],\n");
 
     out.push_str("  \"attachments\": [\n");
-    for (i, attachment) in presentation.attachments.iter().enumerate() {
-        let comma = if i + 1 < presentation.attachments.len() {
+    for (i, attachment) in presentation.trivia.attachments.iter().enumerate() {
+        let comma = if i + 1 < presentation.trivia.attachments.len() {
             ","
         } else {
             ""
@@ -109,6 +113,7 @@ pub(crate) fn presentation_json(
     out.push_str("  ],\n");
 
     let block_ends = presentation
+        .trivia
         .block_ends
         .iter()
         .map(|end| {
@@ -123,7 +128,7 @@ pub(crate) fn presentation_json(
         .join(", ");
     writeln!(out, "  \"block_ends\": [{block_ends}],").ok();
 
-    let program_end = &presentation.program_end;
+    let program_end = &presentation.trivia.program_end;
     writeln!(
         out,
         "  \"program_end\": {{ \"anchor\": {}, \"span\": [{}, {}] }},",
@@ -131,7 +136,7 @@ pub(crate) fn presentation_json(
     )
     .ok();
 
-    match &presentation.entry_start_anchor {
+    match presentation.trivia.entry.start_anchor() {
         Some(anchor) => {
             writeln!(out, "  \"entry_start_anchor\": {}", anchor.0).ok();
         }

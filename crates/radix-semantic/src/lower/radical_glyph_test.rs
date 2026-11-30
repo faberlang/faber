@@ -63,11 +63,15 @@ fn radical_sqrt_lowers_to_method_twin() {
     assert_method_twin(&fixture, &expr, "sqrt");
     let presentation = &fixture.result.presentation;
     assert!(
-        presentation.glyph_ids.contains(&expr.id),
+        presentation
+            .exprs
+            .has_mark(expr.id, radix_hir::HirExprMarkKind::Glyph),
         "√ node id is recorded as a glyph"
     );
     assert!(
-        !presentation.radical_quarta_ids.contains(&expr.id),
+        !presentation
+            .exprs
+            .has_mark(expr.id, radix_hir::HirExprMarkKind::RadicalQuarta),
         "√ is not the fourth-root glyph"
     );
 }
@@ -79,11 +83,15 @@ fn radical_cbrt_lowers_to_cubica_twin() {
     assert_method_twin(&fixture, &expr, "cbrt");
     let presentation = &fixture.result.presentation;
     assert!(
-        presentation.glyph_ids.contains(&expr.id),
+        presentation
+            .exprs
+            .has_mark(expr.id, radix_hir::HirExprMarkKind::Glyph),
         "∛ node id is recorded as a glyph"
     );
     assert!(
-        !presentation.radical_quarta_ids.contains(&expr.id),
+        !presentation
+            .exprs
+            .has_mark(expr.id, radix_hir::HirExprMarkKind::RadicalQuarta),
         "∛ is not the fourth-root glyph"
     );
 }
@@ -96,15 +104,21 @@ fn radical_fourth_lowers_to_nested_sqrt() {
     assert_method_twin(&fixture, inner, "sqrt");
     let presentation = &fixture.result.presentation;
     assert!(
-        presentation.radical_quarta_ids.contains(&outer.id),
+        presentation
+            .exprs
+            .has_mark(outer.id, radix_hir::HirExprMarkKind::RadicalQuarta),
         "the outer ∜ id is recorded"
     );
     assert!(
-        !presentation.radical_quarta_ids.contains(&inner.id),
+        !presentation
+            .exprs
+            .has_mark(inner.id, radix_hir::HirExprMarkKind::RadicalQuarta),
         "the synthesized inner twin is not the authored glyph"
     );
     assert!(
-        !presentation.glyph_ids.contains(&inner.id),
+        !presentation
+            .exprs
+            .has_mark(inner.id, radix_hir::HirExprMarkKind::Glyph),
         "the synthesized inner twin carries no glyph id"
     );
 }
@@ -131,7 +145,11 @@ fn math_word_lowers_to_its_method_twin() {
         let expr = returned_expr(&fixture);
         assert_method_twin(&fixture, &expr, key);
         assert!(
-            fixture.result.presentation.glyph_ids.contains(&expr.id),
+            fixture
+                .result
+                .presentation
+                .exprs
+                .has_mark(expr.id, radix_hir::HirExprMarkKind::Glyph),
             "the authored `{key} x` id is recorded for re-emission"
         );
     }
@@ -151,7 +169,11 @@ fn absolute_word_on_an_integer_keeps_the_integer_method() {
     };
     assert_method_twin(&fixture, call, "abs");
     assert!(
-        fixture.result.presentation.glyph_ids.contains(&call.id),
+        fixture
+            .result
+            .presentation
+            .exprs
+            .has_mark(call.id, radix_hir::HirExprMarkKind::Glyph),
         "the authored `abs x` id is recorded for re-emission"
     );
 }
@@ -179,7 +201,13 @@ fn math_atom_lowers_to_its_digits_with_a_glyph_id() {
         fixture.interner.resolve(*text),
         radix_lexer::MathAtom::Pi.digits()
     );
-    assert!(fixture.result.presentation.glyph_ids.contains(&expr.id));
+    assert!(
+        fixture
+            .result
+            .presentation
+            .exprs
+            .has_mark(expr.id, radix_hir::HirExprMarkKind::Glyph)
+    );
 }
 
 #[test]
@@ -221,7 +249,11 @@ fn extrema_glyph_witness_distinguishes_explicit_method() {
         assert_eq!(fixture.interner.resolve(*name), expected);
         assert_eq!(args.len(), 1);
         assert_eq!(
-            fixture.result.presentation.glyph_ids.contains(&expr.id),
+            fixture
+                .result
+                .presentation
+                .exprs
+                .has_mark(expr.id, radix_hir::HirExprMarkKind::Glyph),
             witnessed
         );
     }

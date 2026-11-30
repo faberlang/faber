@@ -1,5 +1,5 @@
 use super::*;
-use crate::nodes::{
+use crate::{
     HirAnnotation, HirAnnotationField, HirAnnotationValue, HirBlockEnd, HirExpression,
     HirExpressionKind, HirId, HirLiteral, HirSourceAnchorId,
 };

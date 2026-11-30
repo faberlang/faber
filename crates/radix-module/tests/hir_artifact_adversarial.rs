@@ -70,43 +70,7 @@ fn minimal_test_artifact() -> radix_hir_fhir::HirArtifact {
         shape_hash: radix_hir_fhir::wire_shape_hash(),
         source_identity: SourceIdentity { content_hash: "abc123".to_string(), relative_path: "test.faber".to_string() },
         hir,
-        presentation: radix_hir::HirPresentation {
-            owners: Vec::new(),
-            attachments: Vec::new(),
-            block_ends: Vec::new(),
-            program_end: radix_hir::HirModuleEnd {
-                id: radix_hir::HirSourceAnchorId(0),
-                span: radix_lexer::Span::default(),
-            },
-            entry_start_anchor: None,
-            entry_explicit: false,
-            guard_si_ids: Vec::new(),
-            elige_expr_ids: Vec::new(),
-            glyph_ids: Vec::new(),
-            coalesce_each_ids: Vec::new(),
-            radical_quarta_ids: Vec::new(),
-            numeric_twin_ids: Vec::new(),
-            empty_dense_ids: Vec::new(),
-            inferred_constructor_ids: Vec::new(),
-            axis_sugar: Vec::new(),
-            discard_binding_stmts: Vec::new(),
-            destructure_bindings: Vec::new(),
-            await_assignment_bindings: Vec::new(),
-            compile_time_locals: Vec::new(),
-            ordo_enums: Vec::new(),
-            variant_paths: Vec::new(),
-            authored_types: Vec::new(),
-            tuple_label_accesses: Vec::new(),
-            template_holes: Vec::new(),
-            insere_exprs: Vec::new(),
-            scan_binder_conversions: Vec::new(),
-            range_coordinates: Vec::new(),
-            kernel_head_defs: Vec::new(),
-            reduction_preludes: Vec::new(),
-            function_modifier_bindings: Vec::new(),
-            test_hooks: Vec::new(),
-            region: None,
-        },
+        presentation: radix_hir::HirPresentation::empty(),
         cli_program: None,
         types: types.snapshot(),
         resolved_generic_calls: Vec::new(),
@@ -296,50 +260,13 @@ fn hir_artifact_adversarial_version_mismatch_one() {
 #[test]
 fn hir_artifact_adversarial_dangling_attachment_anchor() {
     let mut artifact = minimal_test_artifact();
-    artifact.presentation = radix_hir::HirPresentation {
-        owners: vec![radix_hir::HirTriviaOwner {
-            id: radix_hir::HirSourceAnchorId(1),
-            kind: radix_hir::HirTriviaOwnerKind::Statement,
-            semantic: None,
-        }],
-        attachments: vec![radix_hir::HirTriviaAttachment {
-            anchor: radix_hir::HirSourceAnchorId(9),
-            leading: Vec::new(),
-        }],
-        block_ends: Vec::new(),
-        program_end: radix_hir::HirModuleEnd {
-            id: radix_hir::HirSourceAnchorId(0),
-            span: radix_lexer::Span::default(),
-        },
-        entry_start_anchor: None,
-        entry_explicit: false,
-        guard_si_ids: Vec::new(),
-        elige_expr_ids: Vec::new(),
-        glyph_ids: Vec::new(),
-        coalesce_each_ids: Vec::new(),
-        radical_quarta_ids: Vec::new(),
-        numeric_twin_ids: Vec::new(),
-        empty_dense_ids: Vec::new(),
-        inferred_constructor_ids: Vec::new(),
-        axis_sugar: Vec::new(),
-        discard_binding_stmts: Vec::new(),
-        destructure_bindings: Vec::new(),
-        await_assignment_bindings: Vec::new(),
-        compile_time_locals: Vec::new(),
-        ordo_enums: Vec::new(),
-        variant_paths: Vec::new(),
-        authored_types: Vec::new(),
-        tuple_label_accesses: Vec::new(),
-        template_holes: Vec::new(),
-        insere_exprs: Vec::new(),
-        scan_binder_conversions: Vec::new(),
-        range_coordinates: Vec::new(),
-        kernel_head_defs: Vec::new(),
-        reduction_preludes: Vec::new(),
-        function_modifier_bindings: Vec::new(),
-        test_hooks: Vec::new(),
-        region: None,
-    };
+    artifact.presentation.trivia.owners = vec![radix_hir::HirTriviaOwner {
+        id: radix_hir::HirSourceAnchorId(1),
+        kind: radix_hir::HirTriviaOwnerKind::Statement,
+        semantic: None,
+    }];
+    artifact.presentation.trivia.attachments =
+        vec![radix_hir::HirTriviaAttachment { anchor: radix_hir::HirSourceAnchorId(9), leading: Vec::new() }];
     let bytes = serialize_artifact(&artifact);
     let result = load_fhir(&bytes);
     match result {
@@ -357,54 +284,18 @@ fn hir_artifact_adversarial_dangling_attachment_anchor() {
 #[test]
 fn hir_artifact_adversarial_duplicate_owner_anchor() {
     let mut artifact = minimal_test_artifact();
-    artifact.presentation = radix_hir::HirPresentation {
-        owners: vec![
-            radix_hir::HirTriviaOwner {
-                id: radix_hir::HirSourceAnchorId(1),
-                kind: radix_hir::HirTriviaOwnerKind::Statement,
-                semantic: None,
-            },
-            radix_hir::HirTriviaOwner {
-                id: radix_hir::HirSourceAnchorId(1),
-                kind: radix_hir::HirTriviaOwnerKind::Item,
-                semantic: None,
-            },
-        ],
-        attachments: Vec::new(),
-        block_ends: Vec::new(),
-        program_end: radix_hir::HirModuleEnd {
-            id: radix_hir::HirSourceAnchorId(0),
-            span: radix_lexer::Span::default(),
+    artifact.presentation.trivia.owners = vec![
+        radix_hir::HirTriviaOwner {
+            id: radix_hir::HirSourceAnchorId(1),
+            kind: radix_hir::HirTriviaOwnerKind::Statement,
+            semantic: None,
         },
-        entry_start_anchor: None,
-        entry_explicit: false,
-        guard_si_ids: Vec::new(),
-        elige_expr_ids: Vec::new(),
-        glyph_ids: Vec::new(),
-        coalesce_each_ids: Vec::new(),
-        radical_quarta_ids: Vec::new(),
-        numeric_twin_ids: Vec::new(),
-        empty_dense_ids: Vec::new(),
-        inferred_constructor_ids: Vec::new(),
-        axis_sugar: Vec::new(),
-        discard_binding_stmts: Vec::new(),
-        destructure_bindings: Vec::new(),
-        await_assignment_bindings: Vec::new(),
-        compile_time_locals: Vec::new(),
-        ordo_enums: Vec::new(),
-        variant_paths: Vec::new(),
-        authored_types: Vec::new(),
-        tuple_label_accesses: Vec::new(),
-        template_holes: Vec::new(),
-        insere_exprs: Vec::new(),
-        scan_binder_conversions: Vec::new(),
-        range_coordinates: Vec::new(),
-        kernel_head_defs: Vec::new(),
-        reduction_preludes: Vec::new(),
-        function_modifier_bindings: Vec::new(),
-        test_hooks: Vec::new(),
-        region: None,
-    };
+        radix_hir::HirTriviaOwner {
+            id: radix_hir::HirSourceAnchorId(1),
+            kind: radix_hir::HirTriviaOwnerKind::Item,
+            semantic: None,
+        },
+    ];
     let bytes = serialize_artifact(&artifact);
     let result = load_fhir(&bytes);
     match result {
@@ -421,50 +312,15 @@ fn hir_artifact_adversarial_duplicate_owner_anchor() {
 #[test]
 fn hir_artifact_adversarial_duplicate_attachment_owner() {
     let mut artifact = minimal_test_artifact();
-    artifact.presentation = radix_hir::HirPresentation {
-        owners: vec![radix_hir::HirTriviaOwner {
-            id: radix_hir::HirSourceAnchorId(1),
-            kind: radix_hir::HirTriviaOwnerKind::Statement,
-            semantic: None,
-        }],
-        attachments: vec![
-            radix_hir::HirTriviaAttachment { anchor: radix_hir::HirSourceAnchorId(1), leading: Vec::new() },
-            radix_hir::HirTriviaAttachment { anchor: radix_hir::HirSourceAnchorId(1), leading: Vec::new() },
-        ],
-        block_ends: Vec::new(),
-        program_end: radix_hir::HirModuleEnd {
-            id: radix_hir::HirSourceAnchorId(0),
-            span: radix_lexer::Span::default(),
-        },
-        entry_start_anchor: None,
-        entry_explicit: false,
-        guard_si_ids: Vec::new(),
-        elige_expr_ids: Vec::new(),
-        glyph_ids: Vec::new(),
-        coalesce_each_ids: Vec::new(),
-        radical_quarta_ids: Vec::new(),
-        numeric_twin_ids: Vec::new(),
-        empty_dense_ids: Vec::new(),
-        inferred_constructor_ids: Vec::new(),
-        axis_sugar: Vec::new(),
-        discard_binding_stmts: Vec::new(),
-        destructure_bindings: Vec::new(),
-        await_assignment_bindings: Vec::new(),
-        compile_time_locals: Vec::new(),
-        ordo_enums: Vec::new(),
-        variant_paths: Vec::new(),
-        authored_types: Vec::new(),
-        tuple_label_accesses: Vec::new(),
-        template_holes: Vec::new(),
-        insere_exprs: Vec::new(),
-        scan_binder_conversions: Vec::new(),
-        range_coordinates: Vec::new(),
-        kernel_head_defs: Vec::new(),
-        reduction_preludes: Vec::new(),
-        function_modifier_bindings: Vec::new(),
-        test_hooks: Vec::new(),
-        region: None,
-    };
+    artifact.presentation.trivia.owners = vec![radix_hir::HirTriviaOwner {
+        id: radix_hir::HirSourceAnchorId(1),
+        kind: radix_hir::HirTriviaOwnerKind::Statement,
+        semantic: None,
+    }];
+    artifact.presentation.trivia.attachments = vec![
+        radix_hir::HirTriviaAttachment { anchor: radix_hir::HirSourceAnchorId(1), leading: Vec::new() },
+        radix_hir::HirTriviaAttachment { anchor: radix_hir::HirSourceAnchorId(1), leading: Vec::new() },
+    ];
     let bytes = serialize_artifact(&artifact);
     let result = load_fhir(&bytes);
     match result {
@@ -481,50 +337,15 @@ fn hir_artifact_adversarial_duplicate_attachment_owner() {
 #[test]
 fn hir_artifact_adversarial_dangling_comment_symbol() {
     let mut artifact = minimal_test_artifact();
-    artifact.presentation = radix_hir::HirPresentation {
-        owners: vec![radix_hir::HirTriviaOwner {
-            id: radix_hir::HirSourceAnchorId(1),
-            kind: radix_hir::HirTriviaOwnerKind::Statement,
-            semantic: None,
-        }],
-        attachments: vec![radix_hir::HirTriviaAttachment {
-            anchor: radix_hir::HirSourceAnchorId(1),
-            leading: vec![radix_hir::HirTrivia::CommentLine { text: Symbol(50), span: radix_lexer::Span::default() }],
-        }],
-        block_ends: Vec::new(),
-        program_end: radix_hir::HirModuleEnd {
-            id: radix_hir::HirSourceAnchorId(0),
-            span: radix_lexer::Span::default(),
-        },
-        entry_start_anchor: None,
-        entry_explicit: false,
-        guard_si_ids: Vec::new(),
-        elige_expr_ids: Vec::new(),
-        glyph_ids: Vec::new(),
-        coalesce_each_ids: Vec::new(),
-        radical_quarta_ids: Vec::new(),
-        numeric_twin_ids: Vec::new(),
-        empty_dense_ids: Vec::new(),
-        inferred_constructor_ids: Vec::new(),
-        axis_sugar: Vec::new(),
-        discard_binding_stmts: Vec::new(),
-        destructure_bindings: Vec::new(),
-        await_assignment_bindings: Vec::new(),
-        compile_time_locals: Vec::new(),
-        ordo_enums: Vec::new(),
-        variant_paths: Vec::new(),
-        authored_types: Vec::new(),
-        tuple_label_accesses: Vec::new(),
-        template_holes: Vec::new(),
-        insere_exprs: Vec::new(),
-        scan_binder_conversions: Vec::new(),
-        range_coordinates: Vec::new(),
-        kernel_head_defs: Vec::new(),
-        reduction_preludes: Vec::new(),
-        function_modifier_bindings: Vec::new(),
-        test_hooks: Vec::new(),
-        region: None,
-    };
+    artifact.presentation.trivia.owners = vec![radix_hir::HirTriviaOwner {
+        id: radix_hir::HirSourceAnchorId(1),
+        kind: radix_hir::HirTriviaOwnerKind::Statement,
+        semantic: None,
+    }];
+    artifact.presentation.trivia.attachments = vec![radix_hir::HirTriviaAttachment {
+        anchor: radix_hir::HirSourceAnchorId(1),
+        leading: vec![radix_hir::HirTrivia::CommentLine { text: Symbol(50), span: radix_lexer::Span::default() }],
+    }];
     let bytes = serialize_artifact(&artifact);
     let result = load_fhir(&bytes);
     match result {
@@ -559,46 +380,10 @@ fn hir_artifact_adversarial_no_trivia_determinism() {
 #[test]
 fn hir_artifact_adversarial_duplicate_block_end_anchor() {
     let mut artifact = minimal_test_artifact();
-    artifact.presentation = radix_hir::HirPresentation {
-        owners: Vec::new(),
-        attachments: Vec::new(),
-        block_ends: vec![
-            radix_hir::HirBlockEnd { id: radix_hir::HirSourceAnchorId(1), span: radix_lexer::Span::default() },
-            radix_hir::HirBlockEnd { id: radix_hir::HirSourceAnchorId(1), span: radix_lexer::Span::default() },
-        ],
-        program_end: radix_hir::HirModuleEnd {
-            id: radix_hir::HirSourceAnchorId(0),
-            span: radix_lexer::Span::default(),
-        },
-        entry_start_anchor: None,
-        entry_explicit: false,
-        guard_si_ids: Vec::new(),
-        elige_expr_ids: Vec::new(),
-        glyph_ids: Vec::new(),
-        coalesce_each_ids: Vec::new(),
-        radical_quarta_ids: Vec::new(),
-        numeric_twin_ids: Vec::new(),
-        empty_dense_ids: Vec::new(),
-        inferred_constructor_ids: Vec::new(),
-        axis_sugar: Vec::new(),
-        discard_binding_stmts: Vec::new(),
-        destructure_bindings: Vec::new(),
-        await_assignment_bindings: Vec::new(),
-        compile_time_locals: Vec::new(),
-        ordo_enums: Vec::new(),
-        variant_paths: Vec::new(),
-        authored_types: Vec::new(),
-        tuple_label_accesses: Vec::new(),
-        template_holes: Vec::new(),
-        insere_exprs: Vec::new(),
-        scan_binder_conversions: Vec::new(),
-        range_coordinates: Vec::new(),
-        kernel_head_defs: Vec::new(),
-        reduction_preludes: Vec::new(),
-        function_modifier_bindings: Vec::new(),
-        test_hooks: Vec::new(),
-        region: None,
-    };
+    artifact.presentation.trivia.block_ends = vec![
+        radix_hir::HirBlockEnd { id: radix_hir::HirSourceAnchorId(1), span: radix_lexer::Span::default() },
+        radix_hir::HirBlockEnd { id: radix_hir::HirSourceAnchorId(1), span: radix_lexer::Span::default() },
+    ];
     let bytes = serialize_artifact(&artifact);
     let result = load_fhir(&bytes);
     match result {
@@ -615,46 +400,10 @@ fn hir_artifact_adversarial_duplicate_block_end_anchor() {
 #[test]
 fn hir_artifact_adversarial_program_end_collides_with_block_end() {
     let mut artifact = minimal_test_artifact();
-    artifact.presentation = radix_hir::HirPresentation {
-        owners: Vec::new(),
-        attachments: Vec::new(),
-        block_ends: vec![radix_hir::HirBlockEnd {
-            id: radix_hir::HirSourceAnchorId(1),
-            span: radix_lexer::Span::default(),
-        }],
-        program_end: radix_hir::HirModuleEnd {
-            id: radix_hir::HirSourceAnchorId(1),
-            span: radix_lexer::Span::default(),
-        },
-        entry_start_anchor: None,
-        entry_explicit: false,
-        guard_si_ids: Vec::new(),
-        elige_expr_ids: Vec::new(),
-        glyph_ids: Vec::new(),
-        coalesce_each_ids: Vec::new(),
-        radical_quarta_ids: Vec::new(),
-        numeric_twin_ids: Vec::new(),
-        empty_dense_ids: Vec::new(),
-        inferred_constructor_ids: Vec::new(),
-        axis_sugar: Vec::new(),
-        discard_binding_stmts: Vec::new(),
-        destructure_bindings: Vec::new(),
-        await_assignment_bindings: Vec::new(),
-        compile_time_locals: Vec::new(),
-        ordo_enums: Vec::new(),
-        variant_paths: Vec::new(),
-        authored_types: Vec::new(),
-        tuple_label_accesses: Vec::new(),
-        template_holes: Vec::new(),
-        insere_exprs: Vec::new(),
-        scan_binder_conversions: Vec::new(),
-        range_coordinates: Vec::new(),
-        kernel_head_defs: Vec::new(),
-        reduction_preludes: Vec::new(),
-        function_modifier_bindings: Vec::new(),
-        test_hooks: Vec::new(),
-        region: None,
-    };
+    artifact.presentation.trivia.block_ends =
+        vec![radix_hir::HirBlockEnd { id: radix_hir::HirSourceAnchorId(1), span: radix_lexer::Span::default() }];
+    artifact.presentation.trivia.program_end =
+        radix_hir::HirModuleEnd { id: radix_hir::HirSourceAnchorId(1), span: radix_lexer::Span::default() };
     let bytes = serialize_artifact(&artifact);
     let result = load_fhir(&bytes);
     match result {
@@ -671,50 +420,13 @@ fn hir_artifact_adversarial_program_end_collides_with_block_end() {
 #[test]
 fn hir_artifact_adversarial_end_anchor_reused_as_owner() {
     let mut artifact = minimal_test_artifact();
-    artifact.presentation = radix_hir::HirPresentation {
-        owners: vec![radix_hir::HirTriviaOwner {
-            id: radix_hir::HirSourceAnchorId(1),
-            kind: radix_hir::HirTriviaOwnerKind::Statement,
-            semantic: None,
-        }],
-        attachments: Vec::new(),
-        block_ends: vec![radix_hir::HirBlockEnd {
-            id: radix_hir::HirSourceAnchorId(1),
-            span: radix_lexer::Span::default(),
-        }],
-        program_end: radix_hir::HirModuleEnd {
-            id: radix_hir::HirSourceAnchorId(0),
-            span: radix_lexer::Span::default(),
-        },
-        entry_start_anchor: None,
-        entry_explicit: false,
-        guard_si_ids: Vec::new(),
-        elige_expr_ids: Vec::new(),
-        glyph_ids: Vec::new(),
-        coalesce_each_ids: Vec::new(),
-        radical_quarta_ids: Vec::new(),
-        numeric_twin_ids: Vec::new(),
-        empty_dense_ids: Vec::new(),
-        inferred_constructor_ids: Vec::new(),
-        axis_sugar: Vec::new(),
-        discard_binding_stmts: Vec::new(),
-        destructure_bindings: Vec::new(),
-        await_assignment_bindings: Vec::new(),
-        compile_time_locals: Vec::new(),
-        ordo_enums: Vec::new(),
-        variant_paths: Vec::new(),
-        authored_types: Vec::new(),
-        tuple_label_accesses: Vec::new(),
-        template_holes: Vec::new(),
-        insere_exprs: Vec::new(),
-        scan_binder_conversions: Vec::new(),
-        range_coordinates: Vec::new(),
-        kernel_head_defs: Vec::new(),
-        reduction_preludes: Vec::new(),
-        function_modifier_bindings: Vec::new(),
-        test_hooks: Vec::new(),
-        region: None,
-    };
+    artifact.presentation.trivia.owners = vec![radix_hir::HirTriviaOwner {
+        id: radix_hir::HirSourceAnchorId(1),
+        kind: radix_hir::HirTriviaOwnerKind::Statement,
+        semantic: None,
+    }];
+    artifact.presentation.trivia.block_ends =
+        vec![radix_hir::HirBlockEnd { id: radix_hir::HirSourceAnchorId(1), span: radix_lexer::Span::default() }];
     let bytes = serialize_artifact(&artifact);
     let result = load_fhir(&bytes);
     match result {
@@ -731,47 +443,11 @@ fn hir_artifact_adversarial_end_anchor_reused_as_owner() {
 #[test]
 fn hir_artifact_adversarial_block_end_owner_without_end() {
     let mut artifact = minimal_test_artifact();
-    artifact.presentation = radix_hir::HirPresentation {
-        owners: vec![radix_hir::HirTriviaOwner {
-            id: radix_hir::HirSourceAnchorId(1),
-            kind: radix_hir::HirTriviaOwnerKind::BlockEnd,
-            semantic: None,
-        }],
-        attachments: Vec::new(),
-        block_ends: Vec::new(),
-        program_end: radix_hir::HirModuleEnd {
-            id: radix_hir::HirSourceAnchorId(0),
-            span: radix_lexer::Span::default(),
-        },
-        entry_start_anchor: None,
-        entry_explicit: false,
-        guard_si_ids: Vec::new(),
-        elige_expr_ids: Vec::new(),
-        glyph_ids: Vec::new(),
-        coalesce_each_ids: Vec::new(),
-        radical_quarta_ids: Vec::new(),
-        numeric_twin_ids: Vec::new(),
-        empty_dense_ids: Vec::new(),
-        inferred_constructor_ids: Vec::new(),
-        axis_sugar: Vec::new(),
-        discard_binding_stmts: Vec::new(),
-        destructure_bindings: Vec::new(),
-        await_assignment_bindings: Vec::new(),
-        compile_time_locals: Vec::new(),
-        ordo_enums: Vec::new(),
-        variant_paths: Vec::new(),
-        authored_types: Vec::new(),
-        tuple_label_accesses: Vec::new(),
-        template_holes: Vec::new(),
-        insere_exprs: Vec::new(),
-        scan_binder_conversions: Vec::new(),
-        range_coordinates: Vec::new(),
-        kernel_head_defs: Vec::new(),
-        reduction_preludes: Vec::new(),
-        function_modifier_bindings: Vec::new(),
-        test_hooks: Vec::new(),
-        region: None,
-    };
+    artifact.presentation.trivia.owners = vec![radix_hir::HirTriviaOwner {
+        id: radix_hir::HirSourceAnchorId(1),
+        kind: radix_hir::HirTriviaOwnerKind::BlockEnd,
+        semantic: None,
+    }];
     let bytes = serialize_artifact(&artifact);
     let result = load_fhir(&bytes);
     match result {
@@ -788,47 +464,11 @@ fn hir_artifact_adversarial_block_end_owner_without_end() {
 #[test]
 fn hir_artifact_adversarial_program_end_owner_mismatch() {
     let mut artifact = minimal_test_artifact();
-    artifact.presentation = radix_hir::HirPresentation {
-        owners: vec![radix_hir::HirTriviaOwner {
-            id: radix_hir::HirSourceAnchorId(9),
-            kind: radix_hir::HirTriviaOwnerKind::ProgramEnd,
-            semantic: None,
-        }],
-        attachments: Vec::new(),
-        block_ends: Vec::new(),
-        program_end: radix_hir::HirModuleEnd {
-            id: radix_hir::HirSourceAnchorId(0),
-            span: radix_lexer::Span::default(),
-        },
-        entry_start_anchor: None,
-        entry_explicit: false,
-        guard_si_ids: Vec::new(),
-        elige_expr_ids: Vec::new(),
-        glyph_ids: Vec::new(),
-        coalesce_each_ids: Vec::new(),
-        radical_quarta_ids: Vec::new(),
-        numeric_twin_ids: Vec::new(),
-        empty_dense_ids: Vec::new(),
-        inferred_constructor_ids: Vec::new(),
-        axis_sugar: Vec::new(),
-        discard_binding_stmts: Vec::new(),
-        destructure_bindings: Vec::new(),
-        await_assignment_bindings: Vec::new(),
-        compile_time_locals: Vec::new(),
-        ordo_enums: Vec::new(),
-        variant_paths: Vec::new(),
-        authored_types: Vec::new(),
-        tuple_label_accesses: Vec::new(),
-        template_holes: Vec::new(),
-        insere_exprs: Vec::new(),
-        scan_binder_conversions: Vec::new(),
-        range_coordinates: Vec::new(),
-        kernel_head_defs: Vec::new(),
-        reduction_preludes: Vec::new(),
-        function_modifier_bindings: Vec::new(),
-        test_hooks: Vec::new(),
-        region: None,
-    };
+    artifact.presentation.trivia.owners = vec![radix_hir::HirTriviaOwner {
+        id: radix_hir::HirSourceAnchorId(9),
+        kind: radix_hir::HirTriviaOwnerKind::ProgramEnd,
+        semantic: None,
+    }];
     let bytes = serialize_artifact(&artifact);
     let result = load_fhir(&bytes);
     match result {

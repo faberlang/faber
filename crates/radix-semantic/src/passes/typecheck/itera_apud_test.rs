@@ -138,11 +138,11 @@ functio count() → numerus {
         result.diagnostics
     );
     assert_eq!(
-        result.presentation.range_coordinates.len(),
+        result.presentation.loops.range_coordinates.len(),
         1,
         "expected one range_coordinates witness"
     );
-    let witness = result.presentation.range_coordinates[0];
+    let witness = result.presentation.loops.range_coordinates[0];
     let body = result
         .hir
         .as_ref()

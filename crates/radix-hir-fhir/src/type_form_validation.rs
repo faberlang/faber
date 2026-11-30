@@ -396,12 +396,11 @@ fn collect_type_site_registry(
     collector.inferred_constructor_ids.extend(
         artifact
             .presentation
-            .inferred_constructor_ids
-            .iter()
-            .copied(),
+            .exprs
+            .ids_with_mark(radix_hir::HirExprMarkKind::InferredConstructor),
     );
     radix_hir::visit::walk_program(&mut collector, &artifact.hir);
-    for discard in &artifact.presentation.discard_binding_stmts {
+    for discard in &artifact.presentation.bindings.discards {
         if let Some(ty) = discard.ty {
             register_type_site(
                 &mut collector.sites,

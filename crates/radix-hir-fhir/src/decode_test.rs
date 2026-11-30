@@ -41,13 +41,17 @@ fn encode_decode_round_trip_preserves_await_assignment_presentation() {
     ));
     artifact
         .presentation
-        .await_assignment_bindings
-        .push(local_def);
+        .decls
+        .mark(local_def, radix_hir::HirDefMarkKind::AwaitAssignment);
 
     let bytes = encode(&artifact).expect("encode artifact");
     let decoded = decode(&bytes).expect("decode artifact");
     assert_eq!(
-        decoded.presentation.await_assignment_bindings,
+        decoded
+            .presentation
+            .decls
+            .ids_with_mark(radix_hir::HirDefMarkKind::AwaitAssignment)
+            .collect::<Vec<_>>(),
         vec![local_def]
     );
 }

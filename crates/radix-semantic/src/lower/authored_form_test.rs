@@ -381,8 +381,8 @@ fn tuple_labels_ride_the_form_and_by_label_reads_record_their_label() {
     let read_labels: Vec<String> = fixture
         .result
         .presentation
-        .tuple_label_accesses
-        .iter()
+        .exprs
+        .tuple_label_accesses()
         .map(|access| fixture.interner.resolve(access.label).to_owned())
         .collect();
     assert_eq!(read_labels, vec!["gw".to_owned()]);

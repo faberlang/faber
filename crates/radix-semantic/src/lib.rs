@@ -1176,9 +1176,8 @@ pub fn analyze_with_cli(
         };
         let elige_ids = lowered
             .presentation
-            .elige_expr_ids
-            .iter()
-            .copied()
+            .exprs
+            .ids_with_mark(radix_hir::HirExprMarkKind::EligeExpr)
             .collect();
         if let Err(e) =
             passes::exhaustive::check(&hir, &types, &enum_variants, &elige_ids, Some(&names))
@@ -1211,6 +1210,7 @@ pub fn analyze_with_cli(
 
         let synthesized_range_coord_locals: handroll::FxHashSet<radix_hir::DefId> = lowered
             .presentation
+            .loops
             .range_coordinates
             .iter()
             .map(|witness| witness.local)
@@ -1342,43 +1342,7 @@ pub(crate) fn early_semantic_result(
 /// The zero anchor and default span are sentinels, not source boundaries; all
 /// witness/attachment collections are empty and no region is recorded.
 pub(crate) fn empty_presentation() -> HirPresentation {
-    HirPresentation {
-        owners: Vec::new(),
-        attachments: Vec::new(),
-        block_ends: Vec::new(),
-        program_end: radix_hir::HirModuleEnd {
-            id: radix_hir::HirSourceAnchorId(0),
-            span: radix_lexer::Span::default(),
-        },
-        entry_start_anchor: None,
-        entry_explicit: false,
-        guard_si_ids: Vec::new(),
-        elige_expr_ids: Vec::new(),
-        glyph_ids: Vec::new(),
-        coalesce_each_ids: Vec::new(),
-        radical_quarta_ids: Vec::new(),
-        numeric_twin_ids: Vec::new(),
-        empty_dense_ids: Vec::new(),
-        inferred_constructor_ids: Vec::new(),
-        axis_sugar: Vec::new(),
-        discard_binding_stmts: Vec::new(),
-        destructure_bindings: Vec::new(),
-        await_assignment_bindings: Vec::new(),
-        compile_time_locals: Vec::new(),
-        ordo_enums: Vec::new(),
-        variant_paths: Vec::new(),
-        authored_types: Vec::new(),
-        tuple_label_accesses: Vec::new(),
-        template_holes: Vec::new(),
-        insere_exprs: Vec::new(),
-        function_modifier_bindings: Vec::new(),
-        scan_binder_conversions: Vec::new(),
-        range_coordinates: Vec::new(),
-        kernel_head_defs: Vec::new(),
-        reduction_preludes: Vec::new(),
-        test_hooks: Vec::new(),
-        region: None,
-    }
+    HirPresentation::empty()
 }
 
 /// Collect local schemas, add imported contracts, then validate applications.

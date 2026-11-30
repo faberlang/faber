@@ -1133,28 +1133,36 @@ pub(crate) fn typecheck_with_config(
     // Lowering retains authored distinctions outside HIR. Read the ones needed by checking
     // before any rewrite, then publish normalized witnesses only after inference has settled.
     if let Some(presentation) = presentation.as_deref() {
-        checker
-            .compile_time_locals
-            .extend(presentation.compile_time_locals.iter().copied());
+        checker.compile_time_locals.extend(
+            presentation
+                .decls
+                .ids_with_mark(radix_hir::HirDefMarkKind::CompileTimeLocal),
+        );
         checker.discard_binding_types.extend(
             presentation
-                .discard_binding_stmts
+                .bindings
+                .discards
                 .iter()
                 .filter_map(|discard| discard.ty.map(|ty| (discard.expr_id, ty))),
         );
         checker.discard_binding_awaits.extend(
             presentation
-                .discard_binding_stmts
+                .bindings
+                .discards
                 .iter()
-                .filter(|discard| discard.is_await)
+                .filter(|discard| discard.is_await())
                 .map(|discard| discard.expr_id),
         );
-        checker
-            .glyph_ids
-            .extend(presentation.glyph_ids.iter().copied());
-        checker
-            .coalesce_each_ids
-            .extend(presentation.coalesce_each_ids.iter().copied());
+        checker.glyph_ids.extend(
+            presentation
+                .exprs
+                .ids_with_mark(radix_hir::HirExprMarkKind::Glyph),
+        );
+        checker.coalesce_each_ids.extend(
+            presentation
+                .exprs
+                .ids_with_mark(radix_hir::HirExprMarkKind::CoalesceEach),
+        );
         checker.collect_ordo_members(hir, presentation);
     }
     checker.check_program(hir);
@@ -1166,17 +1174,24 @@ pub(crate) fn typecheck_with_config(
     checker.discharge_tensor_edge_policy_obligations(hir);
     if let Some(presentation) = presentation {
         checker.finalize_authored_forms(presentation);
+        presentation.exprs.mark_many(
+            checker.numeric_twin_ids.drain(..),
+            radix_hir::HirExprMarkKind::NumericTwin,
+        );
+        presentation.exprs.mark_many(
+            checker.empty_dense_ids.drain(..),
+            radix_hir::HirExprMarkKind::EmptyDense,
+        );
+        presentation.exprs.mark_many(
+            checker.inferred_constructor_ids.drain(..),
+            radix_hir::HirExprMarkKind::InferredConstructor,
+        );
         presentation
-            .numeric_twin_ids
-            .append(&mut checker.numeric_twin_ids);
+            .loops
+            .axis_sugar
+            .append(&mut checker.axis_sugar);
         presentation
-            .empty_dense_ids
-            .append(&mut checker.empty_dense_ids);
-        presentation
-            .inferred_constructor_ids
-            .append(&mut checker.inferred_constructor_ids);
-        presentation.axis_sugar.append(&mut checker.axis_sugar);
-        presentation
+            .loops
             .range_coordinates
             .append(&mut checker.range_coordinates);
     }

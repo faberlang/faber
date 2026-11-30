@@ -108,8 +108,7 @@ use crate::diagnostics::DiagnosticConvert;
 use crate::diagnostics::{Diagnostic, DiagnosticArg, DiagnosticPhase, Severity, Span, locale_unknown_spec};
 use crate::hir::visit::{HirVisitor, walk_expr};
 use crate::hir::{
-    DefId, HirExpression, HirExpressionKind, HirFunction, HirItemKind, HirModule, HirModuleEnd, HirPresentation,
-    HirSourceAnchorId, LibraryRegistry,
+    DefId, HirExpression, HirExpressionKind, HirFunction, HirItemKind, HirModule, HirPresentation, LibraryRegistry,
 };
 use crate::lexer;
 use crate::lexer::Interner;
@@ -3801,40 +3800,7 @@ fn analyzed_unit_from_semantic(
 /// and a default span as placeholders; consumers must not treat them as real
 /// authored boundaries.
 fn empty_presentation() -> HirPresentation {
-    HirPresentation {
-        owners: Vec::new(),
-        attachments: Vec::new(),
-        block_ends: Vec::new(),
-        program_end: HirModuleEnd { id: HirSourceAnchorId(0), span: crate::lexer::Span::default() },
-        entry_start_anchor: None,
-        entry_explicit: false,
-        guard_si_ids: Vec::new(),
-        elige_expr_ids: Vec::new(),
-        glyph_ids: Vec::new(),
-        coalesce_each_ids: Vec::new(),
-        radical_quarta_ids: Vec::new(),
-        numeric_twin_ids: Vec::new(),
-        empty_dense_ids: Vec::new(),
-        inferred_constructor_ids: Vec::new(),
-        axis_sugar: Vec::new(),
-        discard_binding_stmts: Vec::new(),
-        destructure_bindings: Vec::new(),
-        await_assignment_bindings: Vec::new(),
-        compile_time_locals: Vec::new(),
-        ordo_enums: Vec::new(),
-        variant_paths: Vec::new(),
-        authored_types: Vec::new(),
-        tuple_label_accesses: Vec::new(),
-        template_holes: Vec::new(),
-        insere_exprs: Vec::new(),
-        scan_binder_conversions: Vec::new(),
-        range_coordinates: Vec::new(),
-        kernel_head_defs: Vec::new(),
-        reduction_preludes: Vec::new(),
-        function_modifier_bindings: Vec::new(),
-        test_hooks: Vec::new(),
-        region: None,
-    }
+    HirPresentation::empty()
 }
 
 /// Rebuild the source-stage shader summaries and contract rows carried only by HIR.

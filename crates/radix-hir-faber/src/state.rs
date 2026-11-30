@@ -22,8 +22,9 @@ use crate::trivia::TriviaIndex;
 use handroll::{FxHashMap, FxHashSet};
 use radix_codegen_shared::CodegenError;
 use radix_hir::{
-    DefId, HirAxisSugar, HirDestructureBinding, HirDiscardBinding, HirFunctionModifierKind, HirId,
-    HirOrdoMember, HirPresentation, HirRangeCoordinate, HirTemplateHoles, HirTypeForm, HirTypeSite,
+    DefId, HirAxisSugar, HirDefMark, HirDestructureBinding, HirDiscardBinding, HirExprMark,
+    HirExprPayload, HirFunctionModifierKind, HirId, HirOrdoMember, HirPresentation,
+    HirRangeCoordinate, HirTemplateHoles, HirTypeForm, HirTypeSite,
 };
 use radix_lexer::{Interner, Symbol};
 use radix_types::TypeId;
@@ -258,58 +259,56 @@ impl PresentationIndex {
     /// they cannot name a first statement.
     pub(crate) fn from_presentation(presentation: &HirPresentation, interner: &Interner) -> Self {
         let mut expr_surface = ExprSurfaceWitnesses::default();
-        for &id in &presentation.guard_si_ids {
-            expr_surface.insert_flag(id, ExprWitnessFlags::GUARD_SI);
+        for &mark in &presentation.exprs.marks {
+            let (id, flag) = match mark {
+                HirExprMark::GuardSi(id) => (id, ExprWitnessFlags::GUARD_SI),
+                HirExprMark::EligeExpr(id) => (id, ExprWitnessFlags::ELIGE_EXPR),
+                HirExprMark::Glyph(id) => (id, ExprWitnessFlags::GLYPH),
+                HirExprMark::CoalesceEach(id) => (id, ExprWitnessFlags::COALESCE_EACH),
+                HirExprMark::RadicalQuarta(id) => (id, ExprWitnessFlags::RADICAL_QUARTA),
+                HirExprMark::NumericTwin(id) => (id, ExprWitnessFlags::NUMERIC_TWIN),
+                HirExprMark::EmptyDense(id) => (id, ExprWitnessFlags::EMPTY_DENSE),
+                HirExprMark::InferredConstructor(id) => {
+                    (id, ExprWitnessFlags::INFERRED_CONSTRUCTOR)
+                }
+            };
+            expr_surface.insert_flag(id, flag);
         }
-        for &id in &presentation.elige_expr_ids {
-            expr_surface.insert_flag(id, ExprWitnessFlags::ELIGE_EXPR);
-        }
-        for &id in &presentation.glyph_ids {
-            expr_surface.insert_flag(id, ExprWitnessFlags::GLYPH);
-        }
-        for &id in &presentation.coalesce_each_ids {
-            expr_surface.insert_flag(id, ExprWitnessFlags::COALESCE_EACH);
-        }
-        for &id in &presentation.radical_quarta_ids {
-            expr_surface.insert_flag(id, ExprWitnessFlags::RADICAL_QUARTA);
-        }
-        for &id in &presentation.numeric_twin_ids {
-            expr_surface.insert_flag(id, ExprWitnessFlags::NUMERIC_TWIN);
-        }
-        for &id in &presentation.empty_dense_ids {
-            expr_surface.insert_flag(id, ExprWitnessFlags::EMPTY_DENSE);
-        }
-        for &id in &presentation.inferred_constructor_ids {
-            expr_surface.insert_flag(id, ExprWitnessFlags::INFERRED_CONSTRUCTOR);
-        }
-        for access in &presentation.tuple_label_accesses {
-            expr_surface
-                .payloads
-                .insert(access.expr_id, ExprSurfacePayload::TupleLabel(access.label));
-        }
-        for insere in &presentation.insere_exprs {
-            expr_surface
-                .payloads
-                .insert(insere.expr, ExprSurfacePayload::InserePath(insere.path));
-        }
-        for holes in &presentation.template_holes {
-            expr_surface
-                .payloads
-                .insert(holes.expr, ExprSurfacePayload::TemplateHoles(holes.clone()));
+        for payload in &presentation.exprs.payloads {
+            match payload {
+                HirExprPayload::TupleLabel(access) => {
+                    expr_surface
+                        .payloads
+                        .insert(access.expr_id, ExprSurfacePayload::TupleLabel(access.label));
+                }
+                HirExprPayload::Insere(insere) => {
+                    expr_surface
+                        .payloads
+                        .insert(insere.expr, ExprSurfacePayload::InserePath(insere.path));
+                }
+                HirExprPayload::TemplateHoles(holes) => {
+                    expr_surface
+                        .payloads
+                        .insert(holes.expr, ExprSurfacePayload::TemplateHoles(holes.clone()));
+                }
+            }
         }
 
         let loops = LoopWitnesses {
             axis_sugar: presentation
+                .loops
                 .axis_sugar
                 .iter()
                 .map(|sugar| (sugar.id, sugar.clone()))
                 .collect(),
             scan_binder_conversions: presentation
+                .loops
                 .scan_binder_conversions
                 .iter()
                 .map(|binding| (binding.expr, binding.local))
                 .collect(),
             range_coordinates: presentation
+                .loops
                 .range_coordinates
                 .iter()
                 .map(|witness| (witness.expr, *witness))
@@ -318,17 +317,20 @@ impl PresentationIndex {
 
         let bindings = BindingWitnesses {
             discards: presentation
-                .discard_binding_stmts
+                .bindings
+                .discards
                 .iter()
                 .map(|binding| (binding.expr_id, binding.clone()))
                 .collect(),
             destructures: presentation
-                .destructure_bindings
+                .bindings
+                .destructures
                 .iter()
                 .filter_map(|binding| Some((*binding.stmt_ids.first()?, binding.clone())))
                 .collect(),
             function_modifiers: presentation
-                .function_modifier_bindings
+                .bindings
+                .function_modifiers
                 .iter()
                 .map(|binding| (binding.local, binding.kind))
                 .collect(),
@@ -337,11 +339,13 @@ impl PresentationIndex {
         let mut decls = DeclWitnesses {
             def_flags: FxHashMap::default(),
             ordo_enums: presentation
+                .decls
                 .ordo_enums
                 .iter()
                 .map(|ordo| (ordo.def_id, ordo.members.clone()))
                 .collect(),
             authored_variant_spellings: presentation
+                .decls
                 .variant_paths
                 .iter()
                 .map(|path| {
@@ -355,14 +359,15 @@ impl PresentationIndex {
                 })
                 .collect(),
         };
-        for &def_id in &presentation.await_assignment_bindings {
-            decls.insert_flag(def_id, DefWitnessFlags::AWAIT_ASSIGNMENT);
-        }
-        for &def_id in &presentation.compile_time_locals {
-            decls.insert_flag(def_id, DefWitnessFlags::COMPILE_TIME_LOCAL);
-        }
-        for &def_id in &presentation.kernel_head_defs {
-            decls.insert_flag(def_id, DefWitnessFlags::KERNEL_HEAD);
+        for &mark in &presentation.decls.marks {
+            let (def_id, flag) = match mark {
+                HirDefMark::AwaitAssignment(def_id) => (def_id, DefWitnessFlags::AWAIT_ASSIGNMENT),
+                HirDefMark::CompileTimeLocal(def_id) => {
+                    (def_id, DefWitnessFlags::COMPILE_TIME_LOCAL)
+                }
+                HirDefMark::KernelHead(def_id) => (def_id, DefWitnessFlags::KERNEL_HEAD),
+            };
+            decls.insert_flag(def_id, flag);
         }
 
         let authored_type_forms = presentation

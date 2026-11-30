@@ -414,43 +414,7 @@ impl<'a> Lowerer<'a> {
             interner,
             next_id: 0,
             next_anchor_id: 0,
-            presentation: HirPresentation {
-                owners: Vec::new(),
-                attachments: Vec::new(),
-                block_ends: Vec::new(),
-                program_end: HirModuleEnd {
-                    id: HirSourceAnchorId(0),
-                    span: Span::default(),
-                },
-                entry_start_anchor: None,
-                entry_explicit: false,
-                guard_si_ids: Vec::new(),
-                elige_expr_ids: Vec::new(),
-                glyph_ids: Vec::new(),
-                coalesce_each_ids: Vec::new(),
-                radical_quarta_ids: Vec::new(),
-                numeric_twin_ids: Vec::new(),
-                empty_dense_ids: Vec::new(),
-                inferred_constructor_ids: Vec::new(),
-                axis_sugar: Vec::new(),
-                discard_binding_stmts: Vec::new(),
-                destructure_bindings: Vec::new(),
-                await_assignment_bindings: Vec::new(),
-                compile_time_locals: Vec::new(),
-                ordo_enums: Vec::new(),
-                variant_paths: Vec::new(),
-                authored_types: Vec::new(),
-                tuple_label_accesses: Vec::new(),
-                template_holes: Vec::new(),
-                insere_exprs: Vec::new(),
-                function_modifier_bindings: Vec::new(),
-                scan_binder_conversions: Vec::new(),
-                range_coordinates: Vec::new(),
-                kernel_head_defs: Vec::new(),
-                reduction_preludes: Vec::new(),
-                test_hooks: Vec::new(),
-                region: None,
-            },
+            presentation: HirPresentation::empty(),
             comma_head_coords: FxHashMap::default(),
             local_variant_path_indices: Vec::new(),
             form_frames: Vec::new(),
@@ -511,11 +475,11 @@ impl<'a> Lowerer<'a> {
             Some(crate::SymbolKind::Module) => {}
             Some(crate::SymbolKind::Enum) if path.len() == 2 => {
                 self.local_variant_path_indices
-                    .push(self.presentation.variant_paths.len());
+                    .push(self.presentation.decls.variant_paths.len());
             }
             _ => return,
         }
-        self.presentation.variant_paths.push(HirVariantPath {
+        self.presentation.decls.variant_paths.push(HirVariantPath {
             def_id,
             path: path.to_vec(),
         });
@@ -722,12 +686,8 @@ impl<'a> Lowerer<'a> {
         entry_stmt: &IncipitStmt,
     ) -> (HirBlock, Vec<HirAnnotation>, Option<Symbol>, bool) {
         let entry_trivia = Self::hir_trivia(&stmt.leading_trivia);
-        if let Some(anchor) =
-            self.register_attachment(HirTriviaOwnerKind::Entry, None, entry_trivia)
-        {
-            self.presentation.entry_start_anchor = Some(anchor);
-        }
-        self.presentation.entry_explicit = true;
+        let start_anchor = self.register_attachment(HirTriviaOwnerKind::Entry, None, entry_trivia);
+        self.presentation.trivia.entry = radix_hir::HirEntryPresentation::Explicit { start_anchor };
         let entry_annotations = self.lower_annotations(&stmt.annotations);
         let entry_args_name = entry_stmt.args.as_ref().map(|ident| ident.name);
         let entry_is_async = entry_stmt.is_async;
@@ -774,7 +734,7 @@ impl<'a> Lowerer<'a> {
     /// comment-only file) and record it in the presentation.
     fn attach_program_end(&mut self, program: &Program) {
         let program_end_id = self.next_anchor();
-        self.presentation.program_end = HirModuleEnd {
+        self.presentation.trivia.program_end = HirModuleEnd {
             id: program_end_id.clone(),
             span: program.span,
         };
@@ -848,7 +808,7 @@ impl<'a> Lowerer<'a> {
         };
         let trivia = Self::hir_trivia(&region.leading_trivia);
         let anchor = self.register_attachment(HirTriviaOwnerKind::Region, None, trivia);
-        self.presentation.region = Some(HirRegion {
+        self.presentation.trivia.region = Some(HirRegion {
             name: region.name.name,
             span: region.span,
             anchor,
@@ -884,15 +844,18 @@ impl<'a> Lowerer<'a> {
             return None;
         }
         let id = self.next_anchor();
-        self.presentation.owners.push(HirTriviaOwner {
+        self.presentation.trivia.owners.push(HirTriviaOwner {
             id: id.clone(),
             kind,
             semantic,
         });
-        self.presentation.attachments.push(HirTriviaAttachment {
-            anchor: id.clone(),
-            leading: trivia,
-        });
+        self.presentation
+            .trivia
+            .attachments
+            .push(HirTriviaAttachment {
+                anchor: id.clone(),
+                leading: trivia,
+            });
         Some(id)
     }
 
@@ -911,15 +874,18 @@ impl<'a> Lowerer<'a> {
         if trivia.is_empty() {
             return;
         }
-        self.presentation.owners.push(HirTriviaOwner {
+        self.presentation.trivia.owners.push(HirTriviaOwner {
             id: id.clone(),
             kind,
             semantic,
         });
-        self.presentation.attachments.push(HirTriviaAttachment {
-            anchor: id,
-            leading: trivia,
-        });
+        self.presentation
+            .trivia
+            .attachments
+            .push(HirTriviaAttachment {
+                anchor: id,
+                leading: trivia,
+            });
     }
 
     /// Attach one source statement's leading trivia to its first rendered HIR
@@ -988,7 +954,7 @@ impl<'a> Lowerer<'a> {
             id: id.clone(),
             span: block.span,
         };
-        self.presentation.block_ends.push(end.clone());
+        self.presentation.trivia.block_ends.push(end.clone());
         let end_trivia = Self::hir_trivia(&block.end_trivia);
         self.register_attachment_at(id, HirTriviaOwnerKind::BlockEnd, None, end_trivia);
         end
@@ -1640,7 +1606,7 @@ fn prune_mixed_local_variant_paths(
     let mut qualified: FxHashMap<radix_hir::DefId, usize> = FxHashMap::default();
     for &index in local_indices {
         *qualified
-            .entry(presentation.variant_paths[index].def_id)
+            .entry(presentation.decls.variant_paths[index].def_id)
             .or_default() += 1;
     }
     let tracked: FxHashSet<radix_hir::DefId> = qualified.keys().copied().collect();
@@ -1652,7 +1618,7 @@ fn prune_mixed_local_variant_paths(
     counter.visit_program(hir);
     let local: FxHashSet<usize> = local_indices.iter().copied().collect();
     let mut index = 0;
-    presentation.variant_paths.retain(|path| {
+    presentation.decls.variant_paths.retain(|path| {
         let keep = !local.contains(&index)
             || counter.counts.get(&path.def_id).copied().unwrap_or(0) == qualified[&path.def_id];
         index += 1;

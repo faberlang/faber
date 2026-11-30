@@ -51,10 +51,13 @@ pub fn check(
     interner: &mut Interner,
     resolver: &Resolver,
 ) -> Vec<SemanticError> {
-    if presentation.compile_time_locals.is_empty() {
+    let marked: FxHashSet<DefId> = presentation
+        .decls
+        .ids_with_mark(radix_hir::HirDefMarkKind::CompileTimeLocal)
+        .collect();
+    if marked.is_empty() {
         return Vec::new();
     }
-    let marked: FxHashSet<DefId> = presentation.compile_time_locals.iter().copied().collect();
     // Only marked module constants belong to the evaluator's dependency
     // environment; ordinary runtime stores must not become constant leaves.
     let mut scratch = HirModule {

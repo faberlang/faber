@@ -642,7 +642,8 @@ impl Lowerer<'_> {
             return;
         }
         self.presentation
-            .destructure_bindings
+            .bindings
+            .destructures
             .push(radix_hir::HirDestructureBinding {
                 stmt_ids: out.iter().map(|stmt| stmt.id).collect(),
                 hoisted,
@@ -1102,10 +1103,14 @@ impl Lowerer<'_> {
                     decl.await_form,
                     Some(radix_syntax::AwaitBindingForm::Assignment)
                 ) {
-                    self.presentation.await_assignment_bindings.push(def_id);
+                    self.presentation
+                        .decls
+                        .mark(def_id, radix_hir::HirDefMarkKind::AwaitAssignment);
                 }
                 if decl.compile_time {
-                    self.presentation.compile_time_locals.push(def_id);
+                    self.presentation
+                        .decls
+                        .mark(def_id, radix_hir::HirDefMarkKind::CompileTimeLocal);
                 }
                 if let Some(ty) = &decl.ty {
                     crate::tuple_labels::record_from_type_expr(
@@ -1181,17 +1186,20 @@ impl Lowerer<'_> {
                         false,
                     )
                 });
+                let await_form = match decl.await_form {
+                    None => radix_hir::HirDiscardAwait::Sync,
+                    Some(radix_syntax::AwaitBindingForm::Assignment) => {
+                        radix_hir::HirDiscardAwait::Assignment
+                    }
+                };
                 self.presentation
-                    .discard_binding_stmts
+                    .bindings
+                    .discards
                     .push(radix_hir::HirDiscardBinding {
                         expr_id: init.id,
                         ty,
                         mutable: decl.mutability == radix_syntax::AstMutability::Mutable,
-                        is_await: decl.is_await(),
-                        await_assignment: matches!(
-                            decl.await_form,
-                            Some(radix_syntax::AwaitBindingForm::Assignment)
-                        ),
+                        await_form,
                     });
                 HirStatementKind::Expr(init)
             }
@@ -2441,7 +2449,9 @@ impl Lowerer<'_> {
         };
         let then_block = HirBlock::simple(vec![throw_stmt], None, self.current_span);
         let guard_id = self.next_hir_id();
-        self.presentation.guard_si_ids.push(guard_id);
+        self.presentation
+            .exprs
+            .mark(guard_id, radix_hir::HirExprMarkKind::GuardSi);
         HirStatementKind::Expr(HirExpression {
             id: guard_id,
             kind: HirExpressionKind::Si {
@@ -2621,7 +2631,9 @@ impl Lowerer<'_> {
         // vocabulary (`switch`/`default` under `en`), never `discerne`/`casu _`.
         // Record the `Discerne` node's own id: a trailing `cape` wraps the
         // expression in a fresh node, but emission matches the inner id.
-        self.presentation.elige_expr_ids.push(expr.id);
+        self.presentation
+            .exprs
+            .mark(expr.id, radix_hir::HirExprMarkKind::EligeExpr);
         let expr = self.with_optional_catch(elige_stmt.catch.as_ref(), expr);
 
         HirStatementKind::Expr(expr)

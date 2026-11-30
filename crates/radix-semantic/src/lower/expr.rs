@@ -145,7 +145,10 @@ pub fn lower_expr(lowerer: &mut Lowerer, expr: &Expr) -> HirExpression {
             // An authored `π` is recorded so Faber re-emission prints the
             // glyph instead of its digits.
             if matches!(lit, Literal::MathAtom { .. }) {
-                lowerer.presentation.glyph_ids.push(id);
+                lowerer
+                    .presentation
+                    .exprs
+                    .mark(id, radix_hir::HirExprMarkKind::Glyph);
             }
             lower_literal(lowerer, lit)
         }
@@ -165,13 +168,19 @@ pub fn lower_expr(lowerer: &mut Lowerer, expr: &Expr) -> HirExpression {
         ExprKind::Binary(bin) => {
             // `coalesce each` lowers to the shared `Coalesce` node; the id records the modifier.
             if bin.op == radix_syntax::BinOp::CoalesceEach {
-                lowerer.presentation.coalesce_each_ids.push(id);
+                lowerer
+                    .presentation
+                    .exprs
+                    .mark(id, radix_hir::HirExprMarkKind::CoalesceEach);
             }
             if matches!(
                 bin.op,
                 radix_syntax::BinOp::Maximum | radix_syntax::BinOp::Minimum
             ) {
-                lowerer.presentation.glyph_ids.push(id);
+                lowerer
+                    .presentation
+                    .exprs
+                    .mark(id, radix_hir::HirExprMarkKind::Glyph);
             }
             lowerer.lower_binarius(bin)
         }
@@ -471,13 +480,12 @@ fn lower_scan(
     lowerer.body_frames.pop();
     if let Some(local) = conversion_local {
         if let radix_hir::HirStatementKind::Local(local_data) = &local.kind {
-            lowerer
-                .presentation
-                .scan_binder_conversions
-                .push(radix_hir::HirScanBinderConversion {
+            lowerer.presentation.loops.scan_binder_conversions.push(
+                radix_hir::HirScanBinderConversion {
                     expr: scan_id,
                     local: local_data.def_id,
-                });
+                },
+            );
         }
         body.statements.insert(0, local);
     }
@@ -642,6 +650,7 @@ fn lift_trailing_expression_stmt(lowerer: &mut Lowerer, body: &mut radix_hir::Hi
     let statement_owner = radix_hir::HirOwnerRef::Hir(trailing.id);
     if let Some(owner) = lowerer
         .presentation
+        .trivia
         .owners
         .iter_mut()
         .rev()
@@ -830,15 +839,21 @@ impl Lowerer<'_> {
             // The node id is recorded with the glyph ids so Faber re-emission
             // prints the authored delimiters instead of the method twin.
             radix_syntax::UnOp::Floor => {
-                self.presentation.glyph_ids.push(id);
+                self.presentation
+                    .exprs
+                    .mark(id, radix_hir::HirExprMarkKind::Glyph);
                 return self.lower_rounding_glyph("floor", operand);
             }
             radix_syntax::UnOp::Ceil => {
-                self.presentation.glyph_ids.push(id);
+                self.presentation
+                    .exprs
+                    .mark(id, radix_hir::HirExprMarkKind::Glyph);
                 return self.lower_rounding_glyph("ceiling", operand);
             }
             radix_syntax::UnOp::Nearest => {
-                self.presentation.glyph_ids.push(id);
+                self.presentation
+                    .exprs
+                    .mark(id, radix_hir::HirExprMarkKind::Glyph);
                 return self.lower_rounding_glyph("round", operand);
             }
             // The radical glyphs are sugar for the canonical method twins
@@ -847,25 +862,33 @@ impl Lowerer<'_> {
             // The node id is recorded with the glyph ids so Faber re-emission
             // prints the authored glyph instead of the method twin.
             radix_syntax::UnOp::RadicalSqrt => {
-                self.presentation.glyph_ids.push(id);
+                self.presentation
+                    .exprs
+                    .mark(id, radix_hir::HirExprMarkKind::Glyph);
                 return self.lower_radical_glyph("sqrt", operand);
             }
             // A prefix math word (`sin x`) is sugar for its method twin, like
             // the radicals: the intrinsic checker owns legality, and the id is
             // recorded so Faber re-emission prints the authored word.
             radix_syntax::UnOp::MathWord(canonical) => {
-                self.presentation.glyph_ids.push(id);
+                self.presentation
+                    .exprs
+                    .mark(id, radix_hir::HirExprMarkKind::Glyph);
                 return self.lower_radical_glyph(canonical, operand);
             }
             radix_syntax::UnOp::RadicalCbrt => {
-                self.presentation.glyph_ids.push(id);
+                self.presentation
+                    .exprs
+                    .mark(id, radix_hir::HirExprMarkKind::Glyph);
                 return self.lower_radical_glyph("cbrt", operand);
             }
             // `∜ x` is `√ √ x`: `.sqrt().sqrt()`. The outer id is recorded in
             // its own set: authored `∜ x` and authored `√ x.sqrt()` lower to
             // the same nested shape, and only the set distinguishes them.
             radix_syntax::UnOp::RadicalFourth => {
-                self.presentation.radical_quarta_ids.push(id);
+                self.presentation
+                    .exprs
+                    .mark(id, radix_hir::HirExprMarkKind::RadicalQuarta);
                 let span = operand.span;
                 let squared = HirExpression {
                     id: self.next_hir_id(),
@@ -1002,7 +1025,9 @@ impl Lowerer<'_> {
                 let (recv, name) = self.flatten_dotted_method_callee(member);
                 let name = self.canonicalize_namespace_member(&recv, name);
                 if self.interner.resolve(name) == GLYPH_TRANSPOSE_MARKER {
-                    self.presentation.glyph_ids.push(id);
+                    self.presentation
+                        .exprs
+                        .mark(id, radix_hir::HirExprMarkKind::Glyph);
                 }
                 let args = self.lower_call_args(&call.args);
                 HirExpressionKind::MethodCall(Box::new(recv), name, type_args, args, None)
@@ -1515,8 +1540,8 @@ impl Lowerer<'_> {
     fn record_template_holes(&mut self, id: radix_hir::HirId, authored: TemplateAuthored) {
         if let Some((template, labeled_actuals)) = authored {
             self.presentation
-                .template_holes
-                .push(radix_hir::HirTemplateHoles {
+                .exprs
+                .push_template_holes(radix_hir::HirTemplateHoles {
                     expr: id,
                     template,
                     labeled_actuals,
@@ -1816,8 +1841,8 @@ impl Lowerer<'_> {
                 span: member_span,
             };
             self.presentation
-                .tuple_label_accesses
-                .push(radix_hir::HirTupleLabelAccess { expr_id: id, label });
+                .exprs
+                .push_tuple_label(radix_hir::HirTupleLabelAccess { expr_id: id, label });
             return Some(HirExpressionKind::Index(
                 Box::new(object.clone()),
                 Box::new(index),

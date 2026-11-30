@@ -87,7 +87,7 @@ impl TriviaIndex {
     pub fn from_presentation(presentation: &HirPresentation) -> Self {
         let mut attachments = FxHashMap::default();
         let mut blank_before = FxHashSet::default();
-        for attachment in &presentation.attachments {
+        for attachment in &presentation.trivia.attachments {
             if has_comment(&attachment.leading) {
                 attachments.insert(attachment.anchor.clone(), attachment.leading.clone());
             } else if attachment.leading.len() >= 2 {
@@ -99,7 +99,7 @@ impl TriviaIndex {
         let mut by_union_shared_field = FxHashMap::default();
         let mut continuations = FxHashMap::default();
         let mut continuation_defs = FxHashMap::default();
-        for owner in &presentation.owners {
+        for owner in &presentation.trivia.owners {
             if owner.kind == radix_hir::HirTriviaOwnerKind::Continuation {
                 if let Some(trivia) = attachments.get(&owner.id) {
                     match &owner.semantic {
@@ -139,8 +139,8 @@ impl TriviaIndex {
             continuation_defs,
             by_def,
             by_union_shared_field,
-            entry_start_anchor: presentation.entry_start_anchor.clone(),
-            program_end_anchor: presentation.program_end.id.clone(),
+            entry_start_anchor: presentation.trivia.entry.start_anchor().cloned(),
+            program_end_anchor: presentation.trivia.program_end.id.clone(),
         }
     }
 

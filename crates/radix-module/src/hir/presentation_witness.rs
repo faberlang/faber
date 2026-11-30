@@ -143,11 +143,13 @@ impl TypeSiteRegistry {
     /// Discards without a type provide no witness and therefore contribute no registry entry.
     fn build(hir: &radix_hir::HirModule, presentation: &radix_hir::HirPresentation) -> Self {
         let mut registry = Self::default();
-        registry
-            .inferred_constructor_ids
-            .extend(presentation.inferred_constructor_ids.iter().copied());
+        registry.inferred_constructor_ids.extend(
+            presentation
+                .exprs
+                .ids_with_mark(radix_hir::HirExprMarkKind::InferredConstructor),
+        );
         radix_hir::visit::walk_program(&mut registry, hir);
-        for discard in &presentation.discard_binding_stmts {
+        for discard in &presentation.bindings.discards {
             if let Some(ty) = discard.ty {
                 register_site(
                     &mut registry.sites,

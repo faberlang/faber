@@ -144,8 +144,37 @@ fn artifact_shape_covers_nested_presentation_fields() {
         panic!("HirPresentation must be reachable from HirArtifact");
     };
     let names: Vec<&str> = fields.iter().map(|field| field.name.as_str()).collect();
-    for expected in ["radical_quarta_ids", "template_holes", "test_hooks"] {
+    for expected in [
+        "trivia",
+        "exprs",
+        "loops",
+        "bindings",
+        "decls",
+        "test_hooks",
+    ] {
         assert!(names.contains(&expected), "missing {expected} in {names:?}");
+    }
+    let Some(ContainerFormat::Struct(expr_fields)) = registry.get("HirExprPresentation") else {
+        panic!("HirExprPresentation must be reachable from HirArtifact");
+    };
+    let expr_names: Vec<&str> = expr_fields.iter().map(|f| f.name.as_str()).collect();
+    for expected in ["marks", "payloads"] {
+        assert!(
+            expr_names.contains(&expected),
+            "missing {expected} in {expr_names:?}"
+        );
+    }
+    for enum_name in [
+        "HirExprMark",
+        "HirExprPayload",
+        "HirDefMark",
+        "HirEntryPresentation",
+        "HirDiscardAwait",
+    ] {
+        assert!(
+            matches!(registry.get(enum_name), Some(ContainerFormat::Enum(_))),
+            "{enum_name} enum must be traced in wire shape"
+        );
     }
     let Some(ContainerFormat::Struct(root)) = registry.get("HirArtifact") else {
         panic!("HirArtifact must be the traced root");

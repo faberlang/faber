@@ -270,7 +270,13 @@ functio flip(matrix<f32, [2, 3]> grid) → matrix<f32, [3, 2]> {
     assert_eq!(fixture.interner.resolve(*method), "transpose");
     assert!(type_args.is_empty());
     assert!(args.is_empty());
-    assert!(fixture.result.presentation.glyph_ids.contains(&ret.id));
+    assert!(
+        fixture
+            .result
+            .presentation
+            .exprs
+            .has_mark(ret.id, radix_hir::HirExprMarkKind::Glyph)
+    );
 }
 
 #[test]

@@ -354,7 +354,7 @@ probandum "end parity" {
     counter.visit_program(&unit.hir);
     assert_eq!(
         counter.ends,
-        unit.presentation.block_ends.len(),
+        unit.presentation.trivia.block_ends.len(),
         "presentation block_ends must match blocks carrying an authored end",
     );
 }

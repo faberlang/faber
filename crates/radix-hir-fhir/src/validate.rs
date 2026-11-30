@@ -3058,7 +3058,7 @@ pub(crate) fn validate_referential_integrity(
         // when present, must resolve to an in-tree node (HirId) or a known
         // definition (DefId); a dangling back-ref is a sidecar corruption.
         let mut owner_ids: FxHashSet<u32> = FxHashSet::default();
-        for owner in &presentation.owners {
+        for owner in &presentation.trivia.owners {
             if !owner_ids.insert(owner.id.0) {
                 return Err(HirArtifactError::InvalidPresentation {
                     issue: "duplicate_owner_anchor",
@@ -3075,28 +3075,29 @@ pub(crate) fn validate_referential_integrity(
         let mut await_bindings = AwaitBindingCollector::default();
         radix_hir::visit::walk_program(&mut await_bindings, &artifact.hir);
         let mut await_assignment_defs = FxHashSet::default();
-        for def_id in &presentation.await_assignment_bindings {
-            checks.check_def(*def_id)?;
-            if !await_bindings.defs.contains(def_id) {
-                return Err(HirArtifactError::InvalidPresentation {
-                    issue: "await_assignment_binding_not_awaited",
-                    anchor: def_id.0,
-                });
+        for mark in &presentation.decls.marks {
+            let def_id = mark.def_id();
+            checks.check_def(def_id)?;
+            match mark {
+                radix_hir::HirDefMark::AwaitAssignment(_) => {
+                    if !await_bindings.defs.contains(&def_id) {
+                        return Err(HirArtifactError::InvalidPresentation {
+                            issue: "await_assignment_binding_not_awaited",
+                            anchor: def_id.0,
+                        });
+                    }
+                    if !await_assignment_defs.insert(def_id) {
+                        return Err(HirArtifactError::InvalidPresentation {
+                            issue: "duplicate_await_assignment_binding",
+                            anchor: def_id.0,
+                        });
+                    }
+                }
+                radix_hir::HirDefMark::CompileTimeLocal(_)
+                | radix_hir::HirDefMark::KernelHead(_) => {}
             }
-            if !await_assignment_defs.insert(*def_id) {
-                return Err(HirArtifactError::InvalidPresentation {
-                    issue: "duplicate_await_assignment_binding",
-                    anchor: def_id.0,
-                });
-            }
         }
-        for def_id in &presentation.compile_time_locals {
-            checks.check_def(*def_id)?;
-        }
-        for def_id in &presentation.kernel_head_defs {
-            checks.check_def(*def_id)?;
-        }
-        for binding in &presentation.function_modifier_bindings {
+        for binding in &presentation.bindings.function_modifiers {
             checks.check_def(binding.local)?;
         }
         validate_presentation_attachments(presentation, &owner_ids, checks)?;
@@ -3121,34 +3122,36 @@ pub(crate) fn validate_referential_integrity(
         )?;
         type_form_validation::validate_conversation_constructor(artifact, &check_def)?;
 
-        // Each by-label `iuncta` read annotates exactly one rewritten index
-        // node. A dangling or duplicated id is a producer defect: emission
-        // would otherwise silently keep the numeric spelling.
+        // Each by-label `iuncta` read and each template-holes record annotates at most one
+        // expression node. A dangling or duplicated id is a producer defect.
         let mut label_access_ids: FxHashSet<radix_hir::HirId> = FxHashSet::default();
-        for access in &presentation.tuple_label_accesses {
-            checks.check_symbol(access.label)?;
-            checks.check_hir(access.expr_id)?;
-            if !label_access_ids.insert(access.expr_id) {
-                return Err(HirArtifactError::InvalidPresentation {
-                    issue: "duplicate_tuple_label_access",
-                    anchor: access.expr_id.0,
-                });
-            }
-        }
-
-        // Each template application records its authored holes at most once.
         let mut template_hole_ids: FxHashSet<radix_hir::HirId> = FxHashSet::default();
-        for holes in &presentation.template_holes {
-            checks.check_symbol(holes.template)?;
-            checks.check_hir(holes.expr)?;
-            for (label, _) in &holes.labeled_actuals {
-                checks.check_symbol(*label)?;
-            }
-            if !template_hole_ids.insert(holes.expr) {
-                return Err(HirArtifactError::InvalidPresentation {
-                    issue: "duplicate_template_holes",
-                    anchor: holes.expr.0,
-                });
+        for payload in &presentation.exprs.payloads {
+            match payload {
+                radix_hir::HirExprPayload::TupleLabel(access) => {
+                    checks.check_symbol(access.label)?;
+                    checks.check_hir(access.expr_id)?;
+                    if !label_access_ids.insert(access.expr_id) {
+                        return Err(HirArtifactError::InvalidPresentation {
+                            issue: "duplicate_tuple_label_access",
+                            anchor: access.expr_id.0,
+                        });
+                    }
+                }
+                radix_hir::HirExprPayload::TemplateHoles(holes) => {
+                    checks.check_symbol(holes.template)?;
+                    checks.check_hir(holes.expr)?;
+                    for (label, _) in &holes.labeled_actuals {
+                        checks.check_symbol(*label)?;
+                    }
+                    if !template_hole_ids.insert(holes.expr) {
+                        return Err(HirArtifactError::InvalidPresentation {
+                            issue: "duplicate_template_holes",
+                            anchor: holes.expr.0,
+                        });
+                    }
+                }
+                radix_hir::HirExprPayload::Insere(_) => {}
             }
         }
 
@@ -4431,7 +4434,7 @@ fn validate_presentation_attachments(
     // Prevent reconstruction from overwriting one owner's trivia with another
     // attachment; comment text must still resolve in the same interner.
     let mut attached_anchors: FxHashSet<u32> = FxHashSet::default();
-    for attachment in &presentation.attachments {
+    for attachment in &presentation.trivia.attachments {
         if !owner_ids.contains(&attachment.anchor.0) {
             return Err(HirArtifactError::DanglingIndex {
                 kind: "HirSourceAnchorId",
@@ -4453,7 +4456,7 @@ fn validate_presentation_attachments(
     }
 
     // The entry-start anchor, when present, must name a registered owner.
-    if let Some(anchor) = presentation.entry_start_anchor.as_ref()
+    if let Some(anchor) = presentation.trivia.entry.start_anchor()
         && !owner_ids.contains(&anchor.0)
     {
         return Err(HirArtifactError::DanglingIndex {
@@ -4465,7 +4468,7 @@ fn validate_presentation_attachments(
 
     // Region text shares the artifact interner; its optional anchor shares
     // the presentation owner namespace rather than the semantic ID namespace.
-    if let Some(region) = presentation.region.as_ref() {
+    if let Some(region) = presentation.trivia.region.as_ref() {
         checks.check_symbol(region.name)?;
         for line in &region.doc {
             checks.check_symbol(*line)?;
@@ -4503,7 +4506,7 @@ fn validate_presentation_structural_ends(
     // (owners are registered only when trivia exists), so an end id absent
     // from the registry is legal.
     let mut end_ids: FxHashSet<u32> = FxHashSet::default();
-    for end in &presentation.block_ends {
+    for end in &presentation.trivia.block_ends {
         if !end_ids.insert(end.id.0) {
             return Err(HirArtifactError::InvalidPresentation {
                 issue: "duplicate_block_end_anchor",
@@ -4511,13 +4514,13 @@ fn validate_presentation_structural_ends(
             });
         }
     }
-    if !end_ids.insert(presentation.program_end.id.0) {
+    if !end_ids.insert(presentation.trivia.program_end.id.0) {
         return Err(HirArtifactError::InvalidPresentation {
             issue: "program_end_collides_with_block_end",
-            anchor: presentation.program_end.id.0,
+            anchor: presentation.trivia.program_end.id.0,
         });
     }
-    for owner in &presentation.owners {
+    for owner in &presentation.trivia.owners {
         match owner.kind {
             radix_hir::HirTriviaOwnerKind::BlockEnd => {
                 if !end_ids.contains(&owner.id.0) {
@@ -4528,14 +4531,20 @@ fn validate_presentation_structural_ends(
                 }
             }
             radix_hir::HirTriviaOwnerKind::ProgramEnd => {
-                if owner.id != presentation.program_end.id {
+                if owner.id != presentation.trivia.program_end.id {
                     return Err(HirArtifactError::InvalidPresentation {
                         issue: "program_end_owner_mismatch",
                         anchor: owner.id.0,
                     });
                 }
             }
-            _ => {
+            radix_hir::HirTriviaOwnerKind::Item
+            | radix_hir::HirTriviaOwnerKind::Statement
+            | radix_hir::HirTriviaOwnerKind::Member
+            | radix_hir::HirTriviaOwnerKind::UnionSharedField { .. }
+            | radix_hir::HirTriviaOwnerKind::Entry
+            | radix_hir::HirTriviaOwnerKind::Region
+            | radix_hir::HirTriviaOwnerKind::Continuation => {
                 if end_ids.contains(&owner.id.0) {
                     return Err(HirArtifactError::InvalidPresentation {
                         issue: "end_anchor_reused_as_owner",

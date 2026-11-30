@@ -27,10 +27,8 @@ use handroll::FxHashMap;
 use radix_codegen_shared::{CodeWriter, CodegenError};
 use radix_diagnostics::DiagnosticArg;
 use radix_hir::{DefId, HirExpressionKind};
-use radix_hir::{
-    HirItem, HirItemKind, HirModule, HirModuleEnd, HirPresentation, HirSourceAnchorId, HirTypeSite,
-};
-use radix_lexer::{Interner, Span, Symbol, TokenKind};
+use radix_hir::{HirItem, HirItemKind, HirModule, HirPresentation, HirTypeSite};
+use radix_lexer::{Interner, Symbol, TokenKind};
 use radix_types::{TypeId, TypeTable};
 use std::cell::RefCell;
 
@@ -160,45 +158,7 @@ impl<'a> FaberCodegen<'a> {
 /// authored type forms, or other syntax distinctions from HIR alone.
 #[must_use]
 pub fn empty_presentation() -> HirPresentation {
-    HirPresentation {
-        owners: Vec::new(),
-        attachments: Vec::new(),
-        block_ends: Vec::new(),
-        program_end: HirModuleEnd {
-            id: HirSourceAnchorId(0),
-            span: Span::default(),
-        },
-        entry_start_anchor: None,
-        // Bridge callers (hand-built HIR, loose artifacts) have no surface
-        // facts; the canonical default keeps the explicit `incipit` wrapper.
-        entry_explicit: true,
-        guard_si_ids: Vec::new(),
-        elige_expr_ids: Vec::new(),
-        glyph_ids: Vec::new(),
-        coalesce_each_ids: Vec::new(),
-        radical_quarta_ids: Vec::new(),
-        numeric_twin_ids: Vec::new(),
-        empty_dense_ids: Vec::new(),
-        inferred_constructor_ids: Vec::new(),
-        axis_sugar: Vec::new(),
-        discard_binding_stmts: Vec::new(),
-        destructure_bindings: Vec::new(),
-        await_assignment_bindings: Vec::new(),
-        compile_time_locals: Vec::new(),
-        ordo_enums: Vec::new(),
-        variant_paths: Vec::new(),
-        authored_types: Vec::new(),
-        tuple_label_accesses: Vec::new(),
-        template_holes: Vec::new(),
-        insere_exprs: Vec::new(),
-        function_modifier_bindings: Vec::new(),
-        scan_binder_conversions: Vec::new(),
-        range_coordinates: Vec::new(),
-        kernel_head_defs: Vec::new(),
-        reduction_preludes: Vec::new(),
-        test_hooks: Vec::new(),
-        region: None,
-    }
+    HirPresentation::empty_explicit_entry()
 }
 
 impl FaberCodegen<'_> {
@@ -407,8 +367,7 @@ impl FaberCodegen<'_> {
         // `incipit` keyword) re-emits in place. Wrapping it in an explicit
         // block changes the source form and can outlaw top-level-only
         // statements (template strings are TLA-only inside blocks).
-        let explicit_entry = presentation.entry_explicit
-            || presentation.entry_start_anchor.is_some()
+        let explicit_entry = presentation.trivia.entry.is_explicit()
             || hir.entry_is_async
             || hir.entry_args_name.is_some()
             || entry.expr.is_some()
@@ -493,7 +452,7 @@ impl FaberCodegen<'_> {
         surface: &impl KeywordSurface,
         writer: &mut CodeWriter,
     ) -> bool {
-        let Some(region) = &presentation.region else {
+        let Some(region) = &presentation.trivia.region else {
             return false;
         };
         if let Some(trivia) = region

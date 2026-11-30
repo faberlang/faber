@@ -58,11 +58,12 @@ fn awaited_name_hole_lowers_to_one_awaited_discard_and_keeps_arrow_form() {
     );
     let discard = result
         .presentation
-        .discard_binding_stmts
+        .bindings
+        .discards
         .iter()
-        .find(|discard| discard.is_await)
+        .find(|discard| discard.is_await())
         .expect("awaited discard presentation");
-    assert!(discard.await_assignment);
+    assert!(discard.is_await_assignment());
     let hir = result.hir.as_ref().expect("analyzed HIR");
     let radix_hir::HirItemKind::Function(caller) = &hir.items[1].kind else {
         panic!("expected caller function");
@@ -325,8 +326,8 @@ functio caller() fiet → textus {
     assert!(local.is_await);
     assert!(
         unit.presentation
-            .await_assignment_bindings
-            .contains(&local.def_id)
+            .decls
+            .has_mark(local.def_id, radix_hir::HirDefMarkKind::AwaitAssignment)
     );
 }
 

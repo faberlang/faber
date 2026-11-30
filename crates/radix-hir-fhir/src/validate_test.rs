@@ -1552,8 +1552,8 @@ fn dangling_tuple_label_access_fails_closed() {
     let mut artifact = authored_type_artifact();
     artifact
         .presentation
-        .tuple_label_accesses
-        .push(radix_hir::HirTupleLabelAccess {
+        .exprs
+        .push_tuple_label(radix_hir::HirTupleLabelAccess {
             expr_id: radix_hir::HirId(9_999),
             label: Symbol(1),
         });
@@ -2107,7 +2107,10 @@ fn inferred_constructor_ascription_site_is_registered() {
     // non-hole slot, so it may still fail the separate hole-slot legality
     // check; it must not fail as an unknown site.
     let mut artifact = conversio_artifact();
-    artifact.presentation.inferred_constructor_ids = vec![HirId(1)];
+    artifact
+        .presentation
+        .exprs
+        .mark(HirId(1), radix_hir::HirExprMarkKind::InferredConstructor);
     match crate::decode(&crate::encode(&artifact).expect("encode")) {
         Ok(_) => {}
         Err(crate::error::HirArtifactError::InvalidPresentation { issue, .. }) => {

@@ -31,6 +31,9 @@ pub mod failable;
 mod nodes;
 #[cfg(test)]
 mod nodes_test;
+mod presentation;
+#[cfg(test)]
+mod presentation_proof_test;
 #[cfg(test)]
 mod presentation_test;
 pub mod tails;
@@ -41,9 +44,12 @@ pub mod word_route;
 
 use handroll::{FxHashMap, FxHashSet};
 /// The HIR node model: modules, items, statements, expressions, patterns,
-/// presentation sidecars, and library import registries. The module is
-/// private; this re-export makes the crate root the node namespace.
+/// and library import registries. The module is private; this re-export makes
+/// the crate root the node namespace.
 pub use nodes::*;
+/// The serializable presentation sidecar, trivia anchors, and surface-syntax
+/// witnesses. Re-exported at the crate root beside the node vocabulary.
+pub use presentation::*;
 /// Kernel permission tier carried by HIR annotations, defined in
 /// `radix-syntax` and re-exported because device and codegen consumers read
 /// it from annotated nodes (`HirAnnotation::kernel_tier` in the node model).

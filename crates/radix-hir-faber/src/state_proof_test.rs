@@ -1,10 +1,10 @@
 use super::*;
 use radix_diagnostics::DiagnosticArg;
 use radix_hir::{
-    HirAuthoredTypeUse, HirAxisMethod, HirAxisSugar, HirModuleEnd, HirOwnerRef, HirRangeCoordinate,
-    HirSourceAnchorId, HirTypeForm, HirTypeFormHead, HirTypeSlot,
+    HirAuthoredTypeUse, HirAxisMethod, HirAxisSugar, HirDefMarkKind, HirExprMarkKind, HirOwnerRef,
+    HirRangeCoordinate, HirTypeForm, HirTypeFormHead, HirTypeSlot,
 };
-use radix_lexer::{Interner, Span};
+use radix_lexer::Interner;
 use radix_types::TypeId;
 use std::collections::{BTreeSet, VecDeque};
 
@@ -310,66 +310,68 @@ fn presentation_index_builds_all_witness_buckets_from_sidecar() {
     let mut interner = Interner::new();
     let label = interner.intern("x");
     let coord_sym = interner.intern("i");
-    let mut presentation = HirPresentation {
-        owners: Vec::new(),
-        attachments: Vec::new(),
-        block_ends: Vec::new(),
-        program_end: HirModuleEnd {
-            id: HirSourceAnchorId(0),
-            span: Span::default(),
+    let mut presentation = HirPresentation::empty_explicit_entry();
+    presentation.exprs.mark(HirId(1), HirExprMarkKind::GuardSi);
+    presentation
+        .exprs
+        .mark(HirId(2), HirExprMarkKind::EligeExpr);
+    presentation.exprs.mark(HirId(3), HirExprMarkKind::Glyph);
+    presentation
+        .exprs
+        .mark(HirId(4), HirExprMarkKind::CoalesceEach);
+    presentation
+        .exprs
+        .mark(HirId(5), HirExprMarkKind::RadicalQuarta);
+    presentation
+        .exprs
+        .mark(HirId(6), HirExprMarkKind::NumericTwin);
+    presentation
+        .exprs
+        .mark(HirId(7), HirExprMarkKind::EmptyDense);
+    presentation
+        .exprs
+        .mark(HirId(8), HirExprMarkKind::InferredConstructor);
+    presentation.loops.axis_sugar.push(HirAxisSugar {
+        id: HirId(9),
+        method: HirAxisMethod::Sum,
+        axis: 0,
+    });
+    presentation
+        .decls
+        .mark(DefId(10), HirDefMarkKind::AwaitAssignment);
+    presentation
+        .decls
+        .mark(DefId(11), HirDefMarkKind::CompileTimeLocal);
+    presentation.authored_types.push(HirAuthoredTypeUse {
+        site: HirTypeSite {
+            owner: HirOwnerRef::Hir(HirId(12)),
+            slot: HirTypeSlot::AscriptionTarget,
         },
-        entry_start_anchor: None,
-        entry_explicit: true,
-        guard_si_ids: vec![HirId(1)],
-        elige_expr_ids: vec![HirId(2)],
-        glyph_ids: vec![HirId(3)],
-        coalesce_each_ids: vec![HirId(4)],
-        radical_quarta_ids: vec![HirId(5)],
-        numeric_twin_ids: vec![HirId(6)],
-        empty_dense_ids: vec![HirId(7)],
-        inferred_constructor_ids: vec![HirId(8)],
-        axis_sugar: vec![HirAxisSugar {
-            id: HirId(9),
-            method: HirAxisMethod::Sum,
-            axis: 0,
-        }],
-        discard_binding_stmts: Vec::new(),
-        destructure_bindings: Vec::new(),
-        await_assignment_bindings: vec![DefId(10)],
-        compile_time_locals: vec![DefId(11)],
-        ordo_enums: Vec::new(),
-        variant_paths: Vec::new(),
-        authored_types: vec![HirAuthoredTypeUse {
-            site: HirTypeSite {
-                owner: HirOwnerRef::Hir(HirId(12)),
-                slot: HirTypeSlot::AscriptionTarget,
-            },
-            form: HirTypeForm {
-                ty: TypeId(0),
-                head: HirTypeFormHead::Infer,
-                args: Vec::new(),
-                label: None,
-            },
-        }],
-        tuple_label_accesses: vec![radix_hir::HirTupleLabelAccess {
+        form: HirTypeForm {
+            ty: TypeId(0),
+            head: HirTypeFormHead::Infer,
+            args: Vec::new(),
+            label: None,
+        },
+    });
+    presentation
+        .exprs
+        .push_tuple_label(radix_hir::HirTupleLabelAccess {
             expr_id: HirId(13),
             label,
-        }],
-        template_holes: Vec::new(),
-        insere_exprs: Vec::new(),
-        function_modifier_bindings: Vec::new(),
-        scan_binder_conversions: Vec::new(),
-        range_coordinates: vec![HirRangeCoordinate {
+        });
+    presentation
+        .loops
+        .range_coordinates
+        .push(HirRangeCoordinate {
             expr: HirId(14),
             stmt_id: HirId(15),
             local: DefId(16),
             name: coord_sym,
-        }],
-        kernel_head_defs: vec![DefId(17)],
-        reduction_preludes: Vec::new(),
-        test_hooks: Vec::new(),
-        region: None,
-    };
+        });
+    presentation
+        .decls
+        .mark(DefId(17), HirDefMarkKind::KernelHead);
 
     let index = PresentationIndex::from_presentation(&presentation, &interner);
     assert!(
@@ -433,7 +435,7 @@ fn presentation_index_builds_all_witness_buckets_from_sidecar() {
     assert_eq!(index.authored_type_forms.len(), 1);
 
     // Replacing with an empty presentation drops every witness cleanly.
-    presentation.guard_si_ids.clear();
+    presentation.exprs.marks.clear();
     presentation.authored_types.clear();
     let empty_like = PresentationIndex::from_presentation(&presentation, &interner);
     assert!(

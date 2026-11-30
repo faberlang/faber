@@ -66,6 +66,7 @@ fn comment_texts(trivia: &[HirTrivia], interner: &Interner) -> Vec<String> {
 
 fn attachment_trivia<'a>(presentation: &'a HirPresentation, anchor: &HirSourceAnchorId) -> &'a [HirTrivia] {
     presentation
+        .trivia
         .attachments
         .iter()
         .find(|attachment| &attachment.anchor == anchor)
@@ -76,7 +77,11 @@ fn owner_for<'a>(
     presentation: &'a HirPresentation,
     anchor: &HirSourceAnchorId,
 ) -> Option<&'a radix_module::hir::HirTriviaOwner> {
-    presentation.owners.iter().find(|owner| &owner.id == anchor)
+    presentation
+        .trivia
+        .owners
+        .iter()
+        .find(|owner| &owner.id == anchor)
 }
 
 fn function_body(hir: &HirModule) -> &HirBlock {
@@ -115,6 +120,7 @@ fn comment_before_block_statement_attaches_to_statement_owner() {
     let presentation = &lowered.presentation;
 
     let owners: Vec<_> = presentation
+        .trivia
         .owners
         .iter()
         .filter(|owner| owner.kind == HirTriviaOwnerKind::Statement)
@@ -141,6 +147,7 @@ fn comment_before_top_level_item_attaches_to_item_owner() {
     let presentation = &lowered.presentation;
 
     let owners: Vec<_> = presentation
+        .trivia
         .owners
         .iter()
         .filter(|owner| owner.kind == HirTriviaOwnerKind::Item)
@@ -172,6 +179,7 @@ fn comment_before_class_field_attaches_to_member_owner() {
     let presentation = &lowered.presentation;
 
     let owners: Vec<_> = presentation
+        .trivia
         .owners
         .iter()
         .filter(|owner| owner.kind == HirTriviaOwnerKind::Member)
@@ -197,6 +205,7 @@ fn comment_before_class_method_attaches_to_member_owner() {
     let presentation = &lowered.presentation;
 
     let owners: Vec<_> = presentation
+        .trivia
         .owners
         .iter()
         .filter(|owner| owner.kind == HirTriviaOwnerKind::Member)
@@ -222,6 +231,7 @@ fn comment_before_interface_method_attaches_to_member_owner() {
     let presentation = &lowered.presentation;
 
     let owners: Vec<_> = presentation
+        .trivia
         .owners
         .iter()
         .filter(|owner| owner.kind == HirTriviaOwnerKind::Member)
@@ -256,6 +266,7 @@ fn comment_before_explicit_entry_attaches_to_entry_owner() {
     let presentation = &lowered.presentation;
 
     let owners: Vec<_> = presentation
+        .trivia
         .owners
         .iter()
         .filter(|owner| owner.kind == HirTriviaOwnerKind::Entry)
@@ -269,7 +280,7 @@ fn comment_before_explicit_entry_attaches_to_entry_owner() {
     );
 
     // The entry-start anchor points at the entry owner.
-    assert_eq!(presentation.entry_start_anchor, Some(owner.id.clone()));
+    assert_eq!(presentation.trivia.entry.start_anchor(), Some(&owner.id));
 }
 
 // =============================================================================
@@ -287,8 +298,8 @@ fn comment_before_block_close_attaches_to_block_end_owner() {
     // both on the block and in the presentation block_ends list.
     let body = function_body(&lowered.hir);
     let end = body.end.as_ref().expect("authored block end");
-    assert_eq!(presentation.block_ends.len(), 1, "{:?}", presentation.block_ends);
-    assert_eq!(presentation.block_ends[0].id, end.id);
+    assert_eq!(presentation.trivia.block_ends.len(), 1, "{:?}", presentation.trivia.block_ends);
+    assert_eq!(presentation.trivia.block_ends[0].id, end.id);
 
     // The end's comment is attached under the BlockEnd owner.
     let end_owner = owner_for(presentation, &end.id)
@@ -307,7 +318,7 @@ fn comment_before_eof_attaches_to_program_end_owner() {
     assert!(errors.is_empty(), "lower failed: {errors:?}");
     let presentation = &lowered.presentation;
 
-    let program_end = &presentation.program_end;
+    let program_end = &presentation.trivia.program_end;
     let end_owner = owner_for(presentation, &program_end.id)
         .filter(|owner| owner.kind == HirTriviaOwnerKind::ProgramEnd)
         .expect("program-end owner");
@@ -325,7 +336,7 @@ fn comment_only_file_attaches_to_program_end_owner() {
     let presentation = &lowered.presentation;
     assert!(lowered.hir.items.is_empty());
 
-    let program_end = &presentation.program_end;
+    let program_end = &presentation.trivia.program_end;
     let end_owner = owner_for(presentation, &program_end.id)
         .filter(|owner| owner.kind == HirTriviaOwnerKind::ProgramEnd)
         .expect("program-end owner");
@@ -344,7 +355,7 @@ fn synthesized_entry_block_carries_no_structural_end() {
     assert!(errors.is_empty(), "lower failed: {errors:?}");
     let presentation = &lowered.presentation;
 
-    assert_eq!(presentation.block_ends.len(), 0, "{:?}", presentation.block_ends);
+    assert_eq!(presentation.trivia.block_ends.len(), 0, "{:?}", presentation.trivia.block_ends);
     let entry = lowered.hir.entry.as_ref().expect("implicit entry block");
     assert!(entry.end.is_none(), "synthesized entry block must not carry an authored end");
 }
@@ -419,6 +430,7 @@ fn expanded_statement_attaches_once_to_first_rendered_node() {
 
     // Exactly one attachment carries the destructure comment...
     let destructure_attachments: Vec<_> = presentation
+        .trivia
         .attachments
         .iter()
         .filter(|attachment| {
@@ -441,6 +453,7 @@ fn expanded_statement_attaches_once_to_first_rendered_node() {
     // The second rendered statement has no owner pointing at it.
     assert!(
         presentation
+            .trivia
             .owners
             .iter()
             .all(|owner| owner.semantic != Some(HirOwnerRef::Hir(second_id))),
@@ -480,6 +493,7 @@ fn partitioning_preserves_attachments() {
     let presentation = &lowered.presentation;
 
     let item_comments: Vec<Vec<String>> = presentation
+        .trivia
         .owners
         .iter()
         .filter(|owner| owner.kind == HirTriviaOwnerKind::Item)
@@ -488,6 +502,7 @@ fn partitioning_preserves_attachments() {
     assert!(item_comments.contains(&vec![" item comment".to_owned()]), "{item_comments:?}");
 
     let stmt_comments: Vec<Vec<String>> = presentation
+        .trivia
         .owners
         .iter()
         .filter(|owner| owner.kind == HirTriviaOwnerKind::Statement)
@@ -505,9 +520,10 @@ fn nested_control_flow_blocks_retain_their_end_comments() {
     let presentation = &lowered.presentation;
 
     // Function body + `si` then-block each own a structural end.
-    assert_eq!(presentation.block_ends.len(), 2, "{:?}", presentation.block_ends);
+    assert_eq!(presentation.trivia.block_ends.len(), 2, "{:?}", presentation.trivia.block_ends);
 
     let end_comments: Vec<Vec<String>> = presentation
+        .trivia
         .owners
         .iter()
         .filter(|owner| owner.kind == HirTriviaOwnerKind::BlockEnd)
@@ -530,7 +546,7 @@ fn authored_executable_blocks_carry_structural_ends() {
     assert!(errors.is_empty(), "lower failed: {errors:?}");
     let presentation = &lowered.presentation;
 
-    assert_eq!(presentation.block_ends.len(), 2, "{:?}", presentation.block_ends);
+    assert_eq!(presentation.trivia.block_ends.len(), 2, "{:?}", presentation.trivia.block_ends);
     let body = function_body(&lowered.hir);
     assert!(body.end.is_some(), "authored function body must carry an end");
 }

@@ -72,6 +72,7 @@ fn module_doc_is_the_block_directly_above_module() {
     .unwrap_or_else(|diagnostics| panic!("analyzes: {diagnostics:?}"));
     let region = analysis
         .presentation
+        .trivia
         .region
         .as_ref()
         .expect("regio recorded on the analyzed module");
@@ -96,6 +97,7 @@ fn comment_block_separated_by_blank_line_is_not_module_doc() {
     .unwrap_or_else(|diagnostics| panic!("analyzes: {diagnostics:?}"));
     let region = analysis
         .presentation
+        .trivia
         .region
         .as_ref()
         .expect("regio recorded");
@@ -112,5 +114,5 @@ fn file_without_module_has_no_module_doc_anchor() {
         AnalyzeRequest { cli_program: None, contract: crate::driver::ModuleImportContract::default() },
     )
     .unwrap_or_else(|diagnostics| panic!("analyzes: {diagnostics:?}"));
-    assert!(analysis.presentation.region.is_none());
+    assert!(analysis.presentation.trivia.region.is_none());
 }

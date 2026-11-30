@@ -38,7 +38,12 @@ fn constant_is_recorded_in_the_presentation_sidecar() {
             _ => None,
         })
         .collect();
-    let recorded = &fixture.result.presentation.compile_time_locals;
+    let recorded: Vec<_> = fixture
+        .result
+        .presentation
+        .decls
+        .ids_with_mark(radix_hir::HirDefMarkKind::CompileTimeLocal)
+        .collect();
     assert_eq!(recorded.as_slice(), &[locals[0]]);
 }
 

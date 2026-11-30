@@ -436,7 +436,7 @@ impl Lowerer<'_> {
             .map(|(kind, ident)| {
                 let def_id = self.next_def_id();
                 self.bind_local(ident.name, def_id);
-                self.presentation.function_modifier_bindings.push(
+                self.presentation.bindings.function_modifiers.push(
                     radix_hir::HirFunctionModifierBinding {
                         local: def_id,
                         kind,
@@ -508,7 +508,9 @@ impl Lowerer<'_> {
             decl.await_form,
             Some(radix_syntax::AwaitBindingForm::Assignment)
         ) {
-            self.presentation.await_assignment_bindings.push(def_id);
+            self.presentation
+                .decls
+                .mark(def_id, radix_hir::HirDefMarkKind::AwaitAssignment);
         }
         let annotations = self.lower_item_annotations(def_id, &stmt.annotations);
         let ty = decl.ty.as_ref().map(|ty| {
@@ -585,7 +587,9 @@ impl Lowerer<'_> {
         // which surface the author wrote so re-emission preserves it (the
         // kernel annotation both heads carry stays the semantic authority).
         if decl.kernel_head {
-            self.presentation.kernel_head_defs.push(def_id);
+            self.presentation
+                .decls
+                .mark(def_id, radix_hir::HirDefMarkKind::KernelHead);
         }
 
         let annotations = self.lower_item_annotations(def_id, &stmt.annotations);
@@ -988,7 +992,9 @@ impl Lowerer<'_> {
         // The authored kernel declaration head is presentation data; methods
         // carry it the same way free functions do.
         if method.kernel_head {
-            self.presentation.kernel_head_defs.push(method_def_id);
+            self.presentation
+                .decls
+                .mark(method_def_id, radix_hir::HirDefMarkKind::KernelHead);
         }
         // `ClassMember` and the nested `FuncDecl` each own trivia; merge in
         // source order so no claimed comment is dropped.
@@ -1042,6 +1048,7 @@ impl Lowerer<'_> {
             })
             .collect();
         self.presentation
+            .decls
             .ordo_enums
             .push(radix_hir::HirOrdoEnum { def_id, members });
 

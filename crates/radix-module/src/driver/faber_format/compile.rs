@@ -1574,6 +1574,7 @@ pub(crate) fn variant_path_spelling_multiset(
     interner: &crate::lexer::Interner,
 ) -> Vec<String> {
     let mut paths = presentation
+        .decls
         .variant_paths
         .iter()
         .map(|variant| {

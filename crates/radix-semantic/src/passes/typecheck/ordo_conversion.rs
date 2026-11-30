@@ -75,7 +75,7 @@ impl TypeChecker<'_> {
     /// malformed pairs. The configured typecheck wrapper starts with a fresh checker;
     /// callers reusing one must not assume this resets its entire fact table.
     pub fn collect_ordo_members(&mut self, hir: &HirModule, presentation: &HirPresentation) {
-        for ordo in &presentation.ordo_enums {
+        for ordo in &presentation.decls.ordo_enums {
             let Some(names) = hir.items.iter().find_map(|item| match &item.kind {
                 HirItemKind::Enum(enum_item) if item.def_id == ordo.def_id => Some(
                     enum_item

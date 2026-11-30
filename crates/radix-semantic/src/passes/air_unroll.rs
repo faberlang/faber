@@ -250,65 +250,7 @@ impl HirVisitor for LiveNodes {
 /// are not rewritten or replicated. Owners must be filtered before attachments, since the
 /// remaining owner anchors determine which attachments can still be resolved.
 fn forget_removed_nodes(presentation: &mut HirPresentation, removed: &LiveNodes) {
-    let gone = |id: &HirId| removed.hirs.contains(id);
-    presentation.guard_si_ids.retain(|id| !gone(id));
-    presentation.elige_expr_ids.retain(|id| !gone(id));
-    presentation.glyph_ids.retain(|id| !gone(id));
-    presentation.coalesce_each_ids.retain(|id| !gone(id));
-    presentation.radical_quarta_ids.retain(|id| !gone(id));
-    presentation.numeric_twin_ids.retain(|id| !gone(id));
-    presentation.empty_dense_ids.retain(|id| !gone(id));
-    presentation.inferred_constructor_ids.retain(|id| !gone(id));
-    presentation.axis_sugar.retain(|record| !gone(&record.id));
-    presentation
-        .discard_binding_stmts
-        .retain(|record| !gone(&record.expr_id));
-    presentation
-        .tuple_label_accesses
-        .retain(|record| !gone(&record.expr_id));
-    presentation
-        .insere_exprs
-        .retain(|record| !gone(&record.expr));
-    presentation
-        .template_holes
-        .retain(|record| !gone(&record.expr));
-    presentation
-        .destructure_bindings
-        .retain(|record| !record.stmt_ids.iter().any(gone));
-    presentation
-        .await_assignment_bindings
-        .retain(|def| !removed.defs.contains(def));
-    presentation
-        .function_modifier_bindings
-        .retain(|record| !removed.defs.contains(&record.local));
-    presentation
-        .compile_time_locals
-        .retain(|def| !removed.defs.contains(def));
-    presentation.owners.retain(|owner| match &owner.semantic {
-        Some(HirOwnerRef::Hir(id)) => !gone(id),
-        Some(HirOwnerRef::Def(id)) => !removed.defs.contains(id),
-        None => {
-            owner.kind != radix_hir::HirTriviaOwnerKind::BlockEnd
-                || !removed.block_ends.contains(&owner.id)
-        }
-    });
-    let live_anchors: FxHashSet<_> = presentation
-        .owners
-        .iter()
-        .map(|owner| owner.id.clone())
-        .collect();
-    presentation
-        .attachments
-        .retain(|attachment| live_anchors.contains(&attachment.anchor));
-    presentation
-        .block_ends
-        .retain(|end| !removed.block_ends.contains(&end.id));
-    presentation
-        .authored_types
-        .retain(|record| match &record.site.owner {
-            HirOwnerRef::Hir(id) => !gone(id),
-            HirOwnerRef::Def(id) => !removed.defs.contains(id),
-        });
+    presentation.prune_removed_nodes(&removed.hirs, &removed.defs, &removed.block_ends);
 }
 
 /// Gather function-wide admission facts once, then rewrite with a fresh expansion budget.

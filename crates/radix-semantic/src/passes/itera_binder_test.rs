@@ -1347,7 +1347,7 @@ functio grid(numerus m, numerus n) → vacuum {
 ",
     );
     assert_eq!(
-        unit.presentation.range_coordinates.len(),
+        unit.presentation.loops.range_coordinates.len(),
         2,
         "each range clause in the comma head must record a range_coordinates witness"
     );

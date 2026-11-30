@@ -10,12 +10,14 @@
 //! - structural equality is deterministic over the new data;
 //! - postcard round trips preserve the new data.
 
-use crate::nodes::{
-    DefId, HirAxisMethod, HirAxisSugar, HirBlock, HirBlockEnd, HirId, HirModuleEnd, HirOwnerRef,
-    HirPresentation, HirSourceAnchorId, HirStatement, HirStatementKind, HirTrivia,
-    HirTriviaAttachment, HirTriviaOwner, HirTriviaOwnerKind,
-};
 use crate::visit::{HirVisitor, walk_block, walk_stmt};
+use crate::{
+    DefId, HirAuthoredTypeUse, HirAxisMethod, HirAxisSugar, HirBlock, HirBlockEnd,
+    HirEntryPresentation, HirId, HirModuleEnd, HirOwnerRef, HirPresentation, HirSourceAnchorId,
+    HirStatement, HirStatementKind, HirTrivia, HirTriviaAttachment, HirTriviaOwner,
+    HirTriviaOwnerKind, HirTriviaSidecar, HirTypeForm, HirTypeFormArg, HirTypeFormHead,
+    HirTypeSite, HirTypeSlot,
+};
 use radix_lexer::{Span, Symbol};
 
 /// Half-open span helper so tests avoid raw byte literals.
@@ -61,7 +63,8 @@ fn sample_presentation() -> HirPresentation {
             }],
         },
     ];
-    HirPresentation {
+    let mut presentation = HirPresentation::empty();
+    presentation.trivia = HirTriviaSidecar {
         owners,
         attachments,
         block_ends: vec![HirBlockEnd {
@@ -72,35 +75,12 @@ fn sample_presentation() -> HirPresentation {
             id: HirSourceAnchorId(3),
             span: make_span(90),
         },
-        entry_start_anchor: Some(HirSourceAnchorId(1)),
-        entry_explicit: false,
-        guard_si_ids: Vec::new(),
-        elige_expr_ids: Vec::new(),
-        glyph_ids: Vec::new(),
-        coalesce_each_ids: Vec::new(),
-        radical_quarta_ids: Vec::new(),
-        numeric_twin_ids: Vec::new(),
-        empty_dense_ids: Vec::new(),
-        inferred_constructor_ids: Vec::new(),
-        axis_sugar: Vec::new(),
-        discard_binding_stmts: Vec::new(),
-        destructure_bindings: Vec::new(),
-        await_assignment_bindings: Vec::new(),
-        compile_time_locals: Vec::new(),
-        ordo_enums: Vec::new(),
-        variant_paths: Vec::new(),
-        authored_types: Vec::new(),
-        tuple_label_accesses: Vec::new(),
-        template_holes: Vec::new(),
-        insere_exprs: Vec::new(),
-        scan_binder_conversions: Vec::new(),
-        range_coordinates: Vec::new(),
-        kernel_head_defs: Vec::new(),
-        reduction_preludes: Vec::new(),
-        function_modifier_bindings: Vec::new(),
-        test_hooks: Vec::new(),
+        entry: HirEntryPresentation::Explicit {
+            start_anchor: Some(HirSourceAnchorId(1)),
+        },
         region: None,
-    }
+    };
+    presentation
 }
 
 /// Every authored executable block carries exactly one structural end.
@@ -288,7 +268,7 @@ fn presentation_equality_is_deterministic() {
     assert_eq!(first, second, "identical presentations must be equal");
 
     let mut changed_end = sample_presentation();
-    changed_end.program_end = HirModuleEnd {
+    changed_end.trivia.program_end = HirModuleEnd {
         id: HirSourceAnchorId(999),
         span: make_span(90),
     };
@@ -298,7 +278,7 @@ fn presentation_equality_is_deterministic() {
     );
 
     let mut reordered = sample_presentation();
-    reordered.attachments.reverse();
+    reordered.trivia.attachments.reverse();
     assert_ne!(
         first, reordered,
         "attachment order is part of structural equality"
@@ -314,25 +294,28 @@ fn postcard_round_trip_preserves_presentation_data() {
     assert_eq!(original, restored);
     // Spot-check that the trivia payload itself round-trips in order.
     assert_eq!(
-        restored.attachments[0].leading[0],
+        restored.trivia.attachments[0].leading[0],
         HirTrivia::CommentLine {
             text: Symbol(10),
             span: make_span(0),
         }
     );
     assert_eq!(
-        restored.attachments[0].leading[1],
+        restored.trivia.attachments[0].leading[1],
         HirTrivia::Newline { span: make_span(1) }
     );
-    assert_eq!(restored.block_ends[0].id, HirSourceAnchorId(2));
-    assert_eq!(restored.entry_start_anchor, Some(HirSourceAnchorId(1)));
+    assert_eq!(restored.trivia.block_ends[0].id, HirSourceAnchorId(2));
+    assert_eq!(
+        restored.trivia.entry.start_anchor(),
+        Some(&HirSourceAnchorId(1))
+    );
 }
 
 /// JSON round trips preserve the authored axis-sugar facts.
 #[test]
 fn axis_sugar_round_trips_through_json() {
     let mut original = sample_presentation();
-    original.axis_sugar.push(HirAxisSugar {
+    original.loops.axis_sugar.push(HirAxisSugar {
         id: HirId(41),
         axis: 1,
         method: HirAxisMethod::Mean,
@@ -344,9 +327,6 @@ fn axis_sugar_round_trips_through_json() {
 
 // --- authored type forms (ATF-2) ---
 
-use crate::nodes::{
-    HirAuthoredTypeUse, HirTypeForm, HirTypeFormArg, HirTypeFormHead, HirTypeSite, HirTypeSlot,
-};
 use radix_syntax::TypeFormLevel;
 use radix_types::{IndexId, TypeId};
 

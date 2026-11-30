@@ -31,7 +31,8 @@ fn owner(
 fn presentation_json_exposes_owners_attachments_and_ends() {
     let (interner, comment_symbol) = sample_interner("statement comment");
 
-    let presentation = radix_hir::HirPresentation {
+    let mut presentation = radix_hir::HirPresentation::empty();
+    presentation.trivia = radix_hir::HirTriviaSidecar {
         owners: vec![
             owner(
                 0,
@@ -59,33 +60,7 @@ fn presentation_json_exposes_owners_attachments_and_ends() {
         ],
         block_ends: vec![radix_hir::HirBlockEnd { id: radix_hir::HirSourceAnchorId(3), span: span(30, 31) }],
         program_end: radix_hir::HirModuleEnd { id: radix_hir::HirSourceAnchorId(4), span: span(60, 60) },
-        entry_start_anchor: Some(radix_hir::HirSourceAnchorId(2)),
-        entry_explicit: false,
-        guard_si_ids: Vec::new(),
-        elige_expr_ids: Vec::new(),
-        glyph_ids: Vec::new(),
-        coalesce_each_ids: Vec::new(),
-        radical_quarta_ids: Vec::new(),
-        numeric_twin_ids: Vec::new(),
-        empty_dense_ids: Vec::new(),
-        inferred_constructor_ids: Vec::new(),
-        axis_sugar: Vec::new(),
-        discard_binding_stmts: Vec::new(),
-        destructure_bindings: Vec::new(),
-        await_assignment_bindings: Vec::new(),
-        compile_time_locals: Vec::new(),
-        ordo_enums: Vec::new(),
-        variant_paths: Vec::new(),
-        authored_types: Vec::new(),
-        tuple_label_accesses: Vec::new(),
-        template_holes: Vec::new(),
-        insere_exprs: Vec::new(),
-        scan_binder_conversions: Vec::new(),
-        range_coordinates: Vec::new(),
-        kernel_head_defs: Vec::new(),
-        reduction_preludes: Vec::new(),
-        function_modifier_bindings: Vec::new(),
-        test_hooks: Vec::new(),
+        entry: radix_hir::HirEntryPresentation::Explicit { start_anchor: Some(radix_hir::HirSourceAnchorId(2)) },
         region: None,
     };
 
@@ -139,43 +114,14 @@ fn presentation_json_exposes_owners_attachments_and_ends() {
 fn presentation_json_emits_null_semantic_refs_and_null_entry_anchor() {
     let (interner, comment_symbol) = sample_interner("comment");
 
-    let presentation = radix_hir::HirPresentation {
-        owners: vec![owner(0, radix_hir::HirTriviaOwnerKind::Statement, None)],
-        attachments: vec![radix_hir::HirTriviaAttachment {
-            anchor: radix_hir::HirSourceAnchorId(0),
-            leading: vec![radix_hir::HirTrivia::CommentLine { text: comment_symbol, span: span(3, 10) }],
-        }],
-        block_ends: Vec::new(),
-        program_end: radix_hir::HirModuleEnd { id: radix_hir::HirSourceAnchorId(1), span: span(11, 11) },
-        entry_start_anchor: None,
-        entry_explicit: false,
-        guard_si_ids: Vec::new(),
-        elige_expr_ids: Vec::new(),
-        glyph_ids: Vec::new(),
-        coalesce_each_ids: Vec::new(),
-        radical_quarta_ids: Vec::new(),
-        numeric_twin_ids: Vec::new(),
-        empty_dense_ids: Vec::new(),
-        inferred_constructor_ids: Vec::new(),
-        axis_sugar: Vec::new(),
-        discard_binding_stmts: Vec::new(),
-        destructure_bindings: Vec::new(),
-        await_assignment_bindings: Vec::new(),
-        compile_time_locals: Vec::new(),
-        ordo_enums: Vec::new(),
-        variant_paths: Vec::new(),
-        authored_types: Vec::new(),
-        tuple_label_accesses: Vec::new(),
-        template_holes: Vec::new(),
-        insere_exprs: Vec::new(),
-        scan_binder_conversions: Vec::new(),
-        range_coordinates: Vec::new(),
-        kernel_head_defs: Vec::new(),
-        reduction_preludes: Vec::new(),
-        function_modifier_bindings: Vec::new(),
-        test_hooks: Vec::new(),
-        region: None,
-    };
+    let mut presentation = radix_hir::HirPresentation::empty();
+    presentation.trivia.owners = vec![owner(0, radix_hir::HirTriviaOwnerKind::Statement, None)];
+    presentation.trivia.attachments = vec![radix_hir::HirTriviaAttachment {
+        anchor: radix_hir::HirSourceAnchorId(0),
+        leading: vec![radix_hir::HirTrivia::CommentLine { text: comment_symbol, span: span(3, 10) }],
+    }];
+    presentation.trivia.program_end =
+        radix_hir::HirModuleEnd { id: radix_hir::HirSourceAnchorId(1), span: span(11, 11) };
 
     let json = presentation_json(&presentation, &interner);
 
@@ -191,43 +137,12 @@ fn presentation_json_emits_null_semantic_refs_and_null_entry_anchor() {
 fn presentation_json_escapes_comment_payloads() {
     let (interner, comment_symbol) = sample_interner("quoted \" text \\ end");
 
-    let presentation = radix_hir::HirPresentation {
-        owners: Vec::new(),
-        attachments: vec![radix_hir::HirTriviaAttachment {
-            anchor: radix_hir::HirSourceAnchorId(0),
-            leading: vec![radix_hir::HirTrivia::CommentLine { text: comment_symbol, span: span(0, 0) }],
-        }],
-        block_ends: Vec::new(),
-        program_end: radix_hir::HirModuleEnd { id: radix_hir::HirSourceAnchorId(1), span: span(0, 0) },
-        entry_start_anchor: None,
-        entry_explicit: false,
-        guard_si_ids: Vec::new(),
-        elige_expr_ids: Vec::new(),
-        glyph_ids: Vec::new(),
-        coalesce_each_ids: Vec::new(),
-        radical_quarta_ids: Vec::new(),
-        numeric_twin_ids: Vec::new(),
-        empty_dense_ids: Vec::new(),
-        inferred_constructor_ids: Vec::new(),
-        axis_sugar: Vec::new(),
-        discard_binding_stmts: Vec::new(),
-        destructure_bindings: Vec::new(),
-        await_assignment_bindings: Vec::new(),
-        compile_time_locals: Vec::new(),
-        ordo_enums: Vec::new(),
-        variant_paths: Vec::new(),
-        authored_types: Vec::new(),
-        tuple_label_accesses: Vec::new(),
-        template_holes: Vec::new(),
-        insere_exprs: Vec::new(),
-        scan_binder_conversions: Vec::new(),
-        range_coordinates: Vec::new(),
-        kernel_head_defs: Vec::new(),
-        reduction_preludes: Vec::new(),
-        function_modifier_bindings: Vec::new(),
-        test_hooks: Vec::new(),
-        region: None,
-    };
+    let mut presentation = radix_hir::HirPresentation::empty();
+    presentation.trivia.attachments = vec![radix_hir::HirTriviaAttachment {
+        anchor: radix_hir::HirSourceAnchorId(0),
+        leading: vec![radix_hir::HirTrivia::CommentLine { text: comment_symbol, span: span(0, 0) }],
+    }];
+    presentation.trivia.program_end = radix_hir::HirModuleEnd { id: radix_hir::HirSourceAnchorId(1), span: span(0, 0) };
 
     let json = presentation_json(&presentation, &interner);
 

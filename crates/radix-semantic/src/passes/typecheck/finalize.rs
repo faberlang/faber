@@ -69,7 +69,7 @@ impl TypeChecker<'_> {
         for authored in &mut presentation.authored_types {
             self.canonicalize_form(&mut authored.form);
         }
-        for discard in &mut presentation.discard_binding_stmts {
+        for discard in &mut presentation.bindings.discards {
             self.resolve_optional_type(&mut discard.ty);
         }
     }

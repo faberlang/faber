@@ -834,7 +834,7 @@ impl super::FaberCodegen<'_> {
                 // Authored discard binding (`sit T ? ← expr` or `sit T ? ↢ future`):
                 // lowering drops the declaration, so presentation facts restore it.
                 if let Some(discard) = self.presentation.bindings.discards.get(&expr.id) {
-                    let keyword = match (discard.is_await, discard.mutable) {
+                    let keyword = match (discard.is_await(), discard.mutable) {
                         (true, false) => surface.contextual_keyword("sit"),
                         (true, true) => surface.contextual_keyword("varia"),
                         (false, false) if discard.ty.is_some() => surface.contextual_keyword("sit"),
@@ -852,7 +852,11 @@ impl super::FaberCodegen<'_> {
                         writer.write(&rendered);
                         writer.write(" ");
                     }
-                    writer.write(if discard.is_await { "? ↢ " } else { "? ← " });
+                    writer.write(if discard.is_await() {
+                        "? ↢ "
+                    } else {
+                        "? ← "
+                    });
                     self.write_expr(expr, names, surface, writer);
                     writer.newline();
                     return;

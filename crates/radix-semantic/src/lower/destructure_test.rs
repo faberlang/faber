@@ -170,7 +170,7 @@ fn place_subject_is_not_hoisted_and_call_subject_is() {
     let unit = test_support::analyze_ok_la(&format!(
         "{PAR}incipit {{\n    sit _ xs ← [1, 2]\n    sit [a, b] ← xs\n    sit [c, d] ← par()\n    nota a + b + c + d\n}}\n"
     ));
-    let facts = &unit.presentation.destructure_bindings;
+    let facts = &unit.presentation.bindings.destructures;
     assert_eq!(facts.len(), 2);
     assert!(!facts[0].hoisted);
     assert_eq!(facts[0].stmt_ids.len(), 2);
@@ -354,12 +354,18 @@ fn guard_desugars_requirit_and_reice_to_opposite_if_conditions() {
         })
         .collect();
     assert_eq!(si_exprs.len(), 2);
-    assert_eq!(unit.presentation.guard_si_ids.len(), 2);
-    assert!(
-        si_exprs
-            .iter()
-            .all(|expr| unit.presentation.guard_si_ids.contains(&expr.id))
+    assert_eq!(
+        unit.presentation
+            .exprs
+            .ids_with_mark(radix_hir::HirExprMarkKind::GuardSi)
+            .count(),
+        2
     );
+    assert!(si_exprs.iter().all(|expr| {
+        unit.presentation
+            .exprs
+            .has_mark(expr.id, radix_hir::HirExprMarkKind::GuardSi)
+    }));
     let not_count = si_exprs
         .iter()
         .filter(|expr| {

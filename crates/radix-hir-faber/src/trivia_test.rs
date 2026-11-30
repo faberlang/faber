@@ -17,7 +17,7 @@
 use crate::surface::TypeBindingKind;
 use crate::{FaberCodegen, KeywordSurface};
 use radix_hir::{
-    DefId, HirAnnotation, HirBlock, HirBlockEnd, HirDiscardBinding, HirExpression,
+    DefId, HirAnnotation, HirBlock, HirBlockEnd, HirDiscardAwait, HirDiscardBinding, HirExpression,
     HirExpressionKind, HirFunction, HirId, HirItem, HirItemKind, HirLiteral, HirModule,
     HirModuleEnd, HirOwnerRef, HirPresentation, HirSourceAnchorId, HirStatement, HirStatementKind,
     HirTrivia, HirTriviaAttachment, HirTriviaOwner, HirTriviaOwnerKind,
@@ -123,43 +123,12 @@ fn attachment(id: u32, leading: Vec<HirTrivia>) -> HirTriviaAttachment {
 
 /// Empty presentation with a structural program end at anchor 999.
 fn empty_presentation() -> HirPresentation {
-    HirPresentation {
-        owners: Vec::new(),
-        attachments: Vec::new(),
-        block_ends: Vec::new(),
-        program_end: HirModuleEnd {
-            id: anchor(999),
-            span: span(),
-        },
-        entry_start_anchor: None,
-        entry_explicit: false,
-        guard_si_ids: Vec::new(),
-        elige_expr_ids: Vec::new(),
-        glyph_ids: Vec::new(),
-        coalesce_each_ids: Vec::new(),
-        radical_quarta_ids: Vec::new(),
-        numeric_twin_ids: Vec::new(),
-        empty_dense_ids: Vec::new(),
-        inferred_constructor_ids: Vec::new(),
-        axis_sugar: Vec::new(),
-        discard_binding_stmts: Vec::new(),
-        destructure_bindings: Vec::new(),
-        await_assignment_bindings: Vec::new(),
-        compile_time_locals: Vec::new(),
-        ordo_enums: Vec::new(),
-        variant_paths: Vec::new(),
-        authored_types: Vec::new(),
-        tuple_label_accesses: Vec::new(),
-        template_holes: Vec::new(),
-        insere_exprs: Vec::new(),
-        scan_binder_conversions: Vec::new(),
-        range_coordinates: Vec::new(),
-        kernel_head_defs: Vec::new(),
-        reduction_preludes: Vec::new(),
-        function_modifier_bindings: Vec::new(),
-        test_hooks: Vec::new(),
-        region: None,
-    }
+    let mut presentation = HirPresentation::empty();
+    presentation.trivia.program_end = HirModuleEnd {
+        id: anchor(999),
+        span: span(),
+    };
+    presentation
 }
 
 fn literal_int(id: u32, value: u64) -> HirExpression {
@@ -266,12 +235,11 @@ fn emits_awaited_name_hole_with_its_await_arrow() {
         )),
     );
     let mut presentation = empty_presentation();
-    presentation.discard_binding_stmts.push(HirDiscardBinding {
+    presentation.bindings.discards.push(HirDiscardBinding {
         expr_id: HirId(10),
         ty: Some(ty),
         mutable: false,
-        is_await: true,
-        await_assignment: true,
+        await_form: HirDiscardAwait::Assignment,
     });
     let output = FaberCodegen::new(&types, &interner)
         .generate(&hir, &presentation, &TestSurface)
@@ -288,12 +256,13 @@ fn emits_lifted_statement_trivia_before_block_tail() {
     let mut interner = Interner::new();
     let body = HirBlock::simple(Vec::new(), Some(Box::new(literal_int(10, 1))), span());
     let mut presentation = crate::empty_presentation();
-    presentation.owners.push(owner(
+    presentation.trivia.owners.push(owner(
         1,
         HirTriviaOwnerKind::Statement,
         Some(HirOwnerRef::Hir(HirId(10))),
     ));
     presentation
+        .trivia
         .attachments
         .push(attachment(1, comment_run(&mut interner, " tail comment")));
     assert!(
@@ -337,50 +306,16 @@ fn emits_trivia_before_annotation_sequence() {
         )],
         None,
     );
-    let presentation = HirPresentation {
-        owners: vec![owner(
-            1,
-            HirTriviaOwnerKind::Item,
-            Some(HirOwnerRef::Hir(HirId(100))),
-        )],
-        attachments: vec![attachment(
-            1,
-            comment_run(&mut interner, " before annotation"),
-        )],
-        block_ends: Vec::new(),
-        program_end: HirModuleEnd {
-            id: anchor(999),
-            span: span(),
-        },
-        entry_start_anchor: None,
-        entry_explicit: false,
-        guard_si_ids: Vec::new(),
-        elige_expr_ids: Vec::new(),
-        glyph_ids: Vec::new(),
-        coalesce_each_ids: Vec::new(),
-        radical_quarta_ids: Vec::new(),
-        numeric_twin_ids: Vec::new(),
-        empty_dense_ids: Vec::new(),
-        inferred_constructor_ids: Vec::new(),
-        axis_sugar: Vec::new(),
-        discard_binding_stmts: Vec::new(),
-        destructure_bindings: Vec::new(),
-        await_assignment_bindings: Vec::new(),
-        compile_time_locals: Vec::new(),
-        ordo_enums: Vec::new(),
-        variant_paths: Vec::new(),
-        authored_types: Vec::new(),
-        tuple_label_accesses: Vec::new(),
-        template_holes: Vec::new(),
-        insere_exprs: Vec::new(),
-        scan_binder_conversions: Vec::new(),
-        range_coordinates: Vec::new(),
-        kernel_head_defs: Vec::new(),
-        reduction_preludes: Vec::new(),
-        function_modifier_bindings: Vec::new(),
-        test_hooks: Vec::new(),
-        region: None,
-    };
+    let mut presentation = empty_presentation();
+    presentation.trivia.owners = vec![owner(
+        1,
+        HirTriviaOwnerKind::Item,
+        Some(HirOwnerRef::Hir(HirId(100))),
+    )];
+    presentation.trivia.attachments = vec![attachment(
+        1,
+        comment_run(&mut interner, " before annotation"),
+    )];
 
     let code = render(&hir, &presentation, &interner);
     assert!(
@@ -526,70 +461,36 @@ fn boundary_newline_normalization_does_not_manufacture_blank_lines() {
         )],
         None,
     );
-    let presentation = HirPresentation {
-        owners: vec![
-            owner(
-                1,
-                HirTriviaOwnerKind::Statement,
-                Some(HirOwnerRef::Hir(HirId(1))),
-            ),
-            owner(
-                2,
-                HirTriviaOwnerKind::Statement,
-                Some(HirOwnerRef::Hir(HirId(2))),
-            ),
-        ],
-        // First statement: boundary newline + comment (no blank line).
-        // Second statement: boundary newline + one intentional blank line + comment.
-        attachments: vec![
-            attachment(
-                1,
-                vec![newline(), comment(&mut interner, " first"), newline()],
-            ),
-            attachment(
-                2,
-                vec![
-                    newline(),
-                    newline(),
-                    comment(&mut interner, " second"),
-                    newline(),
-                ],
-            ),
-        ],
-        block_ends: Vec::new(),
-        program_end: HirModuleEnd {
-            id: anchor(999),
-            span: span(),
-        },
-        entry_start_anchor: None,
-        entry_explicit: false,
-        guard_si_ids: Vec::new(),
-        elige_expr_ids: Vec::new(),
-        glyph_ids: Vec::new(),
-        coalesce_each_ids: Vec::new(),
-        radical_quarta_ids: Vec::new(),
-        numeric_twin_ids: Vec::new(),
-        empty_dense_ids: Vec::new(),
-        inferred_constructor_ids: Vec::new(),
-        axis_sugar: Vec::new(),
-        discard_binding_stmts: Vec::new(),
-        destructure_bindings: Vec::new(),
-        await_assignment_bindings: Vec::new(),
-        compile_time_locals: Vec::new(),
-        ordo_enums: Vec::new(),
-        variant_paths: Vec::new(),
-        authored_types: Vec::new(),
-        tuple_label_accesses: Vec::new(),
-        template_holes: Vec::new(),
-        insere_exprs: Vec::new(),
-        scan_binder_conversions: Vec::new(),
-        range_coordinates: Vec::new(),
-        kernel_head_defs: Vec::new(),
-        reduction_preludes: Vec::new(),
-        function_modifier_bindings: Vec::new(),
-        test_hooks: Vec::new(),
-        region: None,
-    };
+    let mut presentation = empty_presentation();
+    presentation.trivia.owners = vec![
+        owner(
+            1,
+            HirTriviaOwnerKind::Statement,
+            Some(HirOwnerRef::Hir(HirId(1))),
+        ),
+        owner(
+            2,
+            HirTriviaOwnerKind::Statement,
+            Some(HirOwnerRef::Hir(HirId(2))),
+        ),
+    ];
+    // First statement: boundary newline + comment (no blank line).
+    // Second statement: boundary newline + one intentional blank line + comment.
+    presentation.trivia.attachments = vec![
+        attachment(
+            1,
+            vec![newline(), comment(&mut interner, " first"), newline()],
+        ),
+        attachment(
+            2,
+            vec![
+                newline(),
+                newline(),
+                comment(&mut interner, " second"),
+                newline(),
+            ],
+        ),
+    ];
 
     let code = render(&hir, &presentation, &interner);
     assert!(
@@ -638,20 +539,18 @@ fn authored_blank_line_between_statements_survives_as_exactly_one() {
             )
         })
         .collect();
-    let presentation = HirPresentation {
-        owners,
-        attachments: vec![
-            // Blank line right after the opening brace: dropped.
-            attachment(1, vec![newline(), newline()]),
-            // Plain line break: stays tight.
-            attachment(2, vec![newline()]),
-            // One blank line: kept.
-            attachment(3, vec![newline(), newline()]),
-            // Three blank lines: still exactly one.
-            attachment(4, vec![newline(), newline(), newline(), newline()]),
-        ],
-        ..empty_presentation()
-    };
+    let mut presentation = empty_presentation();
+    presentation.trivia.owners = owners;
+    presentation.trivia.attachments = vec![
+        // Blank line right after the opening brace: dropped.
+        attachment(1, vec![newline(), newline()]),
+        // Plain line break: stays tight.
+        attachment(2, vec![newline()]),
+        // One blank line: kept.
+        attachment(3, vec![newline(), newline()]),
+        // Three blank lines: still exactly one.
+        attachment(4, vec![newline(), newline(), newline(), newline()]),
+    ];
 
     let code = render(&hir, &presentation, &interner);
     assert!(
@@ -684,47 +583,13 @@ fn file_start_trivia_keeps_no_leading_blank_lines() {
     );
     // Two leading newlines (frontmatter gap) then a comment.
     let leading = vec![newline(), newline(), comment(&mut interner, " file head")];
-    let presentation = HirPresentation {
-        owners: vec![owner(
-            5,
-            HirTriviaOwnerKind::Item,
-            Some(HirOwnerRef::Hir(HirId(100))),
-        )],
-        attachments: vec![attachment(5, leading)],
-        block_ends: Vec::new(),
-        program_end: HirModuleEnd {
-            id: anchor(999),
-            span: span(),
-        },
-        entry_start_anchor: None,
-        entry_explicit: false,
-        guard_si_ids: Vec::new(),
-        elige_expr_ids: Vec::new(),
-        glyph_ids: Vec::new(),
-        coalesce_each_ids: Vec::new(),
-        radical_quarta_ids: Vec::new(),
-        numeric_twin_ids: Vec::new(),
-        empty_dense_ids: Vec::new(),
-        inferred_constructor_ids: Vec::new(),
-        axis_sugar: Vec::new(),
-        discard_binding_stmts: Vec::new(),
-        destructure_bindings: Vec::new(),
-        await_assignment_bindings: Vec::new(),
-        compile_time_locals: Vec::new(),
-        ordo_enums: Vec::new(),
-        variant_paths: Vec::new(),
-        authored_types: Vec::new(),
-        tuple_label_accesses: Vec::new(),
-        template_holes: Vec::new(),
-        insere_exprs: Vec::new(),
-        scan_binder_conversions: Vec::new(),
-        range_coordinates: Vec::new(),
-        kernel_head_defs: Vec::new(),
-        reduction_preludes: Vec::new(),
-        function_modifier_bindings: Vec::new(),
-        test_hooks: Vec::new(),
-        region: None,
-    };
+    let mut presentation = empty_presentation();
+    presentation.trivia.owners = vec![owner(
+        5,
+        HirTriviaOwnerKind::Item,
+        Some(HirOwnerRef::Hir(HirId(100))),
+    )];
+    presentation.trivia.attachments = vec![attachment(5, leading)];
 
     let code = render(&hir, &presentation, &interner);
     assert!(
@@ -752,56 +617,23 @@ fn rendering_is_deterministic() {
         )],
         None,
     );
-    let presentation = HirPresentation {
-        owners: vec![
-            owner(
-                1,
-                HirTriviaOwnerKind::Statement,
-                Some(HirOwnerRef::Hir(HirId(1))),
-            ),
-            owner(20, HirTriviaOwnerKind::BlockEnd, None),
-        ],
-        attachments: vec![
-            attachment(1, comment_run(&mut interner, " statement comment")),
-            attachment(20, comment_run(&mut interner, " block end comment")),
-        ],
-        block_ends: vec![HirBlockEnd {
-            id: anchor(20),
-            span: span(),
-        }],
-        program_end: HirModuleEnd {
-            id: anchor(999),
-            span: span(),
-        },
-        entry_start_anchor: None,
-        entry_explicit: false,
-        guard_si_ids: Vec::new(),
-        elige_expr_ids: Vec::new(),
-        glyph_ids: Vec::new(),
-        coalesce_each_ids: Vec::new(),
-        radical_quarta_ids: Vec::new(),
-        numeric_twin_ids: Vec::new(),
-        empty_dense_ids: Vec::new(),
-        inferred_constructor_ids: Vec::new(),
-        axis_sugar: Vec::new(),
-        discard_binding_stmts: Vec::new(),
-        destructure_bindings: Vec::new(),
-        await_assignment_bindings: Vec::new(),
-        compile_time_locals: Vec::new(),
-        ordo_enums: Vec::new(),
-        variant_paths: Vec::new(),
-        authored_types: Vec::new(),
-        tuple_label_accesses: Vec::new(),
-        template_holes: Vec::new(),
-        insere_exprs: Vec::new(),
-        scan_binder_conversions: Vec::new(),
-        range_coordinates: Vec::new(),
-        kernel_head_defs: Vec::new(),
-        reduction_preludes: Vec::new(),
-        function_modifier_bindings: Vec::new(),
-        test_hooks: Vec::new(),
-        region: None,
-    };
+    let mut presentation = empty_presentation();
+    presentation.trivia.owners = vec![
+        owner(
+            1,
+            HirTriviaOwnerKind::Statement,
+            Some(HirOwnerRef::Hir(HirId(1))),
+        ),
+        owner(20, HirTriviaOwnerKind::BlockEnd, None),
+    ];
+    presentation.trivia.attachments = vec![
+        attachment(1, comment_run(&mut interner, " statement comment")),
+        attachment(20, comment_run(&mut interner, " block end comment")),
+    ];
+    presentation.trivia.block_ends = vec![HirBlockEnd {
+        id: anchor(20),
+        span: span(),
+    }];
 
     let first = render(&hir, &presentation, &interner);
     let second = render(&hir, &presentation, &interner);

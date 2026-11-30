@@ -108,7 +108,7 @@ impl Lowerer<'_> {
             );
             return HirExpressionKind::Error;
         }
-        self.presentation.insere_exprs.push(HirInsere {
+        self.presentation.exprs.push_insere(HirInsere {
             expr: id,
             path: insere.path,
         });

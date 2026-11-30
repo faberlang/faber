@@ -65,9 +65,7 @@ mod evaluation {
     };
     use crate::semantic::{self, SemanticError, SemanticErrorKind};
     use radix_hir::visit::{HirVisitor, HirVisitorMut, walk_expr, walk_local_mut, walk_stmt};
-    use radix_hir::{
-        DefId, HirBlock, HirExpression, HirId, HirItemKind, HirLocal, HirOwnerRef, HirSourceAnchorId, HirStatement,
-    };
+    use radix_hir::{DefId, HirBlock, HirExpression, HirId, HirItemKind, HirLocal, HirSourceAnchorId, HirStatement};
     use radix_lexer::{Span, Symbol};
     use radix_mir_values::Value;
 
@@ -393,86 +391,10 @@ mod evaluation {
         // The authored body left the live HIR: drop presentation and
         // resolution records its dead Defs/Hirs/anchors own, or FHIR
         // validation dangles on them at load.
+        // Module constants retain their authored body for Faber re-emission; range origin travels with each node.
         let dead = DeadNodes::of(&authored);
         unit.presentation
-            .guard_si_ids
-            .retain(|id| !dead.hirs.contains(id));
-        // Module constants retain their authored body for Faber re-emission; range origin travels with each node.
-        unit.presentation
-            .elige_expr_ids
-            .retain(|id| !dead.hirs.contains(id));
-        unit.presentation
-            .glyph_ids
-            .retain(|id| !dead.hirs.contains(id));
-        unit.presentation
-            .coalesce_each_ids
-            .retain(|id| !dead.hirs.contains(id));
-        unit.presentation
-            .radical_quarta_ids
-            .retain(|id| !dead.hirs.contains(id));
-        unit.presentation
-            .numeric_twin_ids
-            .retain(|id| !dead.hirs.contains(id));
-        unit.presentation
-            .empty_dense_ids
-            .retain(|id| !dead.hirs.contains(id));
-        unit.presentation
-            .inferred_constructor_ids
-            .retain(|id| !dead.hirs.contains(id));
-        unit.presentation
-            .axis_sugar
-            .retain(|record| !dead.hirs.contains(&record.id));
-        unit.presentation
-            .discard_binding_stmts
-            .retain(|record| !dead.hirs.contains(&record.expr_id));
-        unit.presentation
-            .tuple_label_accesses
-            .retain(|record| !dead.hirs.contains(&record.expr_id));
-        unit.presentation
-            .insere_exprs
-            .retain(|record| !dead.hirs.contains(&record.expr));
-        unit.presentation
-            .template_holes
-            .retain(|record| !dead.hirs.contains(&record.expr));
-        unit.presentation
-            .destructure_bindings
-            .retain(|record| !record.stmt_ids.iter().any(|id| dead.hirs.contains(id)));
-        unit.presentation
-            .await_assignment_bindings
-            .retain(|def| !dead.defs.contains(def));
-        unit.presentation
-            .function_modifier_bindings
-            .retain(|record| !dead.defs.contains(&record.local));
-        unit.presentation
-            .owners
-            .retain(|owner| match &owner.semantic {
-                Some(HirOwnerRef::Hir(id)) => !dead.hirs.contains(id),
-                Some(HirOwnerRef::Def(id)) => !dead.defs.contains(id),
-                None => owner.kind != radix_hir::HirTriviaOwnerKind::BlockEnd || !dead.block_ends.contains(&owner.id),
-            });
-        // Remove attachments only after owner pruning: an attachment can outlive its HIR
-        // node only when it still has a live presentation anchor.
-        let live_anchors: handroll::FxHashSet<_> = unit
-            .presentation
-            .owners
-            .iter()
-            .map(|owner| owner.id.clone())
-            .collect();
-        unit.presentation
-            .attachments
-            .retain(|attachment| live_anchors.contains(&attachment.anchor));
-        unit.presentation
-            .block_ends
-            .retain(|end| !dead.block_ends.contains(&end.id));
-        unit.presentation
-            .authored_types
-            .retain(|record| match &record.site.owner {
-                HirOwnerRef::Hir(id) => !dead.hirs.contains(id),
-                HirOwnerRef::Def(id) => !dead.defs.contains(id),
-            });
-        unit.presentation
-            .compile_time_locals
-            .retain(|def_id| !dead.defs.contains(def_id));
+            .prune_removed_nodes(&dead.hirs, &dead.defs, &dead.block_ends);
         // Resolved-use facts recorded for the same body name locals that just
         // left the live HIR; a stale record fails `check_def` at FHIR load.
         let uses: Vec<semantic::ResolvedUse> = unit
