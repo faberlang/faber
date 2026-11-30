@@ -105,7 +105,7 @@ fn run_client() → void {
         panic "na2: sse.parse: §"(err)
     }
 
-    assert events.length() ≥ 2
+    assert events.length() ≽ 2
     mut int seen ← 0
 
     for from events let event {
@@ -114,7 +114,7 @@ fn run_client() → void {
         }
     }
 
-    assert seen ≥ 2
+    assert seen ≽ 2
 
     let string ws_url ← "wss://127.0.0.1:§/ws"(port)
     let websocket.Socket sock ← websocket.connect_tls(ws_url, "ca.pem")

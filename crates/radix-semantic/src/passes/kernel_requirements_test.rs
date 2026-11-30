@@ -1002,7 +1002,7 @@ fn row_argmax<size P, size M>(tensor<f32, [P]> rows, tensor<f32, [P, M]> src, mu
 fn gather<size P, size M>(tensor<f32, [P]> rows, tensor<f32, [P, M]> src, tensor<i32, [P]> indices, mut tensor<f32, [P]> out) → void {
     for from rows at [p] thread lane let e {
         let i32 k ← indices[[p]]
-        if k ≥ 0 and k ≺ M {
+        if k ≽ 0 and k ≺ M {
             out[[p]] ← src[[p, k]]
         }
     }
@@ -1733,7 +1733,7 @@ main {}
 
 #[test]
 fn remainder_accepts_a_positive_variable_divisor_but_not_a_possible_zero() {
-    for (guard, admitted) in [("d ≻ 0", true), ("d ≥ 0", false)] {
+    for (guard, admitted) in [("d ≻ 0", true), ("d ≽ 0", false)] {
         let fixture = analyze_en(&format!(
             r"
 @ kernel
@@ -2377,7 +2377,7 @@ fn size_name_read_in_a_kernel_is_an_i32_extent_not_a_wide_integer() {
 fn edges<size H, size W>(tensor<f32, [H, W]> src, mut tensor<f32, [H, W]> dst) → void {
     for from src at [i, j] thread lane let c {
         mut f32 r ← c
-        if j ≥ W - 2 then r ← r + 1000.0
+        if j ≽ W - 2 then r ← r + 1000.0
         if i ≡ H - 1 then r ← r + 10.0
         let i32 q ← (j * 3) ⊓ (W - 2)
         dst[[i, j]] ← r + (q ↦ f32) + (W ↦ f32)
@@ -2824,7 +2824,7 @@ fn invariant_across_inner_loop<size N>(
         if k ≺ 0 {
             k ← 0
         }
-        if k ≥ 10 {
+        if k ≽ 10 {
             k ← 9
         }
         mut f32 acc ← 0.0

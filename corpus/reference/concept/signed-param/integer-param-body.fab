@@ -18,7 +18,7 @@ locale = "en"
 #   • `I op I` is `I`: + - * / % and the bitwise and shift operators
 #   • arithmetic is exact in the ether; the store into `I` applies the width,
 #     so (100 + 100) / 2 over i8 is 100 even though 200 does not fit i8
-#   • comparisons against a constant are not stores: `a ≤ 960` is fine at i8
+#   • comparisons against a constant are not stores: `a ≼ 960` is fine at i8
 #   • methods, `↦` conversions and `for range 0 ‥ n` work on `I` and `U`
 #
 # Common mistakes:
@@ -37,7 +37,7 @@ fn mix<signed I>(I a, I b) → I {
 }
 
 fn small<signed I>(I a) → bool {
-    return a ≤ 960
+    return a ≼ 960
 }
 
 fn sum_to<unsigned U>(U n) → U {

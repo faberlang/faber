@@ -300,7 +300,7 @@ note = "crates/radix-semantic/src/passes/typecheck/itera_apud_test.rs"
 [[cells]]
 id = "itera.reject.rank2-no-apud"
 family = "itera"
-cell = "REJECT: rank ≥ 2 without apud"
+cell = "REJECT: rank ≽ 2 without apud"
 status = "unit-proven"
 note = "crates/radix-semantic/src/passes/typecheck/itera_apud_test.rs"
 

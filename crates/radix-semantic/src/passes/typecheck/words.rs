@@ -3,7 +3,7 @@
 //! Covers:
 //! - Admitted whole-value equality (`≡`, `≢`) and word-wise bitwise ops (`∧`, `∨`, `⊻`, `¬`).
 //! - Refused numeric arithmetic (`+`, `-`, `*`, `/`, `%`, `÷`, unary `-`),
-//!   implicit ordering (`≺`, `≤`, `≻`, `≥`), and cross-word shifts (`⇐`, `⇒`).
+//!   implicit ordering (`≺`, `≼`, `≻`, `≽`), and cross-word shifts (`⇐`, `⇒`).
 //! - Explicit conversions (`↦`) per `#2559` (amended `#2553`).
 
 use super::TypeChecker;

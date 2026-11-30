@@ -12,7 +12,7 @@ describe "n2 leaves" {
         time.sleep(0)
         let int before ← time.monotonic()
         let int after ← time.monotonic()
-        assert after ≥ before
+        assert after ≽ before
     }
 
     test "seeded random_int is deterministic" {

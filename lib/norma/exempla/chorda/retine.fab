@@ -12,7 +12,7 @@ locale = "en"
 # chorda/retenta — predicate and interval cord filtering
 #
 # Filter ≠ clamp: retention walks scalars; it does not snap a whole cord to an interval endpoint.
-# Scalar ordering (Seam B): `c ≥ 'a'` inside `retenta` and native interval bodies.
+# Scalar ordering (Seam B): `c ≽ 'a'` inside `retenta` and native interval bodies.
 
 import from "norma:chorda" let chorda
 
@@ -20,7 +20,7 @@ main {
     let string slug ← chorda.keep_between("hello7!", "a", "z")
     assert slug ≡ "hello"
 
-    let string letters ← chorda.keep_if("hello7!", string c ∴ c ≥ 'a' and c ≤ 'z')
+    let string letters ← chorda.keep_if("hello7!", string c ∴ c ≽ 'a' and c ≼ 'z')
     assert letters ≡ slug
 
     let string digits ← chorda.keep_if("id42x", string c ∴ (((c ≡ "0" or c ≡ "1") or c ≡ "2") or c ≡ "3") or c ≡ "4")

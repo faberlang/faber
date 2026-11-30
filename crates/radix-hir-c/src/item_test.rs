@@ -44,7 +44,7 @@ fn a_future_value_is_not_confused_with_an_awaited_result() {
 #[test]
 fn a_function_only_it_calls_is_marked_unused() {
     let code = emitted(
-        "fn down(int n) → int {\n    if n ≤ 0 {\n        return 0\n    }\n    return down(n - 1)\n}",
+        "fn down(int n) → int {\n    if n ≼ 0 {\n        return 0\n    }\n    return down(n - 1)\n}",
     );
     assert!(
         code.contains("static __attribute__((unused)) int64_t f_down(int64_t);\n"),

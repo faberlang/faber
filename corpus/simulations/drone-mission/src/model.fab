@@ -166,7 +166,7 @@ fn ocv(float soc_in) → float {
         let float v0 ← data.OCV_VOLTS[i]
         let float v1 ← data.OCV_VOLTS[i + 1]
 
-        if soc ≤ s1 then return v0 + (v1 - v0) * ((soc - s0) / (s1 - s0))
+        if soc ≼ s1 then return v0 + (v1 - v0) * ((soc - s0) / (s1 - s0))
     }
 
     return data.OCV_VOLTS[7]
@@ -194,7 +194,7 @@ fn rotor_load(data.Aircraft ac, Pack d, Phase ph, float rho, float weight, float
     let float vh ← (t_r / (2.0 * rho * d.area)).sqrt()
     let float vi ← induced_velocity(vh, v_air, ph.vc)
 
-    if ph.vc + vi ≤ 0.0 {
+    if ph.vc + vi ≼ 0.0 {
         throw "vortex_ring"
     }
 
@@ -246,11 +246,11 @@ fn run_phases(data.Aircraft ac, data.Mission m, Pack d, list<Phase> phases, floa
             throw "step_limit"
         }
 
-        let bool final ← s.q ≤ ph.rate * dt_s
+        let bool final ← s.q ≼ ph.rate * dt_s
         let float dt ← final ✓ s.q / ph.rate ✗ dt_s
         let float mass ← d.base_kg + payload * ph.carry
         let float voc ← ac.ns * ocv(s.soc)
-        let bool failed ← s.t ≥ fail_at
+        let bool failed ← s.t ≽ fail_at
         let float h_abs ← m.site_alt_m + s.alt
         let float rho ← air_density(h_abs, m.temp_c, m.site_alt_m)
         mut float thrust ← 0.0
@@ -279,7 +279,7 @@ fn run_phases(data.Aircraft ac, data.Mission m, Pack d, list<Phase> phases, floa
         st.observe(ph.ground, failed, margin, cur)
         s.soc ← s.soc - cur * dt / (3600.0 * d.cap_ah)
 
-        if s.soc ≤ 0.0 {
+        if s.soc ≼ 0.0 {
             throw "pack_empty"
         }
 
@@ -311,7 +311,7 @@ fn fly(data.Aircraft ac, data.Mission m, float payload, float dist, float ∪ no
 fn failure_rule(data.Aircraft ac, data.Mission m, float payload, float dist) → RuleResult {
     do {
         let Stats f ← fly(ac, m, payload, dist, data.FAIL_T_S, false)
-        return RuleResult { name = "margin_fail", ok = f.min_margin_fail ≥ data.RULE_MARGIN_FAIL, why = "margin after failure " + num(f.min_margin_fail) + " < " + num(data.RULE_MARGIN_FAIL) }
+        return RuleResult { name = "margin_fail", ok = f.min_margin_fail ≽ data.RULE_MARGIN_FAIL, why = "margin after failure " + num(f.min_margin_fail) + " < " + num(data.RULE_MARGIN_FAIL) }
     }
     catch err {
         return RuleResult { name = "margin_fail", ok = false, why = "motor-out flight: " + err }
@@ -322,7 +322,7 @@ fn failure_rule(data.Aircraft ac, data.Mission m, float payload, float dist) →
 fn nominal_rules(data.Aircraft ac, data.Mission m, float payload, float dist) → list<RuleResult> ⇥ string {
     let Pack d ← make_pack(ac)
     let Stats a ← fly(ac, m, payload, dist, null, false)
-    return [RuleResult { name = "tw_takeoff", ok = a.takeoff_margin ≥ data.RULE_TW_TAKEOFF, why = "takeoff T/W " + num(a.takeoff_margin) + " < " + num(data.RULE_TW_TAKEOFF) }, RuleResult { name = "current_cont", ok = a.max_current ≤ d.i_limit, why = "peak current " + num(a.max_current) + " A > " + num(d.i_limit) }, RuleResult { name = "reserve_soc", ok = a.final_soc ≥ data.RULE_RESERVE_SOC, why = "landing SoC " + num(a.final_soc) + " < " + num(data.RULE_RESERVE_SOC) }, failure_rule(ac, m, payload, dist)]
+    return [RuleResult { name = "tw_takeoff", ok = a.takeoff_margin ≽ data.RULE_TW_TAKEOFF, why = "takeoff T/W " + num(a.takeoff_margin) + " < " + num(data.RULE_TW_TAKEOFF) }, RuleResult { name = "current_cont", ok = a.max_current ≼ d.i_limit, why = "peak current " + num(a.max_current) + " A > " + num(d.i_limit) }, RuleResult { name = "reserve_soc", ok = a.final_soc ≽ data.RULE_RESERVE_SOC, why = "landing SoC " + num(a.final_soc) + " < " + num(data.RULE_RESERVE_SOC) }, failure_rule(ac, m, payload, dist)]
 }
 
 # Run the rules. A failed flight fails its rule with the reason; a failed

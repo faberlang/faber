@@ -10,7 +10,7 @@ kernel only_mask<size C>(tensor<u8, [C]> colour, tensor<i16, [C]> ca, tensor<i16
         let i32 occ ← ca[y] + cb[y]
         let i32 like ← ca[y] ↦ i32
 
-        if cv ≡ 1 and (occ ≡ 0 or like * den ≥ num * occ) {
+        if cv ≡ 1 and (occ ≡ 0 or like * den ≽ num * occ) {
             {
                 mask[y] ← 1
             }

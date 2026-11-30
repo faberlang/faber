@@ -138,7 +138,7 @@ fn random_int(args: &[Arg]) -> Result<Reply, LeafError> {
     let min = expect_int(ROUTE, args, 0, "min")?;
     let max = expect_int(ROUTE, args, 1, "max")?;
     if min > max {
-        return Err(LeafError::invalid_argument(ROUTE, "min must be ≤ max"));
+        return Err(LeafError::invalid_argument(ROUTE, "min must be ≼ max"));
     }
     Ok(Reply::Int(with_rng(|rng| rng.gen_i64_inclusive(min, max))))
 }

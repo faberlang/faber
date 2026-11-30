@@ -17,12 +17,12 @@ importa ex "./fluxus"
 @ operandus { typus = numerus, binding = campus_mt }
 @ operandus { typus = numerus, binding = initium }
 incipit argumenta args {
-    adfirma args.particulae ≥ 1 et args.particulae ≤ 4096
+    adfirma args.particulae ≽ 1 et args.particulae ≼ 4096
     adfirma args.craticula ≡ 17 aut args.craticula ≡ 33 aut args.craticula ≡ 65 aut args.craticula ≡ 129
-    adfirma args.dt_micro ≥ 1000 et args.dt_micro ≤ 100000
-    adfirma args.gradus ≥ 1 et args.gradus ≤ 200000
-    adfirma args.campus_mt ≥ 100 et args.campus_mt ≤ 20000
-    adfirma args.initium ≥ 0 et args.initium + args.particulae ≤ 4294967296
+    adfirma args.dt_micro ≽ 1000 et args.dt_micro ≼ 100000
+    adfirma args.gradus ≽ 1 et args.gradus ≼ 200000
+    adfirma args.campus_mt ≽ 100 et args.campus_mt ≼ 20000
+    adfirma args.initium ≽ 0 et args.initium + args.particulae ≼ 4294967296
     sit magnitudo N ← args.particulae
     sit magnitudo G ← args.craticula
     sit f64 massa ← 6.6446573450e-27

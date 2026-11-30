@@ -51,7 +51,7 @@ main {
     # secus ergo pairs else with a single consequent
     let _ aetas ← 25
 
-    if aetas ≥ 18 {
+    if aetas ≽ 18 {
         print "adultus"
     }
     else {
@@ -61,7 +61,7 @@ main {
     # Two-way one-liner (85 < 90 → "non A")
     let _ puncta ← 85
 
-    if puncta ≥ 90 {
+    if puncta ≽ 90 {
         print "A"
     }
     else {

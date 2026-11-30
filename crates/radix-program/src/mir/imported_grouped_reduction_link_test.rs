@@ -17,7 +17,7 @@ const REDUCE_MODULE: &str = r#"+++
 locale = "en"
 +++
 kernel standing(f32 h) → f32 {
-    if h ≤ 0.0 then return 0.0
+    if h ≼ 0.0 then return 0.0
     return h
 }
 

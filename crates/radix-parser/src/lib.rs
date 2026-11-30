@@ -906,7 +906,7 @@ impl Parser {
         self.sync_non_trivia_cursor();
     }
 
-    /// Align `non_trivia_cursor` to the first non-trivia index ≥ `pos`.
+    /// Align `non_trivia_cursor` to the first non-trivia index ≽ `pos`.
     fn sync_non_trivia_cursor(&mut self) {
         self.non_trivia_cursor = self.non_trivia_indices.partition_point(|&i| i < self.pos);
     }
@@ -2293,6 +2293,10 @@ mod dot_glyph_retired_test;
 #[cfg(test)]
 #[path = "neq_glyph_retired_test.rs"]
 mod neq_glyph_retired_test;
+
+#[cfg(test)]
+#[path = "ordering_glyph_retired_test.rs"]
+mod ordering_glyph_retired_test;
 
 #[cfg(test)]
 #[path = "regex_literal_test.rs"]

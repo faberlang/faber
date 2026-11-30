@@ -86,7 +86,7 @@ functio blocum(lista<textus> lineae, numerus initium, numerus desideratus, textu
     varia numerus index ← initium
 
     dum valores.longitudo() ≺ desideratus {
-        si index ≥ lineae.longitudo() {
+        si index ≽ lineae.longitudo() {
             iace "truncated GEQDSK while reading §"(nomen)
         }
 
@@ -132,11 +132,11 @@ functio blocum(lista<textus> lineae, numerus initium, numerus desideratus, textu
 
 functio duplicata_prope(f64 prior, f64 duplicatum) → bivalens {
     sit f64 toleratio ← 1e-12.maximus(1e-9 * prior.abs().maximus(duplicatum.abs()))
-    redde (prior - duplicatum).abs() ≤ toleratio
+    redde (prior - duplicatum).abs() ≼ toleratio
 }
 
 functio valida_dimensiones(f64 rdim, f64 zdim) → vacuum ⇥ textus {
-    si rdim ≤ 0.0 aut zdim ≤ 0.0 {
+    si rdim ≼ 0.0 aut zdim ≼ 0.0 {
         iace "grid dimensions must be positive"
     }
 }
@@ -144,11 +144,11 @@ functio valida_dimensiones(f64 rdim, f64 zdim) → vacuum ⇥ textus {
 functio valida_r(f64 rdim, f64 rcentr, f64 rleft, f64 rmaxis) → vacuum ⇥ textus {
     sit f64 rright ← rleft + rdim
 
-    si rleft ≤ 0.0 aut non finitus(rright) aut rright ≤ rleft {
+    si rleft ≼ 0.0 aut non finitus(rright) aut rright ≼ rleft {
         iace "grid R domain must remain positive"
     }
 
-    si rcentr ≤ 0.0 aut rmaxis ≤ 0.0 {
+    si rcentr ≼ 0.0 aut rmaxis ≼ 0.0 {
         iace "R center and magnetic-axis coordinates must be positive"
     }
 }
@@ -157,7 +157,7 @@ functio valida_z(f64 zdim, f64 zmid) → vacuum ⇥ textus {
     sit f64 zbottom ← zmid - zdim / 2.0
     sit f64 ztop ← zmid + zdim / 2.0
 
-    si non finitus(zbottom) aut non finitus(ztop) aut ztop ≤ zbottom {
+    si non finitus(zbottom) aut non finitus(ztop) aut ztop ≼ zbottom {
         iace "invalid Z grid domain"
     }
 }
@@ -220,7 +220,7 @@ functio legit_caput(lista<textus> lineae) → Caput ⇥ textus {
 }
 
 functio legit_numeros(lista<textus> lineae, numerus index) → Numeri ⇥ textus {
-    si index ≥ lineae.longitudo() {
+    si index ≽ lineae.longitudo() {
         iace "truncated GEQDSK while reading boundary and wall counts"
     }
 

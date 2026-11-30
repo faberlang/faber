@@ -588,7 +588,7 @@ fn port_of(string hostport, string scheme) → int ∪ none {
         mut int i ← 1
         mut bool closed ← false
 
-        while i ≥ 0 and i ≺ hostport.length() {
+        while i ≽ 0 and i ≺ hostport.length() {
             if hostport.slice(i, i + 1) ≡ "]" {
                 closed ← true
                 i ← i + 1
@@ -611,7 +611,7 @@ fn port_of(string hostport, string scheme) → int ∪ none {
 
         for exclusive hostport.length() let i {
             if hostport.slice(i, i + 1) ≡ ":" {
-                if colon ≥ 0 then return null
+                if colon ≽ 0 then return null
 
                 colon ← i
             }

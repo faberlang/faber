@@ -8,7 +8,7 @@ locale = "en"
 kernel cella(f32 q) → i32 {
     mut i32 i ← 0
 
-    while i ≺ 31 and ((i + 1) ↦ f32) ≤ q {
+    while i ≺ 31 and ((i + 1) ↦ f32) ≼ q {
         i ← i + 1
     }
 
@@ -90,7 +90,7 @@ kernel integra<size N>(tensor<f32, [N]> semina, tensor<f32, [N, 6]> initia, tens
         mut i32 gradus ← 0
         mut i32 samples ← 0
 
-        while gradus ≤ summa_graduum {
+        while gradus ≼ summa_graduum {
             let f32 radius ← (x * x + y * y).sqrt()
             let f32 br ← pars_campi(tabula, x, y, z, analyticus, 0)
             let f32 bp ← pars_campi(tabula, x, y, z, analyticus, 1)

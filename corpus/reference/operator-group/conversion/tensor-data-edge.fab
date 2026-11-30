@@ -58,7 +58,7 @@ fn leU32(list<b8> buf, int off) → int {
 fn powerTwo(int n) → float {
     mut float result ← 1.0
 
-    if n ≥ 0 {
+    if n ≽ 0 {
         mut int i ← 0
 
         while i ≺ n {

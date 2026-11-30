@@ -24,7 +24,7 @@ fn distance_on_torus(int a, int b, int extent) → int {
 }
 
 fn acceptable(f32 value) → bool {
-    return value ≥ -0.0000001 and value ≺ ∞ and value ≻ -∞
+    return value ≽ -0.0000001 and value ≺ ∞ and value ≻ -∞
 }
 
 fn initialize<size R, size C>(i32 case_id, i32 center_seed_cells, i32 corner_seed_cells, mut tensor<f32, [R, C]> u, mut tensor<f32, [R, C]> v) → void {
@@ -39,8 +39,8 @@ fn initialize<size R, size C>(i32 case_id, i32 center_seed_cells, i32 corner_see
             elif case_id ≢ 2 {
                 let int center_row ← R / 2
                 let int center_col ← C / 2
-                let bool center_seed ← distance_on_torus(row, center_row, R) ≤ center_seed_cells and distance_on_torus(col, center_col, C) ≤ center_seed_cells
-                let bool edge_seed ← distance_on_torus(row, 0, R) ≤ corner_seed_cells and distance_on_torus(col, 0, C) ≤ corner_seed_cells
+                let bool center_seed ← distance_on_torus(row, center_row, R) ≼ center_seed_cells and distance_on_torus(col, center_col, C) ≼ center_seed_cells
+                let bool edge_seed ← distance_on_torus(row, 0, R) ≼ corner_seed_cells and distance_on_torus(col, 0, C) ≼ corner_seed_cells
 
                 if center_seed or edge_seed {
                     u0 ← 0.5
@@ -235,7 +235,7 @@ main args args {
         panic "steps must be between 0 and 1000"
     }
 
-    if not (dt ≻ 0.0 and dt ≤ 0.25) {
+    if not (dt ≻ 0.0 and dt ≼ 0.25) {
         panic "dt must be finite, positive, and no greater than 0.25"
     }
 

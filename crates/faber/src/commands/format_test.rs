@@ -133,7 +133,7 @@ fn format_canonical_path_preserves_hello_world_comments() {
     assert!(formatted.contains("print \"Salve, Munde!\""));
 }
 
-/// Comparison is the glyph set `≺ ≻ ≤ ≥`; the glyphs round-trip through the
+/// Comparison is the glyph set `≺ ≻ ≼ ≽`; the glyphs round-trip through the
 /// canonical format unchanged.
 #[test]
 fn canonical_format_keeps_comparison_glyphs() {
@@ -148,7 +148,7 @@ class Proba {
     mut float x
     mut float y
     fn compara(float other) → bool {
-        return self.x ≺ other and self.x ≻ other and self.x ≤ other and self.x ≥ other
+        return self.x ≺ other and self.x ≻ other and self.x ≼ other and self.x ≽ other
     }
 }
 "#;
@@ -157,8 +157,8 @@ class Proba {
     let _ = fs::remove_dir_all(&dir);
     assert!(formatted.contains("self.x ≺ other"), "{formatted}");
     assert!(formatted.contains("self.x ≻ other"), "{formatted}");
-    assert!(formatted.contains("self.x ≤ other"), "{formatted}");
-    assert!(formatted.contains("self.x ≥ other"), "{formatted}");
+    assert!(formatted.contains("self.x ≼ other"), "{formatted}");
+    assert!(formatted.contains("self.x ≽ other"), "{formatted}");
 }
 
 /// ASCII `<`/`>` as comparison is a retired spelling (PARSE030): the canonical

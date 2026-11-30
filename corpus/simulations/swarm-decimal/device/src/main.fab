@@ -11,7 +11,7 @@ locale = "en"
 # Every number is a d64. Each `let`/`mut`/field/element assignment below is a
 # STORE (rounded half-even to scale 8 once, trapping outside the i64 range); the
 # stores are exactly the points of the README table. Expressions are never
-# rounded per operation, and comparisons (`dx*dx + dy*dy + dz*dz ≤ R2`) have no
+# rounded per operation, and comparisons (`dx*dx + dy*dy + dz*dz ≼ R2`) have no
 # slot, so they never round. The program prints marked sections from one run:
 #
 #   == hashes      "tick sha256" for ticks 0..TICKS   (reference/golden/hashes.txt)
@@ -315,7 +315,7 @@ fn below(wrapping<u64> h, int n) → int {
 #   * ids ascend with the index inside a kind, so the "lower id" tie-break compares indices;
 #   * the RNG draw is `unit_k`: u32 ids and tick, a `wrapping<u64>` seed constant, and the
 #     exact store `(r ↦ d64) * 0.00000001 - 1.0` for `from_raw(r - 10^8)`;
-#   * `aim_k` returns the scale `s` (0 when |d|² ≤ 0, which makes the vector 0, as the host's
+#   * `aim_k` returns the scale `s` (0 when |d|² ≼ 0, which makes the vector 0, as the host's
 #     early return does); the caller stores `d_i * s` itself;
 #   * the state and the claim leave in one i32 (`state * 65536 + claim + 1`): a lane may store
 #     once per output tensor, and a Metal kernel has 31 buffer slots.
@@ -411,7 +411,7 @@ kernel rsqrt_k(d64 x0) → d64 {
     mut d64 x ← x0
     mut wrapping<i32> k ← WZERO
 
-    while x ≥ K_ONE {
+    while x ≽ K_ONE {
         x ← x * QUARTER
         k ← k + 1
     }
@@ -444,13 +444,13 @@ kernel rsqrt_k(d64 x0) → d64 {
 kernel aim_k(d64 dx, d64 dy, d64 dz, d64 speed) → d64 {
     let d64 d2 ← dx * dx + dy * dy + dz * dz
 
-    if d2 ≤ K_ZERO then return 0.0
+    if d2 ≼ K_ZERO then return 0.0
 
     let d64 s ← speed * rsqrt_k(d2)
     return s
 }
 
-# cell index along one axis: min(floor(p / 10), n - 1) for p ≥ 0 and 0 below 10, as the
+# cell index along one axis: min(floor(p / 10), n - 1) for p ≽ 0 and 0 below 10, as the
 # count of cell edges 10, 20, ... not above p (a pure expression: no counter, so its range is provable)
 kernel axis20_k(d64 p) → i32 {
     if p ≺ K_E1 then return 0
@@ -548,16 +548,16 @@ kernel decide_prey<size NP, size NQ, size NF>(u32 tick, tensor<u32, [NP]> pid, t
                     let i32 c ← (cz * 20 + cy) * 20 + cx
 
                     for range starts[[1, c]] ‥ starts[[1, c + 1]] let s {
-                        if s ≥ 0 and s ≺ NQ {
+                        if s ≽ 0 and s ≺ NQ {
                             let i32 j ← gqi[[s]]
 
-                            if j ≥ 0 and j ≺ NQ {
+                            if j ≽ 0 and j ≺ NQ {
                                 let wrapping<i32> jw ← j ↦ wrapping<i32>
                                 let d64 dx ← x - Qk[[0, j]]
                                 let d64 dy ← y - Qk[[1, j]]
                                 let d64 dz ← z - Qk[[2, j]]
 
-                                if dx * dx + dy * dy + dz * dz ≤ R_FLEE2 {
+                                if dx * dx + dy * dy + dz * dz ≼ R_FLEE2 {
                                     if bj ≡ NONE {
                                         bj ← jw
                                         bx ← dx
@@ -613,16 +613,16 @@ kernel decide_prey<size NP, size NQ, size NF>(u32 tick, tensor<u32, [NP]> pid, t
                         let i32 c ← (cz * 20 + cy) * 20 + cx
 
                         for range starts[[2, c]] ‥ starts[[2, c + 1]] let s {
-                            if s ≥ 0 and s ≺ NF {
+                            if s ≽ 0 and s ≺ NF {
                                 let i32 j ← gfi[[s]]
 
-                                if j ≥ 0 and j ≺ NF {
+                                if j ≽ 0 and j ≺ NF {
                                     let wrapping<i32> jw ← j ↦ wrapping<i32>
                                     let d64 dx ← Fk[[0, j]] - x
                                     let d64 dy ← Fk[[1, j]] - y
                                     let d64 dz ← Fk[[2, j]] - z
 
-                                    if Fk[[3, j]] ≥ BITE and dx * dx + dy * dy + dz * dz ≤ R_FOOD2 {
+                                    if Fk[[3, j]] ≽ BITE and dx * dx + dy * dy + dz * dz ≼ R_FOOD2 {
                                         if fj ≡ NONE {
                                             fj ← jw
                                             fx ← dx
@@ -647,7 +647,7 @@ kernel decide_prey<size NP, size NQ, size NF>(u32 tick, tensor<u32, [NP]> pid, t
                 }
             }
 
-            if fj ≢ NONE and fx * fx + fy * fy + fz * fz ≤ R_GRAZE2 {
+            if fj ≢ NONE and fx * fx + fy * fy + fz * fz ≼ R_GRAZE2 {
                 st ← S_GRAZE
                 cl ← fj ↦ i32
             }
@@ -678,15 +678,15 @@ kernel decide_prey<size NP, size NQ, size NF>(u32 tick, tensor<u32, [NP]> pid, t
                         let i32 c ← (cz * 20 + cy) * 20 + cx
 
                         for range starts[[0, c]] ‥ starts[[0, c + 1]] let s {
-                            if s ≥ 0 and s ≺ NP {
+                            if s ≽ 0 and s ≺ NP {
                                 let i32 j ← gpi[[s]]
 
-                                if j ≥ 0 and j ≺ NP {
+                                if j ≽ 0 and j ≺ NP {
                                     let d64 dx ← x - Pk[[0, j]]
                                     let d64 dy ← y - Pk[[1, j]]
                                     let d64 dz ← z - Pk[[2, j]]
 
-                                    if j ≢ i and dx * dx + dy * dy + dz * dz ≤ R_FLOCK2 {
+                                    if j ≢ i and dx * dx + dy * dy + dz * dz ≼ R_FLOCK2 {
                                         n ← n + 1
                                         sx ← sx + Pk[[0, j]]
                                         sy ← sy + Pk[[1, j]]
@@ -695,7 +695,7 @@ kernel decide_prey<size NP, size NQ, size NF>(u32 tick, tensor<u32, [NP]> pid, t
                                         svy ← svy + Pk[[4, j]]
                                         svz ← svz + Pk[[5, j]]
 
-                                        if dx * dx + dy * dy + dz * dz ≤ R_SEP2 {
+                                        if dx * dx + dy * dy + dz * dz ≼ R_SEP2 {
                                             qx ← qx + dx
                                             qy ← qy + dy
                                             qz ← qz + dz
@@ -784,16 +784,16 @@ kernel decide_pred<size NP, size NQ>(u32 tick, tensor<u32, [NQ]> qid, tensor<d64
                     let i32 c ← (cz * 20 + cy) * 20 + cx
 
                     for range starts[[0, c]] ‥ starts[[0, c + 1]] let s {
-                        if s ≥ 0 and s ≺ NP {
+                        if s ≽ 0 and s ≺ NP {
                             let i32 j ← gpi[[s]]
 
-                            if j ≥ 0 and j ≺ NP {
+                            if j ≽ 0 and j ≺ NP {
                                 let wrapping<i32> jw ← j ↦ wrapping<i32>
                                 let d64 dx ← Pk[[0, j]] - x
                                 let d64 dy ← Pk[[1, j]] - y
                                 let d64 dz ← Pk[[2, j]] - z
 
-                                if dx * dx + dy * dy + dz * dz ≤ R_SENSE2 {
+                                if dx * dx + dy * dy + dz * dz ≼ R_SENSE2 {
                                     if bj ≡ NONE {
                                         bj ← jw
                                         bx ← dx
@@ -824,12 +824,12 @@ kernel decide_pred<size NP, size NQ>(u32 tick, tensor<u32, [NQ]> qid, tensor<d64
         mut d64 oy ← 0.0
         mut d64 oz ← 0.0
 
-        if bj ≢ NONE and bx * bx + by * by + bz * bz ≤ R_CONTACT2 {
+        if bj ≢ NONE and bx * bx + by * by + bz * bz ≼ R_CONTACT2 {
             st ← S_EAT
             cl ← bj ↦ i32
         }
 
-        if st ≺ 0 and Qk[[6, i]] ≥ E_SATED {
+        if st ≺ 0 and Qk[[6, i]] ≽ E_SATED {
             st ← S_REST
         }
 
@@ -873,7 +873,7 @@ fn rsqrt(d64 x0) → d64 {
     mut d64 x ← x0
     mut int k ← 0
 
-    while x ≥ 1.0 {
+    while x ≽ 1.0 {
         x ← x * QUARTER
         k ← k + 1
     }
@@ -907,7 +907,7 @@ fn rsqrt(d64 x0) → d64 {
 }
 
 fn cap_speed(d64 vx, d64 vy, d64 vz, d64 vmax, d64 vmax2) → V3 {
-    if vx * vx + vy * vy + vz * vz ≤ vmax2 then return V3 { x = vx, y = vy, z = vz }
+    if vx * vx + vy * vy + vz * vz ≼ vmax2 then return V3 { x = vx, y = vy, z = vz }
 
     let d64 v2 ← vx * vx + vy * vy + vz * vz
     let d64 f ← vmax * rsqrt(v2)
@@ -1201,7 +1201,7 @@ fn births(int t, mut Pop pop, list<int> alive, d64 repro, int cap, mut int next_
     }
 
     for exclusive pop.count() let i {
-        if alive[i] ≡ 1 and pop.en[i] ≥ repro and count ≺ cap {
+        if alive[i] ≡ 1 and pop.en[i] ≽ repro and count ≺ cap {
             count ← count + 1
             birth(t, mut pop, i, mut born, next_id)
             next_id ← next_id + 1
@@ -1240,7 +1240,7 @@ fn step(mut World w) → void {
     for exclusive nq let j {
         let int p ← iq.claim[j]
 
-        if p ≥ 0 {
+        if p ≽ 0 {
             let int cur ← winner[p]
 
             if cur ≺ 0 {
@@ -1266,7 +1266,7 @@ fn step(mut World w) → void {
     }
 
     for exclusive np let i {
-        if winner[i] ≥ 0 {
+        if winner[i] ≽ 0 {
             meal[winner[i]] ← MEAL
         }
     }
@@ -1285,7 +1285,7 @@ fn step(mut World w) → void {
         bite.append(0.0)
         let int f ← ip.claim[i]
 
-        if f ≥ 0 and winner[i] ≺ 0 {
+        if f ≽ 0 and winner[i] ≺ 0 {
             let d64 b ← left[f] ≺ BITE ✓ left[f] ✗ BITE
             bite[i] ← b
             left[f] ← left[f] - b
@@ -1460,7 +1460,7 @@ fn hex_word(wrapping<u32> w) → string {
     mut string out ← ""
     mut int shift ← 28
 
-    while shift ≥ 0 {
+    while shift ≽ 0 {
         let int nibble ← (w ⇒ shift ∧ 15) ↦ int
         out ← out + HEX_DIGITS[nibble]
         shift ← shift - 4
@@ -1486,7 +1486,7 @@ fn sha256_hex(list<int> data) → string {
 
     mut int shift ← 56
 
-    while shift ≥ 0 {
+    while shift ≽ 0 {
         padded.append(bit_len ⇒ shift ∧ 255)
         shift ← shift - 8
     }

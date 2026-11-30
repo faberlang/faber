@@ -39,7 +39,7 @@ class FaceFlux {
 
 fn finite_f64(f64 value) → bool {
     let f64 maximum_finite ← 1.7976931348623157e308
-    return value ≤ maximum_finite and value ≥ -maximum_finite
+    return value ≼ maximum_finite and value ≽ -maximum_finite
 }
 
 fn require_finite_f64(f64 value, string issue) → void ⇥ string {
@@ -74,7 +74,7 @@ fn primitive_from_conserved(f64 density, f64 momentum, f64 energy, f64 gamma) �
 }
 
 fn minmod(f64 left, f64 right) → f64 {
-    if left * right ≤ 0.0 then return 0.0
+    if left * right ≼ 0.0 then return 0.0
 
     if left.abs() ≺ right.abs() then return left
 
@@ -90,7 +90,7 @@ fn limited_slope(f64 q_left, f64 q, f64 q_right, f64 x_left, f64 x, f64 x_right)
 fn positive_factor(f64 value, f64 slope, f64 offset, f64 current) → f64 {
     let f64 candidate ← value + slope * offset
 
-    if candidate ≤ 0.0 {
+    if candidate ≼ 0.0 {
         let f64 factor ← 0.99 * value / (0.0 - slope * offset)
 
         if factor ≺ current then return factor
@@ -151,7 +151,7 @@ fn inlet_state(PrimitiveState interior, f64 gamma, f64 p0, f64 rho0) → Primiti
     let f64 discriminant ← coefficient_b * coefficient_b - 4.0 * coefficient_a * coefficient_c
     require_finite_f64(discriminant, "q1d_host_fields.nonfinite_inlet_discriminant")
 
-    require discriminant ≥ 0.0 throw "q1d_host_fields.inlet_characteristic_no_real_root"
+    require discriminant ≽ 0.0 throw "q1d_host_fields.inlet_characteristic_no_real_root"
 
     let f64 root_temperature ← (-coefficient_b + discriminant.sqrt()) / (2.0 * coefficient_a)
     let f64 boundary_temperature ← root_temperature * root_temperature
@@ -168,7 +168,7 @@ fn inlet_state(PrimitiveState interior, f64 gamma, f64 p0, f64 rho0) → Primiti
     require_positive_f64(boundary_density, "q1d_host_fields.nonfinite_inlet_density", "q1d_host_fields.nonpositive_inlet_density")
     require_positive_f64(boundary_sound_squared, "q1d_host_fields.nonfinite_inlet_sound_squared", "q1d_host_fields.nonpositive_inlet_sound_squared")
 
-    require boundary_velocity ≥ 0.0 throw "q1d_host_fields.inlet_velocity_points_outward"
+    require boundary_velocity ≽ 0.0 throw "q1d_host_fields.inlet_velocity_points_outward"
 
     let f64 boundary_sound ← boundary_sound_squared.sqrt()
 
@@ -178,7 +178,7 @@ fn inlet_state(PrimitiveState interior, f64 gamma, f64 p0, f64 rho0) → Primiti
 }
 
 fn outlet_state(PrimitiveState interior, f64 gamma, f64 back_pressure) → PrimitiveState ⇥ string {
-    if interior.velocity ≥ interior.sound_speed then return interior
+    if interior.velocity ≽ interior.sound_speed then return interior
 
     require_positive_f64(back_pressure, "q1d_host_fields.nonfinite_back_pressure", "q1d_host_fields.nonpositive_back_pressure")
     let f64 density_factor ← (back_pressure / interior.pressure).power(1.0 / gamma)
@@ -192,7 +192,7 @@ fn outlet_state(PrimitiveState interior, f64 gamma, f64 back_pressure) → Primi
     let f64 boundary_velocity ← outgoing - 2.0 * sound_speed / (gamma - 1.0)
     require_finite_f64(boundary_velocity, "q1d_host_fields.nonfinite_outlet_velocity")
 
-    require boundary_velocity ≥ 0.0 throw "q1d_host_fields.outlet_velocity_points_inward"
+    require boundary_velocity ≽ 0.0 throw "q1d_host_fields.outlet_velocity_points_inward"
 
     require boundary_velocity ≺ sound_speed throw "q1d_host_fields.outlet_state_not_subsonic"
 
@@ -213,9 +213,9 @@ fn maximum(f64 left, f64 right) → f64 {
 }
 
 fn hlle_component(f64 speed_left, f64 speed_right, f64 state_left, f64 state_right, f64 flux_left, f64 flux_right) → f64 {
-    if speed_left ≥ 0.0 then return flux_left
+    if speed_left ≽ 0.0 then return flux_left
 
-    if speed_right ≤ 0.0 then return flux_right
+    if speed_right ≼ 0.0 then return flux_right
 
     return (speed_right * flux_left - speed_left * flux_right + speed_left * speed_right * (state_right - state_left)) / (speed_right - speed_left)
 }
@@ -277,7 +277,7 @@ fn validate_inputs(list<f64> rho, list<f64> momentum, list<f64> total_energy, li
         require_finite_f64(face_x[face], "q1d_host_fields.nonfinite_face_x")
         require_positive_f64(face_area[face], "q1d_host_fields.nonfinite_face_area", "q1d_host_fields.nonpositive_face_area")
 
-        if face ≻ 0 and face_x[face] ≤ face_x[face - 1] {
+        if face ≻ 0 and face_x[face] ≼ face_x[face - 1] {
             throw "q1d_host_fields.face_x_not_strictly_increasing"
         }
     }
@@ -290,7 +290,7 @@ fn validate_inputs(list<f64> rho, list<f64> momentum, list<f64> total_energy, li
             throw "q1d_host_fields.cell_center_outside_faces"
         }
 
-        if cell ≻ 0 and cell_center[cell] ≤ cell_center[cell - 1] {
+        if cell ≻ 0 and cell_center[cell] ≼ cell_center[cell - 1] {
             throw "q1d_host_fields.cell_centers_not_strictly_increasing"
         }
 

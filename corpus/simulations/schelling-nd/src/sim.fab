@@ -224,7 +224,7 @@ fn run(int d, int L, int mode, int radius, int num_in, int seed_in, int cap) →
 
     # f32 order ranks and every device count are exact only below 2^24
     # cells; refuse instead of producing a silently wrong pick.
-    if C ≥ 16777216 {
+    if C ≽ 16777216 {
         print "error,cells,§,§"(C, 16777216)
         return
     }
@@ -341,7 +341,7 @@ fn run(int d, int L, int mode, int radius, int num_in, int seed_in, int cap) →
                 if nc ≺ 0 {
                     nc ← nc + L
                 }
-                elif nc ≥ L {
+                elif nc ≽ L {
                     nc ← nc - L
                 }
 
@@ -414,7 +414,7 @@ fn run(int d, int L, int mode, int radius, int num_in, int seed_in, int cap) →
 
     # --- Thresholds: fixed numerator, or calibrated to ~15% initially unhappy --
     mut list<f32> thr_list ← []
-    let int calib ← num_in ≤ 0 ✓ 1 ✗ 0
+    let int calib ← num_in ≼ 0 ✓ 1 ✗ 0
     mut f32 num ← num_in ↦ f32
     mut int unhappy0 ← 0
     mut f64 share_k ← 0.0
@@ -445,7 +445,7 @@ fn run(int d, int L, int mode, int radius, int num_in, int seed_in, int cap) →
                             let f32 tnum ← cand ↦ f32
                             let f32 fzero_c ← 0.0
 
-                            if not (occ ≡ fzero_c or like * den ≥ tnum * occ) {
+                            if not (occ ≡ fzero_c or like * den ≽ tnum * occ) {
                                 {
                                     cnt ← cnt + 1
                                 }
@@ -456,7 +456,7 @@ fn run(int d, int L, int mode, int radius, int num_in, int seed_in, int cap) →
 
                 let f64 share ← (cnt ↦ f64) / (A ↦ f64)
 
-                if share ≤ 0.15 {
+                if share ≼ 0.15 {
                     {
                         kk ← cand
                         share_k ← share
@@ -522,7 +522,7 @@ fn run(int d, int L, int mode, int radius, int num_in, int seed_in, int cap) →
                 let i32 b ← who_list[i]
                 let f32 fzero_i ← 0.0
 
-                if occ ≡ fzero_i or like * den ≥ thr_list[b] * occ {
+                if occ ≡ fzero_i or like * den ≽ thr_list[b] * occ {
                     {
                         sat_list.append(1.0)
                         cid_list.append(-1.0)
@@ -678,7 +678,7 @@ fn run(int d, int L, int mode, int radius, int num_in, int seed_in, int cap) →
                 keep_going ← 0
             }
         }
-        elif rounds_run ≥ cap {
+        elif rounds_run ≽ cap {
             {
                 cap_hit ← 1
                 keep_going ← 0
@@ -813,7 +813,7 @@ fn run(int d, int L, int mode, int radius, int num_in, int seed_in, int cap) →
     mut int logged_moves ← 0
 
     for exclusive ROWS let k {
-        if ltf[k] ≥ 0 {
+        if ltf[k] ≽ 0 {
             {
                 logged_moves ← logged_moves + 1
                 let int agent ← row_visit[k]
@@ -827,7 +827,7 @@ fn run(int d, int L, int mode, int radius, int num_in, int seed_in, int cap) →
 
                 let int cid ← lcf[k] ↦ i32 via floor ⊥ 0
 
-                if cid ≥ 0 {
+                if cid ≽ 0 {
                     {
                         casc_count[cid] ← casc_count[cid] + 1
                     }

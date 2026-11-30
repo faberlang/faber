@@ -138,7 +138,7 @@ locale = "en"
 @ public
 kernel scores_wide<size H, size C, size R, size KVD>(tensor<f32, [R]> awqkv, tensor<f32, [C, KVD]> awkc, mut tensor<f32, [H, C]> awsc, i32 awpos, i32 awdh, i32 awgroup, f32 awscale) → void {
     for from awsc at [h, c] thread lane let e {
-        if c ≤ awpos and awgroup ≻ 0 and awdh ≥ 1 and awdh ≤ 64 {
+        if c ≼ awpos and awgroup ≻ 0 and awdh ≽ 1 and awdh ≼ 64 {
             let i32 dh ← awdh
             let i32 base ← h / awgroup * dh
             mut f32 acc ← 0.0
@@ -153,7 +153,7 @@ kernel scores_wide<size H, size C, size R, size KVD>(tensor<f32, [R]> awqkv, ten
 @ public
 kernel softmax_wide<size H, size C>(tensor<f32, [H, C]> smsc, mut tensor<f32, [H]> smmx, mut tensor<f32, [H]> smsm, i32 smpos) → void {
     for from smmx at [h] thread lane let e {
-        if smpos ≥ 0 and smpos ≺ C {
+        if smpos ≽ 0 and smpos ≺ C {
             let i32 n ← smpos + 1
             mut f32 m ← smsc[[h, 0]]
             for range 1 ‥ n let k {
@@ -174,7 +174,7 @@ kernel softmax_wide<size H, size C>(tensor<f32, [H, C]> smsc, mut tensor<f32, [H
 @ public
 kernel attn_wide<size QD, size H, size C, size KVD>(tensor<f32, [H, C]> axsc, tensor<f32, [H]> axmx, tensor<f32, [H]> axsm, tensor<f32, [C, KVD]> axvc, mut tensor<f32, [QD]> axctx, i32 axpos, i32 axdh, i32 axgroup) → void {
     for from axctx at [j] thread lane let e {
-        if axgroup ≻ 0 and axdh ≥ 1 and axpos ≥ 0 and axpos ≺ C {
+        if axgroup ≻ 0 and axdh ≽ 1 and axpos ≽ 0 and axpos ≺ C {
             let i32 dh ← axdh
             let i32 h ← j / dh
             let i32 d ← j % dh

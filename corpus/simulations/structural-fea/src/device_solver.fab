@@ -104,7 +104,7 @@ kernel local_diagonal(tensor<f32, [24, 24]> stiffness, wrapping<i64> nx, wrappin
         let wrapping<i64> ey ← iy - oy
         let wrapping<i64> ez ← iz - oz
 
-        if ex ≥ zero and ex ≺ nx and ey ≥ zero and ey ≺ ny and ez ≥ zero and ez ≺ nz {
+        if ex ≽ zero and ex ≺ nx and ey ≽ zero and ey ≺ ny and ez ≽ zero and ez ≺ nz {
             let wrapping<i64> a64 ← a_index ↦ wrapping<i64>
             let i64 row ← (3 * a64 + axis) ↦ i64
             total ← total + stiffness.get([row, row])
@@ -130,7 +130,7 @@ kernel initialize_patch<size D>(tensor<f32, [24, 24]> stiffness, i32 nx, i32 ny,
         let i64 dof ← d
         let i64 physical64 ← physical_dofs
 
-        if dof ≥ physical64 {
+        if dof ≽ physical64 {
             diagonal[d] ← 1.0
             rhs[d] ← 0.0
             free[d] ← 0.0
@@ -274,7 +274,7 @@ fn run() → void ⇥ string {
         sum_into(work, mut cell)
         let f64 curvature ← read_scalar(cell)
 
-        if not mesh.finite(curvature) or curvature ≤ 0.0 or rz ≤ 0.0 {
+        if not mesh.finite(curvature) or curvature ≼ 0.0 or rz ≼ 0.0 {
             throw "FEA012 pcg_breakdown"
         }
 
@@ -288,7 +288,7 @@ fn run() → void ⇥ string {
         sum_into(squares, mut cell)
         let f64 recursive ← recursive_scale * read_scalar(cell).sqrt()
 
-        if recursive ≤ target {
+        if recursive ≼ target {
             partial.partial_samples(scratch_domain, u, gradients, material[0], material[1], material[2], problem.nx, problem.ny, problem.nz, cells, 0, mut strain, mut stress)
             partial.partial_action(u, gradients, stress, problem.nx, problem.ny, problem.nz, physical ↦ i32, cells, material[3], 0, mut product)
             residual(product, rhs, free, mut r)
@@ -299,7 +299,7 @@ fn run() → void ⇥ string {
             sum_into(squares, mut cell)
             let f64 actual ← actual_scale * read_scalar(cell).sqrt()
 
-            if actual ≤ target {
+            if actual ≼ target {
                 relative ← actual / initial
                 converged ← true
                 break

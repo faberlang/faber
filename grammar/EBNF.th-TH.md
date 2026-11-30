@@ -419,7 +419,7 @@ equality ::= comparison equality_tail*
 # [204] equality_tail
 equality_tail ::= ('≡' | '≢' | '≅' | '≇' | '≈' | '≉') comparison | ('เป็น' | 'ไม่' 'เป็น') type_annotation
 # [205] comparison
-comparison ::= format_expr (('≺' | '≻' | '≤' | '≥' | '∈' | '∉') format_expr)*
+comparison ::= format_expr (('≺' | '≻' | '≼' | '≽' | '∈' | '∉') format_expr)*
 # [206] format_expr
 format_expr ::= bitwise_or_expr ('¶' STRING)?
 # [207] bitwise_or_expr
@@ -1853,7 +1853,7 @@ is a top-level function that takes the contract type. Contract inheritance (a
 contract that requires another), associated types, and retroactive
 conformance are deferred.
 
-**The one ordering contract, `Orderable<T>` (D1.4).** Norma declares it (`norma:order`) as an ordinary `สัญญา` with one method, `compare(T other) → numerus`: negative, zero, or positive when `self` sorts before, with, or after `other`. A `ชนิด` opts in by naming itself (`เติมเต็ม Orderable<Persona>`, D1.1-D1.3); satisfaction stays nominal. The compiler recognizes the contract by a mark on its declaration, never by its name: `@ radix contract "ordering"` (C2). That mark is what lets the contract drive language-level behaviour a plain `สัญญา` cannot: **`≺ ≻ ≤ ≥` on a conforming type call its one `compare`**, so the glyphs and `compare` can never disagree; **`numerus`, `เศษ`, `textus`, and `instans` conform without any code** (integers by value, floats by IEEE 754 totalOrder so NaN sorts above every number — the bare comparison glyphs on `เศษ` stay IEEE, where NaN compares `เท็จ`; text by Unicode code point; instants by time); and **tuples order lexicographically** when every element conforms. There is no contract tower and no default method (D1.10): a bound generic uses the contract the same way, `ฟังก์ชัน maior<T เติมเต็ม Orderable<T>>(T a, T b) → T`. `@ radix` stays reserved for compiler-owned metadata; an application must not write it, and today `"ordering"` is the only recognized role.
+**The one ordering contract, `Orderable<T>` (D1.4).** Norma declares it (`norma:order`) as an ordinary `สัญญา` with one method, `compare(T other) → numerus`: negative, zero, or positive when `self` sorts before, with, or after `other`. A `ชนิด` opts in by naming itself (`เติมเต็ม Orderable<Persona>`, D1.1-D1.3); satisfaction stays nominal. The compiler recognizes the contract by a mark on its declaration, never by its name: `@ radix contract "ordering"` (C2). That mark is what lets the contract drive language-level behaviour a plain `สัญญา` cannot: **`≺ ≻ ≼ ≽` on a conforming type call its one `compare`**, so the glyphs and `compare` can never disagree; **`numerus`, `เศษ`, `textus`, and `instans` conform without any code** (integers by value, floats by IEEE 754 totalOrder so NaN sorts above every number — the bare comparison glyphs on `เศษ` stay IEEE, where NaN compares `เท็จ`; text by Unicode code point; instants by time); and **tuples order lexicographically** when every element conforms. There is no contract tower and no default method (D1.10): a bound generic uses the contract the same way, `ฟังก์ชัน maior<T เติมเต็ม Orderable<T>>(T a, T b) → T`. `@ radix` stays reserved for compiler-owned metadata; an application must not write it, and today `"ordering"` is the only recognized role.
 
 ### Type Aliases
 
@@ -2387,7 +2387,7 @@ range (never on an `inf` operand), on `wrapping<W>` it wraps at the store, and a
 negative count is an error (a compile error for a constant). The count may be
 any integer type.
 
-**Comparisons are exact across families.** `≺ ≻ ≤ ≥ ≅ ≇` accept operands from
+**Comparisons are exact across families.** `≺ ≻ ≼ ≽ ≅ ≇` accept operands from
 different number families with no `↦` and compare the true mathematical values
 (`i64 ≺ f64` is exact even above 2⁵³; NaN compares false). `≈`/`≉` compute in
 the float operand's width. `≡`/`≢` stay structural and exact-type, so
@@ -2461,7 +2461,7 @@ author writes `inf` in a slot or converts with `↦ inf`. Its rules in full:
   exhaustion of memory, which is a resource fault: fatal, never the `⇥` channel,
   never caught by `จับ`. The language sets no upper bound; an implementation
   may (the MIR runner has a configurable bit-length ceiling).
-- **Comparison and keys.** `≺ ≻ ≤ ≥ ≅ ≇` compare exact mathematical values
+- **Comparison and keys.** `≺ ≻ ≼ ≽ ≅ ≇` compare exact mathematical values
   against any integer width, `d64` or float (±∞ order beyond every integer);
   `≡ ≢` stay exact-type (`inf ≡ i64` is rejected; superseded for integers by
   ruling 51, ruled and not yet built: they compare by exact value). An `inf` value is hashable
@@ -2927,7 +2927,7 @@ supply a coordinate remap and optional value transform. English spells the
 method `edge`; Latin retains `limes`. This locale projection changes no policy
 semantics.
 
-**Tensor lifting (FLD K4, K5):** the scalar operators lift to tensors elementwise with no grammar change. Shipped: `+` and `-` (binary and unary) against a scalar or an equal-shape tensor, `*` by a scalar, `/` and `%` by a scalar, `÷` on any shape (with the per-element result widths of the [Numeric model](#numeric-model)), `⊔`/`⊓` tensor against tensor, the comparisons `≺ ≻ ≤ ≥ ≅ ≇` (each yields a `tensor<bivalens>`; `≡` and `≢` compare whole tensors and yield one `bivalens`), the logic words `และ` / `หรือ` / `ไม่` on `tensor<bivalens>`, the `✓ ✗` select with a `tensor<bivalens>` condition, and `หรือว่าง แต่ละ v` (en `coalesce each v`) when the elements are nullable: each nihil cell becomes the cell value `v` (`tensor_coalesce_element_nullable_required` when no cell can be nihil). A plain `หรือว่าง` acts on the whole value, and a tensor is never nihil, so `t หรือว่าง v` on a tensor is `tensor_coalesce_requires_each` (ruling 2026-11-16). The math methods `abs sqrt cbrt exp ln log10 ถ้าไม่ก็ cos tan asin acos atan sinh cosh tanh asinh acosh atanh` (canonical standard names, untranslated in every locale pack) lift the same way; the float functions need float elements, and a user function is never lifted (`tensor_function_not_lifted`). Tensor `≈`/`≉` are deferred (`tensor_approx_comparison_deferred`), and `*` or `/` between two tensors (or any two aggregates) is rejected naming the glyph (`tensor_multiply_requires_glyph`, `elementwise_division_requires_glyph`): write `⊙ ⊘` per element or `⋅` for contraction. Lifting runs on the MIR runner (the math methods also lower on Rust); every other emitter fails closed (`tensor_lift_unsupported_on_target`). A numeric `list` takes the same per-element comparisons `≺ ≻ ≤ ≥ ≅ ≇` against a list of equal length or a scalar and yields a `list<bivalens>`; `≡` and `≢` stay whole-value, and a list of bits has whole-value equality only (`lista_bits_whole_equality_only`).
+**Tensor lifting (FLD K4, K5):** the scalar operators lift to tensors elementwise with no grammar change. Shipped: `+` and `-` (binary and unary) against a scalar or an equal-shape tensor, `*` by a scalar, `/` and `%` by a scalar, `÷` on any shape (with the per-element result widths of the [Numeric model](#numeric-model)), `⊔`/`⊓` tensor against tensor, the comparisons `≺ ≻ ≼ ≽ ≅ ≇` (each yields a `tensor<bivalens>`; `≡` and `≢` compare whole tensors and yield one `bivalens`), the logic words `และ` / `หรือ` / `ไม่` on `tensor<bivalens>`, the `✓ ✗` select with a `tensor<bivalens>` condition, and `หรือว่าง แต่ละ v` (en `coalesce each v`) when the elements are nullable: each nihil cell becomes the cell value `v` (`tensor_coalesce_element_nullable_required` when no cell can be nihil). A plain `หรือว่าง` acts on the whole value, and a tensor is never nihil, so `t หรือว่าง v` on a tensor is `tensor_coalesce_requires_each` (ruling 2026-11-16). The math methods `abs sqrt cbrt exp ln log10 ถ้าไม่ก็ cos tan asin acos atan sinh cosh tanh asinh acosh atanh` (canonical standard names, untranslated in every locale pack) lift the same way; the float functions need float elements, and a user function is never lifted (`tensor_function_not_lifted`). Tensor `≈`/`≉` are deferred (`tensor_approx_comparison_deferred`), and `*` or `/` between two tensors (or any two aggregates) is rejected naming the glyph (`tensor_multiply_requires_glyph`, `elementwise_division_requires_glyph`): write `⊙ ⊘` per element or `⋅` for contraction. Lifting runs on the MIR runner (the math methods also lower on Rust); every other emitter fails closed (`tensor_lift_unsupported_on_target`). A numeric `list` takes the same per-element comparisons `≺ ≻ ≼ ≽ ≅ ≇` against a list of equal length or a scalar and yields a `list<bivalens>`; `≡` and `≢` stay whole-value, and a list of bits has whole-value equality only (`lista_bits_whole_equality_only`).
 
 **Division (`/` and `÷`):** both bind at the multiplicative tier with `*`,
 left-associative. `/` floors on integers and `%` takes the divisor's sign; `÷`
@@ -2973,13 +2973,13 @@ Retired predicate keywords are not prefix unary syntax. Use `expr ≡ จริ�
 
 The ASCII spellings `<` and `>` are not comparison operators — they are generic delimiters only. The parser rejects one in comparison position with `PARSE030 comparison_ascii_retired` (operator ruling TZ-2); write `≺` and `≻`.
 
-Ordering comparisons (`≺`, `≻`, `≤`, `≥`) between two `textus` values compare
+Ordering comparisons (`≺`, `≻`, `≼`, `≽`) between two `textus` values compare
 the whole strings in Unicode code-point order. They do not use locale
 collation.
 
 **Membership (`∈`, `∉`).** `x ∈ xs` tests whether `x` is an element of the
 right operand and `x ∉ xs` is its first-class negation (not sugar over `ไม่`);
-both sit in the comparison tier with `≺ ≻ ≤ ≥`. One operator covers two
+both sit in the comparison tier with `≺ ≻ ≼ ≽`. One operator covers two
 meanings, chosen by the type of the right operand: a collection (key
 membership for a `tabula`) or a range. The glyphs have no ASCII spelling, and
 they never apply to text: a `textus` right operand is rejected with a
@@ -2995,7 +2995,7 @@ failure path. A malformed spec, or a spec that does not fit the left side's
 type, is a compile error (pass 1 checks only that a literal is present; pass
 2 validates the spec against the left side's type) — a computed spec is
 rejected. `¶` binds looser than arithmetic and tighter than comparison
-(`a + b ¶ ".2" ≤ 100 ¶ ".2"` is `(a + b ¶ ".2") ≤ (100 ¶ ".2")`) and does not
+(`a + b ¶ ".2" ≼ 100 ¶ ".2"` is `(a + b ¶ ".2") ≼ (100 ¶ ".2")`) and does not
 chain (a second `¶` is `format_chained`). `¶` stays closed to built-in types
 (numbers, `textus`, `instans`); a user type formats through an ordinary
 function. Holes (`§`, `§N`, and the named form) stay pure substitution and

@@ -47,7 +47,7 @@ main {
     # Two-way branch: exactly one arm runs
     let int puncta ← 85
 
-    if puncta ≥ 90 {
+    if puncta ≽ 90 {
         print "gradus: A"
     }
     else {
@@ -63,7 +63,7 @@ main {
         print "aquam bibe"
     }
     else {
-        # 22 ≤ 30
+        # 22 ≼ 30
         print "commodum"
         print "caelum mite"
     }
@@ -71,16 +71,16 @@ main {
     # sin chains additional tests; first match wins (75 → C)
     let int gradus ← 75
 
-    if gradus ≥ 90 {
+    if gradus ≽ 90 {
         print "A - optimum"
     }
-    elif gradus ≥ 80 {
+    elif gradus ≽ 80 {
         print "B - bonum"
     }
-    elif gradus ≥ 70 {
+    elif gradus ≽ 70 {
         print "C - satis"
     }
-    elif gradus ≥ 60 {
+    elif gradus ≽ 60 {
         print "D - transit"
     }
     else {

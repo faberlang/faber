@@ -51,9 +51,9 @@ class Nauta {
 }
 
 fn classificata(int n) → string {
-    if n ≥ 10 then return "veteranus"
+    if n ≽ 10 then return "veteranus"
 
-    if n ≥ 5 then return "peritus"
+    if n ≽ 5 then return "peritus"
 
     return "novus"
 }
@@ -75,7 +75,7 @@ main {
         gradus.append(i * 3)
     }
 
-    let list<int> magni ← gradus.filter(int g ∴ g ≥ 6).map(int g ∴ g + 1)
+    let list<int> magni ← gradus.filter(int g ∴ g ≽ 6).map(int g ∴ g + 1)
     print magni
 }
 

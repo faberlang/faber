@@ -46,11 +46,11 @@ locale = "en"
 
 # More than two outcomes: a function that returns each case, not a chain.
 fn gradus(int puncta) → string {
-    if puncta ≥ 90 then return "A"
+    if puncta ≽ 90 then return "A"
 
-    if puncta ≥ 80 then return "B"
+    if puncta ≽ 80 then return "B"
 
-    if puncta ≥ 70 then return "C"
+    if puncta ≽ 70 then return "C"
 
     return "F"
 }
@@ -59,7 +59,7 @@ main {
     let int aetas ← 25
 
     # One level: two outcomes
-    let string gradusaetatis ← aetas ≥ 18 ✓ "adultus" ✗ "minor"
+    let string gradusaetatis ← aetas ≽ 18 ✓ "adultus" ✗ "minor"
     # "adultus"
     print gradusaetatis
 
@@ -76,7 +76,7 @@ main {
     let string solutum ← forsitan not is none ✓ forsitan ✗ "defectum"
     # "defectum"
     print solutum
-    let string licentia ← aetas ≥ 21 ✓ "licet bibere" ✗ "bibere non licet"
+    let string licentia ← aetas ≽ 21 ✓ "licet bibere" ✗ "bibere non licet"
     print licentia
 }
 

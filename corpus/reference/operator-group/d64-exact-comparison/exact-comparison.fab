@@ -20,9 +20,9 @@ locale = "en"
 #     carriers are compared, so a store's half-even rounding never decides a
 #     verdict: `0.00000001 * 0.5` is 5×10⁻⁹ exactly, and it is `≻ 0.0` even
 #     though the same value stored in a `d64` slot rounds to `0`.
-#   • Every ordering operator takes the joined scale: `≺`, `≤`, `≻`, `≥` and
+#   • Every ordering operator takes the joined scale: `≺`, `≼`, `≻`, `≽` and
 #     the equality tiers `≡`, `≢`, `≅`, `≇` all answer from the same ordering,
-#     so `x ≻ y` and `x ≤ y` are exact opposites and `≅` is true exactly when
+#     so `x ≻ y` and `x ≼ y` are exact opposites and `≅` is true exactly when
 #     neither `≺` nor `≻` holds.
 #   • A product keeps its own scale until a slot rounds it, so a scale-16
 #     product compares against a scale-8 literal by scaling the literal up:
@@ -68,9 +68,9 @@ main {
     print tiny * half ≻ zero
     print tiny * half ≅ zero
     print zero ≺ tiny * half
-    print tiny * half ≥ zero
-    print tiny * half ≤ zero
-    print zero ≤ tiny * half
+    print tiny * half ≽ zero
+    print tiny * half ≼ zero
+    print zero ≼ tiny * half
 
     # --------------------------------------- scale 16 against a d64 literal
     # The literal is the scale-8 carrier; the product is scale 16. Both align
@@ -86,8 +86,8 @@ main {
     print a ≅ b
     print a ≺ c
     print a ≻ c
-    print a ≤ b
-    print a ≥ c
+    print a ≼ b
+    print a ≽ c
     print a ≡ b
     print a ≢ b
 
@@ -98,7 +98,7 @@ main {
     print a ≻ four
     print a ≺ five
     print a ≻ five
-    print a ≥ four
+    print a ≽ four
     print four ≺ a
 
     # ---------------------------------------------- decimal against a literal

@@ -908,7 +908,7 @@ fn lexes_equality_ladder_to_split_tokens() {
 
 #[test]
 fn lexes_relational_operators() {
-    let result = lex("< ≤ ≺ > ≥ ≻");
+    let result = lex("< ≼ ≺ > ≽ ≻");
     assert!(result.errors.is_empty());
     let kinds: Vec<TokenKind> = result.tokens.iter().map(|t| t.kind.clone()).collect();
     assert_eq!(
@@ -2894,4 +2894,33 @@ fn unknown_escape_quote_own_delimiter_is_valid() {
     let result = lex(r#""a\"b""#);
     assert!(result.errors.is_empty(), "errors: {:?}", result.errors);
     assert_eq!(decode_textus_literal(first_string_payload(&result)), "a\"b");
+}
+
+#[test]
+fn lexes_canonical_inclusive_ordering_glyphs() {
+    // The inclusive ordering pair joins `≺`/`≻` in the `U+227A..U+227D`
+    // family; `≼`/`≽` are the canonical tokens.
+    let result = lex("≼ ≽");
+    assert!(result.errors.is_empty(), "{:?}", result.errors);
+    assert_eq!(result.tokens[0].kind, TokenKind::LtEq);
+    assert_eq!(result.tokens[1].kind, TokenKind::GtEq);
+}
+
+#[test]
+fn retired_inclusive_ordering_glyphs_scan_as_recovery_tokens() {
+    // `≤`/`≥` stay lexed so the parser can report
+    // `PARSE030 ordering_glyph_retired` and recover.
+    let result = lex("≤ ≥");
+    assert!(result.errors.is_empty(), "{:?}", result.errors);
+    assert_eq!(result.tokens[0].kind, TokenKind::LtEqRetired);
+    assert_eq!(result.tokens[1].kind, TokenKind::GtEqRetired);
+}
+
+#[test]
+fn ordering_lookalikes_suggest_canonical_glyphs() {
+    // U+2A7D/U+2A7E/U+2AAF/U+2AB0 are close neighbors of the canonical pair.
+    assert_homoglyph_did_you_mean("⩽", "⩽", "≼");
+    assert_homoglyph_did_you_mean("⩾", "⩾", "≽");
+    assert_homoglyph_did_you_mean("⪯", "⪯", "≼");
+    assert_homoglyph_did_you_mean("⪰", "⪰", "≽");
 }

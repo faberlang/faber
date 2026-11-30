@@ -44,7 +44,7 @@ incipit {
         i ← i + 1
 
         fac omnia {
-            si i ≥ 2 et i ≺ 3 {
+            si i ≽ 2 et i ≺ 3 {
                 iace "secunda"
             }
 

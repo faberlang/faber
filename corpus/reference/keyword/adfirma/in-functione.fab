@@ -48,7 +48,7 @@ fn divide(int a, int b) → int {
 # Multiple assertions
 fn aetas(int natus, int nunc) → int {
     assert natus ≻ 0 panic "annus natus positivus sit"
-    assert nunc ≥ natus panic "annus nunc post natum sit"
+    assert nunc ≽ natus panic "annus nunc post natum sit"
     return nunc - natus
 }
 
@@ -60,7 +60,7 @@ fn absolutum(int n) → int {
         value ← -n
     }
 
-    assert value ≥ 0 panic "valor non negativus sit"
+    assert value ≽ 0 panic "valor non negativus sit"
     return value
 }
 

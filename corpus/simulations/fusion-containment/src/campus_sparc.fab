@@ -22,7 +22,7 @@ nucleum derivata_hermitiana(f32 p0, f32 p1, f32 m0, f32 m1, f32 t) → f32 {
 nucleum cellula(f32 coordinata, i64 ultima) → i64 {
     varia i64 index ← 0
 
-    dum index ≺ ultima et ((index + 1) ↦ f32) ≤ coordinata {
+    dum index ≺ ultima et ((index + 1) ↦ f32) ≼ coordinata {
         index ← index + 1
     }
 
@@ -63,11 +63,11 @@ nucleum interpola<magnitudo NR, magnitudo NZ, magnitudo N>(tensor<f32, [NR, NZ, 
         varia f32 qr ← (radius - r_min) / dr
         varia f32 qz ← (altitudo - z_min) / dz
 
-        si qr ≥ ((NR - 1) ↦ f32) {
+        si qr ≽ ((NR - 1) ↦ f32) {
             qr ← (NR - 1) ↦ f32
         }
 
-        si qz ≥ ((NZ - 1) ↦ f32) {
+        si qz ≽ ((NZ - 1) ↦ f32) {
             qz ← (NZ - 1) ↦ f32
         }
 
@@ -80,7 +80,7 @@ nucleum interpola<magnitudo NR, magnitudo NZ, magnitudo N>(tensor<f32, [NR, NZ, 
         sit f32 u ← qr - (i ↦ f32)
         sit f32 v ← qz - (j ↦ f32)
 
-        si i ≥ 0 et i ≺ NR et ip ≥ 0 et ip ≺ NR et j ≥ 0 et j ≺ NZ et jp ≥ 0 et jp ≺ NZ {
+        si i ≽ 0 et i ≺ NR et ip ≽ 0 et ip ≺ NR et j ≽ 0 et j ≺ NZ et jp ≽ 0 et jp ≺ NZ {
             sit vf32[4] psi00 ← [coefficientes[[i, j, 0]], coefficientes[[i, j, 1]], coefficientes[[i, j, 2]], coefficientes[[i, j, 3]]] ↦ vector<f32, magnitudo 4>
             sit vf32[4] psi10 ← [coefficientes[[ip, j, 0]], coefficientes[[ip, j, 1]], coefficientes[[ip, j, 2]], coefficientes[[ip, j, 3]]] ↦ vector<f32, magnitudo 4>
             sit vf32[4] psi01 ← [coefficientes[[i, jp, 0]], coefficientes[[i, jp, 1]], coefficientes[[i, jp, 2]], coefficientes[[i, jp, 3]]] ↦ vector<f32, magnitudo 4>
@@ -162,7 +162,7 @@ functio crea_quaestiones(lista<textus> args, aeqdsk.Aequilibrium aequilibrium, p
     }
 
     sit numerus reliqua ← args.longitudo() - primus_query
-    adfirma reliqua % 2 ≡ 0 et reliqua / 2 ≤ 64
+    adfirma reliqua % 2 ≡ 0 et reliqua / 2 ≼ 64
     varia lista<f64> radii_host ← vacua
     varia lista<f64> altitudines_host ← vacua
     varia lista<textus> tituli ← vacua
@@ -231,7 +231,7 @@ functio emite<magnitudo NR, magnitudo NZ, magnitudo N>(paratio_sparc.Praeparatio
 
 @ publica
 functio proba(lista<textus> args) → vacuum ⇥ textus {
-    adfirma args.longitudo() ≥ 1
+    adfirma args.longitudo() ≽ 1
     sit aeqdsk.Aequilibrium aequilibrium ← aeqdsk.lege(args[0])
     valida_nodorum_emissionem(petit_nodos(args), aequilibrium.nr, aequilibrium.nz)
     sit paratio_sparc.Praeparatio p ← paratio_sparc.praepara(aequilibrium)
@@ -249,7 +249,7 @@ functio proba(lista<textus> args) → vacuum ⇥ textus {
         sit f32 z ← q.altitudines[i] ↦ f32
         sit f64 r_stored ← r ↦ f64
         sit f64 z_stored ← z ↦ f64
-        adfirma finitus(r_stored) et finitus(z_stored) et r_stored ≻ 0.0 et r_stored ≥ p.r_min et r_stored ≤ p.r_max et z_stored ≥ p.z_min et z_stored ≤ p.z_max
+        adfirma finitus(r_stored) et finitus(z_stored) et r_stored ≻ 0.0 et r_stored ≽ p.r_min et r_stored ≼ p.r_max et z_stored ≽ p.z_min et z_stored ≼ p.z_max
         radii[[i]] ← r
         altitudines[[i]] ← z
     }
@@ -274,7 +274,7 @@ fixum numerus ORBIT_MAX_STEPS = 16384
 
 nucleum finitus_f32(f32 valor) → bivalens {
     sit f32 maximum ← 3.4028234663852886e38
-    redde valor ≤ maximum et valor ≥ -maximum
+    redde valor ≼ maximum et valor ≽ -maximum
 }
 
 # The five-value return has a validity word before any tensor access.  The
@@ -283,18 +283,18 @@ nucleum campum_ad_punctum<magnitudo NR, magnitudo NZ>(tensor<f32, [NR, NZ, 8]> c
     sit f32 r_max ← r_min + ((NR - 1) ↦ f32) * dr
     sit f32 z_max ← z_min + ((NZ - 1) ↦ f32) * dz
 
-    si non finitus_f32(radius) aut non finitus_f32(z) aut radius ≤ 0.0 ergo redde [∞, 0.0, 0.0, 0.0] ↦ vector<f32, magnitudo 4>
+    si non finitus_f32(radius) aut non finitus_f32(z) aut radius ≼ 0.0 ergo redde [∞, 0.0, 0.0, 0.0] ↦ vector<f32, magnitudo 4>
 
     si radius ≺ r_min aut radius ≻ r_max aut z ≺ z_min aut z ≻ z_max ergo redde [∞, 0.0, 0.0, 0.0] ↦ vector<f32, magnitudo 4>
 
     varia f32 qr ← (radius - r_min) / dr
     varia f32 qz ← (z - z_min) / dz
 
-    si qr ≥ ((NR - 1) ↦ f32) {
+    si qr ≽ ((NR - 1) ↦ f32) {
         qr ← (NR - 1) ↦ f32
     }
 
-    si qz ≥ ((NZ - 1) ↦ f32) {
+    si qz ≽ ((NZ - 1) ↦ f32) {
         qz ← (NZ - 1) ↦ f32
     }
 
@@ -307,7 +307,7 @@ nucleum campum_ad_punctum<magnitudo NR, magnitudo NZ>(tensor<f32, [NR, NZ, 8]> c
     sit f32 u ← qr - (i ↦ f32)
     sit f32 v ← qz - (j ↦ f32)
 
-    si i ≺ 0 aut i ≥ NR aut ip ≺ 0 aut ip ≥ NR aut j ≺ 0 aut j ≥ NZ aut jp ≺ 0 aut jp ≥ NZ ergo redde [∞, 0.0, 0.0, 0.0] ↦ vector<f32, magnitudo 4>
+    si i ≺ 0 aut i ≽ NR aut ip ≺ 0 aut ip ≽ NR aut j ≺ 0 aut j ≽ NZ aut jp ≺ 0 aut jp ≽ NZ ergo redde [∞, 0.0, 0.0, 0.0] ↦ vector<f32, magnitudo 4>
 
     sit vf32[4] psi00 ← [coefficientes[[i, j, 0]], coefficientes[[i, j, 1]], coefficientes[[i, j, 2]], coefficientes[[i, j, 3]]] ↦ vector<f32, magnitudo 4>
     sit vf32[4] psi10 ← [coefficientes[[ip, j, 0]], coefficientes[[ip, j, 1]], coefficientes[[ip, j, 2]], coefficientes[[ip, j, 3]]] ↦ vector<f32, magnitudo 4>
@@ -344,7 +344,7 @@ nucleum intersectio_rz<magnitudo M>(f32 r0, f32 z0, f32 r1, f32 z1, tensor<f32, 
         sit i64 slot ← index.maximus(0).minimus(M / 2 - 1)
         varia i64 next_index ← index + 1
 
-        si next_index ≥ count {
+        si next_index ≽ count {
             next_index ← 0
         }
 
@@ -389,7 +389,7 @@ nucleum intersectio_rz<magnitudo M>(f32 r0, f32 z0, f32 r1, f32 z1, tensor<f32, 
         sit f32 fraction ← (offset_r * edge_z - offset_z * edge_r) / denominator
         sit f32 edge_fraction ← (offset_r * dz - offset_z * dr) / denominator
 
-        si fraction ≥ 0.0 et fraction ≤ 1.0 et edge_fraction ≥ 0.0 et edge_fraction ≤ 1.0 {
+        si fraction ≽ 0.0 et fraction ≼ 1.0 et edge_fraction ≽ 0.0 et edge_fraction ≼ 1.0 {
             si fraction ≺ closest {
                 closest ← fraction
                 closest_segment ← (index + 1) ↦ f32
@@ -473,7 +473,7 @@ nucleum integra_orbitae<magnitudo NR, magnitudo NZ, magnitudo N, magnitudo L, ma
             sit f32 r_max ← r_min + ((NR - 1) ↦ f32) * dr
             sit f32 z_max ← z_min + ((NZ - 1) ↦ f32) * dz
 
-            si non finitus_f32(midpoint_r) aut non finitus_f32(midpoint_z) aut midpoint_r ≤ 0.0 aut field_mode ≡ 0 et (midpoint_r ≺ r_min aut midpoint_r ≻ r_max aut midpoint_z ≺ z_min aut midpoint_z ≻ z_max) {
+            si non finitus_f32(midpoint_r) aut non finitus_f32(midpoint_z) aut midpoint_r ≼ 0.0 aut field_mode ≡ 0 et (midpoint_r ≺ r_min aut midpoint_r ≻ r_max aut midpoint_z ≺ z_min aut midpoint_z ≻ z_max) {
                 terminal ← 3.0
                 active ← falsum
             }
@@ -547,8 +547,8 @@ nucleum integra_orbitae<magnitudo NR, magnitudo NZ, magnitudo N, magnitudo L, ma
 
                     maximum_drift ← maximum_drift.maximus(drift)
 
-                    si non lcfs_crossed et lcfs_event[0] ≥ 0.0 {
-                        si wall_event[0] ≺ 0.0 aut lcfs_event[0] ≤ wall_event[0] {
+                    si non lcfs_crossed et lcfs_event[0] ≽ 0.0 {
+                        si wall_event[0] ≺ 0.0 aut lcfs_event[0] ≼ wall_event[0] {
                             lcfs_crossed ← verum
                             lcfs_step ← (step + 1) ↦ f32
                             lcfs_fraction ← lcfs_event[0]
@@ -558,7 +558,7 @@ nucleum integra_orbitae<magnitudo NR, magnitudo NZ, magnitudo N, magnitudo L, ma
                         }
                     }
 
-                    si wall_event[0] ≥ 0.0 {
+                    si wall_event[0] ≽ 0.0 {
                         wall_hit ← verum
                         wall_step ← (step + 1) ↦ f32
                         wall_fraction ← wall_event[0]
@@ -710,11 +710,11 @@ functio valida_praeparationem(paratio_sparc.Praeparatio p) → vacuum ⇥ textus
         iace "SPARC field component arrays do not match NR×NZ"
     }
 
-    si non finitus(p.r_min) aut p.r_min ≤ 0.0 aut non finitus(p.z_min) aut non finitus(p.dr) aut p.dr ≤ 0.0 aut non finitus(p.dz) aut p.dz ≤ 0.0 {
+    si non finitus(p.r_min) aut p.r_min ≼ 0.0 aut non finitus(p.z_min) aut non finitus(p.dr) aut p.dr ≼ 0.0 aut non finitus(p.dz) aut p.dz ≼ 0.0 {
         iace "SPARC field origin and spacing must be finite and positive"
     }
 
-    si non finitus(p.r_max) aut p.r_max ≤ p.r_min aut non finitus(p.z_max) aut p.z_max ≤ p.z_min {
+    si non finitus(p.r_max) aut p.r_max ≼ p.r_min aut non finitus(p.z_max) aut p.z_max ≼ p.z_min {
         iace "SPARC field bounds must be finite and ordered"
     }
 
@@ -760,7 +760,7 @@ functio integra_orbitas(paratio_sparc.Praeparatio p, lista<f64> launch_rows, lis
 
     sit f32 dtau ← dtau_input ↦ f32
 
-    si non finitus(dtau ↦ f64) aut dtau ≤ 0.0 {
+    si non finitus(dtau ↦ f64) aut dtau ≼ 0.0 {
         iace "dtau must round to a positive finite f32"
     }
 
@@ -787,7 +787,7 @@ functio integra_orbitas(paratio_sparc.Praeparatio p, lista<f64> launch_rows, lis
     sit f32 dr ← p.dr ↦ f32
     sit f32 dz ← p.dz ↦ f32
 
-    si non finitus(r_min ↦ f64) aut non finitus(z_min ↦ f64) aut non finitus(dr ↦ f64) aut non finitus(dz ↦ f64) aut r_min ≤ 0.0 aut dr ≤ 0.0 aut dz ≤ 0.0 {
+    si non finitus(r_min ↦ f64) aut non finitus(z_min ↦ f64) aut non finitus(dr ↦ f64) aut non finitus(dz ↦ f64) aut r_min ≼ 0.0 aut dr ≼ 0.0 aut dz ≼ 0.0 {
         iace "SPARC field metadata must fit valid f32 coordinates"
     }
 

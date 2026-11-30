@@ -61,7 +61,7 @@ fn scatter_mb_recon(mut list<b8> frame, list<b8> block, int width, int height, i
 
 @ public
 fn encode_serial_frames(list<b8> input, int width, int height, int count, int qp) → SerialEncoded ⇥ string {
-    if width ≤ 0 or height ≤ 0 {
+    if width ≼ 0 or height ≼ 0 {
         panic "dimensions must be positive"
     }
 
@@ -77,7 +77,7 @@ fn encode_serial_frames(list<b8> input, int width, int height, int count, int qp
         panic "dimensions exceed level 4 macroblock bound"
     }
 
-    if count ≤ 0 {
+    if count ≼ 0 {
         panic "frame count must be positive"
     }
 

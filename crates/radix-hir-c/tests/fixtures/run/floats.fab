@@ -50,7 +50,7 @@ main {
     mut float near ← 9007199254740992.0
     print edge ≻ near
     print near ≺ edge
-    print edge ≤ near
+    print edge ≼ near
     print b ≺ 1.0
     print a ≡ 0.1
     let list<float> xs ← [1.5, 2.25]

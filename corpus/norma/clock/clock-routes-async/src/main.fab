@@ -12,7 +12,7 @@ main async {
     let int before ← time.monotonic()
     await time.sleep_async(5)
     let int after ← time.monotonic()
-    assert after - before ≥ 4000000
+    assert after - before ≽ 4000000
     print "norma/clock/clock-routes-async ok"
 }
 

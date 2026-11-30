@@ -1,6 +1,6 @@
 //! Run-level proof of the exact integer `≈` rule (audit1-e).
 //!
-//! `10^9 · |a − b| ≤ max(|a|, |b|)` is hand-written on every backend, and each
+//! `10^9 · |a − b| ≼ max(|a|, |b|)` is hand-written on every backend, and each
 //! backend's emitted-text tests pin only its shape: a truncating 64-bit product
 //! or an `abs(MIN)` overflow still passes them. These tests execute the
 //! emitted program of `operatores/approx-integers.fab` (opposite-sign pairs,

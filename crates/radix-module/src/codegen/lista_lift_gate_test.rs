@@ -49,7 +49,7 @@ const RUNNER_ONLY: &[&str] = &[
     "sit lista<numerus> r ← -a",
     "sit lista<u16> r ← bytes + 300",
     "sit lista<bivalens> r ← a ≺ b",
-    "sit lista<bivalens> r ← a ≥ 8",
+    "sit lista<bivalens> r ← a ≽ 8",
     "sit lista<bivalens> r ← 8 ≅ a",
     "sit lista<bivalens> r ← a ≇ b",
 ];

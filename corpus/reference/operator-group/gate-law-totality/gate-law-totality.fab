@@ -5,7 +5,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "comparison"
 canonical = false
 summary = "Operator × carrier truth table: every comparison/equality/arithmetic/conversio gate cell is exactly one defined join or one named SEM rejection."
-syntax = "<expression> <operator> <expression> for ≡ ≢ ≅ ≇ ≈ ≉ < ≤ > ≥ + - * / % ↦ est"
+syntax = "<expression> <operator> <expression> for ≡ ≢ ≅ ≇ ≈ ≉ < ≼ > ≽ + - * / % ↦ est"
 related = ["≅", "≈", "≡", "↦", "mixed-ordering-join", "numeric-value-eq", "comparatio", "est"]
 locale = "en"
 
@@ -19,7 +19,7 @@ locale = "en"
 #     cell is either a defined join (executed below, verdict pinned in the
 #     expected output) or a named SEM rejection (documented in the table,
 #     asserted by the radix-semantic coverage audit).
-#   • The gate arms: numeric_ordering_bin (< ≤ > ≥), numeric_arithmetic_bin
+#   • The gate arms: numeric_ordering_bin (< ≼ > ≽), numeric_arithmetic_bin
 #     (+ - * / %), numeric_value_equality_types (≅ ≇ ≈ ≉),
 #     exact_equality_types (≡ ≢), check_conversio (↦).
 #   • New carrier families (e.g. GEA4) must land a row here before their
@@ -46,7 +46,7 @@ locale = "en"
 # J = defined join (executed below, verdict pinned). R = named SEM rejection
 # (asserted by the coverage audit, never compiled).
 #
-#                     ≡/≢   ≅/≇   ≈/≉    <     ≤     >     ≥    arith   ↦
+#                     ≡/≢   ≅/≇   ≈/≉    <     ≼     >     ≽    arith   ↦
 # P1 int identical     J     J     J     J     J     J     J     J       J
 # P2 int cross-width   R-eq  J     J     J     J     J     J     J       J
 # P3 signed×unsigned   R-eq  J     J     J     J     J     J   R-u64³    J
@@ -76,7 +76,7 @@ locale = "en"
 #         (conversion never wraps — DEFER-116 boundary contract), recovered
 #         inline below. Previously the runner left a negative carrier in an
 #         unsigned slot, making print/≡/≅/ordering disagree.
-#   GT-4  the signed×unsigned < and ≥ cells now match the runner on every
+#   GT-4  the signed×unsigned < and ≽ cells now match the runner on every
 #         surface: generated Rust joins on i128 instead of `unsigned as i64`
 #         (which wrapped u64::MAX to -1 and inverted the verdicts).
 # =============================================================================
@@ -173,15 +173,15 @@ main {
     print d64v ≺ d64w
     print d64v ≺ five
 
-    # -------------------------------------------------------- ≤ (P1–P8)
-    print a ≤ b
-    print narrow ≤ wider
-    print signed ≤ unsigned
-    print large ≤ single
-    print half ≤ large
-    print single ≤ double
-    print d64v ≤ d64w
-    print d64v ≤ five
+    # -------------------------------------------------------- ≼ (P1–P8)
+    print a ≼ b
+    print narrow ≼ wider
+    print signed ≼ unsigned
+    print large ≼ single
+    print half ≼ large
+    print single ≼ double
+    print d64v ≼ d64w
+    print d64v ≼ five
 
     # -------------------------------------------------------- > (P1–P8)
     print a ≻ b
@@ -194,15 +194,15 @@ main {
     print d64v ≻ d64w
     print d64v ≻ five
 
-    # -------------------------------------------------------- ≥ (P1–P8)
-    print a ≥ b
-    print narrow ≥ wider
-    print signed ≥ unsigned
-    print large ≥ single
-    print half ≥ large
-    print single ≥ double
-    print d64v ≥ d64w
-    print d64v ≥ five
+    # -------------------------------------------------------- ≽ (P1–P8)
+    print a ≽ b
+    print narrow ≽ wider
+    print signed ≽ unsigned
+    print large ≽ single
+    print half ≽ large
+    print single ≽ double
+    print d64v ≽ d64w
+    print d64v ≽ five
     # ------------------------------------------------------- arith (P1)
     # Same-family arithmetic is exact and range-checked where it is stored.
     # Crossing families is SEM011:numeric_family_crossing_requires_conversio

@@ -54,7 +54,7 @@ incipit {
         i ← i + 1
         nota "iteratio §"(i)
 
-        si i ≥ 3 {
+        si i ≽ 3 {
             iace "tertia"
         }
     }

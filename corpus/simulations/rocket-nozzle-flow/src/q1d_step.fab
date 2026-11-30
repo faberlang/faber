@@ -14,7 +14,7 @@ class StepDecision {
 
 fn finite_f32(f32 value) → bool {
     let f32 finite_limit ← 3.4028234e38
-    return value ≡ value and value ≤ finite_limit and value ≥ -finite_limit
+    return value ≡ value and value ≼ finite_limit and value ≽ -finite_limit
 }
 
 @ public
@@ -58,24 +58,24 @@ kernel stage2_all<size N>(tensor<f32, [N]> density, tensor<f32, [N]> momentum_x,
 @ public
 kernel invalid_flags<size N>(tensor<f32, [N]> density, tensor<f32, [N]> momentum_x, tensor<f32, [N]> total_energy, f32 gamma, mut tensor<f32, [N]> bad) → void {
     let f32 finite_limit ← 3.4028234e38
-    let bool gamma_finite ← gamma ≡ gamma and gamma ≤ finite_limit and gamma ≥ -finite_limit
+    let bool gamma_finite ← gamma ≡ gamma and gamma ≼ finite_limit and gamma ≽ -finite_limit
     let bool gamma_valid ← gamma_finite and gamma ≻ 1.0
 
     for from density at [i] thread lane let rho {
         let f32 momentum ← momentum_x[[i]]
         let f32 energy ← total_energy[[i]]
-        let bool rho_finite ← rho ≡ rho and rho ≤ finite_limit and rho ≥ -finite_limit
-        let bool momentum_finite ← momentum ≡ momentum and momentum ≤ finite_limit and momentum ≥ -finite_limit
-        let bool energy_finite ← energy ≡ energy and energy ≤ finite_limit and energy ≥ -finite_limit
+        let bool rho_finite ← rho ≡ rho and rho ≼ finite_limit and rho ≽ -finite_limit
+        let bool momentum_finite ← momentum ≡ momentum and momentum ≼ finite_limit and momentum ≽ -finite_limit
+        let bool energy_finite ← energy ≡ energy and energy ≼ finite_limit and energy ≽ -finite_limit
         mut bool admissible ← rho_finite and momentum_finite and energy_finite and gamma_valid and rho ≻ 0.0
 
         if admissible {
             let f32 kinetic ← 0.5 * momentum * momentum / rho
             let f32 internal ← energy - kinetic
             let f32 pressure ← (gamma - 1.0) * internal
-            let bool kinetic_finite ← kinetic ≡ kinetic and kinetic ≤ finite_limit and kinetic ≥ -finite_limit
-            let bool internal_finite ← internal ≡ internal and internal ≤ finite_limit and internal ≥ -finite_limit
-            let bool pressure_finite ← pressure ≡ pressure and pressure ≤ finite_limit and pressure ≥ -finite_limit
+            let bool kinetic_finite ← kinetic ≡ kinetic and kinetic ≼ finite_limit and kinetic ≽ -finite_limit
+            let bool internal_finite ← internal ≡ internal and internal ≼ finite_limit and internal ≽ -finite_limit
+            let bool pressure_finite ← pressure ≡ pressure and pressure ≼ finite_limit and pressure ≽ -finite_limit
             admissible ← kinetic_finite and internal_finite and internal ≻ 0.0 and pressure_finite and pressure ≻ 0.0
         }
 

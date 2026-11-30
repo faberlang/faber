@@ -29,13 +29,13 @@ locale = "en"
 # =============================================================================
 
 main {
-    # perge at n ≥ 2 still tests `n < 4`, so the loop ends when n reaches 4.
+    # perge at n ≽ 2 still tests `n < 4`, so the loop ends when n reaches 4.
     mut int n ← 0
 
     do {
         n ↑
 
-        if n ≥ 2 {
+        if n ≽ 2 {
             continue
         }
 

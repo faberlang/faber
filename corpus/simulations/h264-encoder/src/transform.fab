@@ -98,7 +98,7 @@ fn inverse4(list<int> coeff) → list<int> {
 @ public
 fn quantize4(list<int> coeff, int qp) → list<int> {
     assert coeff.length() ≡ 16
-    assert qp ≥ 0 and qp ≤ 51
+    assert qp ≽ 0 and qp ≼ 51
     let int shift ← 15 + qp / 6
     let int rounding ← 1 ⇐ shift - 1
     mut list<int> out ← empty
@@ -117,7 +117,7 @@ fn quantize4(list<int> coeff, int qp) → list<int> {
 @ public
 fn dequantize4(list<int> coeff, int qp) → list<int> {
     assert coeff.length() ≡ 16
-    assert qp ≥ 0 and qp ≤ 51
+    assert qp ≽ 0 and qp ≼ 51
     mut list<int> out ← empty
 
     for exclusive 16 let i {
@@ -159,7 +159,7 @@ fn ac_scatter(list<int> ac) → list<int> {
 
 @ public
 fn chroma_qp(int qp) → int {
-    assert qp ≥ 0 and qp ≤ 51
+    assert qp ≽ 0 and qp ≼ 51
     return qp ≺ 30 ✓ qp ✗ CHROMA_QP[qp - 30]
 }
 

@@ -20,7 +20,7 @@ check_only = true
 # =============================================================================
 #
 # What this teaches:
-#   • `≺ ≻ ≤ ≥` lift per element over numeric lists; bits are not numbers
+#   • `≺ ≻ ≼ ≽` lift per element over numeric lists; bits are not numbers
 #   • compare whole bits lists with `≡`, or convert the elements with `↦`
 #
 # Common mistakes:

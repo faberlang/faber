@@ -8,7 +8,7 @@ locale = "la"
 nucleum cella(f32 q) → i32 {
     varia i32 i ← 0
 
-    dum i ≺ 31 et ((i + 1) ↦ f32) ≤ q {
+    dum i ≺ 31 et ((i + 1) ↦ f32) ≼ q {
         i ← i + 1
     }
 
@@ -91,7 +91,7 @@ nucleum integra<magnitudo N>(tensor<f32, [N]> semina, tensor<f32, [N, 6]> initia
         varia i32 gradus ← 0
         varia i32 samples ← 0
 
-        dum gradus ≤ summa_graduum {
+        dum gradus ≼ summa_graduum {
             sit f32 radius ← (x * x + y * y).sqrt()
             sit f32 br ← pars_campi(tabula, x, y, z, analyticus, 0)
             sit f32 bp ← pars_campi(tabula, x, y, z, analyticus, 1)

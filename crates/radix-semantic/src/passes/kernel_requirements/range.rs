@@ -837,7 +837,7 @@ pub(super) fn reverse_comparison(op: HirBinOp) -> HirBinOp {
     }
 }
 
-/// Narrow `current` by `var <op> bound` under `truth` (`<`, `≤`, and their
+/// Narrow `current` by `var <op> bound` under `truth` (`≺`, `≼`, and their
 /// negations), using the appropriate endpoint of `bound`'s interval. `None`
 /// means that the operator is not an ordering comparison.
 pub(super) fn refine_interval(

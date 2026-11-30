@@ -16,7 +16,7 @@ locale = "en"
 #
 # What this teaches:
 #   • `let size N ← n` lifts a run-time int into a size at the declaration; the
-#     lift is checked (`≥ 0`) there and snapshots `n`, so the later `n ← n + 10`
+#     lift is checked (`≽ 0`) there and snapshots `n`, so the later `n ← n + 10`
 #     leaves `N` at 3
 #   • a size name reads as a plain int (`print N`, `N + 1`): the force is a safe
 #     widening and needs no spelling

@@ -39,14 +39,14 @@ main {
         let string option ← args.get(cursor) coalesce ""
 
         if option ≡ "--segment-steps" {
-            if cursor + 1 ≥ args.length() or segment_steps ≢ 0 {
+            if cursor + 1 ≽ args.length() or segment_steps ≢ 0 {
                 print "usage: faber run --device <reference|cpu|metal> rocket-nozzle-flow -- <case.json> [--segment-steps N] [--resume CHECKPOINT.json]"
                 process.exit_process(2)
             }
 
             let int parsed_steps ← (args.get(cursor + 1) coalesce "") ↦ int ⊥ 0
 
-            if parsed_steps ≤ 0 {
+            if parsed_steps ≼ 0 {
                 print "rocket-nozzle-flow: invalid --segment-steps"
                 process.exit_process(2)
             }
@@ -54,7 +54,7 @@ main {
             segment_steps ← parsed_steps
             cursor ← cursor + 2
         } elif option ≡ "--resume" {
-            if cursor + 1 ≥ args.length() or resume_path ≢ "" {
+            if cursor + 1 ≽ args.length() or resume_path ≢ "" {
                 print "usage: faber run --device <reference|cpu|metal> rocket-nozzle-flow -- <case.json> [--segment-steps N] [--resume CHECKPOINT.json]"
                 process.exit_process(2)
             }

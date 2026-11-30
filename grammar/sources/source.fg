@@ -487,16 +487,16 @@ role = "equality"
 claiming_slots = ["equality_tail"]
 
 [[glyphs]]
-glyph = "≤"
-codepoint = "U+2264"
-unicode_name = "LESS-THAN OR EQUAL TO"
+glyph = "≼"
+codepoint = "U+227C"
+unicode_name = "PRECEDES OR EQUAL TO"
 role = "comparison"
 claiming_slots = ["comparison"]
 
 [[glyphs]]
-glyph = "≥"
-codepoint = "U+2265"
-unicode_name = "GREATER-THAN OR EQUAL TO"
+glyph = "≽"
+codepoint = "U+227D"
+unicode_name = "SUCCEEDS OR EQUAL TO"
 role = "comparison"
 claiming_slots = ["comparison"]
 
@@ -1640,15 +1640,15 @@ equality   := comparison equality_tail*
 # type test (`est` / `non est`) with a *type* on the right.
 equality_tail := ('≡' | '≢' | '≅' | '≇' | '≈' | '≉') comparison
                | ('est' | 'non' 'est') type_annotation
-comparison := format_expr (('≺' | '≻' | '≤' | '≥' | '∈' | '∉') format_expr)*
-# Ordering operators use the canonical Unicode glyphs `≺`/`≻`/`≤`/`≥`;
+comparison := format_expr (('≺' | '≻' | '≼' | '≽' | '∈' | '∉') format_expr)*
+# Ordering operators use the canonical Unicode glyphs `≺`/`≻`/`≼`/`≽`;
 # membership uses the glyphs `∈`/`∉` (element of / not an element of). One
 # operator covers collection membership and range containment; the semantic
 # pass dispatches on the right operand's type, not on the spelling. `∉` is the
 # first-class negation (not sugar over `non`), and there is no ASCII spelling.
 # `¶` (D2.1) is looser than arithmetic and tighter than comparison, so both
-# operands of a comparison see the format tier first: `a + b ¶ ".2" ≤ 100 ¶ ".2"`
-# is `(a + b ¶ ".2") ≤ (100 ¶ ".2")`. The spec must be a string literal
+# operands of a comparison see the format tier first: `a + b ¶ ".2" ≼ 100 ¶ ".2"`
+# is `(a + b ¶ ".2") ≼ (100 ¶ ".2")`. The spec must be a string literal
 # (D2.2); `¶` does not chain (`format_chained`).
 format_expr := bitwise_or_expr ('¶' STRING)?
 bitwise_or_expr  := bitwise_xor_expr ('∨' bitwise_xor_expr)*

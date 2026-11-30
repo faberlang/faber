@@ -253,11 +253,11 @@ pub struct WireBufferIdentity {
     pub semantic_value: u32,
 }
 
-/// One content version of a buffer (a shape snapshot; version ≥ 1).
+/// One content version of a buffer (a shape snapshot; version ≽ 1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WireBufferVersion {
-    /// Monotonic version number within the buffer (≥ 1).
+    /// Monotonic version number within the buffer (≽ 1).
     pub version: u32,
     /// Element-type spelling of this version's shape (e.g. `"f32"`).
     pub element_ty: String,

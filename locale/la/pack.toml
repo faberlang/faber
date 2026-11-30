@@ -1136,7 +1136,7 @@ help = "scribe '{replacement}' pro valore nullo; 'nihil' solum typum nullum nomi
 
 [diagnostics.PARSE030.issues.comparison_ascii_retired]
 message = "the ASCII `{operator}` is not a comparison operator; comparison is spelled `{glyph}`"
-help = "write `{glyph}` for `{operator}` (`≤` and `≥` for the non-strict forms); `<` and `>` are generic angle brackets only"
+help = "write `{glyph}` for `{operator}` (`≼` and `≽` for the non-strict forms); `<` and `>` are generic angle brackets only"
 
 [diagnostics.PARSE030.issues.constructor_type_not_claimed]
 message = "nihil generis solum pro tensore, vectore et matrice est; genus collectionis ut lista non vindicatur"
@@ -3250,7 +3250,7 @@ help = "utere ⊙ ad multiplicationem duarum listarum per elementa; `*` scalare 
 
 [diagnostics.SEM011.issues.lista_bits_whole_equality_only]
 message = "ordinatio listae bituum non licet; lista bituum aequalitatem totius valoris tantum habet"
-help = "listas totas per `≡`/`≢` compara, vel elementa prius ad numeros per `↦` converte; bitus numeri non sunt, ergo `≺ ≻ ≤ ≥` super eos non elevantur"
+help = "listas totas per `≡`/`≢` compara, vel elementa prius ad numeros per `↦` converte; bitus numeri non sunt, ergo `≺ ≻ ≼ ≽` super eos non elevantur"
 
 [diagnostics.SEM011.issues.approx_requires_numeric_operands]
 message = "{op} numeros comparat; {kind} quae non est tensor numericus eo comparari non potest"

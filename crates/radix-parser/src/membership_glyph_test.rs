@@ -1,6 +1,6 @@
 //! Membership glyphs `∈` / `∉` (membership-glyph unit 1b).
 //!
-//! Both sit in the comparison tier, left-associative with `≺ ≻ ≤ ≥`. The
+//! Both sit in the comparison tier, left-associative with `≺ ≻ ≼ ≽`. The
 //! parser only builds `BinOp::Member` / `BinOp::NotMember`; the checker picks
 //! range or collection semantics from the right operand. The retired keyword
 //! forms `intra` / `inter` are pinned in `membership_retired_test.rs`.

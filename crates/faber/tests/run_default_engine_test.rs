@@ -1717,7 +1717,7 @@ kernel probe<size F, size C>(tensor<f32, [F, C]> x, mut tensor<f32, [C, C]> out)
     for from out at [i, j] thread lane let o {
         mut f32 cnt ← 0.0
         for range 0 ‥ F let t {
-            if x[[t, i]] ≤ x[[t, j]] {
+            if x[[t, i]] ≼ x[[t, j]] {
                 cnt ← cnt + 1.0
             }
         }
@@ -2794,7 +2794,7 @@ main {
 /// A kernel range whose bounds prove it ascends (a `size` generic end, or an end an enclosing
 /// guard holds at or above the start) walks one direction with no per-step sign test, and runs
 /// on the device with the same results as the reference. An immutable copy of a guarded binding
-/// keeps its floor. A guard too weak to prove the direction (`count ≥ -4` for a start of 0), or a
+/// keeps its floor. A guard too weak to prove the direction (`count ≽ -4` for a start of 0), or a
 /// mutable copy changed after the guard, keeps the walk that can count down, which they must here.
 #[test]
 fn kernel_ranges_with_proven_direction_run_on_metal() {
@@ -2824,7 +2824,7 @@ fn sized<size Q>(tensor<f32, [Q]> e, mut tensor<f32, [4]> o) → void {
 fn guarded_up(mut tensor<f32, [4]> o, i32 count) → void {
     for from o at [p] thread lane let old {
         mut f32 acc ← 0.0
-        if count ≥ 0 {
+        if count ≽ 0 {
             for range 0 ‥ count let k {
                 acc ← acc + (k ↦ f32)
             }
@@ -2838,7 +2838,7 @@ fn guarded_up(mut tensor<f32, [4]> o, i32 count) → void {
 fn guarded_weak(mut tensor<f32, [4]> o, i32 count) → void {
     for from o at [p] thread lane let old {
         mut f32 acc ← 0.0
-        if count ≥ -4 {
+        if count ≽ -4 {
             for range 0 ‥ count let k {
                 acc ← acc + (k ↦ f32)
             }
@@ -2852,19 +2852,19 @@ fn guarded_weak(mut tensor<f32, [4]> o, i32 count) → void {
 fn guarded_copy(mut tensor<f32, [4]> o, i32 count, i32 floor) → void {
     for from o at [p] thread lane let old {
         mut f32 acc ← 0.0
-        if count ≥ 0 {
+        if count ≽ 0 {
             let i32 m ← count
             for range 0 ‥ m let k {
                 acc ← acc + (k ↦ f32)
             }
         }
-        if count ≥ -4 {
+        if count ≽ -4 {
             let i32 w ← count
             for range 0 ‥ w let k {
                 acc ← acc + 100.0 * (k ↦ f32)
             }
         }
-        if count ≥ 0 {
+        if count ≽ 0 {
             mut i32 v ← count
             v ← floor
             for range 0 ‥ v let k {

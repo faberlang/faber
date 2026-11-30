@@ -25,7 +25,7 @@
 //!         agree on the same law.
 //!   GT-4  generated Rust mixed signed/unsigned ordering emits the same
 //!         lossless i128 join as ≅ equality — `u64::MAX` no longer wraps to
-//!         -1 through `as i64`, so < / ≥ match the runner's sign-boundary
+//!         -1 through `as i64`, so < / ≽ match the runner's sign-boundary
 //!         verdicts exactly.
 
 use crate::test_support;
@@ -148,7 +148,7 @@ const TABLE: [[Pin; 9]; 9] = [
         join(),
         join(),
     ],
-    // ≤ — same ordering gate.
+    // ≼ — same ordering gate.
     [
         join(),
         join(),
@@ -172,7 +172,7 @@ const TABLE: [[Pin; 9]; 9] = [
         join(),
         join(),
     ],
-    // ≥ — same ordering gate.
+    // ≽ — same ordering gate.
     [
         join(),
         join(),
@@ -235,9 +235,9 @@ fn op_glyph(op: Op) -> &'static str {
         Op::PromotedExact => "≅",
         Op::Fuzzy => "≈",
         Op::Lt => "≺",
-        Op::Le => "≤",
+        Op::Le => "≼",
         Op::Gt => "≻",
-        Op::Ge => "≥",
+        Op::Ge => "≽",
         Op::Arith => "+",
         Op::Conversio => "↦",
     }

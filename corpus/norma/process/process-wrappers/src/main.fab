@@ -37,7 +37,7 @@ main {
     assert process.cwd() ≡ start
 
     # argv: the program name is always present.
-    assert process.argv().length() ≥ 0
+    assert process.argv().length() ≽ 0
     print "process-wrappers-ok"
 }
 

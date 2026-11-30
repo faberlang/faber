@@ -1609,7 +1609,7 @@ impl TypeTable {
     /// A range that is the whole width interns as the plain form the range
     /// abbreviates: `trapping<u8, 0…255>` is `u8`, `saturating<u8, 0…255>` is
     /// `saturating<u8>`, `wrapping<u8, 0…255>` is `wrapping<u8>`. Callers have
-    /// already checked that `lo ≤ hi` lies inside the width's range.
+    /// already checked that `lo ≼ hi` lies inside the width's range.
     pub fn ranged_int(
         &mut self,
         policy: IntPolicy,

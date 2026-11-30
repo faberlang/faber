@@ -358,7 +358,7 @@ fn face_code_valid(int code) → bool { … }
 ```fab
 @ public
 fn face_code_valid(int code) → bool {
-    return code ≥ 0
+    return code ≽ 0
 }
 ```
 
@@ -1109,7 +1109,7 @@ fn choose(int code) → int ∪ none {
 }
 ```
 
-Guard conditions stay `if` — range checks (`if code ≤ 2`), boolean predicates, and non-literal comparisons are not value dispatch. **Multi-field comparisons are also not dispatch**: a ladder that probes several distinct fields (`if n.x ≡ -1.0 … if n.y ≡ 1.0 …`) has no single discriminant and must stay `if` — converting it to `switch` is a bug, not a fix. Non-exhaustive switches without `default` silently fall through (corpus `switch` common-mistakes note) — cover the values or write the `default`.
+Guard conditions stay `if` — range checks (`if code ≼ 2`), boolean predicates, and non-literal comparisons are not value dispatch. **Multi-field comparisons are also not dispatch**: a ladder that probes several distinct fields (`if n.x ≡ -1.0 … if n.y ≡ 1.0 …`) has no single discriminant and must stay `if` — converting it to `switch` is a bug, not a fix. Non-exhaustive switches without `default` silently fall through (corpus `switch` common-mistakes note) — cover the values or write the `default`.
 
 ## infix-extrema-over-hand-rolled-max
 

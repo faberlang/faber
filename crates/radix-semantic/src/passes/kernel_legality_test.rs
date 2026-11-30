@@ -58,7 +58,7 @@ fn recursion_is_legal_and_reported_as_a_fact() {
         r"
 @ nucleum
 functio down(i32 n) → i32 {
-    si n ≤ 0 {
+    si n ≼ 0 {
         redde 0
     }
     secus {
@@ -1061,7 +1061,7 @@ fn unbounded_loop_is_refused_in_kernels() {
 @ publica
 functio bad(in tensor<f32, [4]> out) → vacuum {
     itera ∞ sit i {
-        si i ≥ 4 ergo rumpe
+        si i ≽ 4 ergo rumpe
     }
 }
 ",
@@ -1074,7 +1074,7 @@ functio bad(in tensor<f32, [4]> out) → vacuum {
 @ publica
 functio bad_range(in tensor<f32, [4]> out) → vacuum {
     itera ab 0 ‥ ∞ sit i {
-        si i ≥ 4 ergo rumpe
+        si i ≽ 4 ergo rumpe
     }
 }
 ",

@@ -5,7 +5,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "variant"
 canonical = false
 summary = "An ordo iterates its members in declaration order; ordering compares declared values."
-syntax = "for from <Ordo> let <member> … | <ordo-value> (≺ | ≻ | ≤ | ≥) <ordo-value>"
+syntax = "for from <Ordo> let <member> … | <ordo-value> (≺ | ≻ | ≼ | ≽) <ordo-value>"
 related = ["ordo", "≺", "≻"]
 locale = "en"
 
@@ -17,7 +17,7 @@ locale = "en"
 # What this teaches:
 #   • `for from Color let c { … }` walks the members in *declaration* order,
 #     not in discriminant order.
-#   • `≺ ≻ ≤ ≥` order two members by their declared discriminant value, so a
+#   • `≺ ≻ ≼ ≽` order two members by their declared discriminant value, so a
 #     member declared later may order before an earlier one.
 #   • The two orders are independent: iteration ignores discriminants.
 #

@@ -8,8 +8,8 @@ functio ต้อนรับ(textus who) → textus {
 }
 
 functio สอบผ่าน(numerus mark) → bivalens {
-    si mark ≥ 90 ergo redde verum
-    sin mark ≥ 40 ergo redde verum
+    si mark ≽ 90 ergo redde verum
+    sin mark ≽ 40 ergo redde verum
     secus ergo redde falsum
 }
 
@@ -21,11 +21,11 @@ functio นับคะแนน(de lista<numerus> marks) → numerus {
             perge
         }
 
-        si mark ≥ 40 {
+        si mark ≽ 40 {
             total ← total + 1
         }
 
-        si total ≥ 3 {
+        si total ≽ 3 {
             rumpe
         }
     }

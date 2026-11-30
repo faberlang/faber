@@ -381,7 +381,7 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Lift `< > ≤ ≥ ≅ ≇` over a register/scalar or same-kind register pair.
+    /// Lift `< > ≼ ≽ ≅ ≇` over a register/scalar or same-kind register pair.
     ///
     /// Call after operand checking and only for those operators. Strictly constrain peer
     /// extents and admit numeric, non-decimal register elements before invoking the

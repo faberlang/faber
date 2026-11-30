@@ -76,8 +76,8 @@ are Wb/rad and Br, Bphi, Bz are tesla.
 
 Before real-case runs, the native-to-reference limits were fixed at
 
-- `|Δψ| ≤ 1e-4 Wb/rad`;
-- `|ΔB| ≤ 5e-4 T + 5e-5 × |B_reference|` for each field component.
+- `|Δψ| ≼ 1e-4 Wb/rad`;
+- `|ΔB| ≼ 5e-4 T + 5e-5 × |B_reference|` for each field component.
 
 The Python reference is `GeqdskField(eq, round_nodes=True)`. Both sides use the
 same f32-rounded grid, profile, scalar metadata, and stored f32 query

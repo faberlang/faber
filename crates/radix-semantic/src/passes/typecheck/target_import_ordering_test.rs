@@ -42,7 +42,7 @@ fn ordering_between_two_import_values_is_admitted() {
 importa python "math" m
 
 incipit {
-    sit ignotum c ← m.x ≤ m.y
+    sit ignotum c ← m.x ≼ m.y
 }
 "#,
         Target::HirPython,

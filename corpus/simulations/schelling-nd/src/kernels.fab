@@ -66,10 +66,10 @@ kernel probe_u<size A, size C>(tensor<i32, [A]> visit, tensor<i32, [C]> board, t
             {
                 let i32 agent ← visit[k]
 
-                if agent ≥ 0 and agent ≺ A {
+                if agent ≽ 0 and agent ≺ A {
                     let i32 x ← pos[agent]
 
-                    if x ≥ 0 and x ≺ C {
+                    if x ≽ 0 and x ≺ C {
                         let i32 col ← board[x]
 
                         if col ≢ 0 {
@@ -78,7 +78,7 @@ kernel probe_u<size A, size C>(tensor<i32, [A]> visit, tensor<i32, [C]> board, t
                                 let f32 occ ← cnt_a[x] + cnt_b[x]
                                 let f32 num ← thr[agent]
 
-                                if not (occ ≡ zero or like * den ≥ num * occ) {
+                                if not (occ ≡ zero or like * den ≽ num * occ) {
                                     {
                                         if i ≡ 0 {
                                             {
@@ -118,7 +118,7 @@ kernel probe_f<size A>(tensor<i32, [A]> visit, tensor<i32, [A]> pos, tensor<f32,
             {
                 let i32 agent ← visit[k]
 
-                if agent ≥ 0 and agent ≺ A {
+                if agent ≽ 0 and agent ≺ A {
                     out ← thr[agent]
                 }
             }
@@ -179,7 +179,7 @@ kernel mask_prio<size C>(f32 den, tensor<i32, [C]> board, tensor<f32, [C]> cnt_a
 
                             mut f32 cx ← fzero
 
-                            if x ≥ 0 and x ≺ C {
+                            if x ≽ 0 and x ≺ C {
                                 if a ≡ 0 {
                                     cx ← c0[x]
                                 }
@@ -246,7 +246,7 @@ kernel mask_prio<size C>(f32 den, tensor<i32, [C]> board, tensor<f32, [C]> cnt_a
                 let f32 occ ← cnt_a[y] + cnt_b[y] - adj
                 let f32 nl ← (col ≡ 1 ✓ cnt_a[y] ✗ cnt_b[y]) - adj
 
-                if occ ≡ fzero or nl * den ≥ num * occ {
+                if occ ≡ fzero or nl * den ≽ num * occ {
                     {
                         prio[y] ← order[y]
                     }
@@ -279,7 +279,7 @@ kernel decide<size C>(tensor<f32, [C]> prio, mut tensor<i32, [1]> tgt) → void 
     for from tgt at [z] thread lane let tv {
         tgt[z] ← imax
 
-        if tv ≥ 0 and tv ≺ C {
+        if tv ≽ 0 and tv ≺ C {
             {
                 if prio[tv] ≢ big {
                     {
@@ -337,7 +337,7 @@ kernel update_counts<size C>(tensor<i32, [1]> tgt, tensor<i32, [3]> info_u, tens
         mut f32 db ← 0.0
         let i32 t ← tgt[0]
 
-        if t ≢ imax and t ≥ 0 and t ≺ C {
+        if t ≢ imax and t ≽ 0 and t ≺ C {
             let i32 x ← info_u[1]
             let i32 col ← board[t]
             # adjacency of lane cell y to x (origin, count leaves) and to
@@ -380,7 +380,7 @@ kernel update_counts<size C>(tensor<i32, [1]> tgt, tensor<i32, [3]> info_u, tens
 
                         mut f32 cx ← fzero
 
-                        if x ≥ 0 and x ≺ C {
+                        if x ≽ 0 and x ≺ C {
                             if a ≡ 0 {
                                 cx ← c0[x]
                             }
@@ -487,7 +487,7 @@ kernel update_counts<size C>(tensor<i32, [1]> tgt, tensor<i32, [3]> info_u, tens
                                     od ← od + side
                                 }
 
-                                while od ≥ side {
+                                while od ≽ side {
                                     od ← od - side
                                 }
 
@@ -580,7 +580,7 @@ kernel update_who<size A, size C>(tensor<i32, [A]> visit, tensor<i32, [A]> pos, 
             {
                 let i32 agent ← visit[k]
 
-                if agent ≥ 0 and agent ≺ A {
+                if agent ≽ 0 and agent ≺ A {
                     let i32 x ← pos[agent]
 
                     if y ≡ x {
@@ -621,7 +621,7 @@ kernel transfer_cid<size C>(tensor<i32, [1]> tgt, tensor<i32, [3]> info_u, tenso
             {
                 let i32 x ← info_u[1]
 
-                if x ≥ 0 and x ≺ C {
+                if x ≽ 0 and x ≺ C {
                     let f32 mov ← cid_prev[x]
 
                     if y ≡ t {
@@ -655,12 +655,12 @@ kernel flip_cid<size C, size A>(f32 den, tensor<i32, [1]> tgt, tensor<i32, [3]> 
     for from cid_c at [y] thread lane let cv {
         let i32 t ← tgt[0]
 
-        if t ≢ imax and t ≥ 0 and t ≺ C {
+        if t ≢ imax and t ≽ 0 and t ≺ C {
             {
                 let i32 x ← info_u[1]
                 mut f32 mcid ← -1.0
 
-                if x ≥ 0 and x ≺ C {
+                if x ≽ 0 and x ≺ C {
                     mcid ← cid_prev[x]
                 }
 
@@ -701,7 +701,7 @@ kernel flip_cid<size C, size A>(f32 den, tensor<i32, [1]> tgt, tensor<i32, [3]> 
 
                             mut f32 cx ← fzero
 
-                            if x ≥ 0 and x ≺ C {
+                            if x ≽ 0 and x ≺ C {
                                 if a ≡ 0 {
                                     cx ← c0[x]
                                 }
@@ -820,11 +820,11 @@ kernel flip_cid<size C, size A>(f32 den, tensor<i32, [1]> tgt, tensor<i32, [3]> 
                 if touched ≡ fone {
                     let i32 b ← who[y]
 
-                    if b ≢ imax and b ≥ 0 and b ≺ A {
+                    if b ≢ imax and b ≽ 0 and b ≺ A {
                         let f32 occ ← cnt_a[y] + cnt_b[y]
                         let f32 like ← board[y] ≡ 1 ✓ cnt_a[y] ✗ cnt_b[y]
 
-                        if not (occ ≡ fzero or like * den ≥ thr[b] * occ) {
+                        if not (occ ≡ fzero or like * den ≽ thr[b] * occ) {
                             if sat_c[y] ≡ fone {
                                 cid_c[y] ← mcid
                                 flip_mark[y] ← flip_mark[y] + fone
@@ -850,7 +850,7 @@ kernel update_sat<size C, size A>(f32 den, tensor<i32, [1]> tgt, tensor<i32, [3]
     for from sat_c at [y] thread lane let sv {
         let i32 t ← tgt[0]
 
-        if t ≢ imax and t ≥ 0 and t ≺ C {
+        if t ≢ imax and t ≽ 0 and t ≺ C {
             {
                 let i32 x ← info_u[1]
                 mut f32 touched ← fzero
@@ -890,7 +890,7 @@ kernel update_sat<size C, size A>(f32 den, tensor<i32, [1]> tgt, tensor<i32, [3]
 
                             mut f32 cx ← fzero
 
-                            if x ≥ 0 and x ≺ C {
+                            if x ≽ 0 and x ≺ C {
                                 if a ≡ 0 {
                                     cx ← c0[x]
                                 }
@@ -1009,11 +1009,11 @@ kernel update_sat<size C, size A>(f32 den, tensor<i32, [1]> tgt, tensor<i32, [3]
                 if touched ≡ fone {
                     let i32 b ← who[y]
 
-                    if b ≢ imax and b ≥ 0 and b ≺ A {
+                    if b ≢ imax and b ≽ 0 and b ≺ A {
                         let f32 occ ← cnt_a[y] + cnt_b[y]
                         let f32 like ← board[y] ≡ 1 ✓ cnt_a[y] ✗ cnt_b[y]
 
-                        if occ ≡ fzero or like * den ≥ thr[b] * occ {
+                        if occ ≡ fzero or like * den ≽ thr[b] * occ {
                             sat_c[y] ← fone
                         }
                         else {
@@ -1052,7 +1052,7 @@ kernel write_log_cid<size C, size A>(tensor<i32, [1]> tgt, tensor<f32, [C]> cid_
     for from log_cid at [y] thread lane let lv {
         let i32 t ← tgt[0]
 
-        if t ≢ imax and t ≥ 0 and t ≺ C {
+        if t ≢ imax and t ≽ 0 and t ≺ C {
             {
                 if y ≡ k {
                     {
@@ -1122,7 +1122,7 @@ kernel apply_move_and_snap<size A, size C>(tensor<i32, [A]> visit, tensor<i32, [
             if k ≺ A {
                 let i32 agent ← visit[k]
 
-                if agent ≥ 0 and agent ≺ A {
+                if agent ≽ 0 and agent ≺ A {
                     let i32 px ← pos[agent]
 
                     if y ≡ px {
@@ -1151,13 +1151,13 @@ kernel transfer_flip_update_sat<size C, size A>(f32 den, tensor<i32, [1]> tgt, t
     for from sat_c at [y] thread lane let sv {
         let i32 t ← tgt[0]
 
-        if t ≢ imax and t ≥ 0 and t ≺ C {
+        if t ≢ imax and t ≽ 0 and t ≺ C {
             let i32 x ← info_u[1]
             mut f32 mcid ← -1.0
             mut bool write_cid ← false
             mut f32 next_cid ← cid_prev[y]
 
-            if x ≥ 0 and x ≺ C {
+            if x ≽ 0 and x ≺ C {
                 mcid ← cid_prev[x]
 
                 if y ≡ t {
@@ -1206,7 +1206,7 @@ kernel transfer_flip_update_sat<size C, size A>(f32 den, tensor<i32, [1]> tgt, t
 
                     mut f32 cx ← fzero
 
-                    if x ≥ 0 and x ≺ C {
+                    if x ≽ 0 and x ≺ C {
                         if a ≡ 0 {
                             cx ← c0[x]
                         }
@@ -1324,11 +1324,11 @@ kernel transfer_flip_update_sat<size C, size A>(f32 den, tensor<i32, [1]> tgt, t
             if touched ≡ fone {
                 let i32 b ← who[y]
 
-                if b ≢ imax and b ≥ 0 and b ≺ A {
+                if b ≢ imax and b ≽ 0 and b ≺ A {
                     let f32 occ ← cnt_a[y] + cnt_b[y]
                     let f32 like ← board[y] ≡ 1 ✓ cnt_a[y] ✗ cnt_b[y]
 
-                    if occ ≡ fzero or like * den ≥ thr[b] * occ {
+                    if occ ≡ fzero or like * den ≽ thr[b] * occ {
                         sat_c[y] ← fone
                     }
                     else {
@@ -1363,7 +1363,7 @@ kernel commit_agent_step<size C, size A>(tensor<i32, [A]> visit, tensor<i32, [1]
             if y ≡ k32 {
                 log_to[y] ← t
 
-                if t ≥ 0 and t ≺ C {
+                if t ≽ 0 and t ≺ C {
                     log_cid[y] ← cid_c[t]
                 }
             }
@@ -1392,19 +1392,19 @@ kernel probe_all<size A, size C>(tensor<i32, [A]> visit, tensor<i32, [C]> board,
         if k ≢ Au and k ≺ A {
             let i32 agent ← visit[k]
 
-            if agent ≥ 0 and agent ≺ A {
+            if agent ≽ 0 and agent ≺ A {
                 let f32 num ← thr[agent]
                 out_f ← num
                 let i32 x ← pos[agent]
 
-                if x ≥ 0 and x ≺ C {
+                if x ≽ 0 and x ≺ C {
                     let i32 col ← board[x]
 
                     if col ≢ 0 {
                         let f32 like ← col ≡ 1 ✓ cnt_a[x] ✗ cnt_b[x]
                         let f32 occ ← cnt_a[x] + cnt_b[x]
 
-                        if not (occ ≡ zero or like * den ≥ num * occ) {
+                        if not (occ ≡ zero or like * den ≽ num * occ) {
                             if i ≡ 0 {
                                 out_u ← col
                             }
@@ -1456,7 +1456,7 @@ kernel apply_move_and_counts<size A, size C>(tensor<i32, [A]> visit, tensor<i32,
             if k ≺ A {
                 let i32 agent ← visit[k]
 
-                if agent ≥ 0 and agent ≺ A {
+                if agent ≽ 0 and agent ≺ A {
                     let i32 px ← pos[agent]
 
                     if y ≡ px {
@@ -1468,7 +1468,7 @@ kernel apply_move_and_counts<size A, size C>(tensor<i32, [A]> visit, tensor<i32,
                 }
             }
 
-            if t ≥ 0 and t ≺ C {
+            if t ≽ 0 and t ≺ C {
                 mut f32 adjx ← fzero
                 mut f32 adjt ← fzero
                 mut f32 chebx ← fzero
@@ -1505,7 +1505,7 @@ kernel apply_move_and_counts<size A, size C>(tensor<i32, [A]> visit, tensor<i32,
 
                         mut f32 cx ← fzero
 
-                        if x ≥ 0 and x ≺ C {
+                        if x ≽ 0 and x ≺ C {
                             if a ≡ 0 {
                                 cx ← c0[x]
                             }
@@ -1610,7 +1610,7 @@ kernel apply_move_and_counts<size A, size C>(tensor<i32, [A]> visit, tensor<i32,
                                     od ← od + side
                                 }
 
-                                while od ≥ side {
+                                while od ≽ side {
                                     od ← od - side
                                 }
 

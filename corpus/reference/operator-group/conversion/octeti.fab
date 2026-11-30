@@ -35,7 +35,7 @@ locale = "en"
 # textus ↦ list<b8>: UTF-8 encode (lossless; String is already UTF-8 in Rust).
 # ascii  ↦ list<b8>: ASCII encode (lossless; ASCII is a strict subset of UTF-8).
 # list<b8> ↦ textus: UTF-8 decode (can fail on invalid bytes; use `⊥` for a default).
-# list<b8> ↦ ascii:  ASCII narrow (can fail on any byte ≥ 128; use `⊥`).
+# list<b8> ↦ ascii:  ASCII narrow (can fail on any byte ≽ 128; use `⊥`).
 
 main {
     # textus → list<b8> (UTF-8 encode)

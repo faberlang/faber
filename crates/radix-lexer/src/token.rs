@@ -670,10 +670,14 @@ pub enum TokenKind {
     LtAscii, // < generic delimiter (legacy comparison during migration)
     /// ASCII `>` used as a generic delimiter; comparison admission belongs to the parser.
     GtAscii, // > generic delimiter (legacy comparison during migration)
-    /// Less-than-or-equal glyph `≤`.
-    LtEq, // ≤
-    /// Greater-than-or-equal glyph `≥`.
-    GtEq, // ≥
+    /// Less-than-or-equal glyph `≼`.
+    LtEq, // ≼
+    /// Greater-than-or-equal glyph `≽`.
+    GtEq, // ≽
+    /// Retired glyph `≤`, retained for the parser diagnostic `ordering_glyph_retired` and recovery.
+    LtEqRetired, // ≤ (U+2264, retired; parser records ordering_glyph_retired)
+    /// Retired glyph `≥`, retained for the parser diagnostic `ordering_glyph_retired` and recovery.
+    GtEqRetired, // ≥ (U+2265, retired; parser records ordering_glyph_retired)
 
     // === Postfix increment/decrement (statement-only) ===
     /// Postfix increment glyph `↑`; statement-only admission is enforced after scanning.

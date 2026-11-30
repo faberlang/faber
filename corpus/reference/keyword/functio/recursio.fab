@@ -39,7 +39,7 @@ locale = "en"
 
 # Factorial: n! ← n * (n-1)!
 fn factorial(int n) → int {
-    if n ≤ 1 {
+    if n ≼ 1 {
         # base case
         return 1
     }
@@ -49,7 +49,7 @@ fn factorial(int n) → int {
 
 # Fibonacci: fib(n) ← fib(n-1) + fib(n-2)
 fn fibonacci(int n) → int {
-    if n ≤ 0 then return 0
+    if n ≼ 0 then return 0
 
     if n ≡ 1 then return 1
 
@@ -58,7 +58,7 @@ fn fibonacci(int n) → int {
 
 # Sum from 1 to n
 fn summatio(int n) → int {
-    if n ≤ 0 then return 0
+    if n ≼ 0 then return 0
 
     return n + summatio(n - 1)
 }

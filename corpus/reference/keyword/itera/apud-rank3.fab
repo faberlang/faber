@@ -15,7 +15,7 @@ locale = "en"
 # =============================================================================
 #
 # What this teaches:
-#   • any rank ≥ 1 works — arity is the only rank gate; rank 3 binds three
+#   • any rank ≽ 1 works — arity is the only rank gate; rank 3 binds three
 #     `numerus` coordinates in one statement
 #   • first-bound coordinate is the outer axis: i outer, then j, then k inner
 #

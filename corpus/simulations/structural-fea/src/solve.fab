@@ -64,7 +64,7 @@ fn diagonal(mesh.Mesh m, list<f64> stiffness) → list<f64> ⇥ string {
             result[dof] ← 1.0
         }
         else {
-            if not mesh.finite(result[dof]) or result[dof] ≤ 0.0 {
+            if not mesh.finite(result[dof]) or result[dof] ≼ 0.0 {
                 throw "FEA010 nonpositive_diagonal"
             }
         }
@@ -141,7 +141,7 @@ fn norm(list<f64> values) → f64 ⇥ string {
 fn step_size(list<f64> direction, list<f64> product, f64 rz) → f64 ⇥ string {
     let f64 curvature ← dot(direction, product)
 
-    if not mesh.finite(curvature) or curvature ≤ 0.0 or not mesh.finite(rz) or rz ≤ 0.0 {
+    if not mesh.finite(curvature) or curvature ≼ 0.0 or not mesh.finite(rz) or rz ≼ 0.0 {
         throw "FEA012 pcg_breakdown"
     }
 
@@ -203,11 +203,11 @@ fn run(mesh.Mesh m, list<f64> stiffness) → Solution ⇥ string {
 
         # Recompute before accepting convergence. Preserve conjugate directions
         # during ordinary iterations; fixed-period restarts destroy useful modes.
-        if recursive_norm ≤ target {
+        if recursive_norm ≼ target {
             r ← residual(m, stiffness, u)
             let f64 actual ← norm(r)
 
-            if actual ≤ target then return Solution { displacement = u, iterations = iteration, relative_residual = actual / initial }
+            if actual ≼ target then return Solution { displacement = u, iterations = iteration, relative_residual = actual / initial }
 
             direction ← precondition(r, diag)
             rz ← dot(r, direction)

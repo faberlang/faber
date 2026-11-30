@@ -70,7 +70,7 @@ fn reconstruct_block(list<int> prediction, int block, int mapped_qp, int dc, lis
 fn reconstruct(list<int> source, list<int> prediction, int qp) → ChromaStageResult {
     assert source.length() ≡ 64
     assert prediction.length() ≡ 64
-    assert qp ≥ 0 and qp ≤ 51
+    assert qp ≽ 0 and qp ≼ 51
     let int mapped_qp ← transform.chroma_qp(qp)
 
     mut list<int> sums ← empty

@@ -183,7 +183,7 @@ locale = "en"
 @ public
 fn chunk_starts<size P, size M>(tensor<f32, [P, M]> dom, i32 chunk, mut tensor<i32, [P, M]> out) → void {
     for from dom at [p, m] thread lane let e {
-        if chunk ≥ 1 {
+        if chunk ≽ 1 {
             let i32 n ← chunk
             let i32 start ← p * n
             out[[p, m]] ← start + m

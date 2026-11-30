@@ -40,7 +40,7 @@ main {
                 continue
             }
 
-            if inn ≥ 4 {
+            if inn ≽ 4 {
                 break
             }
 

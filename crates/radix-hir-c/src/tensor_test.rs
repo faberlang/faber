@@ -741,8 +741,8 @@ fn integer_tensor_comparison_refusals_cover_operators_and_operand_orders() {
     for (spelling, label) in [
         ("≺", "<"),
         ("≻", ">"),
-        ("≤", "≤"),
-        ("≥", "≥"),
+        ("≼", "≼"),
+        ("≽", "≽"),
         ("≅", "≅"),
         ("≇", "≇"),
     ] {

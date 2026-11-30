@@ -92,7 +92,7 @@ fn float_param_comparisons_and_finite_test() {
     accepts_en(
         r"fn cmp<float F>(F x, F y) → bool {
     let bool a ← x ≺ y
-    let bool b ← x ≤ 1.0
+    let bool b ← x ≼ 1.0
     let bool c ← 1.0 ≺ x
     let bool d ← x ≻ 0
     let bool e ← x ≅ y

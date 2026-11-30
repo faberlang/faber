@@ -48,7 +48,7 @@ class Span {
     }
 
     fn contains(f64 x) → bool {
-        return self.low ≤ x and x ≤ self.high
+        return self.low ≼ x and x ≼ self.high
     }
 
     fn limit(f64 x) → f64 {

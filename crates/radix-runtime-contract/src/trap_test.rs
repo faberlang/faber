@@ -309,7 +309,7 @@ fn shared_arithmetic_and_collection_trap_texts_are_pinned() {
     assert_eq!(INTERVAL_STEP, "interval step must be positive");
     assert_eq!(
         INTERVAL_BOUNDS_MONOTONIC,
-        "interval bounds must be monotonic (start ≤ end)"
+        "interval bounds must be monotonic (start ≼ end)"
     );
     assert_eq!(
         INTERVAL_CLAMP_EMPTY,
@@ -577,7 +577,7 @@ fn language_traps_render_their_full_error_lines() {
         ),
         (
             Trap::IntervalBoundsMonotonic,
-            "error[ERR030]: interval bounds must be monotonic (start ≤ end)",
+            "error[ERR030]: interval bounds must be monotonic (start ≼ end)",
         ),
         (
             Trap::IntervalClampEmpty,

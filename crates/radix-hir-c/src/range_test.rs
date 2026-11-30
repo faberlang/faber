@@ -915,7 +915,7 @@ main {
     }
     for ∞ step step_once() let j {
         print j
-        if j ≥ 4 {
+        if j ≽ 4 {
             break
         }
     }
@@ -927,7 +927,7 @@ main {
     }
     for range 10 ‥ -∞ step 3 let d {
         print d
-        if d ≤ 4 {
+        if d ≼ 4 {
             break
         }
     }

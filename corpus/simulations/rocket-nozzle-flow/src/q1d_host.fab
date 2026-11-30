@@ -170,7 +170,7 @@ class SteadyAssessment {
 
 fn finite_f64(f64 value) → bool {
     let f64 limit ← 1.7976931348623157e308
-    return value ≤ limit and value ≥ -limit
+    return value ≼ limit and value ≽ -limit
 }
 
 fn require_finite_f64(f64 value, string issue) → void ⇥ string {
@@ -231,7 +231,7 @@ fn validate_problem(HostProblem problem) → void ⇥ string {
     require_finite_f64(problem.initial_velocity, "q1d_host.nonfinite_initial_velocity")
     require_positive_f64(problem.cfl, "q1d_host.nonfinite_cfl", "q1d_host.nonpositive_cfl")
 
-    require problem.cfl ≤ 0.3 throw "q1d_host.cfl_exceeds_0_3"
+    require problem.cfl ≼ 0.3 throw "q1d_host.cfl_exceeds_0_3"
 
     require_positive_f64(problem.horizon_s, "q1d_host.nonfinite_horizon", "q1d_host.nonpositive_horizon")
     require_positive_f64(problem.diagnostic_interval_s, "q1d_host.nonfinite_diagnostic_interval", "q1d_host.nonpositive_diagnostic_interval")
@@ -276,7 +276,7 @@ fn validate_problem(HostProblem problem) → void ⇥ string {
         require_finite_f64(problem.face_x[face], "q1d_host.nonfinite_face_x")
         require_positive_f64(problem.face_area[face], "q1d_host.nonfinite_face_area", "q1d_host.nonpositive_face_area")
 
-        if face ≻ 0 and problem.face_x[face] ≤ problem.face_x[face - 1] {
+        if face ≻ 0 and problem.face_x[face] ≼ problem.face_x[face - 1] {
             throw "q1d_host.face_x_not_increasing"
         }
     }
@@ -289,7 +289,7 @@ fn validate_problem(HostProblem problem) → void ⇥ string {
             throw "q1d_host.center_outside_face_interval"
         }
 
-        if cell ≻ 0 and problem.cell_center[cell] ≤ problem.cell_center[cell - 1] {
+        if cell ≻ 0 and problem.cell_center[cell] ≼ problem.cell_center[cell - 1] {
             throw "q1d_host.centers_not_increasing"
         }
     }
@@ -305,15 +305,15 @@ fn state_is_admissible(list<f64> rho, list<f64> momentum, list<f64> energy, f64 
         let f64 axial_momentum ← momentum[cell]
         let f64 total_energy ← energy[cell]
 
-        if not finite_f64(density) or not finite_f64(axial_momentum) or not finite_f64(total_energy) or density ≤ 0.0 then return false
+        if not finite_f64(density) or not finite_f64(axial_momentum) or not finite_f64(total_energy) or density ≼ 0.0 then return false
 
         let f64 internal ← total_energy - 0.5 * axial_momentum * axial_momentum / density
 
-        if not finite_f64(internal) or internal ≤ 0.0 then return false
+        if not finite_f64(internal) or internal ≼ 0.0 then return false
 
         let f64 pressure ← (gamma - 1.0) * internal
 
-        if not finite_f64(pressure) or pressure ≤ 0.0 then return false
+        if not finite_f64(pressure) or pressure ≼ 0.0 then return false
     }
 
     return true
@@ -392,12 +392,12 @@ fn choked_mass_flow(HostProblem problem, f64 throat_area) → f64 {
 fn interpolated_value(list<f64> times, list<f64> values, f64 target) → f64 {
     let int last ← times.length() - 1
 
-    if target ≤ times[0] then return values[0]
+    if target ≼ times[0] then return values[0]
 
-    if target ≥ times[last] then return values[last]
+    if target ≽ times[last] then return values[last]
 
     for exclusive last let index {
-        if target ≤ times[index + 1] {
+        if target ≼ times[index + 1] {
             let f64 span ← times[index + 1] - times[index]
             let f64 fraction ← (target - times[index]) / span
             return values[index] + fraction * (values[index + 1] - values[index])
@@ -441,7 +441,7 @@ fn valid_steady_samples(list<f64> times, list<f64> residuals, list<f64> mass_flo
     for exclusive count let index {
         if not finite_f64(times[index]) or not finite_f64(residuals[index]) or not finite_f64(mass_flow[index]) or not finite_f64(thrust[index]) or residuals[index] ≺ 0.0 then return false
 
-        if index ≻ 0 and times[index] ≤ times[index - 1] then return false
+        if index ≻ 0 and times[index] ≼ times[index - 1] then return false
     }
 
     return true
@@ -451,7 +451,7 @@ fn valid_steady_samples(list<f64> times, list<f64> residuals, list<f64> mass_flo
 fn assess_steady(list<f64> times, list<f64> residuals, list<f64> mass_flow, list<f64> thrust, f64 tau, f64 time, f64 residual_initial, f64 mdot_scale, f64 thrust_scale, f64 residual_limit, f64 observable_limit, f64 window_tau, f64 endpoint_tau) → SteadyAssessment {
     if not valid_steady_samples(times, residuals, mass_flow, thrust, time) then return unavailable_assessment("invalid_samples")
 
-    if not finite_f64(residual_initial) or residual_initial ≺ 0.0 or not finite_f64(tau) or tau ≤ 0.0 or not finite_f64(mdot_scale) or mdot_scale ≤ 0.0 or not finite_f64(thrust_scale) or thrust_scale ≤ 0.0 or not finite_f64(residual_limit) or residual_limit ≤ 0.0 or not finite_f64(observable_limit) or observable_limit ≤ 0.0 or not finite_f64(window_tau) or window_tau ≤ 0.0 or not finite_f64(endpoint_tau) or endpoint_tau ≤ 0.0 or endpoint_tau ≻ window_tau then return unavailable_assessment("invalid_parameters")
+    if not finite_f64(residual_initial) or residual_initial ≺ 0.0 or not finite_f64(tau) or tau ≼ 0.0 or not finite_f64(mdot_scale) or mdot_scale ≼ 0.0 or not finite_f64(thrust_scale) or thrust_scale ≼ 0.0 or not finite_f64(residual_limit) or residual_limit ≼ 0.0 or not finite_f64(observable_limit) or observable_limit ≼ 0.0 or not finite_f64(window_tau) or window_tau ≼ 0.0 or not finite_f64(endpoint_tau) or endpoint_tau ≼ 0.0 or endpoint_tau ≻ window_tau then return unavailable_assessment("invalid_parameters")
 
     let f64 window ← window_tau * tau
     let f64 endpoint ← endpoint_tau * tau
@@ -481,7 +481,7 @@ fn assess_steady(list<f64> times, list<f64> residuals, list<f64> mass_flow, list
 
     if not finite_f64(mass_change) or not finite_f64(thrust_change) then return unavailable_assessment("overflow")
 
-    let bool passed ← ratio.status ≡ "finite" and ratio.value ≤ residual_limit and mass_change ≤ observable_limit and thrust_change ≤ observable_limit
+    let bool passed ← ratio.status ≡ "finite" and ratio.value ≼ residual_limit and mass_change ≼ observable_limit and thrust_change ≼ observable_limit
     return SteadyAssessment { assessed = true, passed = passed, ratio = ratio.value, ratio_status = ratio.status, mass_change = mass_change, thrust_change = thrust_change, window_start = start, window_end = time }
 }
 
@@ -542,7 +542,7 @@ fn advance_step(HostProblem problem, list<f64> rho, list<f64> momentum, list<f64
 
     if not state_is_admissible(rho, momentum, energy, problem.gamma) then return failed_step("q1d_host.last_valid_state_inadmissible", rho, momentum, energy, rhs0, 0, 0)
 
-    if not finite_f64(proposed_dt) or proposed_dt ≤ 0.0 then return failed_step("q1d_host.invalid_trial_dt", rho, momentum, energy, rhs0, 0, 0)
+    if not finite_f64(proposed_dt) or proposed_dt ≼ 0.0 then return failed_step("q1d_host.invalid_trial_dt", rho, momentum, energy, rhs0, 0, 0)
 
     if problem.max_retries ≺ 0 or problem.max_retries ≻ 8 then return failed_step("q1d_host.max_retries_out_of_range", rho, momentum, energy, rhs0, 0, 0)
 
@@ -609,13 +609,13 @@ fn advance_step(HostProblem problem, list<f64> rho, list<f64> momentum, list<f64
             last_issue ← trial.issue
             rejected ← rejected + 1
 
-            if retries ≥ problem.max_retries {
+            if retries ≽ problem.max_retries {
                 exhausted ← true
             }
             else {
                 let f64 smaller_dt ← dt * 0.5
 
-                if not finite_f64(smaller_dt) or smaller_dt ≤ 0.0 {
+                if not finite_f64(smaller_dt) or smaller_dt ≼ 0.0 {
                     last_issue ← "q1d_host.retry_dt_underflow"
                     exhausted ← true
                 }
@@ -733,7 +733,7 @@ fn run_solver(HostProblem problem) → HostSolution ⇥ string {
     mut string termination ← ""
 
     while result.accepted_steps ≺ problem.max_steps and time ≺ problem.horizon_s and not finished and not failed {
-        if next_diagnostic_time ≤ time {
+        if next_diagnostic_time ≼ time {
             failed ← true
             failure_issue ← "q1d_host.diagnostic_clock_did_not_advance"
             termination ← "invalid_diagnostic"
@@ -742,13 +742,13 @@ fn run_solver(HostProblem problem) → HostSolution ⇥ string {
             let f64 next_target ← minimum_f64(problem.horizon_s, next_diagnostic_time)
             let f64 target_remaining ← next_target - time
             mut f64 dt ← problem.cfl / current_rhs.max_radius
-            let bool target_clipped ← target_remaining ≤ dt
+            let bool target_clipped ← target_remaining ≼ dt
 
             if target_clipped {
                 dt ← target_remaining
             }
 
-            if not finite_f64(dt) or dt ≤ 0.0 or time + dt ≤ time {
+            if not finite_f64(dt) or dt ≼ 0.0 or time + dt ≼ time {
                 failed ← true
                 failure_issue ← "q1d_host.nonpositive_or_underflowed_dt"
                 termination ← "invalid_timestep"
@@ -771,7 +771,7 @@ fn run_solver(HostProblem problem) → HostSolution ⇥ string {
                         end_time ← next_target
                     }
 
-                    if not finite_f64(end_time) or end_time ≤ time {
+                    if not finite_f64(end_time) or end_time ≼ time {
                         failed ← true
                         failure_issue ← "q1d_host.accepted_dt_did_not_advance_clock"
                         termination ← "invalid_timestep"
@@ -839,7 +839,7 @@ fn run_solver(HostProblem problem) → HostSolution ⇥ string {
                             if next_diagnostic_time ≺ problem.horizon_s {
                                 let f64 advanced_diagnostic_time ← next_diagnostic_time + problem.diagnostic_interval_s
 
-                                if not finite_f64(advanced_diagnostic_time) or advanced_diagnostic_time ≤ next_diagnostic_time {
+                                if not finite_f64(advanced_diagnostic_time) or advanced_diagnostic_time ≼ next_diagnostic_time {
                                     failed ← true
                                     failure_issue ← "q1d_host.diagnostic_interval_did_not_advance_clock"
                                     termination ← "invalid_diagnostic"
@@ -887,7 +887,7 @@ fn run_solver(HostProblem problem) → HostSolution ⇥ string {
         result.termination ← termination
         result.classification ← "steady"
     }
-    elif time ≥ problem.horizon_s {
+    elif time ≽ problem.horizon_s {
         result.valid ← true
         result.issue ← ""
         result.termination ← "horizon"

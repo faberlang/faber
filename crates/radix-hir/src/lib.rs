@@ -68,7 +68,7 @@ pub use word_route::{WordDivisionPolicy, WordRouteFact, word_route_for_binary};
 
 /// Resolved `ordo` order rows for enum ordering comparisons.
 ///
-/// The ordering operators `≺ ≻ ≤ ≥` order two values of one `ordo` by their
+/// The ordering operators `≺ ≻ ≼ ≽` order two values of one `ordo` by their
 /// declared discriminants, not by declaration position. Typecheck resolves
 /// each member's discriminant — an explicit value, otherwise the preceding
 /// member's value plus one starting at zero — and records one row per member

@@ -48,7 +48,7 @@ kernel gauges<size H, size W, size G>(tensor<vector<f32, size 4>, [H, W]> state,
 # Standing water on land: the positive depth where the kind byte is not an
 # ocean kind (1 or 2, the donor's test), else 0.
 kernel on_land(f32 h, u8 kind) → f32 {
-    if h ≤ 0.0 or kind ≡ 1 or kind ≡ 2 then return 0.0
+    if h ≼ 0.0 or kind ≡ 1 or kind ≡ 2 then return 0.0
 
     return h
 }
@@ -56,7 +56,7 @@ kernel on_land(f32 h, u8 kind) → f32 {
 # Standing water in one basin: the positive depth where the cell's basin byte
 # carries `mask` (a cell can lie in nested basins), else 0.
 kernel in_basin(f32 h, u8 code, i32 mask) → f32 {
-    if h ≤ 0.0 or (code ↦ i32) ∧ mask ≡ 0 then return 0.0
+    if h ≼ 0.0 or (code ↦ i32) ∧ mask ≡ 0 then return 0.0
 
     return h
 }

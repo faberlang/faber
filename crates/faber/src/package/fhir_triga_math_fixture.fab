@@ -59,7 +59,7 @@ fn uniform4(f32 value) → vector<f32, size 4> {
 
 @ public
 fn sqrt_f32(f32 value) → f32 {
-    if value ≤ 0.0 then return 0.0
+    if value ≼ 0.0 then return 0.0
 
     mut f32 estimate ← value
 
@@ -89,7 +89,7 @@ fn length<size N>(vector<f32, size N> v) → f32 {
 fn normalized3(vector<f32, size 3> v) → vector<f32, size 3> {
     let f32 len ← length(v)
 
-    if len ≤ 0.000001 then return [0.0, 0.0, 0.0] ↦ vector<f32, size 3>
+    if len ≼ 0.000001 then return [0.0, 0.0, 0.0] ↦ vector<f32, size 3>
 
     return v.multiplied(uniform3(1.0 / len))
 }
@@ -110,7 +110,7 @@ fn lerp3(vector<f32, size 3> a, vector<f32, size 3> b, f32 amount) → vector<f3
 fn project3(vector<f32, size 3> v, vector<f32, size 3> axis) → vector<f32, size 3> {
     let f32 denominator ← axis.dot(axis)
 
-    if denominator ≤ 0.000001 then return [0.0, 0.0, 0.0] ↦ vector<f32, size 3>
+    if denominator ≼ 0.000001 then return [0.0, 0.0, 0.0] ↦ vector<f32, size 3>
 
     let f32 scale ← v.dot(axis) / denominator
     return axis.multiplied(uniform3(scale))
@@ -200,7 +200,7 @@ fn apply_point(matrix<f32, [4, 4]> m, vector<f32, size 3> point) → vector<f32,
     let f32 w ← applied.dot(basis4(3))
     mut f32 divisor ← w
 
-    if w.abs() ≤ 0.000001 {
+    if w.abs() ≼ 0.000001 {
         divisor ← 1.0
     }
 
@@ -215,7 +215,7 @@ fn apply_point(matrix<f32, [4, 4]> m, vector<f32, size 3> point) → vector<f32,
 fn affine_inverse(matrix<f32, [4, 4]> m) → matrix<f32, [4, 4]> ∪ none {
     let f32 determinant ← affine_determinant(m)
 
-    if determinant.abs() ≤ 0.000001 then return null
+    if determinant.abs() ≼ 0.000001 then return null
 
     let f32 d ← 1.0 / determinant
     let f32 a00 ← matrix_element(m, 0, 0)
@@ -270,7 +270,7 @@ class TransformPayload {
     fn model_value(int index) → f32 ∪ none {
         if self.values.length() ≢ 32 then return null
 
-        if index ≺ 0 or index ≥ 16 then return null
+        if index ≺ 0 or index ≽ 16 then return null
 
         return self.values[index]
     }
@@ -278,7 +278,7 @@ class TransformPayload {
     fn view_projection_value(int index) → f32 ∪ none {
         if self.values.length() ≢ 32 then return null
 
-        if index ≺ 0 or index ≥ 16 then return null
+        if index ≺ 0 or index ≽ 16 then return null
 
         return self.values[index + 16]
     }
@@ -319,7 +319,7 @@ class Quaternion {
     fn normalized() → Quaternion {
         let f32 len ← sqrt_f32(((self.x * self.x + self.y * self.y) + self.z * self.z) + self.w * self.w)
 
-        if len ≤ 0.000001 then return quaternion(0.0, 0.0, 0.0, 1.0)
+        if len ≼ 0.000001 then return quaternion(0.0, 0.0, 0.0, 1.0)
 
         return quaternion(self.x / len, self.y / len, self.z / len, self.w / len)
     }
@@ -485,16 +485,16 @@ fn radians_from_degrees(f32 degrees) → f32 {
 
 @ public
 fn matrix_perspective(f32 fov_y_degrees, f32 aspect, f32 near, f32 far) → matrix<f32, [4, 4]> ∪ none {
-    if fov_y_degrees ≤ 0.0 or fov_y_degrees ≥ 180.0 then return null
+    if fov_y_degrees ≼ 0.0 or fov_y_degrees ≽ 180.0 then return null
 
-    if aspect ≤ 0.0 then return null
+    if aspect ≼ 0.0 then return null
 
-    if near ≤ 0.0 or far ≤ near then return null
+    if near ≼ 0.0 or far ≼ near then return null
 
     let f32 half_angle ← radians_from_degrees(fov_y_degrees) * 0.5
     let f32 sine ← sin_f32(half_angle)
 
-    if sine.abs() ≤ 0.000001 then return null
+    if sine.abs() ≼ 0.000001 then return null
 
     let f32 focal ← cos_f32(half_angle) / sine
     let f32 depth ← far / (near - far)
@@ -510,12 +510,12 @@ fn matrix_look_at(vector<f32, size 3> eye, vector<f32, size 3> target, vector<f3
     let vector<f32, size 3> toward ← target.subtracted(eye)
     let vector<f32, size 3> forward ← normalized3(toward)
 
-    if length(forward) ≤ 0.000001 then return null
+    if length(forward) ≼ 0.000001 then return null
 
     let vector<f32, size 3> crossed ← forward.cross(up)
     let vector<f32, size 3> side ← normalized3(crossed)
 
-    if length(side) ≤ 0.000001 then return null
+    if length(side) ≼ 0.000001 then return null
 
     let vector<f32, size 3> camera_up ← side.cross(forward)
     let f32 fx ← forward.dot(basis3(0))
@@ -559,7 +559,7 @@ fn box_valid(Box<3> box) → bool {
     let f32 dx ← measure.dot(basis3(0))
     let f32 dy ← measure.dot(basis3(1))
     let f32 dz ← measure.dot(basis3(2))
-    return (dx ≥ 0.0 and dy ≥ 0.0) and dz ≥ 0.0
+    return (dx ≽ 0.0 and dy ≽ 0.0) and dz ≽ 0.0
 }
 
 @ public
@@ -575,7 +575,7 @@ fn box_contains(Box<3> box, vector<f32, size 3> point) → bool {
     let f32 maxx ← box.maxima.dot(basis3(0))
     let f32 maxy ← box.maxima.dot(basis3(1))
     let f32 maxz ← box.maxima.dot(basis3(2))
-    return ((((px ≥ minx and px ≤ maxx) and py ≥ miny) and py ≤ maxy) and pz ≥ minz) and pz ≤ maxz
+    return ((((px ≽ minx and px ≼ maxx) and py ≽ miny) and py ≼ maxy) and pz ≽ minz) and pz ≼ maxz
 }
 
 @ public
@@ -672,7 +672,7 @@ fn box_from_min_and_size(vector<f32, size 3> minimum, vector<f32, size 3> size_v
     let f32 sy ← size_vector.dot(basis3(1))
     let f32 sz ← size_vector.dot(basis3(2))
 
-    if (sx ≤ 0.0 or sy ≤ 0.0) or sz ≤ 0.0 then return null
+    if (sx ≼ 0.0 or sy ≼ 0.0) or sz ≼ 0.0 then return null
 
     let vector<f32, size 3> maximum ← minimum.added(size_vector)
     let Box<3> bounds ← Box {minima = minimum, maxima = maximum}
@@ -685,7 +685,7 @@ fn box_from_center_and_size(vector<f32, size 3> center, vector<f32, size 3> size
     let f32 sy ← size_vector.dot(basis3(1))
     let f32 sz ← size_vector.dot(basis3(2))
 
-    if (sx ≤ 0.0 or sy ≤ 0.0) or sz ≤ 0.0 then return null
+    if (sx ≼ 0.0 or sy ≼ 0.0) or sz ≼ 0.0 then return null
 
     let vector<f32, size 3> half ← size_vector.multiplied(uniform3(0.5))
     let vector<f32, size 3> lo ← center.subtracted(half)
@@ -717,7 +717,7 @@ class Sphere {
     mut f32 radius
 
     fn contains(vector<f32, size 3> point) → bool {
-        return distance(self.center, point) ≤ self.radius
+        return distance(self.center, point) ≼ self.radius
     }
 }
 
@@ -797,7 +797,7 @@ class RayBoxHit {
 }
 
 fn axis_interval(f32 origin, f32 direction, f32 minimum, f32 maximum) → RayInterval ∪ none {
-    if direction.abs() ≤ 0.000001 {
+    if direction.abs() ≼ 0.000001 {
         if origin ≺ minimum or origin ≻ maximum then return null
 
         return RayInterval {minimum = -1000000000.0, maximum = 1000000000.0}
@@ -819,17 +819,17 @@ fn hit_normal(Box<3> bounds, vector<f32, size 3> point) → vector<f32, size 3> 
     let f32 maxy ← bounds.maxima.dot(basis3(1))
     let f32 maxz ← bounds.maxima.dot(basis3(2))
 
-    if (px - minx).abs() ≤ 0.0001 then return [-1.0, 0.0, 0.0] ↦ vector<f32, size 3>
+    if (px - minx).abs() ≼ 0.0001 then return [-1.0, 0.0, 0.0] ↦ vector<f32, size 3>
 
-    if (px - maxx).abs() ≤ 0.0001 then return [1.0, 0.0, 0.0] ↦ vector<f32, size 3>
+    if (px - maxx).abs() ≼ 0.0001 then return [1.0, 0.0, 0.0] ↦ vector<f32, size 3>
 
-    if (py - miny).abs() ≤ 0.0001 then return [0.0, -1.0, 0.0] ↦ vector<f32, size 3>
+    if (py - miny).abs() ≼ 0.0001 then return [0.0, -1.0, 0.0] ↦ vector<f32, size 3>
 
-    if (py - maxy).abs() ≤ 0.0001 then return [0.0, 1.0, 0.0] ↦ vector<f32, size 3>
+    if (py - maxy).abs() ≼ 0.0001 then return [0.0, 1.0, 0.0] ↦ vector<f32, size 3>
 
-    if (pz - minz).abs() ≤ 0.0001 then return [0.0, 0.0, -1.0] ↦ vector<f32, size 3>
+    if (pz - minz).abs() ≼ 0.0001 then return [0.0, 0.0, -1.0] ↦ vector<f32, size 3>
 
-    if (pz - maxz).abs() ≤ 0.0001 then return [0.0, 0.0, 1.0] ↦ vector<f32, size 3>
+    if (pz - maxz).abs() ≼ 0.0001 then return [0.0, 0.0, 1.0] ↦ vector<f32, size 3>
 
     return [0.0, 0.0, 0.0] ↦ vector<f32, size 3>
 }
@@ -899,16 +899,16 @@ class FaceCodeFacts {
 
 @ public
 fn face_code_valid(int code) → bool {
-    return code ≥ 1 and code ≤ 6
+    return code ≽ 1 and code ≼ 6
 }
 
 @ public
 fn face_code_axis_code(int code) → int ∪ none {
     if not face_code_valid(code) then return null
 
-    if code ≤ 2 then return 1
+    if code ≼ 2 then return 1
 
-    if code ≤ 4 then return 2
+    if code ≼ 4 then return 2
 
     return 3
 }
@@ -1070,7 +1070,7 @@ fn camera_right_from_yaw(f32 yaw_degrees) → vector<f32, size 3> {
 
 @ public
 fn camera_planar_motion_from_yaw(f32 yaw_degrees, f32 forward_amount, f32 right_amount, f32 speed, f32 delta_seconds) → vector<f32, size 3> {
-    if speed ≤ 0.0 or delta_seconds ≤ 0.0 then return [0.0, 0.0, 0.0] ↦ vector<f32, size 3>
+    if speed ≼ 0.0 or delta_seconds ≼ 0.0 then return [0.0, 0.0, 0.0] ↦ vector<f32, size 3>
 
     let vector<f32, size 3> forward ← camera_planar_forward_from_yaw(yaw_degrees)
     let vector<f32, size 3> right ← camera_right_from_yaw(yaw_degrees)

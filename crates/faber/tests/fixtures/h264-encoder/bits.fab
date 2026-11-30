@@ -38,7 +38,7 @@ fn bits_put_bit(mut Bits out, int value) → void {
 
 @ public
 fn bits_put_bits(mut Bits out, int value, int width) → void {
-    if width ≤ 0 {
+    if width ≼ 0 {
         return
     }
 
@@ -104,7 +104,7 @@ fn rbsp_escape(list<u8> source) → list<u8> {
     for from source let byte {
         let int value ← byte ↦ int
 
-        if zeros ≥ 2 and value ≤ 3 {
+        if zeros ≽ 2 and value ≼ 3 {
             result.append(3 ↦ u8 ⊥ 0)
             zeros ← 0
         }

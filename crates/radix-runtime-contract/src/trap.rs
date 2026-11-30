@@ -193,7 +193,7 @@ pub mod text {
     pub const INTERVAL_STEP: &str = "interval step must be positive";
 
     /// An unstepped interval's bounds are reversed.
-    pub const INTERVAL_BOUNDS_MONOTONIC: &str = "interval bounds must be monotonic (start ≤ end)";
+    pub const INTERVAL_BOUNDS_MONOTONIC: &str = "interval bounds must be monotonic (start ≼ end)";
 
     /// Clamping produced no interval members.
     pub const INTERVAL_CLAMP_EMPTY: &str = "interval clamp produced an empty interval";
@@ -301,7 +301,7 @@ pub mod text {
 
     /// Normalize the half-open window `start‥end` against `len` items: the
     /// `(usize, usize)` slice bounds when the window lies fully inside
-    /// (`0 ≤ start ≤ end ≤ len`, with `end == len` allowed), `None`
+    /// (`0 ≼ start ≼ end ≼ len`, with `end == len` allowed), `None`
     /// otherwise. The bounds arrive as signed values because an inclusive end
     /// has already been advanced by one and may overflow the unsigned domain;
     /// a `None` return is the caller's cue to raise the outside-window words

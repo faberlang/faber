@@ -115,7 +115,7 @@ nucleum integra<magnitudo N, magnitudo G>(tensor<f32, [N]> semina, tensor<f32, [
         varia f32 murus ← 0.0
         varia f32 tempus_ictus ← -1.0
 
-        dum gradus ≺ summa_graduum et murus ≤ 0.0 {
+        dum gradus ≺ summa_graduum et murus ≼ 0.0 {
             sit f32 r ← (x * x + y * y).sqrt()
             sit f32 br ← pars(tabula, r, z, 0)
             sit f32 bp ← pars(tabula, r, z, 1)
@@ -142,7 +142,7 @@ nucleum integra<magnitudo N, magnitudo G>(tensor<f32, [N]> semina, tensor<f32, [
             gradus ← gradus + 1
             sit f32 radius ← (x * x + y * y).sqrt()
 
-            si (radius - 3.0) * (radius - 3.0) + z * z ≥ 1.0 {
+            si (radius - 3.0) * (radius - 3.0) + z * z ≽ 1.0 {
                 # Find the wall point along this step's straight drift segment.
                 # Endpoint bracketing is timestep-limited; grazing re-entry is
                 # checked by refinement, not silently claimed as exact dynamics.
@@ -157,7 +157,7 @@ nucleum integra<magnitudo N, magnitudo G>(tensor<f32, [N]> semina, tensor<f32, [
                     sit f32 mz ← vetus_z + medium * (z - vetus_z)
                     sit f32 mr ← (mx * mx + my * my).sqrt()
 
-                    si (mr - 3.0) * (mr - 3.0) + mz * mz ≥ 1.0 {
+                    si (mr - 3.0) * (mr - 3.0) + mz * mz ≽ 1.0 {
                         superior ← medium
                     }
                     secus {
@@ -174,8 +174,8 @@ nucleum integra<magnitudo N, magnitudo G>(tensor<f32, [N]> semina, tensor<f32, [
                 tempus_ictus ← ((gradus - 1) ↦ f32) * delta_t + fractio * delta_t
                 sit f32 radius_ictus ← (x * x + y * y).sqrt()
 
-                si z ≥ 0.0 {
-                    murus ← radius_ictus ≥ 3.0 ✓ 1.0 ✗ 2.0
+                si z ≽ 0.0 {
+                    murus ← radius_ictus ≽ 3.0 ✓ 1.0 ✗ 2.0
                 }
                 secus {
                     murus ← radius_ictus ≺ 3.0 ✓ 3.0 ✗ 4.0

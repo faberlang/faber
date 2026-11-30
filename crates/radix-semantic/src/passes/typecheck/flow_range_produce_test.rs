@@ -88,15 +88,15 @@ fn guards_normalise_integer_strictness_in_both_operand_orders() {
     assert_eq!(
         reads(&strict_lo, "x")[1],
         Some(at_least(6)),
-        "`> 5` is `≥ 6`"
+        "`> 5` is `≽ 6`"
     );
     let flipped = int_fn("numerus x", "    si 10 ≻ x { n ← x }");
     assert_eq!(
         reads(&flipped, "x")[1],
         Some(at_most(9)),
-        "`10 > x` is `x ≤ 9`"
+        "`10 > x` is `x ≼ 9`"
     );
-    let inclusive = int_fn("numerus x", "    si x ≤ 5 { n ← x } secus { n ← x }");
+    let inclusive = int_fn("numerus x", "    si x ≼ 5 { n ← x } secus { n ← x }");
     assert_eq!(
         reads(&inclusive, "x"),
         vec![None, Some(at_most(5)), Some(at_least(6))]
@@ -122,7 +122,7 @@ fn equality_transfers_the_other_operands_interval() {
     );
     assert!(
         matches!(upper_key(&seen[1]), Some((BoundKey::Binding(_), false))),
-        "x ≤ y: {seen:?}"
+        "x ≼ y: {seen:?}"
     );
 }
 
@@ -142,7 +142,7 @@ fn a_guard_alone_never_proves_a_lower_bound() {
 
 #[test]
 fn the_negated_edge_inherits_the_other_operands_origin_floor() {
-    // `i ≥ len` with an unsigned `len` does put `i` at or above zero: the floor
+    // `i ≽ len` with an unsigned `len` does put `i` at or above zero: the floor
     // comes from the unsigned cell, not from the guard.
     let source = int_fn(
         "numerus i, u32 len",
@@ -488,7 +488,7 @@ fn a_mutable_loop_counter_loses_its_fact_at_a_call() {
 fn a_successful_conversion_inside_a_catchable_block_keeps_its_range() {
     let source = "functio f(lista<numerus> xs, numerus index) → numerus {\n\
         varia numerus n ← 0\n\
-        si index ≥ 0 et index ≺ xs.longitudo() {\n\
+        si index ≽ 0 et index ≺ xs.longitudo() {\n\
             fac {\n\
                 sit u8 converted ← index ↦ u8\n\
                 n ← converted\n\
@@ -671,7 +671,7 @@ fn a_remainder_by_a_divisor_of_unknown_sign_proves_nothing() {
 fn a_remainder_by_a_guarded_positive_divisor_is_below_the_divisor() {
     let source = int_fn(
         "numerus x, numerus d",
-        "    si d ≥ 1 {\n        sit numerus m ← x % d\n        n ← m\n    }",
+        "    si d ≽ 1 {\n        sit numerus m ← x % d\n        n ← m\n    }",
     );
     let seen = reads(&source, "m");
     assert_eq!(lower_const(&seen[0]), Some(0));
@@ -695,7 +695,7 @@ fn a_size_parameter_copied_into_a_let_is_that_extent() {
 #[test]
 fn a_clamp_against_an_extent_proves_the_ceiling_only_when_the_extent_is_known_positive() {
     // `(x ⊔ 0) ⊓ ((w ⊔ 1) - 1)`: with `w` unknown the result may be 0 for an
-    // empty axis, so `< w` is not proven; guarded by `w ≥ 1` it is.
+    // empty axis, so `< w` is not proven; guarded by `w ≽ 1` it is.
     let clamp = |guard: &str| {
         format!(
             "functio f<magnitudo W>(tensor<f32, [W]> t, i32 x) → numerus {{\n    varia numerus n ← 0\n    sit i32 w ← W\n{guard}\n    redde n\n}}"
@@ -715,7 +715,7 @@ fn a_clamp_against_an_extent_proves_the_ceiling_only_when_the_extent_is_known_po
     );
 
     let guarded = clamp(
-        "    si w ≥ 1 {\n        sit numerus cx ← (x ⊔ 0) ⊓ ((w ⊔ 1) - 1)\n        n ← cx\n    }",
+        "    si w ≽ 1 {\n        sit numerus cx ← (x ⊔ 0) ⊓ ((w ⊔ 1) - 1)\n        n ← cx\n    }",
     );
     let seen = reads(&guarded, "cx");
     assert_eq!(lower_const(&seen[0]), Some(0));

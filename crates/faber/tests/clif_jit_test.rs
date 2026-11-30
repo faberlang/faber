@@ -1140,7 +1140,7 @@ main {
     print low_byte(h)
     print h ≻ GAMMA
     print GAMMA ≺ h
-    print h ≥ h
+    print h ≽ h
     print MULT1 ≻ GAMMA
     print GAMMA ≢ MULT1
     let int back ← 0 - 7

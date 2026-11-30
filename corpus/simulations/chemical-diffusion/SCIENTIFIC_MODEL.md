@@ -55,17 +55,17 @@ is first order in time. It does not claim second-order splitting accuracy.
 
 One invocation uses one constant step size and a fixed number of full steps.
 Defaults are `dt = 0.1`, `steps = 40`, and physical end time `T = 4.0`.
-The reference accepts only the two frozen shapes, `0 ≤ steps ≤ 1000`, and
-finite `0 < dt ≤ 0.25`; booleans are not numeric inputs. The maximum scalar
+The reference accepts only the two frozen shapes, `0 ≼ steps ≼ 1000`, and
+finite `0 < dt ≼ 0.25`; booleans are not numeric inputs. The maximum scalar
 work is therefore `33 · 35 · 1000 = 1,155,000` cell-steps. Invalid cases,
 shapes, steps, or time steps fail before simulation.
 
 For a two-dimensional equal-spacing five-point Laplacian, the most negative
 periodic discrete eigenvalue is no lower than `-8 / h²`. Forward Euler
-diffusion is linearly stable when `dt · D · (1/dx² + 1/dy²) ≤ 1/2`; with
-`dx = dy = 1`, this is `dt · D ≤ 1/4`. The reference checks this condition
+diffusion is linearly stable when `dt · D · (1/dx² + 1/dy²) ≼ 1/2`; with
+`dx = dy = 1`, this is `dt · D ≼ 1/4`. The reference checks this condition
 using the largest species diffusivity. It also caps `dt` at 0.25 as a separate
-spike guard. With the frozen `Du`, that cap implies `dt · Du ≤ 0.04`, so the
+spike guard. With the frozen `Du`, that cap implies `dt · Du ≼ 0.04`, so the
 explicit stability check is currently looser than the cap. These linear
 diffusion bounds do not prove nonlinear stability or guarantee positivity.
 The implementation never clips. It rejects nonfinite concentrations or any
@@ -149,9 +149,9 @@ tolerance is an implementation agreement contract, not a statement of
 physical accuracy.
 
 Stability reconciliation: the explicit linear check the executable applies
-is `dt · Du · (2/h²) ≤ 1/2` for the selected shape's spacing. At the frozen
-spacing `h = 1` this is the historical `dt · Du ≤ 0.25`, and the separate
-`dt ≤ 0.25` spike guard is what actually governs (implying `dt · Du ≤
+is `dt · Du · (2/h²) ≼ 1/2` for the selected shape's spacing. At the frozen
+spacing `h = 1` this is the historical `dt · Du ≼ 0.25`, and the separate
+`dt ≼ 0.25` spike guard is what actually governs (implying `dt · Du ≼
 0.04`); under refinement the linear bound tightens with `h²` and becomes the
 governing guard. These linear diffusion bounds do not prove nonlinear
 stability or guarantee positivity; the implementation never clips.

@@ -9,7 +9,7 @@
 //! membership is not retracted here: rewrites must not reuse an ID for an access with different
 //! operands or evaluation-time facts.
 //!
-//! A scalar list/text index must prove `0 ≤ i <` its named source's current live length. A
+//! A scalar list/text index must prove `0 ≼ i <` its named source's current live length. A
 //! tensor coordinate must satisfy both inequalities against its own axis, with exact rank
 //! agreement and no spread/inferred components. Every component must pass; there is no partial
 //! or flattened proof. Literal list/text indices and all-literal tensor accesses are excluded
@@ -76,7 +76,7 @@ impl TypeChecker<'_> {
         result
     }
 
-    /// Require an integer component with both `0 ≤ component` and `component < bound`.
+    /// Require an integer component with both `0 ≼ component` and `component < bound`.
     /// Missing/incomparable endpoints fail rather than borrowing another axis's proof.
     /// The caller supplies a valid current bound in this checker's identity space. This query
     /// does not check rank or receiver type; tensor method checking also uses it per component.

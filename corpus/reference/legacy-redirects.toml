@@ -18,13 +18,23 @@ message = "Legacy inequality spelling; use ≢ in Faber source."
 
 [[redirects]]
 term = "<="
-canonical = "≤"
-message = "Legacy less-than-or-equal spelling; use ≤ in Faber source."
+canonical = "≼"
+message = "Legacy less-than-or-equal spelling; use ≼ in Faber source."
 
 [[redirects]]
 term = ">="
-canonical = "≥"
-message = "Legacy greater-than-or-equal spelling; use ≥ in Faber source."
+canonical = "≽"
+message = "Legacy greater-than-or-equal spelling; use ≽ in Faber source."
+
+[[redirects]]
+term = "≤"
+canonical = "≼"
+message = "Retired inclusive ordering glyph; use ≼ in Faber source."
+
+[[redirects]]
+term = "≥"
+canonical = "≽"
+message = "Retired inclusive ordering glyph; use ≽ in Faber source."
 
 [[redirects]]
 term = "->"

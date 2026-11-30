@@ -248,7 +248,7 @@ main {
             let int lr ← r - f * p - params.GHOST
             let int lc ← c - params.GHOST
 
-            if lr ≥ 0 and lr ≺ n and lc ≥ 0 and lc ≺ n {
+            if lr ≽ 0 and lr ≺ n and lc ≽ 0 and lc ≺ n {
                 print "h,§,§,§"(r, c, hf[r * p + c])
                 print "b,§,§,§"(r, c, bf[r * p + c])
                 print "s,§,§,§"(r, c, sf[r * p + c])

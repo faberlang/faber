@@ -50,10 +50,10 @@ kernel flux_component<size F>(tensor<f32, [F]> rho_left, tensor<f32, [F]> moment
             physical_flux_right ← velocity_r * (energy_r + pressure_r)
         }
 
-        if speed_left ≥ 0.0 {
+        if speed_left ≽ 0.0 {
             output[[face]] ← physical_flux_left
         }
-        elif speed_right ≤ 0.0 {
+        elif speed_right ≼ 0.0 {
             output[[face]] ← physical_flux_right
         }
         else {
@@ -93,12 +93,12 @@ kernel flux_all<size F>(tensor<f32, [F]> rho_left, tensor<f32, [F]> momentum_lef
         let f32 f2_l ← velocity_l * (energy_l + pressure_l)
         let f32 f2_r ← velocity_r * (energy_r + pressure_r)
 
-        if speed_left ≥ 0.0 {
+        if speed_left ≽ 0.0 {
             mass_flux[[face]] ← f0_l
             momentum_flux[[face]] ← f1_l
             energy_flux[[face]] ← f2_l
         }
-        elif speed_right ≤ 0.0 {
+        elif speed_right ≼ 0.0 {
             mass_flux[[face]] ← f0_r
             momentum_flux[[face]] ← f1_r
             energy_flux[[face]] ← f2_r

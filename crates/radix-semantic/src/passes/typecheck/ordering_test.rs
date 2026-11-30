@@ -43,7 +43,7 @@ fn record_glyphs_order_through_compare() {
          sit Persona a ← Persona { anni = 3 }\n\
          sit Persona b ← Persona { anni = 5 }\n\
          sit bivalens x ← a ≺ b\n\
-         sit bivalens y ← a ≥ b\n\
+         sit bivalens y ← a ≽ b\n\
          }\n",
     ));
 }

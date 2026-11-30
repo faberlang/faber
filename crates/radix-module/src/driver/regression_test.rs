@@ -833,7 +833,7 @@ fn array_destructured_vars_can_be_used_in_arithmetic() {
 fn method_return_values_can_participate_in_numeric_comparisons() {
     let session = test_session_la(Target::HirRust);
     let source = r#"functio accessArray(lista<numerus> items, numerus index) → numerus {
-  si index ≺ 0 aut index ≥ items.longitudo() {
+  si index ≺ 0 aut index ≽ items.longitudo() {
     mori "Index out of bounds"
   }
   redde items[index]

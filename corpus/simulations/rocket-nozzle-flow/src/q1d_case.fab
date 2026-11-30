@@ -96,7 +96,7 @@ fn reference_scales(case_data.Case input_case) → ReferenceScales ⇥ string {
     let int throat_index ← input_case.contour.throat_node_index
     let list<case_data.ContourNode> nodes ← input_case.contour.nodes
 
-    if throat_index ≺ 0 or throat_index ≥ nodes.length() {
+    if throat_index ≺ 0 or throat_index ≽ nodes.length() {
         throw "Q1DNORM throat_node_index_out_of_range"
     }
 
@@ -130,7 +130,7 @@ fn reference_scales(case_data.Case input_case) → ReferenceScales ⇥ string {
 fn normalize_geometry(q1d_geometry.Geometry input_geometry, ReferenceScales scales) → NormalizedGeometry ⇥ string {
     let int cells ← input_geometry.cells
 
-    if cells ≤ 0 or input_geometry.face_x.length() ≢ cells + 1 or input_geometry.face_area.length() ≢ cells + 1 or input_geometry.cell_volume.length() ≢ cells or input_geometry.cell_center.length() ≢ cells {
+    if cells ≼ 0 or input_geometry.face_x.length() ≢ cells + 1 or input_geometry.face_area.length() ≢ cells + 1 or input_geometry.cell_volume.length() ≢ cells or input_geometry.cell_center.length() ≢ cells {
         throw "Q1DNORM geometry_shape_mismatch"
     }
 
@@ -186,13 +186,13 @@ fn normalize_device_inputs(case_data.Case input_case, ReferenceScales scales) �
     let f64 gamma ← input_case.model.gamma ↦ f64
     require_positive_f64(gamma, "Q1DNORM nonfinite_gamma", "Q1DNORM nonpositive_gamma")
 
-    if gamma ≤ 1.0 {
+    if gamma ≼ 1.0 {
         throw "Q1DNORM gamma_not_above_one"
     }
 
     let f32 gamma_device ← gas.narrow_device_f32(gamma)
 
-    if gamma_device ≤ 1.0 {
+    if gamma_device ≼ 1.0 {
         throw "Q1DNORM gamma_rounds_to_one"
     }
 
@@ -250,11 +250,11 @@ fn validate_device_geometry(NormalizedGeometry geometry) → void ⇥ string {
         let f32 right_face ← geometry.face_x_over_rt[cell + 1]
         let f32 center ← geometry.cell_center_over_rt[cell]
 
-        if right_face ≤ left_face {
+        if right_face ≼ left_face {
             throw "Q1DNORM f32_face_order_collapse"
         }
 
-        if center ≤ left_face or center ≥ right_face {
+        if center ≼ left_face or center ≽ right_face {
             throw "Q1DNORM f32_cell_center_outside_faces"
         }
     }
@@ -312,7 +312,7 @@ fn normalized_total_volume(q1d_geometry.Geometry input_geometry, ReferenceScales
 fn require_positive_f64(f64 value, string finite_issue, string positive_issue) → void ⇥ string {
     require_finite_f64(value, finite_issue)
 
-    if value ≤ 0.0 {
+    if value ≼ 0.0 {
         throw positive_issue
     }
 

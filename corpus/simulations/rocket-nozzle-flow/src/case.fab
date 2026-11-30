@@ -254,7 +254,7 @@ fn require_equal(string actual, string expected, string path) → void ⇥ strin
 }
 
 fn require_positive(float number, string issue, string path) → void ⇥ string {
-    if number ≤ 0.0 {
+    if number ≼ 0.0 {
         throw "CASE001 " + issue + ": " + path
     }
 
@@ -284,7 +284,7 @@ fn parse_model(value raw) → CaseModel ⇥ string {
     require_positive(ta, "nonpositive_ambient_temperature", "model.ambient_temperature_K")
     let float pressure_ratio ← pa / p0
 
-    if pressure_ratio ≺ 1e-3 or pressure_ratio ≥ 1.0 {
+    if pressure_ratio ≺ 1e-3 or pressure_ratio ≽ 1.0 {
         throw "CASE001 ambient_ratio_out_of_range"
     }
 
@@ -338,7 +338,7 @@ fn parse_contour_nodes(value raw_nodes) → list<ContourNode> ⇥ string {
         let float slope ← number_field(node, "dr_dx", "contour.nodes")
         require_positive(radius, "nonpositive_contour_radius", "contour.nodes.radius_m")
 
-        if node_index ≻ 0 and x ≤ previous_x {
+        if node_index ≻ 0 and x ≼ previous_x {
             throw "CASE001 contour_x_not_strictly_increasing"
         }
 
@@ -372,7 +372,7 @@ fn validate_contour_shape(list<ContourNode> nodes, int throat_index, float decla
         throw "CASE001 throat_index_not_unique_minimum"
     }
 
-    if throat_index ≺ 0 or throat_index ≥ nodes.length() {
+    if throat_index ≺ 0 or throat_index ≽ nodes.length() {
         throw "CASE001 throat_index_out_of_range"
     }
 
@@ -409,7 +409,7 @@ fn parse_mesh(value raw, Contour contour) → Mesh ⇥ string {
     let int exit_index ← contour.nodes.length() - 1
     let ContourNode exit_node ← contour.nodes[exit_index]
 
-    if outer_radius ≤ exit_node.radius_m {
+    if outer_radius ≼ exit_node.radius_m {
         throw "CASE001 outer_radius_not_beyond_exit"
     }
 
@@ -555,7 +555,7 @@ fn parse_numerics(value raw) → Numerics ⇥ string {
     require_equal(time_integrator, "ssp_rk2", "numerics.time_integrator")
     let float cfl ← number_field(fields, "cfl", "numerics")
 
-    if cfl ≤ 0.0 or cfl ≻ 0.3 {
+    if cfl ≼ 0.0 or cfl ≻ 0.3 {
         throw "CASE001 cfl_out_of_range"
     }
 
@@ -567,7 +567,7 @@ fn parse_numerics(value raw) → Numerics ⇥ string {
 
     let int max_steps ← integer_field(fields, "max_steps", "numerics")
 
-    if max_steps ≤ 0 {
+    if max_steps ≼ 0 {
         throw "CASE001 nonpositive_max_steps"
     }
 

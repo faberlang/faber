@@ -19,7 +19,7 @@ locale = "la"
 #     all; the term body sees only the element
 #   • Sibling of the canonical `reducta via summa ex … apud [i] sit s`
 #     form — the apud clause is optional on rank-1 sources
-#   • Rank law — a rank ≥ 2 source without apud declines with the shared
+#   • Rank law — a rank ≽ 2 source without apud declines with the shared
 #     arity rule (itera_apud_arity_mismatch), so no-apud implies rank 1
 #
 # Common mistakes:

@@ -312,15 +312,15 @@ pub enum MirCollectionOp {
     ArrayTrueDiv,
     /// Elementwise unary `-` over a `lista`: one operand.
     ArrayNeg,
-    /// Elementwise ordering over a numeric `lista` (`≺ ≻ ≤ ≥`): two operands,
+    /// Elementwise ordering over a numeric `lista` (`≺ ≻ ≼ ≽`): two operands,
     /// a list pair or a list and a scalar in either order; the result is a
     /// `lista<bivalens>` of the live length.
     ArrayLt,
     /// Elementwise `≻`; the pairing and result contract is on [`Self::ArrayLt`].
     ArrayGt,
-    /// Elementwise `≤`; the pairing and result contract is on [`Self::ArrayLt`].
+    /// Elementwise `≼`; the pairing and result contract is on [`Self::ArrayLt`].
     ArrayLtEq,
-    /// Elementwise `≥`; the pairing and result contract is on [`Self::ArrayLt`].
+    /// Elementwise `≽`; the pairing and result contract is on [`Self::ArrayLt`].
     ArrayGtEq,
     /// Elementwise value equality over a numeric `lista` (`≅`), with the pairing and
     /// `lista<bivalens>` result of [`Self::ArrayLt`].

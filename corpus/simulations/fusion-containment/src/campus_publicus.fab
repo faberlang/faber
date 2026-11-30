@@ -11,7 +11,7 @@ functio finitus(f64 valor) → bivalens {
 }
 
 functio query_valida(f64 r, f64 z, f64 r_min, f64 r_max, f64 z_min, f64 z_max) → bivalens {
-    redde finitus(r) et finitus(z) et r ≻ 0.0 et r ≥ r_min et r ≤ r_max et z ≥ z_min et z ≤ z_max
+    redde finitus(r) et finitus(z) et r ≻ 0.0 et r ≽ r_min et r ≼ r_max et z ≽ z_min et z ≼ z_max
 }
 
 nucleum hermite(f32 p0, f32 p1, f32 m0, f32 m1, f32 t) → f32 {
@@ -30,7 +30,7 @@ nucleum derivata(f32 p0, f32 p1, f32 m0, f32 m1, f32 t) → f32 {
 nucleum cellula(f32 q, i64 ultima) → i64 {
     varia i64 i ← 0
 
-    dum i ≺ ultima et ((i + 1) ↦ f32) ≤ q {
+    dum i ≺ ultima et ((i + 1) ↦ f32) ≼ q {
         i ← i + 1
     }
 
@@ -46,11 +46,11 @@ nucleum interpola<magnitudo NR, magnitudo NZ, magnitudo N>(tensor<f32, [NR, NZ, 
 
         # Host bounds are checked before launch. This final-node case maps to
         # the last cell with t=1 and does not clamp a spatial query.
-        si qr ≥ ((NR - 1) ↦ f32) {
+        si qr ≽ ((NR - 1) ↦ f32) {
             qr ← (NR - 1) ↦ f32
         }
 
-        si qz ≥ ((NZ - 1) ↦ f32) {
+        si qz ≽ ((NZ - 1) ↦ f32) {
             qz ← (NZ - 1) ↦ f32
         }
 
@@ -96,12 +96,12 @@ nucleum interpola<magnitudo NR, magnitudo NZ, magnitudo N>(tensor<f32, [NR, NZ, 
 }
 
 incipit argumenta args {
-    adfirma args.longitudo() ≥ 1
+    adfirma args.longitudo() ≽ 1
     sit textus via ← args[0]
 
     si args.longitudo() ≻ 1 {
-        adfirma args.longitudo() ≥ 3 et args.longitudo() % 2 ≡ 1
-        adfirma (args.longitudo() - 1) / 2 ≤ 64
+        adfirma args.longitudo() ≽ 3 et args.longitudo() % 2 ≡ 1
+        adfirma (args.longitudo() - 1) / 2 ≼ 64
     }
 
     sit aeqdsk.Aequilibrium aequilibrium ← aeqdsk.lege(via)
@@ -148,7 +148,7 @@ incipit argumenta args {
     varia lista<f64> query_r_host ← vacua
     varia lista<f64> query_z_host ← vacua
 
-    si args.longitudo() ≤ 1 {
+    si args.longitudo() ≼ 1 {
         query_r_host.appende(aequilibrium.scalars[5])
         query_z_host.appende(aequilibrium.scalars[6])
         sit lista<f64> fracta_r ← [0.083, 0.917, 0.211, 0.789, 0.333, 0.667, 0.125, 0.875, 0.271, 0.729, 0.417, 0.583, 0.047, 0.953, 0.501]

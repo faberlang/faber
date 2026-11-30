@@ -96,7 +96,7 @@ fn parse(string wire) → list<Event> ⇥ string {
             mut string field_name ← line
             mut string field_value ← ""
 
-            if colon ≥ 0 {
+            if colon ≽ 0 {
                 field_name ← line.slice(0, colon)
                 field_value ← line.slice(colon + 1, line.length())
 
@@ -174,7 +174,7 @@ fn line_end(string s, int start) → int {
 }
 
 fn after_line(string s, int line_end) → int {
-    if line_end ≥ s.length() then return s.length()
+    if line_end ≽ s.length() then return s.length()
 
     if (s.slice(line_end, line_end + 1)) ≡ "\r" {
         if line_end + 1 ≺ s.length() and (s.slice(line_end + 1, line_end + 2)) ≡ "\n" then return line_end + 2

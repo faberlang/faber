@@ -5,7 +5,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "tensor"
 canonical = false
 summary = "Numeric comparisons lift per cell over a matrix (a bool matrix), and/or/not and the ✓ ✗ select work on bool matrices, and ≡ stays whole-value."
-syntax = "m < n | m ≥ 2.0 | 2.0 > m | m ≅ n | mask and mask | not mask | mask ✓ m ✗ n"
+syntax = "m < n | m ≽ 2.0 | 2.0 > m | m ≅ n | mask and mask | not mask | mask ✓ m ✗ n"
 related = ["matrix", "vector", "tensor", "bivalens"]
 locale = "en"
 
@@ -15,7 +15,7 @@ locale = "en"
 # =============================================================================
 #
 # What this teaches:
-#   • Comparisons — `< > ≤ ≥ ≅ ≇` act on each cell and give a bool matrix of the same shape
+#   • Comparisons — `< > ≼ ≽ ≅ ≇` act on each cell and give a bool matrix of the same shape
 #   • A scalar may stand on either side; an untyped literal adopts the matrix's element type
 #   • Logic — `and`, `or`, `not` act per cell on bool matrices and always evaluate both sides
 #   • Select — `mask ✓ m ✗ n` takes `m` where the mask is true and `n` elsewhere
@@ -42,7 +42,7 @@ fn below(matrix<f32, [2, 2]> a, matrix<f32, [2, 2]> b) → matrix<bool, [2, 2]> 
 }
 
 fn at_least(matrix<f32, [2, 2]> a, f32 s) → matrix<bool, [2, 2]> {
-    return a ≥ s
+    return a ≽ s
 }
 
 fn bigger_than(f32 s, matrix<f32, [2, 2]> a) → matrix<bool, [2, 2]> {

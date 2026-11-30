@@ -45,7 +45,7 @@ incipit {
     itera ex potentiae() sit n {
         nota "consumo §"(n)
 
-        si n ≥ 4 {
+        si n ≽ 4 {
             rumpe
         }
     }

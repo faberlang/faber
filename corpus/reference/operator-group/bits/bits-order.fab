@@ -5,7 +5,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "bits"
 canonical = true
 summary = "bits values compare for equality and order by bit pattern read as unsigned."
-syntax = "a ≡ b | a ≢ b | a ≺ b | a ≻ b | a ≤ b | a ≥ b"
+syntax = "a ≡ b | a ≢ b | a ≺ b | a ≻ b | a ≼ b | a ≽ b"
 related = ["bits", "u8"]
 locale = "en"
 
@@ -36,8 +36,8 @@ main {
     let b8 same ← 128
     print high ≻ low
     print high ≺ low
-    print high ≥ same
-    print high ≤ low
+    print high ≽ same
+    print high ≼ low
     print high ≡ same
     print high ≢ low
     print high ≡ 128

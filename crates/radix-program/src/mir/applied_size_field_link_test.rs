@@ -226,7 +226,7 @@ fn layer<size D, size QD, size KVD, size F, size PD, size GD, size H, size C, si
     let tensor<f32, [P, QD]> cpp ← ws.cp
     let tensor<f32, [D]> h1 ← ws.h1
     let tensor<f32, [F]> gate ← ws.gate
-    return hc.length() ≥ 0 and cp.length() ≥ 0 and q.length() ≥ 0 and k.length() ≥ 0 and xn.length() ≥ 0 and sc.length() ≥ 0 and cpp.length() ≥ 0 and h1.length() ≥ 0 and gate.length() ≥ 0
+    return hc.length() ≽ 0 and cp.length() ≽ 0 and q.length() ≽ 0 and k.length() ≽ 0 and xn.length() ≽ 0 and sc.length() ≽ 0 and cpp.length() ≽ 0 and h1.length() ≽ 0 and gate.length() ≽ 0
 }
 
 @ public

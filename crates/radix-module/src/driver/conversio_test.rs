@@ -469,7 +469,7 @@ fn instant_fine_to_coarse_assignment_rejects_without_conversion() {
 #[test]
 fn scalar_text_order_emits_str_compare() {
     let session = test_session_la(Target::HirRust);
-    let source = "incipit { si 'a' ≤ 'z' { nota \"ok\" } }";
+    let source = "incipit { si 'a' ≼ 'z' { nota \"ok\" } }";
     let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());
     assert!(result.success(), "diagnostics: {:?}", result.diagnostics);
     let code = super::rust_output(result).code;

@@ -1,4 +1,4 @@
-//! Operator ruling 2026-10-15: `≺ ≻ ≤ ≥` order two values of
+//! Operator ruling 2026-10-15: `≺ ≻ ≼ ≽` order two values of
 //! one `ordo` by their declared discriminants, not by declaration position.
 //!
 //! Typecheck records the ordered `(variant, declared value)` rows keyed by the

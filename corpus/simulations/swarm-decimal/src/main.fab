@@ -9,7 +9,7 @@ locale = "en"
 # Every number is a d64. Each `let`/`mut`/field/element assignment below is a
 # STORE (rounded half-even to scale 8 once, trapping outside the i64 range); the
 # stores are exactly the points of the README table. Expressions are never
-# rounded per operation, and comparisons (`dx*dx + dy*dy + dz*dz ≤ R2`) have no
+# rounded per operation, and comparisons (`dx*dx + dy*dy + dz*dz ≼ R2`) have no
 # slot, so they never round. The program prints marked sections from one run:
 #
 #   == hashes      "tick sha256" for ticks 0..TICKS   (reference/golden/hashes.txt)
@@ -302,7 +302,7 @@ fn rsqrt(d64 x0) → d64 {
     mut d64 x ← x0
     mut int k ← 0
 
-    while x ≥ 1.0 {
+    while x ≽ 1.0 {
         x ← x * QUARTER
         k ← k + 1
     }
@@ -338,7 +338,7 @@ fn rsqrt(d64 x0) → d64 {
 fn aim(d64 dx, d64 dy, d64 dz, d64 speed) → V3 {
     let d64 d2 ← dx * dx + dy * dy + dz * dz
 
-    if d2 ≤ 0.0 then return V3 { x = 0.0, y = 0.0, z = 0.0 }
+    if d2 ≼ 0.0 then return V3 { x = 0.0, y = 0.0, z = 0.0 }
 
     let d64 s ← speed * rsqrt(d2)
     let d64 ax ← dx * s
@@ -348,7 +348,7 @@ fn aim(d64 dx, d64 dy, d64 dz, d64 speed) → V3 {
 }
 
 fn cap_speed(d64 vx, d64 vy, d64 vz, d64 vmax, d64 vmax2) → V3 {
-    if vx * vx + vy * vy + vz * vz ≤ vmax2 then return V3 { x = vx, y = vy, z = vz }
+    if vx * vx + vy * vy + vz * vz ≼ vmax2 then return V3 { x = vx, y = vy, z = vz }
 
     let d64 v2 ← vx * vx + vy * vy + vz * vz
     let d64 f ← vmax * rsqrt(v2)
@@ -445,7 +445,7 @@ fn grid_build(Pop pop) → Grid {
 }
 
 fn lo_cell(d64 p, d64 r) → int {
-    if p ≤ r then return 0
+    if p ≼ r then return 0
 
     return axis_cell(p - r, 1000)
 }
@@ -495,7 +495,7 @@ fn decide_prey(World w, int t, int i, mut Intent it) → void {
         let d64 dy ← y - qq.py[j]
         let d64 dz ← z - qq.pz[j]
 
-        if dx * dx + dy * dy + dz * dz ≤ R_FLEE2 {
+        if dx * dx + dy * dy + dz * dz ≼ R_FLEE2 {
             if bj ≺ 0 {
                 bj ← j
                 bx ← dx
@@ -515,7 +515,7 @@ fn decide_prey(World w, int t, int i, mut Intent it) → void {
         }
     }
 
-    if bj ≥ 0 {
+    if bj ≽ 0 {
         let V3 dv ← aim(bx, by, bz, PREY_FLEE_V)
         it.state[i] ← PreyState.flee ↦ int
         it.dx[i] ← dv.x
@@ -537,7 +537,7 @@ fn decide_prey(World w, int t, int i, mut Intent it) → void {
             let d64 dy ← ff.py[j] - y
             let d64 dz ← ff.pz[j] - z
 
-            if ff.en[j] ≥ BITE and dx * dx + dy * dy + dz * dz ≤ R_FOOD2 {
+            if ff.en[j] ≽ BITE and dx * dx + dy * dy + dz * dz ≼ R_FOOD2 {
                 if fj ≺ 0 {
                     fj ← j
                     fx ← dx
@@ -557,7 +557,7 @@ fn decide_prey(World w, int t, int i, mut Intent it) → void {
             }
         }
 
-        if fj ≥ 0 and fx * fx + fy * fy + fz * fz ≤ R_GRAZE2 {
+        if fj ≽ 0 and fx * fx + fy * fy + fz * fz ≼ R_GRAZE2 {
             it.state[i] ← PreyState.graze ↦ int
             it.dx[i] ← 0.0
             it.dy[i] ← 0.0
@@ -584,7 +584,7 @@ fn decide_prey(World w, int t, int i, mut Intent it) → void {
         let d64 dy ← y - pp.py[j]
         let d64 dz ← z - pp.pz[j]
 
-        if j ≢ i and dx * dx + dy * dy + dz * dz ≤ R_FLOCK2 {
+        if j ≢ i and dx * dx + dy * dy + dz * dz ≼ R_FLOCK2 {
             n ← n + 1
             sx ← sx + pp.px[j]
             sy ← sy + pp.py[j]
@@ -593,7 +593,7 @@ fn decide_prey(World w, int t, int i, mut Intent it) → void {
             svy ← svy + pp.vy[j]
             svz ← svz + pp.vz[j]
 
-            if dx * dx + dy * dy + dz * dz ≤ R_SEP2 {
+            if dx * dx + dy * dy + dz * dz ≼ R_SEP2 {
                 qx ← qx + dx
                 qy ← qy + dy
                 qz ← qz + dz
@@ -656,7 +656,7 @@ fn decide_pred(World w, int t, int i, mut Intent it) → void {
         let d64 dy ← pp.py[j] - y
         let d64 dz ← pp.pz[j] - z
 
-        if dx * dx + dy * dy + dz * dz ≤ R_SENSE2 {
+        if dx * dx + dy * dy + dz * dz ≼ R_SENSE2 {
             if bj ≺ 0 {
                 bj ← j
                 bx ← dx
@@ -681,18 +681,18 @@ fn decide_pred(World w, int t, int i, mut Intent it) → void {
     it.dy[i] ← 0.0
     it.dz[i] ← 0.0
 
-    if bj ≥ 0 and bx * bx + by * by + bz * bz ≤ R_CONTACT2 {
+    if bj ≽ 0 and bx * bx + by * by + bz * bz ≼ R_CONTACT2 {
         it.state[i] ← PredState.eat ↦ int
         it.claim[i] ← bj
         return
     }
 
-    if qq.en[i] ≥ E_SATED {
+    if qq.en[i] ≽ E_SATED {
         it.state[i] ← PredState.rest ↦ int
         return
     }
 
-    if bj ≥ 0 {
+    if bj ≽ 0 {
         let V3 dv ← aim(bx, by, bz, PRED_CHASE_V)
         it.state[i] ← PredState.chase ↦ int
         it.dx[i] ← dv.x
@@ -818,7 +818,7 @@ fn births(int t, mut Pop pop, list<int> alive, d64 repro, int cap, mut int next_
     }
 
     for exclusive pop.count() let i {
-        if alive[i] ≡ 1 and pop.en[i] ≥ repro and count ≺ cap {
+        if alive[i] ≡ 1 and pop.en[i] ≽ repro and count ≺ cap {
             count ← count + 1
             birth(t, mut pop, i, mut born, next_id)
             next_id ← next_id + 1
@@ -859,7 +859,7 @@ fn step(mut World w) → void {
     for exclusive nq let j {
         let int p ← iq.claim[j]
 
-        if p ≥ 0 {
+        if p ≽ 0 {
             let int cur ← winner[p]
 
             if cur ≺ 0 {
@@ -885,7 +885,7 @@ fn step(mut World w) → void {
     }
 
     for exclusive np let i {
-        if winner[i] ≥ 0 {
+        if winner[i] ≽ 0 {
             meal[winner[i]] ← MEAL
         }
     }
@@ -904,7 +904,7 @@ fn step(mut World w) → void {
         bite.append(0.0)
         let int f ← ip.claim[i]
 
-        if f ≥ 0 and winner[i] ≺ 0 {
+        if f ≽ 0 and winner[i] ≺ 0 {
             let d64 b ← left[f] ≺ BITE ✓ left[f] ✗ BITE
             bite[i] ← b
             left[f] ← left[f] - b

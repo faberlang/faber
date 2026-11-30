@@ -65,7 +65,7 @@ fn groups(string pat, string text, int n) → string {
         mut string out ← ""
         mut int i ← 0
 
-        while i ≤ n {
+        while i ≼ n {
             out ← out + "|§"(h!.group(i) coalesce "none")
             i ← i + 1
         }

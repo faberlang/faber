@@ -5,7 +5,7 @@ locale = "la"
 # Cell index by direct f32→i32 floor conversion. The old form walked a
 # linear search (up to 31 compared iterations per call) because kernels
 # lacked the conversion; kernels lower it on every route now. q arrives
-# clamped to [0, 32], so floor(q) ≤ 32 and the clamp keeps the old
+# clamped to [0, 32], so floor(q) ≼ 32 and the clamp keeps the old
 # cella(q) = min(floor(q), 31) result exactly; the fallback is unreachable.
 nucleum cella(f32 q) → i32 {
     redde (q ↦ i32 via floor ⊥ 0).maximus(0).minimus(31)
@@ -69,7 +69,7 @@ nucleum integra<magnitudo N>(tensor<f32, [N]> semina, tensor<f32, [N, 6]> initia
         varia f32 murus ← 0.0
         varia f32 r ← (x * x + y * y).sqrt()
 
-        dum gradus ≺ summa_graduum et murus ≤ 0.0 {
+        dum gradus ≺ summa_graduum et murus ≼ 0.0 {
             sit f32 qr ← ((r - 2.0) * 16.0).maximus(0.0).minimus(32.0)
             sit f32 qz ← ((z + 1.0) * 16.0).maximus(0.0).minimus(32.0)
             sit i32 i ← (qr ↦ i32 via floor ⊥ 0).maximus(0).minimus(31)
@@ -100,9 +100,9 @@ nucleum integra<magnitudo N>(tensor<f32, [N]> semina, tensor<f32, [N, 6]> initia
             gradus ← gradus + 1
             r ← (x * x + y * y).sqrt()
 
-            si (r - 3.0) * (r - 3.0) + z * z ≥ 1.0 {
-                si z ≥ 0.0 {
-                    murus ← r ≥ 3.0 ✓ 1.0 ✗ 2.0
+            si (r - 3.0) * (r - 3.0) + z * z ≽ 1.0 {
+                si z ≽ 0.0 {
+                    murus ← r ≽ 3.0 ✓ 1.0 ✗ 2.0
                 }
                 secus {
                     murus ← r ≺ 3.0 ✓ 3.0 ✗ 4.0

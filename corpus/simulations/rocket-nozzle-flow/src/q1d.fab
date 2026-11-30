@@ -115,7 +115,7 @@ fn run_case(
 
     mut int effective_segment_steps ← segment_steps
 
-    if effective_segment_steps ≤ 0 {
+    if effective_segment_steps ≼ 0 {
         effective_segment_steps ← input_case.numerics.max_steps
     }
 
@@ -390,7 +390,7 @@ fn emit_snapshot_budgets(
         mut list<f32> interval_diagnostics ← empty
 
         while step_cursor ≺ result.accepted_dt.length()
-            and result.accepted_times[step_cursor] ≤ interval_end {
+            and result.accepted_times[step_cursor] ≼ interval_end {
             let f32 accepted_dt ← result.accepted_dt[step_cursor]
             interval_dt.append(accepted_dt)
             let int diagnostic_offset ← step_cursor * 14

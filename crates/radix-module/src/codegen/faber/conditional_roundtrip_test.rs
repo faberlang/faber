@@ -34,15 +34,15 @@ fn reemit(source: &str, to: &str) -> String {
         .code
 }
 
-const EN: &str = "+++\nlocale = \"en\"\n+++\nfn f(int n) → string {\n    return n ≥ 18 ✓ \"adult\" ✗ \"minor\"\n}\n";
+const EN: &str = "+++\nlocale = \"en\"\n+++\nfn f(int n) → string {\n    return n ≽ 18 ✓ \"adult\" ✗ \"minor\"\n}\n";
 
 #[test]
 fn conditional_reemits_check_ballot_in_every_locale() {
     let la = reemit(EN, "la");
-    assert!(la.contains("n ≥ 18 ✓ \"adult\" ✗ \"minor\""), "{la}");
+    assert!(la.contains("n ≽ 18 ✓ \"adult\" ✗ \"minor\""), "{la}");
     assert!(!la.contains("sic"), "{la}");
     let back = reemit(&la, "en");
-    assert!(back.contains("n ≥ 18 ✓ \"adult\" ✗ \"minor\""), "{back}");
+    assert!(back.contains("n ≽ 18 ✓ \"adult\" ✗ \"minor\""), "{back}");
     assert!(!back.contains("yields"), "{back}");
     assert_eq!(back, reemit(EN, "en"));
 }
@@ -68,7 +68,7 @@ fn reemit_issues(source: &str) -> Vec<String> {
 #[test]
 fn en_yields_else_reports_migration_to_check_ballot() {
     let issues = reemit_issues(
-        "+++\nlocale = \"en\"\n+++\nfn f(int n) → string {\n    return n ≥ 18 yields \"adult\" else \"minor\"\n}\n",
+        "+++\nlocale = \"en\"\n+++\nfn f(int n) → string {\n    return n ≽ 18 yields \"adult\" else \"minor\"\n}\n",
     );
     assert!(
         issues

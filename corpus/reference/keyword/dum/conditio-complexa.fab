@@ -44,7 +44,7 @@ main {
         print "conatus: §"(conatus)
         conatus ← conatus + 1
 
-        if conatus ≥ 3 {
+        if conatus ≽ 3 {
             # breaks the et condition on next check
             currit ← false
         }

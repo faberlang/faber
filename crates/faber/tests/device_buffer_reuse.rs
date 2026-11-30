@@ -420,7 +420,7 @@ fn write_slot<size C, size D>(tensor<f32, [D]> x, mut tensor<f32, [C, D]> k, i32
 @ kernel
 fn score_slot<size C, size D>(tensor<f32, [C, D]> k, mut tensor<f32, [C, D]> sc, i32 pos) → void {
     for from sc at [r, c] thread lane let ignored {
-        if r ≤ pos {
+        if r ≼ pos {
             sc[[r, c]] ← k[[r, c]] + (pos ↦ f32)
         } else {
             sc[[r, c]] ← -1.0

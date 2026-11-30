@@ -67,7 +67,7 @@ fn base64(list<b8> data) → string {
     mut int i ← 0
     let int n ← data.length()
 
-    while i + 3 ≤ n {
+    while i + 3 ≼ n {
         let int b0 ← byte_at(data, i)
         let int b1 ← byte_at(data, i + 1)
         let int b2 ← byte_at(data, i + 2)

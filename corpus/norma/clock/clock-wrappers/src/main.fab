@@ -16,14 +16,14 @@ main {
     let instant<ns> before ← time.now()
     time.sleep(2)
     let instant<ns> after ← time.now()
-    assert after ≥ before
+    assert after ≽ before
     let int cpu ← time.active()
-    assert cpu ≥ 0
+    assert cpu ≽ 0
     let int mark ← time.monotonic()
     let time.Ticker ticker ← time.interval(1)
     let instant<ns> tick ← ticker.next()
-    assert tick ≥ before
-    assert time.monotonic() ≥ mark
+    assert tick ≽ before
+    assert time.monotonic() ≽ mark
     print "clock-wrappers-ok"
 }
 

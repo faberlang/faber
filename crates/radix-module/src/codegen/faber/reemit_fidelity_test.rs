@@ -1325,9 +1325,9 @@ fn require_throw_guards_re_sugar() {
     // `requirit <cond> iace variant …` re-emits in guard form, not as the
     // desugared `si non (…) { iace … }`.
     let code = assert_idempotent(
-        "discretio Err {\n    Malum {\n        textus nuntius\n    }\n}\n\nfunctio probe(numerus x) → numerus ⇥ Err {\n    requirit x ≥ 1 iace finge Malum { nuntius = \"parvum\" }\n    redde x\n}\n",
+        "discretio Err {\n    Malum {\n        textus nuntius\n    }\n}\n\nfunctio probe(numerus x) → numerus ⇥ Err {\n    requirit x ≽ 1 iace finge Malum { nuntius = \"parvum\" }\n    redde x\n}\n",
     );
-    assert!(code.contains("requirit x ≥ 1 iace"), "require guard must re-sugar:\n{code}");
+    assert!(code.contains("requirit x ≽ 1 iace"), "require guard must re-sugar:\n{code}");
     assert!(!code.contains("si non"), "desugared conditional must not surface:\n{code}");
 }
 
@@ -1336,10 +1336,10 @@ fn authored_negated_conditional_stays_braced() {
     // A structurally identical authored `si non … { iace … }` must NOT be
     // re-sugared into a guard — only lowered guards carry the marker.
     let code = assert_idempotent(
-        "discretio Err {\n    Malum {\n        textus nuntius\n    }\n}\n\nfunctio probe(numerus x) → numerus ⇥ Err {\n    si non (x ≥ 1) {\n        iace finge Malum { nuntius = \"parvum\" }\n    }\n    redde x\n}\n",
+        "discretio Err {\n    Malum {\n        textus nuntius\n    }\n}\n\nfunctio probe(numerus x) → numerus ⇥ Err {\n    si non (x ≽ 1) {\n        iace finge Malum { nuntius = \"parvum\" }\n    }\n    redde x\n}\n",
     );
     assert!(
-        code.contains("si non (x ≥ 1)"),
+        code.contains("si non (x ≽ 1)"),
         "authored negated conditional must stay braced:\n{code}"
     );
     assert!(!code.contains("requirit"), "authored si must not become a guard:\n{code}");
@@ -1364,7 +1364,7 @@ fn ambiguous_local_variant_guard_qualifies_with_union() {
     // re-parse ambiguously (SEM001/SEM008 on gradus qwen35moe.fab), so the
     // union-qualified two-part spelling re-emits exactly where authored.
     let code = assert_idempotent(
-        "discretio Err {\n    Malum {\n        textus nuntius\n    }\n}\n\ndiscretio AliudErr {\n    Malum {\n        textus nuntius\n    }\n}\n\nfunctio probe(numerus x) → numerus ⇥ Err {\n    requirit x ≥ 1 iace finge Err.Malum { nuntius = \"parvum\" }\n    redde x\n}\n",
+        "discretio Err {\n    Malum {\n        textus nuntius\n    }\n}\n\ndiscretio AliudErr {\n    Malum {\n        textus nuntius\n    }\n}\n\nfunctio probe(numerus x) → numerus ⇥ Err {\n    requirit x ≽ 1 iace finge Err.Malum { nuntius = \"parvum\" }\n    redde x\n}\n",
     );
     assert!(
         code.contains("iace finge Err.Malum { nuntius = \"parvum\" }"),
@@ -1813,7 +1813,7 @@ fn closure_body_breakability_revalidation_rejects_added_do_scope() {
 
 #[test]
 fn plain_do_block_keeps_its_breakable_scope() {
-    let source = "incipit {\n    varia numerus m ← 0\n    fac {\n        fac {\n            m ↑\n            si m ≥ 2 {\n                rumpe\n            }\n        }\n    } dum m ≺ 6\n    nota m\n}\n";
+    let source = "incipit {\n    varia numerus m ← 0\n    fac {\n        fac {\n            m ↑\n            si m ≽ 2 {\n                rumpe\n            }\n        }\n    } dum m ≺ 6\n    nota m\n}\n";
     let emitted = assert_idempotent(source);
     assert_eq!(emitted.matches("fac {").count(), 2, "{emitted}");
 }

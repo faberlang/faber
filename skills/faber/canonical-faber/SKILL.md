@@ -301,7 +301,7 @@ main {
     let vf32[3] b ↤ [5.0, 7.0, 11.0]
     let matrix<f32, [3, 3]> grid ← a ⊗ b
     for from grid at [r, c] let cell {
-        if r ≤ c {
+        if r ≼ c {
             print r, c, cell
         }
     }
@@ -383,7 +383,7 @@ for exclusive m let i {
 
 Sub-forms:
 
-- Inclusive bound becomes an exclusive end `+ 1`: `mut int k ← 0; while k ≤ k_max { …; k ← k + 1 }` → `for exclusive (k_max + 1) let k`.
+- Inclusive bound becomes an exclusive end `+ 1`: `mut int k ← 0; while k ≼ k_max { …; k ← k + 1 }` → `for exclusive (k_max + 1) let k`.
 - Non-zero start rides the range: `mut int k ← 7; while k ≺ parts.length() { … }` → `for range 7 ‥ parts.length() let k`.
 - An unused loop name is `?`, not `_`: `mut int j3 ← end; while j3 ≺ cols { out.append(0.0); j3 ← j3 + 1 }` → `for range end ‥ cols { out.append(0.0) }` (or `let ?`). `?` binds nothing; `_` remains a type/shape hole and a `case _` catch-all. Written `for` binders open with `let` or `mut`.
 
@@ -428,7 +428,7 @@ data-dependent advancement that is not a range step:
 
 ```text
 # ✓ kept while — shrinking search bound
-while length ≥ MIN_SUFFIX_LENGTH {
+while length ≽ MIN_SUFFIX_LENGTH {
     …
     length ← length - 1
 }
@@ -555,7 +555,7 @@ per-module membership helper.
 
 ```fab
 fn in_window(int hh) → bool {
-    return hh ≥ 0 and hh ≤ 1024
+    return hh ≽ 0 and hh ≼ 1024
 }
 ```
 

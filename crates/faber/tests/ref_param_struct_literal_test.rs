@@ -59,7 +59,7 @@ class Store {
     mut list<int> items
 
     fn at(ref Handle handle, int fallback) → int {
-        if handle.index ≥ self.items.length() then return fallback
+        if handle.index ≽ self.items.length() then return fallback
         return self.items[handle.index]
     }
 

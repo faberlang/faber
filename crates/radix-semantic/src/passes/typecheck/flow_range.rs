@@ -102,8 +102,8 @@ impl BoundKey {
     }
 }
 
-/// One interval endpoint: `value ≥ key` (or `value > key` when strict) for a
-/// lower endpoint, `value ≤ key` (or `<`) for an upper one.
+/// One interval endpoint: `value ≽ key` (or `value > key` when strict) for a
+/// lower endpoint, `value ≼ key` (or `<`) for an upper one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Endpoint {
     /// Literal or symbolic value against which the subject is compared.
@@ -170,7 +170,7 @@ impl IntRange {
     }
 
     /// Integer strictness normalised: a strict literal endpoint becomes the
-    /// adjacent non-strict integer (`> 5` is `≥ 6`, `< 5` is `≤ 4`). Only
+    /// adjacent non-strict integer (`> 5` is `≽ 6`, `< 5` is `≼ 4`). Only
     /// sound for integer subjects, which is all the producers admit. A strict
     /// symbolic endpoint stays strict: it has no adjacent literal.
     pub(super) fn normalized(self) -> Self {
@@ -227,7 +227,7 @@ impl IntRange {
         (!joined.is_unbounded()).then_some(joined)
     }
 
-    /// Whether the lower endpoint proves `value ≥ key` (`>` when `strict`).
+    /// Whether the lower endpoint proves `value ≽ key` (`>` when `strict`).
     /// Missing or incomparable endpoints return `false`; normalize integer strictness first
     /// when adjacent literal values should compare as equivalent constraints.
     pub(super) fn proves_at_least(&self, key: &BoundKey, strict: bool) -> bool {
@@ -239,7 +239,7 @@ impl IntRange {
         }
     }
 
-    /// Whether the upper endpoint proves `value ≤ key` (`<` when `strict`).
+    /// Whether the upper endpoint proves `value ≼ key` (`<` when `strict`).
     /// Missing or incomparable endpoints return `false`; the opposite side is not consulted.
     pub(super) fn proves_at_most(&self, key: &BoundKey, strict: bool) -> bool {
         let Some(hi) = &self.hi else { return false };
@@ -283,7 +283,7 @@ fn meet_side(a: Option<&Endpoint>, b: Option<&Endpoint>, want: Ordering) -> Opti
             Some(order) if order == want => a.clone(),
             Some(_) => b.clone(),
             // Two valid but incomparable endpoints: keep one. A lower side
-            // keeps an absolute floor (consumers need `0 ≤ i`); an upper side
+            // keeps an absolute floor (consumers need `0 ≼ i`); an upper side
             // keeps a relation (consumers need `i < len`).
             None => {
                 let lower = want == Ordering::Greater;
@@ -694,7 +694,7 @@ pub(super) fn axis_bound(
 ///
 /// A half-open `lo ‥ A` end is stored as the inclusive `A - 1`; a high side
 /// therefore becomes the strict relation `value < A` when the base is symbolic.
-/// Every other end stays the inclusive `value ≤ term` (or `value ≥ term` for a
+/// Every other end stays the inclusive `value ≼ term` (or `value ≽ term` for a
 /// low end). This is a read-only view: it does not canonicalize or intern.
 pub(super) fn witness_endpoint(types: &TypeTable, index: IndexId, high: bool) -> Option<Endpoint> {
     if high

@@ -1,6 +1,6 @@
 //! ASCII `<` / `>` retired as comparison operators (TZ-2).
 //!
-//! Comparison is `≺ ≻ ≤ ≥`; `<` and `>` are generic delimiters only. An ASCII
+//! Comparison is `≺ ≻ ≼ ≽`; `<` and `>` are generic delimiters only. An ASCII
 //! one in comparison position records `PARSE030 comparison_ascii_retired`
 //! (args `operator`, `glyph`) and still parses as the comparison so recovery
 //! continues. Tests assert code, issue and args only, never prose.
@@ -73,8 +73,8 @@ fn glyph_comparisons_are_accepted() {
     for source in [
         "incipit { si a ≺ b { nulla } }",
         "incipit { dum a ≻ b { nulla } }",
-        "incipit { si a ≤ b { nulla } }",
-        "incipit { si a ≥ b { nulla } }",
+        "incipit { si a ≼ b { nulla } }",
+        "incipit { si a ≽ b { nulla } }",
         "sit _ x ← a ≺ b aut c ≻ d",
     ] {
         let result = parse_source(source);

@@ -136,7 +136,7 @@ pub(super) fn finite_arithmetic(op: HirBinOp, a: IntRange, b: IntRange) -> Optio
     })
 }
 
-/// `value ≥ x ≥ lo` (`>` when either step is strict).
+/// `value ≽ x ≽ lo` (`>` when either step is strict).
 fn lower_through(strict: bool, via: Option<&Endpoint>) -> Option<Endpoint> {
     via.map(|endpoint| Endpoint::new(endpoint.key.clone(), strict || endpoint.strict))
 }
@@ -592,7 +592,7 @@ impl TypeChecker<'_> {
                 // Keep symbolic endpoint relations only when successful values are preserved.
                 // `e + c` for a literal `c` (either side): the literal shifts
                 // every literal endpoint. A relation keeps its key only where
-                // integer order proves it: `e < K` gives `e + 1 ≤ K`, and a
+                // integer order proves it: `e < K` gives `e + 1 ≼ K`, and a
                 // non-positive `c` only lowers the value. Non-literal addends
                 // require finite bounds on both operands; a symbolic axis plus
                 // an unknown shift still has no arithmetic fact.
@@ -643,7 +643,7 @@ impl TypeChecker<'_> {
                 };
                 IntRange {
                     lo: shifted(&lhs.lo),
-                    // `e ≤ K` gives `e - c < K` for a positive `c`; a relation
+                    // `e ≼ K` gives `e - c < K` for a positive `c`; a relation
                     // has no offset form, so a non-positive `c` drops it.
                     hi: shifted(&lhs.hi).or_else(|| {
                         (shift >= 1)
@@ -872,7 +872,7 @@ impl TypeChecker<'_> {
                 .then_some(interval)
                 .filter(|range| !range.is_unbounded());
         }
-        // Descending: i ≤ start, and end < i (end ≤ i when inclusive).
+        // Descending: i ≼ start, and end < i (end ≼ i when inclusive).
         let descending = IntRange {
             lo: lower_through(!inclusive, end.lo.as_ref()),
             hi: lower_through(false, start.hi.as_ref()),
@@ -1035,7 +1035,7 @@ fn flipped(op: HirBinOp) -> HirBinOp {
     }
 }
 
-/// `x < y` / `x ≤ y` from `y`'s upper bound: `x` is below it too.
+/// `x < y` / `x ≼ y` from `y`'s upper bound: `x` is below it too.
 fn upper_from(bound: &IntRange, strict: bool) -> IntRange {
     IntRange {
         lo: None,
@@ -1043,7 +1043,7 @@ fn upper_from(bound: &IntRange, strict: bool) -> IntRange {
     }
 }
 
-/// `x > y` / `x ≥ y` from `y`'s lower bound: `x` is above it too.
+/// `x > y` / `x ≽ y` from `y`'s lower bound: `x` is above it too.
 fn lower_from(bound: &IntRange, strict: bool) -> IntRange {
     IntRange {
         lo: lower_through(strict, bound.lo.as_ref()),

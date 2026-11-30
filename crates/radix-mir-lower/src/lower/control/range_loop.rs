@@ -738,7 +738,7 @@ impl FunctionBuilder<'_> {
     /// Fill the walk's condition block: admit the counter into `body` or leave
     /// to `exit`.
     ///
-    /// A walk proven to ascend tests only `index < bound` (`≤` when inclusive).
+    /// A walk proven to ascend tests only `index < bound` (`≼` when inclusive).
     /// Any other walk splits on the settled stride's sign first, with a zero
     /// stride leaving at once.
     pub(super) fn lower_range_admission(&mut self, walk: RangeAdmission, bivalens: MirType, span: Span) {
@@ -947,7 +947,7 @@ impl FunctionBuilder<'_> {
     }
 
     /// Record the floors an `si` condition proves for immutable bindings, for
-    /// the then-block that lowers next: `x ≥ c`, `x ≻ c`, `c ≤ x` and `c ≺ x`
+    /// the then-block that lowers next: `x ≽ c`, `x ≻ c`, `c ≼ x` and `c ≺ x`
     /// with `c` an integer literal, joined by `and`.
     pub(in crate::lower) fn record_guard_floors(&mut self, cond: &HirExpression) {
         let HirExpressionKind::Binary(op, lhs, rhs) = &cond.kind else {
@@ -984,7 +984,7 @@ impl FunctionBuilder<'_> {
     }
 
     /// Give an immutable `let` the floor of its initializer, so a guard on a
-    /// binding still bounds a range over a copy of it (`if n ≥ 1 { let i32 m ←
+    /// binding still bounds a range over a copy of it (`if n ≽ 1 { let i32 m ←
     /// n; for range 0 ‥ m … }`). A literal is its own floor; any other
     /// initializer must have the binding's own type, since a store into a
     /// narrower type may not keep the value.

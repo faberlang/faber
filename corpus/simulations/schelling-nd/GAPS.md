@@ -92,7 +92,7 @@ per-round tensor whose lane `y == k` writes its own row.
 (`E_DEVICE_NONE_ADMITTED`) on `--device cpu`; the same file also shows
 an `i32` reduce accumulator refusing (`nucleum_trapping_store`) where
 `f32` admits. The pick therefore uses `reduce via argmin` over f32
-ranks (exact: integer ranks ≤ 2^24), not a prefix-scan selection.
+ranks (exact: integer ranks ≼ 2^24), not a prefix-scan selection.
 
 ## 9. Lane-coordinate conversions in reduce bodies decline the JIT
 

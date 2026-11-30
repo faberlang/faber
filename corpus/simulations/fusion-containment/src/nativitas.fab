@@ -48,7 +48,7 @@ functio genera(u64 semen, u64 id) → lista<f64> ⇥ textus {
         sit f64 delta ← r * r - 9.0
         sit f64 psi ← 0.03125 * (delta * delta) + 0.125 * r * r * z * z
 
-        si psi ≤ 0.25 et acceptio ≺ r / r_hi {
+        si psi ≼ 0.25 et acceptio ≺ r / r_hi {
             sit f64 cosinus ← 1.0 - 2.0 * uniforme(semen, id, 1, 0, 0)
             sit f64 azimuth ← 6.283185307179586 * uniforme(semen, id, 1, 0, 1)
             sit f64 transversa ← 0.4 * (1.0 - cosinus * cosinus).sqrt()

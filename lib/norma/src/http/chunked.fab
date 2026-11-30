@@ -88,7 +88,7 @@ fn byte_at(list<b8> data, int i) → int {
 }
 
 fn at_crlf(list<b8> data, int i) → bool {
-    if i + 1 ≥ data.length() then return false
+    if i + 1 ≽ data.length() then return false
 
     return byte_at(data, i) ≡ 13 and byte_at(data, i + 1) ≡ 10
 }
@@ -107,7 +107,7 @@ fn find_crlf(list<b8> data, int start) → int {
 
 # Size-line: 1*HEXDIG [chunk-ext] before the CRLF at `end`.
 fn parse_size_line(list<b8> data, int start, int end) → int ⇥ string {
-    if start ≥ end {
+    if start ≽ end {
         throw "norma:http/chunked.decode: invalid size line"
     }
 
@@ -144,11 +144,11 @@ fn parse_size_line(list<b8> data, int start, int end) → int ⇥ string {
 }
 
 fn hex_digit(int n) → int {
-    if n ≥ 48 and n ≤ 57 then return n - 48
+    if n ≽ 48 and n ≼ 57 then return n - 48
 
-    if n ≥ 65 and n ≤ 70 then return n - 55
+    if n ≽ 65 and n ≼ 70 then return n - 55
 
-    if n ≥ 97 and n ≤ 102 then return n - 87
+    if n ≽ 97 and n ≼ 102 then return n - 87
 
     return -1
 }
@@ -164,7 +164,7 @@ fn parse_extensions(list<b8> data, int start, int end) → void ⇥ string {
 
         i ← skip_bws(data, i + 1, end)
 
-        if i ≥ end or not is_tchar(byte_at(data, i)) {
+        if i ≽ end or not is_tchar(byte_at(data, i)) {
             throw "norma:http/chunked.decode: illegal extension"
         }
 
@@ -179,7 +179,7 @@ fn parse_extensions(list<b8> data, int start, int end) → void ⇥ string {
         if i ≺ end and byte_at(data, i) ≡ 61 {
             i ← skip_bws(data, i + 1, end)
 
-            if i ≥ end {
+            if i ≽ end {
                 throw "norma:http/chunked.decode: illegal extension"
             }
 
@@ -217,7 +217,7 @@ fn parse_quoted(list<b8> data, int start, int end) → int ⇥ string {
         if n ≡ 92 {
             i ← i + 1
 
-            if i ≥ end {
+            if i ≽ end {
                 throw "norma:http/chunked.decode: illegal extension"
             }
 
@@ -249,11 +249,11 @@ fn skip_bws(list<b8> data, int start, int end) → int {
 }
 
 fn is_tchar(int n) → bool {
-    if n ≥ 48 and n ≤ 57 then return true
+    if n ≽ 48 and n ≼ 57 then return true
 
-    if n ≥ 65 and n ≤ 90 then return true
+    if n ≽ 65 and n ≼ 90 then return true
 
-    if n ≥ 97 and n ≤ 122 then return true
+    if n ≽ 97 and n ≼ 122 then return true
 
     if n ≡ 33 then return true
 

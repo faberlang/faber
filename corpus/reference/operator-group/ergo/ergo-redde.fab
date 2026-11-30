@@ -56,10 +56,10 @@ fn divide(int a, int b) → int ∪ none {
 
 # sin chain with secus ergo redde fallback
 fn gradus(int puncta) → string {
-    if puncta ≥ 90 then return "A"
-    elif puncta ≥ 80 then return "B"
-    elif puncta ≥ 70 then return "C"
-    elif puncta ≥ 60 then return "D"
+    if puncta ≽ 90 then return "A"
+    elif puncta ≽ 80 then return "B"
+    elif puncta ≽ 70 then return "C"
+    elif puncta ≽ 60 then return "D"
     else then return "F"
 }
 

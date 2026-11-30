@@ -47,7 +47,7 @@ fn divide(int a, int b) → float {
 
 fn accipe(list<int> numeri, int index) → int {
     # Bounds check with mori
-    if index ≺ 0 or index ≥ numeri.length() {
+    if index ≺ 0 or index ≽ numeri.length() {
         panic "index extra fines"
     }
 

@@ -23,7 +23,7 @@ fn io_fault(value raw) → fault.IoFault {
 }
 
 # One CPU core's interval counters. `busy_ns` is user+system+nice time;
-# `total_ns` adds idle, so total ≥ busy within one interval.
+# `total_ns` adds idle, so total ≽ busy within one interval.
 @ public
 class Core {
     let string name

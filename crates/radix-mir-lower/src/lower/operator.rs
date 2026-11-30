@@ -208,7 +208,7 @@ impl FunctionBuilder<'_> {
         {
             return self.lower_lista_elementwise(op, lhs, rhs, expr);
         }
-        // `≺ ≻ ≤ ≥ ≅ ≇` over a numeric list lift per element to a `lista<bivalens>` (the
+        // `≺ ≻ ≼ ≽ ≅ ≇` over a numeric list lift per element to a `lista<bivalens>` (the
         // typechecker types the result as a list; a whole-value `≅` over non-numeric lists stays
         // one `bivalens`).
         if matches!(

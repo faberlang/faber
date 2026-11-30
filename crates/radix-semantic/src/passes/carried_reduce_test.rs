@@ -300,7 +300,7 @@ fn carried_reduce_allows_pure_local_and_recursive_helpers_and_local_mutation() {
     assert_ok_en(
         r"
 fn fact(int n) → int {
-    if n ≤ 1 {
+    if n ≼ 1 {
         return 1
     }
     return n * fact(n - 1)
@@ -517,7 +517,7 @@ functio mala(lista<numerus> xs) → numerus {
     assert_effect_reason_la(
         r"
 functio permuta(numerus n, varia lista<numerus> a, varia lista<numerus> b, numerus v) → numerus {
-    si n ≤ 0 {
+    si n ≼ 0 {
         b.appende(v)
         redde v
     }
@@ -556,7 +556,7 @@ functio mala(lista<numerus> xs) → numerus {
     let long_cycle = format!(
         "
 functio rota(numerus n, {params}, numerus v) → numerus {{
-    si n ≤ 0 {{
+    si n ≼ 0 {{
         p{last}.appende(v)
         redde v
     }}

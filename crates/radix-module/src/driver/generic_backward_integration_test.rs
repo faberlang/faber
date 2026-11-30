@@ -446,7 +446,7 @@ incipit {
     );
 }
 
-// ── unit-3F: masked len ≤ N unrolled body generates a companion ──
+// ── unit-3F: masked len ≼ N unrolled body generates a companion ──
 
 #[test]
 fn generic_masked_route_reaches_concrete_backward_companion() {

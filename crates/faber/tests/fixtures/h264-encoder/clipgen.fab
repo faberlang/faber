@@ -26,7 +26,7 @@ fn luma(int x, int y, int frame, int width, int height, int seed) → int {
     let int sy ← (frame * 2 + seed / 3) % height.maximum(8)
     let int hx ← (sx + width / 4).minimum(width)
     let int hy ← (sy + height / 4).minimum(height)
-    let bool inside ← sx ≤ x and x ≺ hx and sy ≤ y and y ≺ hy
+    let bool inside ← sx ≼ x and x ≺ hx and sy ≼ y and y ≺ hy
     let int base ← inside ✓ 48 ✗ 112
     return (base + (x + y + frame ∧ 15)).minimum(235)
 }

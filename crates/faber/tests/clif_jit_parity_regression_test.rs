@@ -570,7 +570,7 @@ fn projected_decimals_compare_with_floats_without_rounding_them_to_d64() {
     let path = dir.path().join("decimal-order.fab");
     fs::write(
         &path,
-        "main {\n    let list<d64> xs ← [0.1, -0.1, 0.0]\n    let f64 positive ← 0.1\n    let f64 negative ← -0.1\n    let f64 tiny ← 0.000000000001\n    let f64 huge ← 1e100\n    print xs[0] ≺ positive\n    print positive ≻ xs[0]\n    print xs[0] ≅ positive\n    print positive ≅ xs[0]\n    print xs[1] ≻ negative\n    print negative ≺ xs[1]\n    print xs[2] ≺ tiny\n    print tiny ≻ xs[2]\n    print xs[0] ≺ huge\n    print huge ≻ xs[0]\n    print xs[0] ≤ positive\n    print positive ≥ xs[0]\n    print xs[0] ≥ positive\n    print positive ≤ xs[0]\n}\n",
+        "main {\n    let list<d64> xs ← [0.1, -0.1, 0.0]\n    let f64 positive ← 0.1\n    let f64 negative ← -0.1\n    let f64 tiny ← 0.000000000001\n    let f64 huge ← 1e100\n    print xs[0] ≺ positive\n    print positive ≻ xs[0]\n    print xs[0] ≅ positive\n    print positive ≅ xs[0]\n    print xs[1] ≻ negative\n    print negative ≺ xs[1]\n    print xs[2] ≺ tiny\n    print tiny ≻ xs[2]\n    print xs[0] ≺ huge\n    print huge ≻ xs[0]\n    print xs[0] ≼ positive\n    print positive ≽ xs[0]\n    print xs[0] ≽ positive\n    print positive ≼ xs[0]\n}\n",
     )
     .expect("fixture");
     let runner = run(&path, "interpreter");

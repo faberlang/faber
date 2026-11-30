@@ -201,7 +201,7 @@ fn power_receiver_codegen_uses_ieee_powf() {
         "potentia receiver should typecheck"
     );
 
-    // IEEE 754 pow (operator ruling 2026-09-24): no silent `base ≤ 0 → 0` guard.
+    // IEEE 754 pow (operator ruling 2026-09-24): no silent `base ≼ 0 → 0` guard.
     let code = compile_rust("potentia-guard.fab", source);
     assert!(code.contains(".powf("), "fractus potentia must use Rust powf:\n{code}");
     assert!(!code.contains("<= 0.0") && !code.contains("<=0.0"), "no base guard:\n{code}");

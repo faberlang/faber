@@ -62,7 +62,7 @@ functio praepara(lista<f64> raw_lcfs) → Regio ⇥ textus {
         iace "LCFS polygon area must be finite and nonzero"
     }
 
-    si r_min ≤ 0.0 aut r_max ≤ r_min aut z_max ≤ z_min {
+    si r_min ≼ 0.0 aut r_max ≼ r_min aut z_max ≼ z_min {
         iace "LCFS polygon bounds must be finite and nondegenerate"
     }
 
@@ -84,7 +84,7 @@ functio valida_lcfs(lista<f64> raw_lcfs) → numerus ⇥ textus {
             iace "LCFS polygon coordinates must be finite"
         }
 
-        si r ≤ 0.0 {
+        si r ≼ 0.0 {
             iace "LCFS polygon radii must be positive"
         }
     }
@@ -121,7 +121,7 @@ functio genera(u64 semen, numerus id_globale, Regio lcfs) → lista<f64> ⇥ tex
         iace "invalid prepared LCFS polygon"
     }
 
-    si lcfs.r_min ≤ 0.0 aut lcfs.r_max ≤ lcfs.r_min aut lcfs.z_max ≤ lcfs.z_min {
+    si lcfs.r_min ≼ 0.0 aut lcfs.r_max ≼ lcfs.r_min aut lcfs.z_max ≼ lcfs.z_min {
         iace "invalid prepared LCFS bounds"
     }
 
@@ -197,7 +197,7 @@ functio intra(Regio lcfs, f64 r, f64 z) → bivalens {
         si r0 ≢ r1 aut z0 ≢ z1 {
             sit f64 cross ← (r - r0) * (z1 - z0) - (z - z0) * (r1 - r0)
 
-            si cross ≡ 0.0 et r ≥ r0.minimus(r1) et r ≤ r0.maximus(r1) et z ≥ z0.minimus(z1) et z ≤ z0.maximus(z1) ergo redde verum
+            si cross ≡ 0.0 et r ≽ r0.minimus(r1) et r ≼ r0.maximus(r1) et z ≽ z0.minimus(z1) et z ≼ z0.maximus(z1) ergo redde verum
 
             si z0 ≻ z ≢ z1 ≻ z {
                 sit f64 crossing_r ← r0 + (z - z0) * (r1 - r0) / (z1 - z0)

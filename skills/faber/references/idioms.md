@@ -236,7 +236,7 @@ unbounded result is the point — a factorial, a 64-bit difference that must not
 
 ```fab
 fn factorial(inf n) → inf {
-    if n ≤ 1 then return 1
+    if n ≼ 1 then return 1
     return n * factorial(n - 1)
 }
 
@@ -656,7 +656,7 @@ fn sum_bad(list<f32> data, list<int> shape) → f32 {
 ```fab
 fn walk_good(matrix<f32, [2, 3]> grid) → void {
     for from grid at [r, c] let cell {
-        if r ≤ c {
+        if r ≼ c {
             print r, c, cell
         }
     }

@@ -1925,7 +1925,7 @@ fn compile_misspelled_keyword_at_parse_error_keeps_locale002() {
 
 // Latin keyword surface copied from corpus/reference/keyword/fac/fac-omnia-dum.fab, with the
 // frontmatter dropped so no locale is declared.
-const UNDECLARED_LATIN_SOURCE: &str = "incipit {\n    varia numerus i ← 0\n    fac omnia {\n        i ← i + 1\n        nota \"iteratio §\"(i)\n        si i ≥ 3 {\n            iace \"tertia\"\n        }\n    }\n    cape err {\n        nota \"interceptum\"\n    } dum i ≺ 10\n    nota \"finis §\"(i)\n}\n";
+const UNDECLARED_LATIN_SOURCE: &str = "incipit {\n    varia numerus i ← 0\n    fac omnia {\n        i ← i + 1\n        nota \"iteratio §\"(i)\n        si i ≽ 3 {\n            iace \"tertia\"\n        }\n    }\n    cape err {\n        nota \"interceptum\"\n    } dum i ≺ 10\n    nota \"finis §\"(i)\n}\n";
 
 fn session_with_installed_pack(locale: &str) -> Session {
     let pack_path = crate::locale::workspace_locale_pack_path(locale);

@@ -5,7 +5,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "vector"
 canonical = false
 summary = "Numeric comparisons lift per lane over a vector (a bool vector), and/or/not and the ✓ ✗ select work on bool vectors, and ≡ stays whole-value."
-syntax = "v < w | v ≥ 2.0 | 2.0 > v | v ≅ w | mask and mask | not mask | mask ✓ v ✗ w"
+syntax = "v < w | v ≽ 2.0 | 2.0 > v | v ≅ w | mask and mask | not mask | mask ✓ v ✗ w"
 related = ["vector", "tensor", "bivalens"]
 locale = "en"
 
@@ -15,7 +15,7 @@ locale = "en"
 # =============================================================================
 #
 # What this teaches:
-#   • Comparisons — `< > ≤ ≥ ≅ ≇` act on each lane and give a bool vector of the same width
+#   • Comparisons — `< > ≼ ≽ ≅ ≇` act on each lane and give a bool vector of the same width
 #   • A scalar may stand on either side; an untyped literal adopts the vector's element type
 #   • Logic — `and`, `or`, `not` act per lane on bool vectors and always evaluate both sides
 #   • Select — `mask ✓ v ✗ w` takes `v` where the mask is true and `w` elsewhere
@@ -41,7 +41,7 @@ fn below(vector<f32, size 3> a, vector<f32, size 3> b) → vector<bool, size 3> 
 }
 
 fn at_least(vector<f32, size 3> a, f32 s) → vector<bool, size 3> {
-    return a ≥ s
+    return a ≽ s
 }
 
 fn bigger_than(f32 s, vector<f32, size 3> a) → vector<bool, size 3> {

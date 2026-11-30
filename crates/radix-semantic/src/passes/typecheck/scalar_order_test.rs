@@ -27,7 +27,7 @@ fn rejects_with_issue(result: &crate::SemanticResult, issue: &str) {
 #[test]
 fn text_to_integer_relational_rejects() {
     rejects_with_issue(
-        &compile("incipit { si \"abc\" ≥ 1 { nota \"bad\" } }"),
+        &compile("incipit { si \"abc\" ≽ 1 { nota \"bad\" } }"),
         "numeric_operands_required",
     );
 }
@@ -43,7 +43,7 @@ fn slice_binding_mixed_ascii_order_rejects() {
 incipit {
     sit textus s ← "az"
     sit textus c ← s.sectio(0, 1)
-    si c ≥ 'a' { nota "ok" }
+    si c ≽ 'a' { nota "ok" }
 }
 "#,
         ),
@@ -71,7 +71,7 @@ functio keep(textus s, (textus) → bivalens pred) → textus {
 }
 
 incipit {
-    sit textus out ← keep("abc", textus c ∴ c ≥ 'a' aut c ≤ 'z')
+    sit textus out ← keep("abc", textus c ∴ c ≽ 'a' aut c ≼ 'z')
 }
 "#,
         ),
@@ -151,7 +151,7 @@ functio keep_if(textus s, (textus) → bivalens pred) → textus {
 }
 
 incipit {
-    sit textus out ← keep_if("abc", textus c ∴ c ≥ 'a' aut c ≤ 'z')
+    sit textus out ← keep_if("abc", textus c ∴ c ≽ 'a' aut c ≼ 'z')
 }
 "#,
         ),
@@ -166,7 +166,7 @@ incipit {
 #[test]
 fn char_to_multi_char_string_relational_rejects() {
     rejects_with_issue(
-        &compile("incipit { si 'a' ≥ \"hello\" { nota \"bad\" } }"),
+        &compile("incipit { si 'a' ≽ \"hello\" { nota \"bad\" } }"),
         "numeric_operands_required",
     );
 }
@@ -177,7 +177,7 @@ fn char_to_single_char_string_order_rejects() {
     // cord; the runner has no `textus`/`ascii` ordering row, so the mixed pair
     // is refused at check instead of aborting at run.
     rejects_with_issue(
-        &compile("incipit { si 'a' ≥ \"x\" { nota \"bad\" } }"),
+        &compile("incipit { si 'a' ≽ \"x\" { nota \"bad\" } }"),
         "numeric_operands_required",
     );
 }
@@ -185,7 +185,7 @@ fn char_to_single_char_string_order_rejects() {
 #[test]
 fn integer_to_char_relational_rejects() {
     rejects_with_issue(
-        &compile("incipit { si 1 ≥ 'a' { nota \"bad\" } }"),
+        &compile("incipit { si 1 ≽ 'a' { nota \"bad\" } }"),
         "numeric_operands_required",
     );
 }
@@ -193,7 +193,7 @@ fn integer_to_char_relational_rejects() {
 #[test]
 fn char_to_integer_relational_rejects() {
     rejects_with_issue(
-        &compile("incipit { si 'a' ≥ 1 { nota \"bad\" } }"),
+        &compile("incipit { si 'a' ≽ 1 { nota \"bad\" } }"),
         "numeric_operands_required",
     );
 }

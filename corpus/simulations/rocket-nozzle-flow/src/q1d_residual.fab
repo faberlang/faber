@@ -8,7 +8,7 @@ locale = "en"
 @ public
 kernel residual_component<size N, size F>(tensor<f32, [F]> face_flux, tensor<f32, [F]> face_area, tensor<f32, [N]> cell_volume, tensor<f32, [N]> cell_pressure, i32 component, mut tensor<f32, [N]> residual) → void {
     for from cell_volume at [cell] thread lane let volume {
-        if cell ≥ 0 and cell ≺ F and cell + 1 ≺ F {
+        if cell ≽ 0 and cell ≺ F and cell + 1 ≺ F {
             let f32 flux_left ← face_flux[[cell]]
             let f32 flux_right ← face_flux[[cell + 1]]
             let f32 area_left ← face_area[[cell]]
@@ -31,7 +31,7 @@ kernel residual_all<size N, size F>(tensor<f32, [F]> mass_flux, tensor<f32, [F]>
         let i32 c0 ← cell
         let i32 c1 ← cell + 1
 
-        if c0 ≥ 0 and c0 ≺ F and c1 ≥ 0 and c1 ≺ F {
+        if c0 ≽ 0 and c0 ≺ F and c1 ≽ 0 and c1 ≺ F {
             let f32 area_left ← face_area[[c0]]
             let f32 area_right ← face_area[[c1]]
             let f32 pressure ← cell_pressure[[cell]]

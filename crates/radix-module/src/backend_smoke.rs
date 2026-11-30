@@ -138,7 +138,7 @@ pub fn swiftc_available() -> bool {
     command_available("swiftc", &["--version"])
 }
 
-/// Whether `python3` ≥ 3.12 is on this host (the floor the emitted-Python
+/// Whether `python3` ≽ 3.12 is on this host (the floor the emitted-Python
 /// smoke parse assumes).
 #[must_use]
 pub fn python3_available() -> bool {
@@ -628,7 +628,7 @@ pub fn assert_emitted_swift_typechecks(code: &str, label: &str) {
     log_smoke_passed(label, "swiftc");
 }
 
-/// Parses and compiles emitted Python with `python3` ≥ 3.12 when it is on
+/// Parses and compiles emitted Python with `python3` ≽ 3.12 when it is on
 /// PATH.
 ///
 /// Runs `ast.parse` plus `compile` in one interpreter call: the first

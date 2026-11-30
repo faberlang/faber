@@ -3,8 +3,8 @@
 //! `intrinsics` calls this query after checking a failable method's arguments, before the
 //! expression checker applies any call invalidation. Inputs are the registry row, checked HIR
 //! receiver/arguments, and current interval facts. Only `List`/`Text` `apud` and `sectio`
-//! rows with a named length source qualify. The predicates are `0 ≤ i < length` for an element
-//! and `0 ≤ start ≤ end ≤ length` for a half-open window, including the empty end window.
+//! rows with a named length source qualify. The predicates are `0 ≼ i < length` for an element
+//! and `0 ≼ start ≼ end ≼ length` for a half-open window, including the empty end window.
 //!
 //! Returns a Boolean, not a stored proof or a diagnostic. Missing facts, wrong arity, unknown
 //! sources, and unsupported methods return `false`, leaving ordinary failable-call checking

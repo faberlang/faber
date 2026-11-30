@@ -34,7 +34,7 @@ stderr_contains = "array index out of bounds"
 # =============================================================================
 
 fn at_after_drain(mut list<int> xs, int i) → int {
-    if i ≥ 0 and i ≺ xs.length() {
+    if i ≽ 0 and i ≺ xs.length() {
         while xs.length() ≻ 0 {
             xs.remove_last()
         }

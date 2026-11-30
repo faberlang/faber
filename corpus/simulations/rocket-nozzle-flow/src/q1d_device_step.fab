@@ -185,7 +185,7 @@ kernel gather_source_value<size L>(tensor<f32, [1]> source, f32 output_slot, mut
 @ public
 kernel gather_step_diagnostics<size F, size L>(tensor<f32, [F]> current_mass_flux, tensor<f32, [F]> current_momentum_flux, tensor<f32, [F]> current_energy_flux, tensor<f32, [F]> stage_mass_flux, tensor<f32, [F]> stage_momentum_flux, tensor<f32, [F]> stage_energy_flux, tensor<f32, [1]> source_start, tensor<f32, [1]> source_stage, i32 base_slot, mut tensor<f32, [L]> diagnostics) → void {
     for from diagnostics at [slot] thread lane let unused {
-        if slot ≥ base_slot and slot ≺ base_slot + 14 and F ≥ 1 {
+        if slot ≽ base_slot and slot ≺ base_slot + 14 and F ≽ 1 {
             let i32 rel ← slot - base_slot
 
             if rel ≡ 0 {
@@ -243,7 +243,7 @@ kernel step_accepts<size L>(tensor<f32, [1]> stage_maximum, tensor<f32, [1]> can
     let f32 zero ← 0.0
     let f32 finite_limit ← 3.4028234e38
     let f32 dt ← dt_lane[[0]]
-    let bool dt_valid ← dt ≡ dt and dt ≤ finite_limit and dt ≥ -finite_limit and dt ≻ 0.0
+    let bool dt_valid ← dt ≡ dt and dt ≼ finite_limit and dt ≽ -finite_limit and dt ≻ 0.0
     let bool flags_valid ← stage_maximum[[0]] ≡ zero and candidate_maximum[[0]] ≡ zero
     let bool endpoints_valid ← endpoint_validity[[0]] ≢ 0 and endpoint_validity[[1]] ≢ 0
     let bool spatial_valid ← boundary_summary[[0]] ≢ 0 and boundary_summary[[1]] ≢ 0
@@ -387,7 +387,7 @@ fn finite_f64(f64 value) → bool {
 
 fn finite_positive_f32(f32 value) → bool {
     let f32 finite_limit ← 3.4028234e38
-    return value ≡ value and value ≤ finite_limit and value ≥ -finite_limit and value ≻ 0.0
+    return value ≡ value and value ≼ finite_limit and value ≽ -finite_limit and value ≻ 0.0
 }
 
 fn minimum_f64(f64 left, f64 right) → f64 {
@@ -741,7 +741,7 @@ fn advance_case_batch<size N, size F>(mut tensor<f32, [N]> density, mut tensor<f
         return result
     }
 
-    if not finite_f64(options.horizon) or options.horizon ≤ 0.0 or not finite_f64(options.diagnostic_interval) or options.diagnostic_interval ≤ 0.0 or not finite_f64(options.snapshot_interval) or options.snapshot_interval ≤ 0.0 or not finite_f64(options.flow_through_time) or options.flow_through_time ≤ 0.0 or not finite_f64(options.total_volume) or options.total_volume ≤ 0.0 or not finite_f64(options.mdot_choked_scale) or options.mdot_choked_scale ≤ 0.0 or not finite_f64(options.thrust_scale) or options.thrust_scale ≤ 0.0 {
+    if not finite_f64(options.horizon) or options.horizon ≼ 0.0 or not finite_f64(options.diagnostic_interval) or options.diagnostic_interval ≼ 0.0 or not finite_f64(options.snapshot_interval) or options.snapshot_interval ≼ 0.0 or not finite_f64(options.flow_through_time) or options.flow_through_time ≼ 0.0 or not finite_f64(options.total_volume) or options.total_volume ≼ 0.0 or not finite_f64(options.mdot_choked_scale) or options.mdot_choked_scale ≼ 0.0 or not finite_f64(options.thrust_scale) or options.thrust_scale ≼ 0.0 {
         result.termination ← "invalid_options"
         result.issue ← "q1d_device_step.invalid_normalized_time_or_scale"
         return result
@@ -762,7 +762,7 @@ fn advance_case_batch<size N, size F>(mut tensor<f32, [N]> density, mut tensor<f
     if seed.initialized {
         let int sample_count ← seed.diagnostic_times.length()
 
-        if sample_count ≡ 0 or seed.diagnostic_residuals.length() ≢ sample_count or seed.diagnostic_mass_flow.length() ≢ sample_count or seed.diagnostic_thrust.length() ≢ sample_count or not finite_f64(seed.residual_initial) or seed.residual_initial ≺ 0.0 or not finite_f64(seed.next_diagnostic_time) or seed.next_diagnostic_time ≤ seed.time or not finite_f64(seed.next_snapshot_time) or seed.next_snapshot_time ≤ seed.time {
+        if sample_count ≡ 0 or seed.diagnostic_residuals.length() ≢ sample_count or seed.diagnostic_mass_flow.length() ≢ sample_count or seed.diagnostic_thrust.length() ≢ sample_count or not finite_f64(seed.residual_initial) or seed.residual_initial ≺ 0.0 or not finite_f64(seed.next_diagnostic_time) or seed.next_diagnostic_time ≼ seed.time or not finite_f64(seed.next_snapshot_time) or seed.next_snapshot_time ≼ seed.time {
             result.termination ← "invalid_seed"
             result.issue ← "q1d_device_step.invalid_seed_history_or_events"
             return result
@@ -787,7 +787,7 @@ fn advance_case_batch<size N, size F>(mut tensor<f32, [N]> density, mut tensor<f
                 return result
             }
 
-            if sample ≻ 0 and seed.diagnostic_times[sample] ≤ seed.diagnostic_times[sample - 1] {
+            if sample ≻ 0 and seed.diagnostic_times[sample] ≼ seed.diagnostic_times[sample - 1] {
                 result.termination ← "invalid_seed"
                 result.issue ← "q1d_device_step.nonincreasing_seed_history"
                 return result
@@ -934,7 +934,7 @@ fn advance_case_batch<size N, size F>(mut tensor<f32, [N]> density, mut tensor<f
             let int step_allowance ← minimum_int(options.max_steps - accepted_steps, options.segment_steps - segment_steps)
             let int stride_steps ← minimum_int(minimum_int(event_steps, step_allowance), 512)
 
-            if stride_steps ≥ 1 {
+            if stride_steps ≽ 1 {
                 q1d_step.copy_component(density, mut stride_backup_density)
                 q1d_step.copy_component(momentum_x, mut stride_backup_momentum)
                 q1d_step.copy_component(total_energy, mut stride_backup_energy)
@@ -982,7 +982,7 @@ fn advance_case_batch<size N, size F>(mut tensor<f32, [N]> density, mut tensor<f
                     let f64 dt_value ← logged_dt[replay_steps] ↦ f64
                     let f64 step_remaining ← next_event - stride_clock
 
-                    if not finite_f64(step_remaining) or step_remaining ≤ dt_value {
+                    if not finite_f64(step_remaining) or step_remaining ≼ dt_value {
                         stride_crossed ← true
                         break
                     }
@@ -1043,7 +1043,7 @@ fn advance_case_batch<size N, size F>(mut tensor<f32, [N]> density, mut tensor<f
             momentum_source_partials(cell_pressure, face_area, mut source_partials)
             sum_momentum_source(source_partials, mut source_start)
             let bool initial_diagnostic_due ← diagnostic_times.length() ≡ 0
-            let bool periodic_diagnostic_due ← time ≥ next_diagnostic_time
+            let bool periodic_diagnostic_due ← time ≽ next_diagnostic_time
 
             if initial_diagnostic_due or periodic_diagnostic_due {
                 let DeviceDiagnostic measured ← sample_device_state(time, density, momentum_x, total_energy, face_area, gamma, back_pressure, cell_volume, current_density_rhs, current_momentum_rhs, current_energy_rhs, options.total_volume, options.flow_through_time, mut mass_partials, mut momentum_partials, mut energy_partials, mut residual_sums, mut outlet_values, mut diagnostic_times, mut diagnostic_residuals, mut diagnostic_mass_flow, mut diagnostic_thrust)
@@ -1069,7 +1069,7 @@ fn advance_case_batch<size N, size F>(mut tensor<f32, [N]> density, mut tensor<f
                     if periodic_diagnostic_due {
                         let f64 advanced_diagnostic_time ← next_diagnostic_time + options.diagnostic_interval
 
-                        if not finite_f64(advanced_diagnostic_time) or advanced_diagnostic_time ≤ next_diagnostic_time or advanced_diagnostic_time ≤ time {
+                        if not finite_f64(advanced_diagnostic_time) or advanced_diagnostic_time ≼ next_diagnostic_time or advanced_diagnostic_time ≼ time {
                             batch_issue ← "q1d_device_step.diagnostic_interval_did_not_advance"
                             failed ← true
                             failure_termination ← "invalid_diagnostic_clock"
@@ -1096,11 +1096,11 @@ fn advance_case_batch<size N, size F>(mut tensor<f32, [N]> density, mut tensor<f
                 initial_snapshot_pending ← false
             }
 
-            if not failed and time ≥ next_snapshot_time {
+            if not failed and time ≽ next_snapshot_time {
                 append_snapshot(time, density, momentum_x, total_energy, mut snapshot_times, mut snapshot_density, mut snapshot_momentum_x, mut snapshot_total_energy)
                 let f64 advanced_snapshot_time ← next_snapshot_time + options.snapshot_interval
 
-                if not finite_f64(advanced_snapshot_time) or advanced_snapshot_time ≤ next_snapshot_time or advanced_snapshot_time ≤ time {
+                if not finite_f64(advanced_snapshot_time) or advanced_snapshot_time ≼ next_snapshot_time or advanced_snapshot_time ≼ time {
                     batch_issue ← "q1d_device_step.snapshot_interval_did_not_advance"
                     failed ← true
                     failure_termination ← "invalid_snapshot_clock"
@@ -1130,13 +1130,13 @@ fn advance_case_batch<size N, size F>(mut tensor<f32, [N]> density, mut tensor<f
                     next_event_time ← minimum_f64(next_event_time, next_snapshot_time)
                     let f64 remaining ← next_event_time - time
 
-                    if not finite_f64(remaining) or remaining ≤ 0.0 {
+                    if not finite_f64(remaining) or remaining ≼ 0.0 {
                         batch_issue ← "q1d_device_step.event_clock_did_not_advance"
                         failed ← true
                         failure_termination ← "invalid_event_clock"
                     }
                     else {
-                        if remaining ≤ (active_dt ↦ f64) {
+                        if remaining ≼ (active_dt ↦ f64) {
                             event_clipped ← true
                             clipped_event_time ← next_event_time
                             clipped_event_dt ← clip_remaining_f32(remaining)
@@ -1273,7 +1273,7 @@ fn advance_case_batch<size N, size F>(mut tensor<f32, [N]> density, mut tensor<f
                                                     accepted_time ← clipped_event_time
                                                 }
 
-                                                if not finite_f64(accepted_time) or accepted_time ≤ time {
+                                                if not finite_f64(accepted_time) or accepted_time ≼ time {
                                                     batch_issue ← "q1d_device_step.accepted_dt_did_not_advance_clock"
                                                     failed ← true
                                                     failure_termination ← "invalid_timestep"
@@ -1367,8 +1367,8 @@ fn advance_case_batch<size N, size F>(mut tensor<f32, [N]> density, mut tensor<f
             let q1d_report.ResidualRatio endpoint_ratio ← q1d_report.ratio_of_residuals(residual_initial, endpoint.residual)
             result.residual_ratio ← endpoint_ratio.value
             result.residual_ratio_status ← endpoint_ratio.status
-            let bool diagnostic_due ← time ≥ next_diagnostic_time
-            let bool physical_terminal ← failed or time ≥ options.horizon or accepted_steps ≥ options.max_steps
+            let bool diagnostic_due ← time ≽ next_diagnostic_time
+            let bool physical_terminal ← failed or time ≽ options.horizon or accepted_steps ≽ options.max_steps
             let bool endpoint_already_recorded ← diagnostic_times.length() ≻ 0 and diagnostic_times[diagnostic_times.length() - 1] ≡ time
 
             if not endpoint_already_recorded and (diagnostic_due or physical_terminal) {
@@ -1380,7 +1380,7 @@ fn advance_case_batch<size N, size F>(mut tensor<f32, [N]> density, mut tensor<f
                 if diagnostic_due {
                     let f64 advanced_diagnostic_time ← next_diagnostic_time + options.diagnostic_interval
 
-                    if not finite_f64(advanced_diagnostic_time) or advanced_diagnostic_time ≤ next_diagnostic_time {
+                    if not finite_f64(advanced_diagnostic_time) or advanced_diagnostic_time ≼ next_diagnostic_time {
                         batch_issue ← "q1d_device_step.diagnostic_interval_did_not_advance"
                         failed ← true
                         failure_termination ← "invalid_diagnostic_clock"
@@ -1400,13 +1400,13 @@ fn advance_case_batch<size N, size F>(mut tensor<f32, [N]> density, mut tensor<f
                 }
             }
 
-            let bool snapshot_due ← time ≥ next_snapshot_time
+            let bool snapshot_due ← time ≽ next_snapshot_time
 
             if snapshot_due and (snapshot_times.length() ≡ 0 or snapshot_times[snapshot_times.length() - 1] ≢ time) {
                 append_snapshot(time, density, momentum_x, total_energy, mut snapshot_times, mut snapshot_density, mut snapshot_momentum_x, mut snapshot_total_energy)
                 let f64 advanced_snapshot_time ← next_snapshot_time + options.snapshot_interval
 
-                if not finite_f64(advanced_snapshot_time) or advanced_snapshot_time ≤ next_snapshot_time {
+                if not finite_f64(advanced_snapshot_time) or advanced_snapshot_time ≼ next_snapshot_time {
                     batch_issue ← "q1d_device_step.snapshot_interval_did_not_advance"
                     failed ← true
                     failure_termination ← "invalid_snapshot_clock"
@@ -1416,7 +1416,7 @@ fn advance_case_batch<size N, size F>(mut tensor<f32, [N]> density, mut tensor<f
                 }
             }
 
-            if not failed and options.steady_enabled and time ≥ options.horizon and accepted_steps ≺ options.max_steps {
+            if not failed and options.steady_enabled and time ≽ options.horizon and accepted_steps ≺ options.max_steps {
                 let q1d_report.SteadyAssessment final_assessment ← q1d_report.assess_convergence(diagnostic_times, diagnostic_residuals, diagnostic_mass_flow, diagnostic_thrust, options.flow_through_time, residual_initial, normalized_mdot_choked, options.thrust_scale)
                 store_steady_assessment(final_assessment, mut result)
 
@@ -1452,11 +1452,11 @@ fn advance_case_batch<size N, size F>(mut tensor<f32, [N]> density, mut tensor<f
         result.classification ← "steady"
         result.complete ← true
     }
-    elif accepted_steps ≥ options.max_steps {
+    elif accepted_steps ≽ options.max_steps {
         result.termination ← "max_steps"
         result.classification ← "not_converged"
     }
-    elif time ≥ options.horizon {
+    elif time ≽ options.horizon {
         result.termination ← "horizon"
 
         if result.steady_assessed and result.steady_passed {
@@ -1469,7 +1469,7 @@ fn advance_case_batch<size N, size F>(mut tensor<f32, [N]> density, mut tensor<f
 
         result.complete ← true
     }
-    elif segment_steps ≥ options.segment_steps {
+    elif segment_steps ≽ options.segment_steps {
         result.termination ← "segment_limit"
         result.classification ← "not_converged"
     }

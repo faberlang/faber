@@ -110,7 +110,7 @@ fn material_parameters(mesh.Mesh model) → list<f32> ⇥ string {
     let f64 mu_wide ← mu ↦ f64
     let f64 det_wide ← det ↦ f64
 
-    if normal_wide - lambda_wide ≤ 0.0 or normal_wide + 2.0 * lambda_wide ≤ 0.0 or mu_wide ≤ 0.0 or det_wide ≤ 0.0 {
+    if normal_wide - lambda_wide ≼ 0.0 or normal_wide + 2.0 * lambda_wide ≼ 0.0 or mu_wide ≼ 0.0 or det_wide ≼ 0.0 {
         throw "FEA017 partial_material_f32_not_spd"
     }
 

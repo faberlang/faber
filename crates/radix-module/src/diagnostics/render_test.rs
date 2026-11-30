@@ -50,7 +50,7 @@ fn plain_render_file_line_stays_within_physical_source_length() {
 
     assert!(
         rendered.contains(&format!("main.fab:{line_count}")),
-        "plain location must be a physical line ≤ {line_count}: {rendered}"
+        "plain location must be a physical line ≼ {line_count}: {rendered}"
     );
     assert!(
         !rendered.contains(&format!("main.fab:{start}")),

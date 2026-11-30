@@ -50,7 +50,7 @@ fn factorial(int n) → int {
 fn potentia(int n) → int {
     mut int vis ← 1
 
-    while vis ≤ n {
+    while vis ≼ n {
         vis ← vis * 2
     }
 

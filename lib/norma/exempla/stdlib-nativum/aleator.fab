@@ -23,7 +23,7 @@ main {
     # -----------------------------------------------------------------------
     do {
         let float val ← aleator.random_float()
-        assert val ≥ 0.0
+        assert val ≽ 0.0
         assert val ≺ 1.0
     }
     catch err {
@@ -32,8 +32,8 @@ main {
 
     do {
         let int val ← aleator.random_int(1, 6)
-        assert val ≥ 1
-        assert val ≤ 6
+        assert val ≽ 1
+        assert val ≼ 6
     }
     catch err {
         print "aleator.random_int not available"

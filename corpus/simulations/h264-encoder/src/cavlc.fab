@@ -97,17 +97,17 @@ fn cavlc_token(mut bits.Bits out, int total_coeff, int trailing_ones, int n_c) �
         panic "CAVLC nC=-2 is not admitted in the 4:2:0 path"
     }
 
-    if n_c ≥ 8 {
+    if n_c ≽ 8 {
         bits.bits_put_bits(mut out, (total_coeff - 1) * 4 + trailing_ones, 6)
         return
     }
 
     mut int table ← 0
 
-    if n_c ≥ 4 {
+    if n_c ≽ 4 {
         table ← 2
     }
-    elif n_c ≥ 2 {
+    elif n_c ≽ 2 {
         table ← 1
     }
 
@@ -156,11 +156,11 @@ fn cavlc_total_zeros(mut bits.Bits out, int total_coeff, int total_zeros, int ma
 }
 
 fn cavlc_run_before(mut bits.Bits out, int zeros_left, int run) → void {
-    if zeros_left ≤ 0 {
+    if zeros_left ≼ 0 {
         return
     }
 
-    let int row ← zeros_left ≥ 7 ✓ 6 ✗ zeros_left - 1
+    let int row ← zeros_left ≽ 7 ✓ 6 ✗ zeros_left - 1
     bits.bits_put_bits(mut out, RUN_BITS[row][run], RUN_LEN[row][run])
 }
 
@@ -172,7 +172,7 @@ fn cavlc_level(mut bits.Bits out, int level, bool first, int trailing_ones, mut 
     # four-bit suffix only when suffixLength is zero; prefix >=15 carries
     # the escape extension. Searching these short intervals avoids treating
     # escape levels as a potentially enormous unary integer.
-    assert level_code ≥ 0
+    assert level_code ≽ 0
     let int one ← 1
     mut int prefix ← 0
     mut int suffix_size ← 0
@@ -186,27 +186,27 @@ fn cavlc_level(mut bits.Bits out, int level, bool first, int trailing_ones, mut 
             suffix_size ← 4
         }
 
-        if prefix ≥ 15 {
+        if prefix ≽ 15 {
             suffix_size ← prefix - 3
         }
 
         mut int base ← prefix.minimum(15) ⇐ suffix_length
 
-        if prefix ≥ 15 and suffix_length ≡ 0 {
+        if prefix ≽ 15 and suffix_length ≡ 0 {
             base ← base + 15
         }
 
-        if prefix ≥ 16 {
+        if prefix ≽ 16 {
             base ← base + (one ⇐ prefix - 3) - 4096
         }
 
-        if level_code ≥ base and level_code ≺ base + (one ⇐ suffix_size) {
+        if level_code ≽ base and level_code ≺ base + (one ⇐ suffix_size) {
             suffix ← level_code - base
             selected ← true
         }
         else {
             prefix ← prefix + 1
-            assert prefix ≤ 32
+            assert prefix ≼ 32
         }
     }
 
@@ -272,7 +272,7 @@ fn cavlc_write(mut bits.Bits out, list<int> coeffs, int n_c, int max_coeff) → 
     mut int trailing_ones ← 0
     mut int ti ← total_coeff - 1
 
-    while ti ≥ 0 and trailing_ones ≺ 3 {
+    while ti ≽ 0 and trailing_ones ≺ 3 {
         let int magnitude ← levels[ti] ≺ 0 ✓ 0 - levels[ti] ✗ levels[ti]
 
         if magnitude ≢ 1 {
@@ -287,7 +287,7 @@ fn cavlc_write(mut bits.Bits out, list<int> coeffs, int n_c, int max_coeff) → 
     cavlc_token(mut out, total_coeff, trailing_ones, n_c)
     mut int sign_i ← total_coeff - 1
 
-    while sign_i ≥ total_coeff - trailing_ones {
+    while sign_i ≽ total_coeff - trailing_ones {
         bits.bits_put_bit(mut out, levels[sign_i] ≺ 0 ✓ 1 ✗ 0)
         sign_i ← sign_i - 1
     }
@@ -296,7 +296,7 @@ fn cavlc_write(mut bits.Bits out, list<int> coeffs, int n_c, int max_coeff) → 
     mut int level_i ← total_coeff - trailing_ones - 1
     mut bool first ← true
 
-    while level_i ≥ 0 {
+    while level_i ≽ 0 {
         cavlc_level(mut out, levels[level_i], first, trailing_ones, mut suffix_length)
         first ← false
         level_i ← level_i - 1

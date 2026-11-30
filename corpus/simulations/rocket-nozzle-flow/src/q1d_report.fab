@@ -109,7 +109,7 @@ fn compensated_add(CompensatedSum total, f64 value) → CompensatedSum {
     let f64 next ← total.sum + value
     mut f64 correction ← total.correction
 
-    if total.sum.abs() ≥ value.abs() {
+    if total.sum.abs() ≽ value.abs() {
         correction ← correction + (total.sum - next + value)
     }
     else {
@@ -263,7 +263,7 @@ fn interval_budget(list<f32> accepted_dt_over_t0, list<f32> boundary_diagnostics
 
     if face_area_over_rt2.length() ≺ 2 then return invalid_budget_interval("q1d_report.face_area_shape_mismatch", interval_start_s, interval_end_s)
 
-    if not positive_finite(time_scale_s) or not positive_finite(mass_storage_scale_kg) or not positive_finite(momentum_storage_scale_kg_m_s) or not positive_finite(energy_scale_J) or interval_start_s not is finite or interval_end_s not is finite or interval_end_s ≤ interval_start_s or not positive_finite(mdot_choked_kg_s) or not positive_finite(cp_T0_J_kg) then return invalid_budget_interval("q1d_report.invalid_interval_scale_or_time", interval_start_s, interval_end_s)
+    if not positive_finite(time_scale_s) or not positive_finite(mass_storage_scale_kg) or not positive_finite(momentum_storage_scale_kg_m_s) or not positive_finite(energy_scale_J) or interval_start_s not is finite or interval_end_s not is finite or interval_end_s ≼ interval_start_s or not positive_finite(mdot_choked_kg_s) or not positive_finite(cp_T0_J_kg) then return invalid_budget_interval("q1d_report.invalid_interval_scale_or_time", interval_start_s, interval_end_s)
 
     mut CompensatedSum mass_boundary0_sum ← empty_compensated_sum()
     mut CompensatedSum mass_boundary1_sum ← empty_compensated_sum()
@@ -418,7 +418,7 @@ fn assess_convergence(list<f64> time_over_t0, list<f64> residual, list<f64> exit
     for exclusive count let index {
         if time_over_t0[index] not is finite or time_over_t0[index] ≺ 0.0 or residual[index] not is finite or exit_mass_flow[index] not is finite or thrust[index] not is finite or residual[index] ≺ 0.0 then return unavailable_assessment(0.0, "invalid_samples")
 
-        if index ≻ 0 and time_over_t0[index] ≤ time_over_t0[index - 1] then return unavailable_assessment(0.0, "invalid_samples")
+        if index ≻ 0 and time_over_t0[index] ≼ time_over_t0[index - 1] then return unavailable_assessment(0.0, "invalid_samples")
     }
 
     let ResidualRatio ratio ← ratio_of_residuals(residual_initial, residual[count - 1])
@@ -453,6 +453,6 @@ fn assess_convergence(list<f64> time_over_t0, list<f64> residual, list<f64> exit
 
     if mass_change not is finite or thrust_change not is finite then return unavailable_assessment(ratio.value, "overflow")
 
-    let bool passed ← ratio.status ≡ "finite" and ratio.value ≤ 1e-4 and mass_change ≤ 1e-3 and thrust_change ≤ 1e-3
+    let bool passed ← ratio.status ≡ "finite" and ratio.value ≼ 1e-4 and mass_change ≼ 1e-3 and thrust_change ≼ 1e-3
     return SteadyAssessment { assessed = true, passed = passed, residual_ratio = ratio.value, ratio_status = ratio.status, mass_flow_relative_change = mass_change, thrust_relative_change = thrust_change, window_start_over_t0 = start, window_end_over_t0 = time }
 }

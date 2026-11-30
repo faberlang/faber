@@ -6,8 +6,8 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "comparison"
 canonical = true
 summary = "Whole-string ordering on text compares Unicode code points."
-syntax = "<string> ≺ <string> | <string> ≻ <string> | <string> ≤ <string> | <string> ≥ <string>"
-related = ["≡", "≤", "≥"]
+syntax = "<string> ≺ <string> | <string> ≻ <string> | <string> ≼ <string> | <string> ≽ <string>"
+related = ["≡", "≼", "≽"]
 locale = "en"
 
 +++ faber
@@ -18,7 +18,7 @@ test "whole-string order is code-point order" {
     assert "～" ≺ "😀"
 }
 
-# operatores/textus-ordo — ≺ ≻ ≤ ≥ on whole strings
+# operatores/textus-ordo — ≺ ≻ ≼ ≽ on whole strings
 #
 # EXPECTED OUTPUT:
 #   verum, verum, verum, falsum, verum, verum, verum, falsum, verum
@@ -36,8 +36,8 @@ main {
     print "ab" ≺ a
     print "b" ≻ a
     print "Zeta" ≻ "alpha"
-    print a ≤ "abc"
-    print a ≥ "abc"
+    print a ≼ "abc"
+    print a ≽ "abc"
     print "～" ≺ "😀"
     print "😀" ≺ "～"
     print "é" ≻ "z"

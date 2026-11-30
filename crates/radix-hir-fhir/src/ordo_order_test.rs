@@ -1,6 +1,6 @@
 //! Need: the artifact carries the resolved `ordo` order rows.
 //!
-//! A `≺ ≻ ≤ ≥` comparison of two `ordo` values lowers as an integer comparison
+//! A `≺ ≻ ≼ ≽` comparison of two `ordo` values lowers as an integer comparison
 //! over the declared discriminants, keyed by the comparison's left-operand HIR
 //! id. Before schema v49 the wire carried no such rows, so a loaded unit lowered
 //! the comparison as a plain operator and gave wrong results on every target.

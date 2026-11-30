@@ -14,10 +14,10 @@ main {
     print 2 * xs
     print xs * 2
     print xs / 10
-    print xs ≤ 20
-    print 20 ≤ xs
+    print xs ≼ 20
+    print 20 ≼ xs
     print xs ≺ ys
-    print xs ≥ ys
+    print xs ≽ ys
     print xs ≅ xs
     print xs ≡ ys
     print xs ≡ xs

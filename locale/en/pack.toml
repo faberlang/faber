@@ -1482,7 +1482,7 @@ help = "write '{replacement}' for the null value; '{nihil}' names only the null 
 
 [diagnostics.PARSE030.issues.comparison_ascii_retired]
 message = "the ASCII `{operator}` is not a comparison operator; comparison is spelled `{glyph}`"
-help = "write `{glyph}` for `{operator}` (`≤` and `≥` for the non-strict forms); `<` and `>` are generic angle brackets only"
+help = "write `{glyph}` for `{operator}` (`≼` and `≽` for the non-strict forms); `<` and `>` are generic angle brackets only"
 
 [diagnostics.PARSE030.issues.constructor_type_not_claimed]
 message = "the typed zero exists only for tensor, vector and matrix types; a collection type such as list is not claimed"

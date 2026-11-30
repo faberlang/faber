@@ -20,7 +20,7 @@ incipit argumenta args {
     sit numerus first_id ← args[1] ↦ numerus
     sit numerus count ← args[2] ↦ numerus
     sit textus output_path ← args[3]
-    adfirma first_id ≥ 0 et count ≥ 1 et count ≤ 2000000
+    adfirma first_id ≽ 0 et count ≽ 1 et count ≼ 2000000
     varia lista<textus> lines ← vacua
 
     fac {

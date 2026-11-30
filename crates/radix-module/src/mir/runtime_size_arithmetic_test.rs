@@ -147,7 +147,7 @@ fn campus_sparc_interpola_kernel_shape_lowers_and_validates() {
 nucleum cellula(f32 coordinata, i64 ultima) → i64 {
     varia i64 index ← 0
 
-    dum index ≺ ultima et ((index + 1) ↦ f32) ≤ coordinata {
+    dum index ≺ ultima et ((index + 1) ↦ f32) ≼ coordinata {
         index ← index + 1
     }
 
@@ -161,11 +161,11 @@ nucleum interpola<magnitudo NR, magnitudo NZ, magnitudo N>(tensor<f32, [NR, NZ, 
         varia f32 qr ← (radius - r_min) / dr
         varia f32 qz ← (altitudo - r_min) / dz
 
-        si qr ≥ ((NR - 1) ↦ f32) {
+        si qr ≽ ((NR - 1) ↦ f32) {
             qr ← (NR - 1) ↦ f32
         }
 
-        si qz ≥ ((NZ - 1) ↦ f32) {
+        si qz ≽ ((NZ - 1) ↦ f32) {
             qz ← (NZ - 1) ↦ f32
         }
 

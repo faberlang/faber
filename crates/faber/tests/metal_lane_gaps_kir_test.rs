@@ -1,7 +1,7 @@
 //! Lane-lowering forms that launch through KIR on Metal, each printing its hand-computed
 //! value:
 //!
-//! * every comparison and boolean tensor lift (`≺ ≻ ≤ ≥ ≅ ≇`, `and`, `or`, `not`, and the
+//! * every comparison and boolean tensor lift (`≺ ≻ ≼ ≽ ≅ ≇`, `and`, `or`, `not`, and the
 //!   select with tensor and scalar branches), with NaN operands;
 //! * records whose fields are vectors, read whole and by lane, in a kernel generic in its
 //!   vector width and tensor extent (each call site has its own width);
@@ -33,12 +33,12 @@ kernel k_gt(tf32[6] a, tf32[6] b) → tf32[6] {
 
 @ public
 kernel k_le(tf32[6] a, tf32[6] b) → tf32[6] {
-    return a ≤ b ✓ 1.0 ✗ 0.0
+    return a ≼ b ✓ 1.0 ✗ 0.0
 }
 
 @ public
 kernel k_ge(tf32[6] a, tf32[6] b) → tf32[6] {
-    return a ≥ b ✓ 1.0 ✗ 0.0
+    return a ≽ b ✓ 1.0 ✗ 0.0
 }
 
 @ public

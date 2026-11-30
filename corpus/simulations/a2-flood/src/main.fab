@@ -130,7 +130,7 @@ main args args {
     let list<f32> flat ← depth.flatten()
     print "a2-flood,grid,§,§,steps,§"(meta.width, meta.height, steps)
 
-    if grid_n ≤ 16 {
+    if grid_n ≼ 16 {
         for exclusive flat.length() let k {
             let float depth_m ← flat[k] ↦ float
             print depth_m ↦ int via floor

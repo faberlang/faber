@@ -13,9 +13,9 @@ same source runs unchanged when the table describes 3..6 dimensions.
 
 - Board: flat `C = L^d` cells (2D here), torus wrap, 10% vacancy:
   `A = 9C/10` agents, colour 1 first `A/2`, colour 2 the rest.
-- Satisfaction compares integer counts in exact f32 (all values ≤ 2^24):
+- Satisfaction compares integer counts in exact f32 (all values ≼ 2^24):
   an agent with threshold numerator `num` is satisfied at cell `y` iff
-  `occ(y) = 0` or `like(y) * OFF ≥ num * occ(y)`, where `OFF` is the
+  `occ(y) = 0` or `like(y) * OFF ≽ num * occ(y)`, where `OFF` is the
   neighbourhood size (the denominator of the threshold fraction) and
   `like/occ` count only occupied neighbours. On the 2D Moore board
   (OFF = 8) the 30% rule is `num = 3` and the 50% rule `num = 4`.
@@ -53,7 +53,7 @@ radius-4 vs 4D Moore, 2D radius-13 vs 6D Moore) and the von Neumann
 family, with verdicts on the briefing's predictions. Headline: holding
 the initial share fixed drives the threshold to 48% at 6D, moves per
 initially-unhappy agent grow 1.28 → 3.8, about half the population
-relocates by d ≥ 4 - and the controls show the neighbour count, not the
+relocates by d ≽ 4 - and the controls show the neighbour count, not the
 dimension, is what drives cascade growth.
 
 Usage (d, side, seed, mode, radius, num, cap; num 0 = calibrate):

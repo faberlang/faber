@@ -57,7 +57,7 @@ fn target_query(string target) → string {
             let int start ← i + 1
             mut int j ← start
 
-            while j ≥ 0 and j ≺ target.length() {
+            while j ≽ 0 and j ≺ target.length() {
                 if target.slice(j, j + 1) ≡ "#" then return target.slice(start, j)
 
                 j ← j + 1
@@ -74,7 +74,7 @@ fn decode_query_field(string query, string name) → string ∪ none {
     let string want ← percent_decode(name)
     mut int i ← 0
 
-    while i ≤ query.length() {
+    while i ≼ query.length() {
         mut int amp ← i
 
         while amp ≺ query.length() and (query.slice(amp, amp + 1)) ≢ "&" {
@@ -104,7 +104,7 @@ fn decode_query_field(string query, string name) → string ∪ none {
 
         if percent_decode(key) ≡ want then return percent_decode(val)
 
-        if amp ≥ query.length() then return null
+        if amp ≽ query.length() then return null
 
         i ← amp + 1
     }

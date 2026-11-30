@@ -53,11 +53,11 @@ pub enum ComparisonOp {
     Ne,
     /// `gt` (`>`).
     Gt,
-    /// `gte` (`≥`).
+    /// `gte` (`≽`).
     Gte,
     /// `lt` (`<`).
     Lt,
-    /// `lte` (`≤`).
+    /// `lte` (`≼`).
     Lte,
 }
 

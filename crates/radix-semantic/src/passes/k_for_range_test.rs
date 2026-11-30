@@ -458,7 +458,7 @@ functio range_loop(tensor<f32, [8]> x, i32 n) → f32 {
 @ publica
 functio range_loop(tensor<f32, [8]> x, u32 n) → f32 {
     varia f32 acc ← 0.0
-    si n ≤ 2147483647 {
+    si n ≼ 2147483647 {
         itera ab 0‥n sit k {
             acc ← acc + x[[k]]
         }

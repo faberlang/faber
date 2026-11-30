@@ -10,7 +10,7 @@ nucleum semina<magnitudo N>(i32 initium, varia tensor<f32, [N, 6]> initia) → v
     itera ex initia apud [p, k] filum lane sit antiquum {
         varia f32 distantia ← 0.001 * (initium / 17809936 ↦ f32)
 
-        si p ≥ 17809936 - initium % 17809936 {
+        si p ≽ 17809936 - initium % 17809936 {
             distantia ← distantia + 0.001
         }
 
@@ -41,7 +41,7 @@ nucleum semina<magnitudo N>(i32 initium, varia tensor<f32, [N, 6]> initia) → v
 }
 
 nucleum numerat(f32 m, f32 inferior, f32 superior) → f32 {
-    si m ≥ inferior et m ≺ superior ergo redde 1.0
+    si m ≽ inferior et m ≺ superior ergo redde 1.0
 
     redde 0.0
 }
@@ -86,9 +86,9 @@ functio campus(varia tensor<f32, [33, 33, 3]> tabula) → vacuum {
 @ operandus { typus = numerus, binding = greges }
 @ operandus { typus = numerus, binding = initium }
 incipit argumenta args {
-    adfirma args.particulae ≥ 256 et args.particulae ≤ 1048576
-    adfirma args.greges ≥ 1 et args.greges ≤ 32
-    adfirma args.initium ≥ 0 et args.initium + args.particulae * args.greges ≤ 1000000000
+    adfirma args.particulae ≽ 256 et args.particulae ≼ 1048576
+    adfirma args.greges ≽ 1 et args.greges ≼ 32
+    adfirma args.initium ≽ 0 et args.initium + args.particulae * args.greges ≼ 1000000000
     sit magnitudo N ← args.particulae
     varia tensor<f32, [33, 33, 3]> tabula ← tf32[33, 33, 3] {}
     campus(varia tabula)

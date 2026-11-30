@@ -76,7 +76,7 @@ fn count(string s, string pattern) → int {
 
     # Advance by the query length on a match so overlapping occurrences are
     # intentionally not counted.
-    while pos + pattern_length ≤ s.length() {
+    while pos + pattern_length ≼ s.length() {
         if (s.slice(pos, pos + pattern_length)) ≡ pattern {
             count ← count + 1
             pos ← pos + pattern_length
@@ -230,7 +230,7 @@ fn drop_between(string s, string lower optional, string upper optional) → stri
 # Edge: returns empty when start is out of range.
 @ public
 fn suffix(string s, int start) → string {
-    if start ≺ 0 or start ≥ s.length() then return ""
+    if start ≺ 0 or start ≽ s.length() then return ""
 
     return s.slice(start, s.length())
 }
@@ -262,7 +262,7 @@ fn delimiter_end(string document, string delimiter, int search_from) → int {
         if (document.slice(pos, pos + 1)) ≡ nl {
             let int line_start ← pos + 1
 
-            if line_start + delim_len ≤ document.length() {
+            if line_start + delim_len ≼ document.length() {
                 if (document.slice(line_start, line_start + delim_len)) ≡ delimiter {
                     let int line_end ← line_start + delim_len
 
@@ -421,7 +421,7 @@ fn try_to_ascii(string s) → ascii ∪ none {
 # remainder keeps its separators.
 @ public
 fn split_n(string s, string separator, int limit) → list<string> {
-    if limit ≤ 0 then return empty
+    if limit ≼ 0 then return empty
 
     if limit ≡ 1 then return [s]
 
@@ -454,7 +454,7 @@ fn index_of(string s, string needle) → int {
 
     mut int i ← 0
 
-    while i + nlen ≤ s.length() {
+    while i + nlen ≼ s.length() {
         if (s.slice(i, i + nlen)) ≡ needle then return i
 
         i ← i + 1

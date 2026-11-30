@@ -16,7 +16,7 @@ check_only = true
 @ kernel
 fn bad(mut tensor<f32, [4]> out) → void {
     for ∞ let i {
-        if i ≥ 4 {
+        if i ≽ 4 {
             break
         }
     }

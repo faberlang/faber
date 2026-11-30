@@ -260,7 +260,7 @@ fn format_corpus_is_byte_exact_idempotent_and_reparses() {
     let fixtures = fixture_sources();
     assert!(
         fixtures.len() >= 12,
-        "corpus should cover the la shapes plus ≥3 en fixtures, found {}",
+        "corpus should cover the la shapes plus ≽3 en fixtures, found {}",
         fixtures.len()
     );
 
@@ -389,7 +389,7 @@ fn format_corpus_is_byte_exact_idempotent_and_reparses() {
     );
     assert!(
         en_fixtures >= 3,
-        "corpus must pin ≥3 en-source fixtures, found {en_fixtures}"
+        "corpus must pin ≽3 en-source fixtures, found {en_fixtures}"
     );
 }
 

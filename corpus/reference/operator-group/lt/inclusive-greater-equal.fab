@@ -1,0 +1,27 @@
++++ toml
+term = "≽"
+explains = ["≽"]
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "comparison", "expression", "literal", "array_literal", "nota_stmt"]
+category = "comparison"
+canonical = true
+summary = "Inclusive greater-than-or-equal orders scalars and strings with Orderable dispatch and lifts per element over numeric lists."
+syntax = "<expression> ≽ <expression>"
+related = ["≻", "≼", "≥"]
+locale = "en"
+
++++ faber
+main {
+    let int a ← 2
+    let int b ← 2
+    print a ≽ b
+    print "abd" ≽ "abc"
+    let list<int> xs ← [1, 2]
+    let list<int> ys ← [1, 2]
+    print xs ≽ ys
+}
+
++++ text stdout
+true
+true
+[true, true]

@@ -303,7 +303,7 @@ fn line_has_token(string line, string folded_want) → bool {
             i ← i + 1
         }
 
-        if i ≥ n then return false
+        if i ≽ n then return false
 
         mut int j ← i
 

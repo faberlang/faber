@@ -331,7 +331,7 @@ fn w2_run(int n, f64 cfl) → void {
             let int lr ← r - f * p - params.GHOST
             let int lc ← c - params.GHOST
 
-            if lr ≥ 0 and lr ≺ n and lc ≥ 0 and lc ≺ n {
+            if lr ≽ 0 and lr ≺ n and lc ≽ 0 and lc ≺ n {
                 print "h,§,§,§"(r, c, hf[r * p + c])
                 print "q,§,§,§,§,§"(r, c, qxf[r * p + c], qyf[r * p + c], qzf[r * p + c])
             }
@@ -346,11 +346,11 @@ main {
     # temporal part was first order before).
     w2_run(16, 0.1)
 
-    if W2_NMAX ≥ 32 {
+    if W2_NMAX ≽ 32 {
         w2_run(32, 0.4)
     }
 
-    if W2_NMAX ≥ 64 {
+    if W2_NMAX ≽ 64 {
         w2_run(64, 0.4)
     }
 }

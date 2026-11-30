@@ -256,7 +256,7 @@ impl TypeChecker<'_> {
         )
     }
 
-    /// Check the contract/tuple path for `≺`, `≻`, `≤`, or `≥` on checked operands.
+    /// Check the contract/tuple path for `≺`, `≻`, `≼`, or `≽` on checked operands.
     ///
     /// Only the left classification chooses this path. `None` delegates unsupported
     /// left carriers and built-in scalars to `ops.rs`, without comparing the right type.

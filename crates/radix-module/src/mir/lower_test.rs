@@ -3005,7 +3005,7 @@ fn lowers_collection_higher_order_methods_with_synthetic_closures() {
 fn lowers_nested_collection_higher_order_synthetic_closures() {
     let dump = dump_source(
         r"functio counts(lista<numerus> xs) → lista<numerus> {
-  redde xs.mappata(numerus x ∴ [x].filtrata(numerus y ∴ y ≥ 0).longitudo())
+  redde xs.mappata(numerus x ∴ [x].filtrata(numerus y ∴ y ≽ 0).longitudo())
 }",
     );
 

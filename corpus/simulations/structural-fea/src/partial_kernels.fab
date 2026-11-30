@@ -185,7 +185,7 @@ kernel cell_transpose<size Q>(tensor<f32, [9, 8, 3]> gradients, tensor<f32, [Q, 
     let wrapping<i64> ey ← iy - oy
     let wrapping<i64> ez ← iz - oz
 
-    if ex ≥ zero and ex ≺ nx and ey ≥ zero and ey ≺ ny and ez ≥ zero and ez ≺ nz {
+    if ex ≽ zero and ex ≺ nx and ey ≽ zero and ey ≺ ny and ez ≽ zero and ez ≺ nz {
         let wrapping<i64> cell ← ex + nx * (ey + ny * ez)
 
         if cell ≺ cell_count {
@@ -211,7 +211,7 @@ kernel partial_action<size P, size Q>(tensor<f32, [P]> u, tensor<f32, [9, 8, 3]>
         let i64 dof ← d
         let i64 physical64 ← physical_dofs
 
-        if dof ≥ physical64 {
+        if dof ≽ physical64 {
             out[d] ← 0.0
         }
         else {
@@ -256,7 +256,7 @@ kernel partial_recover<size Q>(tensor<f32, [Q, 6]> strain, tensor<f32, [Q, 6]> s
         let i64 sample ← s
         let i64 physical ← physical_samples
 
-        if sample ≥ physical {
+        if sample ≽ physical {
             von_mises[s] ← 0.0
             energy[s] ← 0.0
         }

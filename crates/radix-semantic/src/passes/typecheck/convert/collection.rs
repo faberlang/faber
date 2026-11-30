@@ -385,7 +385,7 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Nested `lista` literal → register `matrix<T, [R, C]>` (CPU subset ≤4×4).
+    /// Nested `lista` literal → register `matrix<T, [R, C]>` (CPU subset ≼4×4).
     ///
     /// A nested literal source validates strictly against a literal shape
     /// (row count, per-row column count, element types). A runtime `lista<T>`

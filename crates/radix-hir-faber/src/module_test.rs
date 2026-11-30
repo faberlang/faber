@@ -49,6 +49,29 @@ fn dot_glyph_emits_canonical_dot_operator() {
 }
 
 #[test]
+fn ordering_glyph_emits_canonical_inclusive_pair() {
+    let types = TypeTable::new();
+    let interner = Interner::new();
+    let codegen = FaberCodegen::new(&types, &interner);
+    assert_eq!(
+        codegen.binop_to_faber(radix_hir::HirBinOp::Lt, &TestSurface),
+        "≺"
+    );
+    assert_eq!(
+        codegen.binop_to_faber(radix_hir::HirBinOp::Gt, &TestSurface),
+        "≻"
+    );
+    assert_eq!(
+        codegen.binop_to_faber(radix_hir::HirBinOp::LtEq, &TestSurface),
+        "≼"
+    );
+    assert_eq!(
+        codegen.binop_to_faber(radix_hir::HirBinOp::GtEq, &TestSurface),
+        "≽"
+    );
+}
+
+#[test]
 fn emit_rejects_legacy_context_dependent_cede_hir() {
     let cede_span = Span { start: 10, end: 20 };
     let hir = HirModule {

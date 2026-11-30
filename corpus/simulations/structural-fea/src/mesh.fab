@@ -89,12 +89,12 @@ fn validate_resolution(Problem p) → void ⇥ string {
 
 fn validate_material_geometry(Problem p) → void ⇥ string {
     for from [p.lx, p.ly, p.lz, p.young] let value {
-        if not finite(value) or value ≤ 0.0 {
+        if not finite(value) or value ≼ 0.0 {
             throw "FEA004 invalid_dimension_or_modulus"
         }
     }
 
-    if not finite(p.poisson) or p.poisson ≤ -1.0 or p.poisson ≥ 0.5 {
+    if not finite(p.poisson) or p.poisson ≼ -1.0 or p.poisson ≽ 0.5 {
         throw "FEA005 invalid_poisson_ratio"
     }
 }
@@ -112,7 +112,7 @@ fn validate_load(Problem p) → void ⇥ string {
 }
 
 fn validate_solver(Problem p) → void ⇥ string {
-    if not finite(p.tolerance) or p.tolerance ≤ 0.0 or p.tolerance ≥ 1.0 {
+    if not finite(p.tolerance) or p.tolerance ≼ 0.0 or p.tolerance ≽ 1.0 {
         throw "FEA007 invalid_tolerance"
     }
 

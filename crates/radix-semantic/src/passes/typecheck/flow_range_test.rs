@@ -85,7 +85,7 @@ fn a_diverging_edge_contributes_nothing_to_the_continuation() {
 
 #[test]
 fn and_holds_the_left_fact_while_the_right_conjunct_is_checked() {
-    let source = int_fn("    si x ≥ 0 et x ≺ 10 { n ← x }\n    n ← x");
+    let source = int_fn("    si x ≽ 0 et x ≺ 10 { n ← x }\n    n ← x");
     assert_eq!(
         reads(&source, "x"),
         vec![None, Some(at_least(0)), Some(band(0, 10)), None],
@@ -95,7 +95,7 @@ fn and_holds_the_left_fact_while_the_right_conjunct_is_checked() {
 
 #[test]
 fn and_learns_nothing_on_the_else_edge() {
-    let source = int_fn("    si x ≥ 0 et x ≺ 10 { n ← 1 } secus { n ← x }");
+    let source = int_fn("    si x ≽ 0 et x ≺ 10 { n ← 1 } secus { n ← x }");
     assert_eq!(
         reads(&source, "x"),
         vec![None, Some(at_least(0)), None],
@@ -106,7 +106,7 @@ fn and_learns_nothing_on_the_else_edge() {
 #[test]
 fn diverging_or_leaves_both_negations_for_the_rest_of_the_block() {
     let source =
-        "functio f(numerus x) → numerus {\n    si x ≺ 0 aut x ≥ 10 { redde 0 }\n    redde x\n}";
+        "functio f(numerus x) → numerus {\n    si x ≺ 0 aut x ≽ 10 { redde 0 }\n    redde x\n}";
     assert_eq!(
         reads(source, "x"),
         vec![None, None, Some(band(0, 10))],
@@ -128,7 +128,7 @@ fn not_swaps_the_edges() {
 #[test]
 fn joined_edges_keep_the_hull_of_each_side() {
     let source =
-        int_fn("    si x ≥ 0 {\n        si x ≺ 5 { n ← 1 } secus { n ← 2 }\n        n ← x\n    }");
+        int_fn("    si x ≽ 0 {\n        si x ≺ 5 { n ← 1 } secus { n ← 2 }\n        n ← x\n    }");
     assert_eq!(
         reads(&source, "x"),
         vec![None, Some(at_least(0)), Some(at_least(0))],
@@ -140,7 +140,7 @@ fn joined_edges_keep_the_hull_of_each_side() {
 #[test]
 fn edges_that_agree_keep_the_fact_after_the_join() {
     let source =
-        int_fn("    si x ≺ 10 {\n        si x ≥ 0 { n ← 1 } secus { n ← 2 }\n        n ← x\n    }");
+        int_fn("    si x ≺ 10 {\n        si x ≽ 0 { n ← 1 } secus { n ← 2 }\n        n ← x\n    }");
     assert_eq!(
         reads(&source, "x"),
         vec![None, Some(lt(10)), Some(lt(10))],
@@ -600,7 +600,7 @@ fn require_and_assert_narrow_size_params_and_equal_list_lengths() {
     );
 
     let eq_src = format!(
-        "{LIST}functio f(lista<numerus> a, lista<numerus> b, numerus i) → numerus ⇥ textus {{\n    requirit a.longitudo() ≡ b.longitudo() iace \"len\"\n    si i ≥ 0 et i ≺ a.longitudo() {{\n        redde b[i]\n    }}\n    redde 0\n}}"
+        "{LIST}functio f(lista<numerus> a, lista<numerus> b, numerus i) → numerus ⇥ textus {{\n    requirit a.longitudo() ≡ b.longitudo() iace \"len\"\n    si i ≽ 0 et i ≺ a.longitudo() {{\n        redde b[i]\n    }}\n    redde 0\n}}"
     );
     let result = test_support::analyze_source_la(&eq_src);
     assert!(

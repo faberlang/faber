@@ -268,7 +268,7 @@ pub fn prepare_air_backward_bundle_with_imports(
     // well-formed. Same invariant as the matmul/broadcast pre-interning above;
     // the cursor runs to a fixpoint over the growing table so reduced shapes
     // of freshly interned shapes are covered too. Rank-1 shapes reduce to the
-    // scalar element type, which is always interned, so only rank ≥ 2 needs
+    // scalar element type, which is always interned, so only rank ≽ 2 needs
     // the pass.
     let mut cursor = 0;
     while cursor < analysis.types.type_count() {

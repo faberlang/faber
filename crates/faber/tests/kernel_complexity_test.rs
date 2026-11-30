@@ -220,7 +220,7 @@ fn kernel_complexity_layering_is_independent_of_the_regular_budget() {
         &package,
     );
     assert_eq!(code, Some(0), "warn-only complexity must exit 0:\n{stderr}");
-    // hosta (5 > 4) and brancha (13 > 4) warn; quieta (2 ≤ kernel 2) stays
+    // hosta (5 > 4) and brancha (13 > 4) warn; quieta (2 ≼ kernel 2) stays
     // silent — the regular flag did not drag the kernel budget down to 4.
     assert_eq!(warn_count(&stderr), 3, "stderr:\n{stderr}");
 

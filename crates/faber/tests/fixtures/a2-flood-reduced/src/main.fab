@@ -277,11 +277,11 @@ main {
             clock_values ← clock.flatten()
             let f32 updated_seconds ← clock_values.get(0) coalesce 0.0 + clock_values.get(1) coalesce 0.0
 
-            if updated_seconds ≥ next_readback_seconds or steps ≡ params.STEPS {
+            if updated_seconds ≽ next_readback_seconds or steps ≡ params.STEPS {
                 sample_due ← true
             }
 
-            while next_readback_seconds ≤ updated_seconds {
+            while next_readback_seconds ≼ updated_seconds {
                 next_readback_seconds ← next_readback_seconds + 900.0
             }
         }

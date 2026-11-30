@@ -530,6 +530,14 @@ impl Parser {
                 }
                 TokenKind::LtEq => BinOp::LtEq,
                 TokenKind::GtEq => BinOp::GtEq,
+                TokenKind::LtEqRetired => {
+                    self.record_retired_ordering_glyph("≤", "≼");
+                    BinOp::LtEq
+                }
+                TokenKind::GtEqRetired => {
+                    self.record_retired_ordering_glyph("≥", "≽");
+                    BinOp::GtEq
+                }
                 TokenKind::ElementOf => BinOp::Member,
                 TokenKind::NotElementOf => BinOp::NotMember,
                 _ if self.check_keyword_in_owner(KeywordOwner::RetiredMembership) => {
@@ -592,6 +600,32 @@ impl Parser {
                 .with_arg("issue", "dot_glyph_retired")
                 .with_arg("glyph", "·")
                 .with_arg("replacement", "⋅"),
+        );
+    }
+
+    /// Record the migration diagnostic for retired inclusive ordering glyphs
+    /// `≤` (U+2264) / `≥` (U+2265): `PARSE030 ordering_glyph_retired`, args
+    /// `glyph` (as written) and `replacement` (`≼` / `≽`).
+    ///
+    /// The caller still parses the operand as the inclusive comparison so
+    /// recovery can continue beyond this site.
+    fn record_retired_ordering_glyph(&mut self, glyph: &str, replacement: &str) {
+        let span = self.current_span();
+        // A speculative sub-parse that is re-run must not report the same glyph twice.
+        if self.errors.iter().any(|err| {
+            err.span == span
+                && err
+                    .args
+                    .iter()
+                    .any(|arg| arg.name == "issue" && arg.value == "ordering_glyph_retired")
+        }) {
+            return;
+        }
+        self.errors.push(
+            ParseError::structured(ParseErrorKind::ExpressionInvalid, span)
+                .with_arg("issue", "ordering_glyph_retired")
+                .with_arg("glyph", glyph)
+                .with_arg("replacement", replacement),
         );
     }
 

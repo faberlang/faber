@@ -3,7 +3,7 @@ locale = "en"
 
 +++ faber
 kernel minmod_gradient(f32 left, f32 right) → f32 {
-    if left * right ≤ 0.0 then return 0.0
+    if left * right ≼ 0.0 then return 0.0
 
     return left.abs() ≺ right.abs() ✓ left ✗ right
 }
@@ -30,7 +30,7 @@ kernel pressure_from_conserved(f32 density, f32 momentum_x, f32 total_energy, f3
 kernel positive_slope_factor(f32 value, f32 slope, f32 face_offset, f32 current_factor) → f32 {
     let f32 face_value ← value + slope * face_offset
 
-    if face_value ≤ 0.0 {
+    if face_value ≼ 0.0 {
         let f32 factor ← 0.99 * value / (0.0 - slope * face_offset)
         return factor ≺ current_factor ✓ factor ✗ current_factor
     }

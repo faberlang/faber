@@ -41,7 +41,7 @@ union ShapeError {
 fn numel(list<int> shape) → int ⇥ ShapeError {
     mut int product ← 1
     for from shape let dim {
-        require dim ≥ 0 throw variant Negative { message = "neg" }
+        require dim ≽ 0 throw variant Negative { message = "neg" }
         product ← product * dim
     }
     return product
@@ -84,7 +84,7 @@ class Tensor {
     }
 
     fn get(list<int> indices) → f32 ⇥ TensorError {
-        require indices.length() ≥ 1 throw variant OutOfBounds { message = "empty" }
+        require indices.length() ≽ 1 throw variant OutOfBounds { message = "empty" }
         let int i ← indices.get(0) coalesce 0
         return self.data.get(i) coalesce 0.0
     }

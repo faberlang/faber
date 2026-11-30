@@ -23,7 +23,7 @@ locale = "en"
 #   * every neighbor read is a `shift(...).edge<clamp>()` view read at the
 #     lane's own coordinate, so the stencil radius is a constant the compiler
 #     sees and a view read carries no bounds check; the open edge is a
-#     guard on the lane coordinate against the extent (`j ≺ 2`, `j ≥ W - 2`)
+#     guard on the lane coordinate against the extent (`j ≺ 2`, `j ≽ W - 2`)
 #     that replaces the clamped slot with the characteristic ghost value.
 #
 # Math tier (kernel-math-tiers ruling, 2026-10-28): the launch entries are
@@ -124,7 +124,7 @@ kernel vel(params.Params p, vector<f32, size 4> s) → vector<f32, size 2> {
 kernel flip_rate(params.Params p, f32 t) → f32 {
     let f32 s ← t - p.flip_start
 
-    if s ≤ 0.0 or s ≥ p.flip_duration then return 0.0
+    if s ≼ 0.0 or s ≽ p.flip_duration then return 0.0
 
     return p.flip_k * (2.0 * p.flip_power * (PI * s / p.flip_duration).sin().ln()).exp()
 }
@@ -132,7 +132,7 @@ kernel flip_rate(params.Params p, f32 t) → f32 {
 kernel flip_accel(params.Params p, f32 t) → f32 {
     let f32 s ← t - p.flip_start
 
-    if s ≤ 0.0 or s ≥ p.flip_duration then return 0.0
+    if s ≼ 0.0 or s ≽ p.flip_duration then return 0.0
 
     let f32 x ← PI * s / p.flip_duration
     return p.flip_k * 2.0 * p.flip_power * ((2.0 * p.flip_power - 1.0) * x.sin().ln()).exp() * x.cos() * PI / p.flip_duration
@@ -236,15 +236,15 @@ kernel open_ghost<size GH, size GW>(params.Params p, tensor<vector<f32, size 4>,
     mut f32 h ← 0.0
     mut vector<f32, size 2> v ← vec2(0.0, 0.0)
 
-    if hi ≤ p.h_dry and hf ≤ p.h_dry {
+    if hi ≼ p.h_dry and hf ≼ p.h_dry {
         h ← 0.0
     }
-    elif hi ≻ p.h_dry and uni ≥ ci {
+    elif hi ≻ p.h_dry and uni ≽ ci {
         # supercritical outflow: everything from inside
         h ← hi
         v ← vi
     }
-    elif hf ≻ p.h_dry and unf ≤ -cf {
+    elif hf ≻ p.h_dry and unf ≼ -cf {
         # supercritical inflow: everything from outside
         h ← hf
         v ← vf
@@ -256,7 +256,7 @@ kernel open_ghost<size GH, size GW>(params.Params p, tensor<vector<f32, size 4>,
         let f32 c ← (0.25 * (r_out - r_in)).maximum(0.0)
         h ← c * c / p.g
         # tangential velocity from upstream
-        let vector<f32, size 2> upstream ← un ≥ 0.0 ✓ vi ✗ vf
+        let vector<f32, size 2> upstream ← un ≽ 0.0 ✓ vi ✗ vf
         v ← upstream - nrm * upstream.dot(nrm) + nrm * un
     }
 
@@ -313,7 +313,7 @@ kernel line_x<size H, size W, size GH, size GW>(params.Params p, tensor<vector<f
         p1 ← open_ghost(p, geo, clock, p1, s_w1[[i, j]], z_e1[[i, j]], k_e1[[i, j]], z_w1[[i, j]], k_w1[[i, j]], W - 1, i, vec2(1.0, 0.0), 1.0)
     }
 
-    if j ≥ W - 2 {
+    if j ≽ W - 2 {
         let vector<f32, size 4> inner ← j ≡ W - 1 ✓ s_w1[[i, j]] ✗ c
         let f32 el_i ← j ≡ W - 1 ✓ z_w1[[i, j]] ✗ elev[[i, j]]
         let u8 kd_i ← j ≡ W - 1 ✓ k_w1[[i, j]] ✗ kinds[[i, j]]
@@ -358,7 +358,7 @@ kernel line_y<size H, size W, size GH, size GW>(params.Params p, tensor<vector<f
         p1 ← open_ghost(p, geo, clock, p1, s_n1[[i, j]], z_s1[[i, j]], k_s1[[i, j]], z_n1[[i, j]], k_n1[[i, j]], j, H - 1, vec2(0.0, 1.0), 1.0)
     }
 
-    if i ≥ H - 2 {
+    if i ≽ H - 2 {
         let vector<f32, size 4> inner ← i ≡ H - 1 ✓ s_n1[[i, j]] ✗ c
         let f32 el_i ← i ≡ H - 1 ✓ z_n1[[i, j]] ✗ elev[[i, j]]
         let u8 kd_i ← i ≡ H - 1 ✓ k_n1[[i, j]] ✗ kinds[[i, j]]
@@ -371,7 +371,7 @@ kernel line_y<size H, size W, size GH, size GW>(params.Params p, tensor<vector<f
 # --- Reconstruction and fluxes ----------------------------------------------
 
 kernel minmod(f32 a, f32 b) → f32 {
-    if a * b ≤ 0.0 then return 0.0
+    if a * b ≼ 0.0 then return 0.0
 
     return a.abs() ≺ b.abs() ✓ a ✗ b
 }
@@ -412,19 +412,19 @@ kernel recon(params.Params p, vector<f32, size 4> l, vector<f32, size 4> c, vect
 
 # HLL flux normal to a face: (mass, normal momentum, tangential momentum).
 kernel hll(params.Params p, f32 h_l, f32 u_l, f32 v_l, f32 h_r, f32 u_r, f32 v_r) → vector<f32, size 3> {
-    if h_l ≤ 0.0 and h_r ≤ 0.0 then return vec3(0.0, 0.0, 0.0)
+    if h_l ≼ 0.0 and h_r ≼ 0.0 then return vec3(0.0, 0.0, 0.0)
 
     let f32 c_l ← (p.g * h_l).sqrt()
     let f32 c_r ← (p.g * h_r).sqrt()
     mut f32 s_l ← (u_l - c_l).minimum(u_r - c_r)
     mut f32 s_r ← (u_l + c_l).maximum(u_r + c_r)
 
-    if h_l ≤ 0.0 {
+    if h_l ≼ 0.0 {
         s_l ← u_r - 2.0 * c_r
         s_r ← u_r + c_r
     }
 
-    if h_r ≤ 0.0 {
+    if h_r ≼ 0.0 {
         s_l ← u_l - c_l
         s_r ← u_l + 2.0 * c_l
     }
@@ -432,9 +432,9 @@ kernel hll(params.Params p, f32 h_l, f32 u_l, f32 v_l, f32 h_r, f32 u_r, f32 v_r
     let vector<f32, size 3> f_l ← vec3(h_l * u_l, h_l * u_l * u_l + 0.5 * p.g * h_l * h_l, h_l * u_l * v_l)
     let vector<f32, size 3> f_r ← vec3(h_r * u_r, h_r * u_r * u_r + 0.5 * p.g * h_r * h_r, h_r * u_r * v_r)
 
-    if s_l ≥ 0.0 then return f_l
+    if s_l ≽ 0.0 then return f_l
 
-    if s_r ≤ 0.0 then return f_r
+    if s_r ≼ 0.0 then return f_r
 
     let vector<f32, size 3> u_lv ← vec3(h_l, h_l * u_l, h_l * v_l)
     let vector<f32, size 3> u_rv ← vec3(h_r, h_r * u_r, h_r * v_r)
@@ -467,7 +467,7 @@ kernel rhs<size H, size W, size GH, size GW>(params.Params p, tensor<vector<f32,
     let vector<f32, size 3> ay ← axis_rhs(p, rot(ly.m2), rot(ly.m1), rot(c), rot(ly.p1), rot(ly.p2))
     mut vector<f32, size 3> r ← vec3(ax[0] + ay[0], ax[1] + ay[2], ax[2] + ay[1])
 
-    if c[0] ≥ p.h_dry {
+    if c[0] ≽ p.h_dry {
         let vector<f32, size 2> f ← flip_force(p, g, alpha)
         r[1] ← r[1] + c[0] * f[0]
         r[2] ← r[2] + c[0] * f[1]
@@ -499,7 +499,7 @@ kernel clip_dry(params.Params p, vector<f32, size 4> s_in) → vector<f32, size 
 kernel finish(params.Params p, tensor<f32, [24]> clock, Geo g, vector<f32, size 4> s_in, f32 dt) → vector<f32, size 4> {
     mut vector<f32, size 4> s ← clip_dry(p, s_in)
 
-    if s[0] ≥ p.h_dry {
+    if s[0] ≽ p.h_dry {
         let vector<f32, size 2> v ← vec2(s[1] / s[0], s[2] / s[0])
         let f32 exp43 ← 4.0 / 3.0
         let f32 sf ← p.g * p.manning * p.manning * v.dot(v).sqrt() / (exp43 * s[0].ln()).exp()

@@ -28,7 +28,7 @@ locale = "en"
 #   • Comparison is exact against every number family. `2^64 + 1` is not
 #     equal to the float `2^64`, even though the float rounds.
 #   • `≈` is tolerance equality, one rule for every integer (`inf` or
-#     bounded, any width): equal when `10^9 ⋅ |a − b| ≤ max(|a|, |b|)`,
+#     bounded, any width): equal when `10^9 ⋅ |a − b| ≼ max(|a|, |b|)`,
 #     computed exactly. A difference of one is inside at 10^12, never at 5.
 #   • A bounded integer widens into `inf` without `↦`: the `u64` maximum, put
 #     in an `inf` slot, takes `+ 1` exactly instead of trapping.
@@ -66,7 +66,7 @@ class Sample {
 }
 
 fn factorial(inf n) → inf {
-    if n ≤ 1 then return 1
+    if n ≼ 1 then return 1
 
     return n * factorial(n - 1)
 }

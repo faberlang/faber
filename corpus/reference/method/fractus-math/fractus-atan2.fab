@@ -34,7 +34,7 @@ locale = "en"
 fn close(string name, f64 actual, f64 expected) → string {
     let f64 scale ← expected.abs().maximum(1.0e-300)
 
-    if (actual - expected).abs() / scale ≤ 1.0e-12 then return "§ ok"(name)
+    if (actual - expected).abs() / scale ≼ 1.0e-12 then return "§ ok"(name)
 
     return name + " off"
 }

@@ -183,13 +183,13 @@ kernel owner(f64 x, f64 y, f64 z) → f64 {
     let f64 ay ← y.abs()
     let f64 az ← z.abs()
 
-    if ax ≥ ay and ax ≥ az {
+    if ax ≽ ay and ax ≽ az {
         if x ≻ 0.0 then return 0.0
 
         return 2.0
     }
 
-    if ay ≥ az {
+    if ay ≽ az {
         if y ≻ 0.0 then return 1.0
 
         return 3.0
@@ -264,7 +264,7 @@ kernel cell_geometry<size R, size C>(tensor<f64, [32]> prm, mut tensor<f64, [R, 
         ny[[i, j]] ← point(f, gx, gy, 1.0)
         nz[[i, j]] ← point(f, gx, gy, 2.0)
 
-        if lr ≥ 0.0 and lr ≺ n and lc ≥ 0.0 and lc ≺ n {
+        if lr ≽ 0.0 and lr ≺ n and lc ≽ 0.0 and lc ≺ n {
             let f64 rad ← prm[params.PRM_RADIUS]
             let f64 x1 ← tan_of(line_angle(prm, lc))
             let f64 x2 ← tan_of(line_angle(prm, lc + 1.0))
@@ -298,7 +298,7 @@ kernel face_geometry<size R, size C>(tensor<f64, [32]> prm, mut tensor<f64, [R, 
         let f64 lc ← local_col(prm, j ↦ f64)
 
         # x-face: alpha = line lc, beta from line lr to lr + 1.
-        if lr ≥ 0.0 and lr ≺ n and lc ≥ 0.0 and lc ≤ n {
+        if lr ≽ 0.0 and lr ≺ n and lc ≽ 0.0 and lc ≼ n {
             let f64 gx ← tan_of(line_angle(prm, lc))
             let f64 y1 ← tan_of(line_angle(prm, lr))
             let f64 y2 ← tan_of(line_angle(prm, lr + 1.0))
@@ -332,7 +332,7 @@ kernel face_geometry<size R, size C>(tensor<f64, [32]> prm, mut tensor<f64, [R, 
         }
 
         # y-face: beta = line lr, alpha from line lc to lc + 1.
-        if lc ≥ 0.0 and lc ≺ n and lr ≥ 0.0 and lr ≤ n {
+        if lc ≽ 0.0 and lc ≺ n and lr ≽ 0.0 and lr ≼ n {
             let f64 gy ← tan_of(line_angle(prm, lr))
             let f64 x1 ← tan_of(line_angle(prm, lc))
             let f64 x2 ← tan_of(line_angle(prm, lc + 1.0))
@@ -411,8 +411,8 @@ kernel ghost_sources<size R, size C>(tensor<f64, [32]> prm, mut tensor<i32, [R, 
         let f64 f ← face_of(prm, r)
         let f64 lr ← local_row(prm, r)
         let f64 lc ← local_col(prm, c)
-        let f64 row_out ← (lr ≺ 0.0 or lr ≥ n) ✓ 1.0 ✗ 0.0
-        let f64 col_out ← (lc ≺ 0.0 or lc ≥ n) ✓ 1.0 ✗ 0.0
+        let f64 row_out ← (lr ≺ 0.0 or lr ≽ n) ✓ 1.0 ✗ 0.0
+        let f64 col_out ← (lc ≺ 0.0 or lc ≽ n) ✓ 1.0 ✗ 0.0
         mut f64 sr ← r
         mut f64 sc ← c
         mut f64 k ← 0.0
@@ -463,8 +463,8 @@ kernel ghost_interp_tables<size R, size C>(tensor<f64, [32]> prm, mut tensor<i32
         let f64 f ← face_of(prm, r)
         let f64 lr ← local_row(prm, r)
         let f64 lc ← local_col(prm, c)
-        let f64 row_out ← (lr ≺ 0.0 or lr ≥ n) ✓ 1.0 ✗ 0.0
-        let f64 col_out ← (lc ≺ 0.0 or lc ≥ n) ✓ 1.0 ✗ 0.0
+        let f64 row_out ← (lr ≺ 0.0 or lr ≽ n) ✓ 1.0 ✗ 0.0
+        let f64 col_out ← (lc ≺ 0.0 or lc ≽ n) ✓ 1.0 ✗ 0.0
         mut f64 r0 ← r
         mut f64 c0 ← c
         mut f64 wx ← 0.0
@@ -535,7 +535,7 @@ kernel mirror_part(tensor<f64, [32]> prm, f64 high, f64 ox, f64 oy, f64 oz, f64 
     mut f64 col ← 0.0
     mut f64 other_high ← 0.0
 
-    if xa.abs() ≥ yb.abs() {
+    if xa.abs() ≽ yb.abs() {
         axis ← 0.0
         other_high ← xa ≻ 0.0 ✓ 1.0 ✗ 0.0
         row ← g * prm[params.PRM_P] + prm[params.PRM_G] + cell_index(yb, delta, n)
@@ -570,7 +570,7 @@ kernel seam_mirrors<size R, size C>(tensor<f64, [32]> prm, mut tensor<i32, [R, C
         mut f64 xc ← 0.0
         mut f64 xk ← 0.0
 
-        if lr ≥ 0.0 and lr ≺ n and (lc ≡ 0.0 or lc ≡ n) {
+        if lr ≽ 0.0 and lr ≺ n and (lc ≡ 0.0 or lc ≡ n) {
             let f64 high ← lc ≡ n ✓ 1.0 ✗ 0.0
             let f64 gx ← high ≡ 1.0 ✓ 1.0 ✗ -1.0
             let f64 gy ← tan_of(line_angle(prm, lr + 0.5))
@@ -593,7 +593,7 @@ kernel seam_mirrors<size R, size C>(tensor<f64, [32]> prm, mut tensor<i32, [R, C
         mut f64 yc ← 0.0
         mut f64 yk ← 0.0
 
-        if lc ≥ 0.0 and lc ≺ n and (lr ≡ 0.0 or lr ≡ n) {
+        if lc ≽ 0.0 and lc ≺ n and (lr ≡ 0.0 or lr ≡ n) {
             let f64 high ← lr ≡ n ✓ 1.0 ✗ 0.0
             let f64 gy ← high ≡ 1.0 ✓ 1.0 ✗ -1.0
             let f64 gx ← tan_of(line_angle(prm, lc + 0.5))

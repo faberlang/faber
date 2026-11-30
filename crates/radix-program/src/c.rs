@@ -399,7 +399,8 @@ fn emit_unit(
     emitter.set_discard_binding_exprs(
         unit.analysis
             .presentation
-            .discard_binding_stmts
+            .bindings
+            .discards
             .iter()
             .map(|binding| binding.expr_id),
     );

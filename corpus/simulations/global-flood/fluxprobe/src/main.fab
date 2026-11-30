@@ -60,11 +60,11 @@ kernel ridge_faces<size R, size C>(tensor<f64, [R, C]> bed, mut tensor<f64, [R, 
         mut f64 ox ← mx
         mut f64 oy ← my
 
-        if sxl ≥ 0.0 {
+        if sxl ≽ 0.0 {
             ox ← 0.0
         }
 
-        if syl ≥ 0.0 {
+        if syl ≽ 0.0 {
             oy ← 0.0
         }
 

@@ -3029,7 +3029,7 @@ impl Emitter<'_> {
     }
 
     /// The lifted list operators: `xs + ys`, `2 * xs`, `xs / 10`, the
-    /// per-element comparisons `xs ≺ ys` / `xs ≤ 3`, and whole-list `≡`.
+    /// per-element comparisons `xs ≺ ys` / `xs ≼ 3`, and whole-list `≡`.
     /// Called only when at least one operand is a list; the source HIR types identify
     /// which side supplies the element family. `ty` distinguishes a scalar whole-list
     /// equality result from a lifted list of booleans; absent/unclassifiable result types

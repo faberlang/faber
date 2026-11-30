@@ -5,8 +5,8 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "list"
 canonical = false
 summary = "Ordering and value equality lift per element on numeric lists: lista<bool> from two lists or a list and a scalar."
-syntax = "<numeric-list> (≺ | ≻ | ≤ | ≥ | ≅ | ≇) <numeric-list> | <numeric-list> (≺ | ≻ | ≤ | ≥ | ≅ | ≇) <scalar> | <scalar> (≺ | ≻ | ≤ | ≥ | ≅ | ≇) <numeric-list>"
-related = ["≺", "≻", "≤", "≥", "≅", "≇", "≡"]
+syntax = "<numeric-list> (≺ | ≻ | ≼ | ≽ | ≅ | ≇) <numeric-list> | <numeric-list> (≺ | ≻ | ≼ | ≽ | ≅ | ≇) <scalar> | <scalar> (≺ | ≻ | ≼ | ≽ | ≅ | ≇) <numeric-list>"
+related = ["≺", "≻", "≼", "≽", "≅", "≇", "≡"]
 locale = "la"
 
 +++ faber
@@ -15,7 +15,7 @@ locale = "la"
 # =============================================================================
 #
 # What this teaches:
-#   • `≺ ≻ ≤ ≥ ≅ ≇` apply per element between two numeric lists, or between a
+#   • `≺ ≻ ≼ ≽ ≅ ≇` apply per element between two numeric lists, or between a
 #     list and a scalar on either side, and give a list of bool
 #   • two lists are paired by position and must have equal length
 #   • `≡` and `≢` are not lifted: they compare whole lists and give one bool
@@ -36,12 +36,12 @@ incipit {
     sit lista<numerus> ys ← [2, 4, 3]
     nota xs ≺ ys
     nota xs ≻ ys
-    nota xs ≤ ys
-    nota xs ≥ ys
+    nota xs ≼ ys
+    nota xs ≽ ys
     nota xs ≅ ys
     nota xs ≇ ys
-    nota xs ≤ 3
-    nota 3 ≤ xs
+    nota xs ≼ 3
+    nota 3 ≼ xs
     sit lista<bivalens> mask ← xs ≻ 2
     nota mask
     nota xs ≡ ys

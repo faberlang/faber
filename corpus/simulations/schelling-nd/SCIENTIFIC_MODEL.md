@@ -32,15 +32,15 @@ Exactly the model in `README.md`, with two corrections from review:
   inflated `occ`/`like` at candidates adjacent to the origin and could
   cause extra moves; both the Faber code and the Python oracle carried
   the same rule, so route agreement could not catch it.
-- **Threshold denominator.** `like * OFF ≥ num * occ` with OFF the
+- **Threshold denominator.** `like * OFF ≽ num * occ` with OFF the
   neighbourhood size (the README previously hard-coded `* 8`).
 
 Calibration is unchanged: measure the initial share for every uniform
-numerator, take the largest k with share ≤ 15%, mix k and k+1 per agent
+numerator, take the largest k with share ≼ 15%, mix k and k+1 per agent
 from the seeded stream so the expectation is 15% (the achieved share is
 printed). Boards hold the cell budget comparable across d (47k–66k
 cells), 10% vacancy, 50/50 colours, torus. A run now also refuses
-cleanly (`error,cells,…)`) when C ≥ 2²⁴, where the f32 order ranks
+cleanly (`error,cells,…)`) when C ≽ 2²⁴, where the f32 order ranks
 would stop being exact (6D side 20 = 64M cells is beyond this
 simulation's exact-arithmetic envelope; it would also need a ~188 GB
 neighbour table — see the engineering notes in GAPS.md).
@@ -134,7 +134,7 @@ tolerance), Metal route; the raw metric lines are committed under
    it. Big-board verification caveat: the Python oracle is
    O(moves × cells), so the side-12 runs are prefix-verified
    (params/memory/calib/init exact) plus full-oracle parity of the
-   same binary at ≤ 66k cells; see
+   same binary at ≼ 66k cells; see
    `receipts/big-boards-2026-11-08/`.
 
 ## What the oracle can and cannot catch
@@ -148,7 +148,7 @@ from the model rule ("would be satisfied there"), not from a diff.
 
 ## Caveats
 
-- Sides are 6–239 (the f32-rank guard now refuses ≥ 2²⁴ cells; 6D
+- Sides are 6–239 (the f32-rank guard now refuses ≽ 2²⁴ cells; 6D
   side 20 additionally needs a ~188 GB neighbour table on this
   architecture — the coordinate-based adjacency that removes the table
   is the follow-up engineering pass).

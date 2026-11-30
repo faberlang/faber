@@ -171,7 +171,7 @@ fn closure_in_generator_body_has_a_named_refusal() {
 fn generator_consuming_a_generator_stays_lazy() {
     assert_eq!(
         run_c(
-            "fn naturals() generator → int {\n    mut int i ← 0\n    while true {\n        yield i\n        i ← i + 1\n    }\n}\nfn evens() generator → int {\n    for from naturals() let n {\n        if n % 2 ≡ 0 { yield n }\n    }\n}\nmain {\n    for from evens() let n {\n        print n\n        if n ≥ 4 { break }\n    }\n}"
+            "fn naturals() generator → int {\n    mut int i ← 0\n    while true {\n        yield i\n        i ← i + 1\n    }\n}\nfn evens() generator → int {\n    for from naturals() let n {\n        if n % 2 ≡ 0 { yield n }\n    }\n}\nmain {\n    for from evens() let n {\n        print n\n        if n ≽ 4 { break }\n    }\n}"
         ),
         "0\n2\n4\n",
     );
@@ -442,7 +442,7 @@ fn generator_prototypes_carry_one_semicolon_each() {
 fn infinite_async_generator_terminates_after_consumer_break() {
     assert_eq!(
         run_c(
-            "fn naturals() async generator → int {\n    mut int i ← 0\n    while true {\n        print \"produce §\"(i)\n        yield i\n        i ← i + 1\n    }\n}\nmain async {\n    for from naturals() let n {\n        print \"consume §\"(n)\n        if n ≥ 1 { break }\n    }\n    print \"done\"\n}"
+            "fn naturals() async generator → int {\n    mut int i ← 0\n    while true {\n        print \"produce §\"(i)\n        yield i\n        i ← i + 1\n    }\n}\nmain async {\n    for from naturals() let n {\n        print \"consume §\"(n)\n        if n ≽ 1 { break }\n    }\n    print \"done\"\n}"
         ),
         "produce 0\nconsume 0\nproduce 1\nconsume 1\ndone\n",
     );
@@ -472,7 +472,7 @@ fn sync_generator_interleaves_with_consumer() {
 fn infinite_sync_generator_terminates_after_consumer_break() {
     assert_eq!(
         run_c(
-            "fn naturals() generator → int {\n    mut int i ← 0\n    while true {\n        print \"produce §\"(i)\n        yield i\n        i ← i + 1\n    }\n}\nmain {\n    for from naturals() let n {\n        print \"consume §\"(n)\n        if n ≥ 1 { break }\n    }\n    print \"done\"\n}"
+            "fn naturals() generator → int {\n    mut int i ← 0\n    while true {\n        print \"produce §\"(i)\n        yield i\n        i ← i + 1\n    }\n}\nmain {\n    for from naturals() let n {\n        print \"consume §\"(n)\n        if n ≽ 1 { break }\n    }\n    print \"done\"\n}"
         ),
         "produce 0\nconsume 0\nproduce 1\nconsume 1\ndone\n",
     );
@@ -575,7 +575,7 @@ fn async_cursor_corpus_case_passes_on_c() {
 fn async_generator_consuming_an_async_generator_interleaves() {
     assert_eq!(
         run_c(
-            "fn naturals() async generator → int {\n    mut int i ← 0\n    while true {\n        print \"produce §\"(i)\n        yield i\n        i ← i + 1\n    }\n}\nfn evens() async generator → int {\n    for from naturals() let n {\n        if n % 2 ≡ 0 { yield n }\n    }\n}\nmain async {\n    for from evens() let n {\n        print \"consume §\"(n)\n        if n ≥ 4 { break }\n    }\n}"
+            "fn naturals() async generator → int {\n    mut int i ← 0\n    while true {\n        print \"produce §\"(i)\n        yield i\n        i ← i + 1\n    }\n}\nfn evens() async generator → int {\n    for from naturals() let n {\n        if n % 2 ≡ 0 { yield n }\n    }\n}\nmain async {\n    for from evens() let n {\n        print \"consume §\"(n)\n        if n ≽ 4 { break }\n    }\n}"
         ),
         "produce 0\nconsume 0\nproduce 1\nproduce 2\nconsume 2\nproduce 3\nproduce 4\nconsume 4\n",
     );

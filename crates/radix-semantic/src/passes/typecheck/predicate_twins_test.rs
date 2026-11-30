@@ -13,7 +13,7 @@ fn predicate_twins_accept_filter_shaped_lambdas_and_return_bool() {
     let unit = analyze_ok_la(
         r"incipit {
     sit lista<numerus> xs ← vacua
-    sit bivalens all_ok ← xs.omnia(numerus d ∴ d ≥ 0)
+    sit bivalens all_ok ← xs.omnia(numerus d ∴ d ≽ 0)
     sit bivalens any_negative ← xs.quilibet(numerus d ∴ d ≺ 0)
     nota all_ok
     nota any_negative

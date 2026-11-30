@@ -10,8 +10,8 @@ main {
     random.seed(11)
     let float first ← random.random_float()
     let float second ← random.random_float()
-    assert first ≥ 0.0 and first ≺ 1.0
-    assert second ≥ 0.0 and second ≺ 1.0
+    assert first ≽ 0.0 and first ≺ 1.0
+    assert second ≽ 0.0 and second ≺ 1.0
     random.seed(11)
     assert random.random_float() ≡ first
     assert random.random_float() ≡ second

@@ -18,7 +18,7 @@ locale = "en"
 # What this teaches:
 #   • `Orderable<T>` lives in norma (`norma:order`) and has one method,
 #     `compare(T other) → int`: negative, zero, or positive.
-#   • A class opts in with `implements Orderable<Self>`. Then `≺ ≻ ≤ ≥` on
+#   • A class opts in with `implements Orderable<Self>`. Then `≺ ≻ ≼ ≽` on
 #     that class call its `compare`, so the glyphs can never disagree.
 #   • `T implements Orderable<T>` bounds a generic; `≻` on `T` calls
 #     `compare` too.
@@ -64,7 +64,7 @@ main {
     let Person anna ← Person { label = "Anna", years = 31 }
     let Person marcus ← Person { label = "Marcus", years = 27 }
     print anna.compare(marcus) ≻ 0
-    print marcus.compare(anna) ≤ 0
+    print marcus.compare(anna) ≼ 0
     print anna.compare(marcus) ≺ 0
     print "older: §"(larger(anna, marcus).label)
     print "larger int: §"(larger(3, 9))

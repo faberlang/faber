@@ -38,7 +38,7 @@ test "si block body runs every statement" {
     let int aetas ← 25
     mut int gradus ← 0
 
-    if aetas ≥ 18 {
+    if aetas ≽ 18 {
         gradus ← gradus + 1
         gradus ← gradus + 1
     }
@@ -87,7 +87,7 @@ main {
     # Block body: multiple statements run together when condition holds
     let int aetas ← 25
 
-    if aetas ≥ 18 {
+    if aetas ≽ 18 {
         print "Adult"
         print "Can vote"
     }

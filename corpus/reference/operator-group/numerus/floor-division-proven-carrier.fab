@@ -19,7 +19,7 @@ exit = 0
 #
 # What this teaches:
 #   • Floor division — `q ← s / 2` is the mathematical floor quotient, and
-#     `r ← s % 2` is the floor remainder: `s = 2*q + r` with `0 ≤ r < 2`
+#     `r ← s % 2` is the floor remainder: `s = 2*q + r` with `0 ≼ r < 2`
 #     holds for negative `s` too, so (-7)/2 is -4 with remainder 1.
 #   • Exact sums — `let int s ← a + b` is the exact mathematical sum; the
 #     extremes a + a stay far inside `int`, so nothing traps before the store.

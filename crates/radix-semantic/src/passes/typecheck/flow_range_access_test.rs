@@ -1,8 +1,8 @@
 //! Failable list/text `at` (`apud`) and `slice` (`sectio`) discharge their
 //! handler requirement (SEM011, `failable_call_requires_handler`) only when the
 //! checker's interval facts prove the call stays inside its receiver (need
-//! 5d3a8afd, slice 5). `at` needs `0 ≤ i < len`; `slice` needs the whole window
-//! `0 ≤ start ≤ end ≤ len`, the empty window at the end included. Everything
+//! 5d3a8afd, slice 5). `at` needs `0 ≼ i < len`; `slice` needs the whole window
+//! `0 ≼ start ≼ end ≼ len`, the empty window at the end included. Everything
 //! unproven keeps the handler requirement with the same diagnostic.
 //!
 //! Most fixtures use Latin spellings (`itera ab`, `sit`, `varia`, `et`); the locale-specific
@@ -70,7 +70,7 @@ fn int_fn(params: &str, body: &str) -> String {
 fn english_mutation_after_a_proven_read_requires_a_handler_again() {
     final_at_needs_handler_in_en(
         "fn pick(mut list<int> xs, int i) → int {\n\
-         if i ≥ 0 and i ≺ xs.length() {\n\
+         if i ≽ 0 and i ≺ xs.length() {\n\
              let int first ← xs.at(i)\n\
              xs.append(first)\n\
              return xs.at(i)\n\
@@ -85,7 +85,7 @@ fn english_user_call_after_a_proven_read_requires_a_handler_again() {
     final_at_needs_handler_in_en(
         "fn echo(int n) → int { return n }\n\
          fn pick(list<int> xs, int i) → int {\n\
-         if i ≥ 0 and i ≺ xs.length() {\n\
+         if i ≽ 0 and i ≺ xs.length() {\n\
              let int first ← xs.at(i)\n\
              let int echoed ← echo(first)\n\
              return xs.at(i)\n\
@@ -129,7 +129,7 @@ fn at_inside_a_list_coordinate_loop_is_proven() {
 fn at_behind_a_two_sided_guard_is_proven() {
     accepted(&int_fn(
         "lista<numerus> xs, numerus i",
-        "    si i ≥ 0 et i ≺ xs.longitudo() { n ← xs.apud(i) }",
+        "    si i ≽ 0 et i ≺ xs.longitudo() { n ← xs.apud(i) }",
     ));
 }
 
@@ -145,7 +145,7 @@ fn at_through_a_value_preserving_integer_conversion_is_proven() {
 fn a_defaulted_conversion_does_not_retain_the_source_length_bound() {
     rejected(&int_fn(
         "lista<numerus> xs, numerus i",
-        "    si i ≥ 0 et i ≺ xs.longitudo() {\n        sit u8 converted ← i ↦ u8 ⊥ 0\n        n ← xs.apud(converted)\n    }",
+        "    si i ≽ 0 et i ≺ xs.longitudo() {\n        sit u8 converted ← i ↦ u8 ⊥ 0\n        n ← xs.apud(converted)\n    }",
     ));
 }
 
@@ -155,7 +155,7 @@ fn wrapping_and_saturating_conversions_do_not_retain_source_bounds() {
         rejected(&int_fn(
             "lista<numerus> xs, numerus i",
             &format!(
-                "    si i ≥ 0 et i ≺ xs.longitudo() {{\n        n ← xs.apud(i ↦ {target})\n    }}"
+                "    si i ≽ 0 et i ≺ xs.longitudo() {{\n        n ← xs.apud(i ↦ {target})\n    }}"
             ),
         ));
     }
@@ -180,12 +180,12 @@ fn at_with_half_a_proof_keeps_the_handler() {
     // No upper bound.
     rejected(&int_fn(
         "lista<numerus> xs, numerus i",
-        "    si i ≥ 0 { n ← xs.apud(i) }",
+        "    si i ≽ 0 { n ← xs.apud(i) }",
     ));
     // The index may equal the length.
     rejected(&int_fn(
         "lista<numerus> xs, numerus i",
-        "    si i ≥ 0 et i ≤ xs.longitudo() { n ← xs.apud(i) }",
+        "    si i ≽ 0 et i ≼ xs.longitudo() { n ← xs.apud(i) }",
     ));
 }
 
@@ -235,7 +235,7 @@ fn a_catch_handler_on_a_proven_at_is_still_accepted() {
 fn at_on_a_mutable_list_with_a_live_fact_is_proven() {
     accepted(&int_fn(
         "varia lista<numerus> xs, numerus i",
-        "    si i ≥ 0 et i ≺ xs.longitudo() { n ← xs.apud(i) }",
+        "    si i ≽ 0 et i ≺ xs.longitudo() { n ← xs.apud(i) }",
     ));
 }
 
@@ -243,7 +243,7 @@ fn at_on_a_mutable_list_with_a_live_fact_is_proven() {
 fn append_before_the_access_kills_the_length_fact() {
     rejected(&int_fn(
         "varia lista<numerus> xs, numerus i",
-        "    si i ≥ 0 et i ≺ xs.longitudo() {\n        xs.appende(1)\n        n ← xs.apud(i)\n    }",
+        "    si i ≽ 0 et i ≺ xs.longitudo() {\n        xs.appende(1)\n        n ← xs.apud(i)\n    }",
     ));
 }
 
@@ -251,7 +251,7 @@ fn append_before_the_access_kills_the_length_fact() {
 fn a_call_before_the_access_kills_the_length_fact() {
     rejected(&int_fn(
         "varia lista<numerus> xs, numerus i",
-        "    si i ≥ 0 et i ≺ xs.longitudo() {\n        n ← g(1)\n        n ← xs.apud(i)\n    }",
+        "    si i ≽ 0 et i ≺ xs.longitudo() {\n        n ← g(1)\n        n ← xs.apud(i)\n    }",
     ));
 }
 
@@ -294,7 +294,7 @@ fn a_variable_addend_proves_nothing() {
 fn a_window_between_unrelated_bindings_keeps_the_handler() {
     rejected(&int_fn(
         "lista<numerus> xs, numerus a, numerus b",
-        "    si a ≥ 0 et b ≥ 0 et a ≺ xs.longitudo() et b ≺ xs.longitudo() {\n        n ← xs.sectio(a, b).longitudo()\n    }",
+        "    si a ≽ 0 et b ≽ 0 et a ≺ xs.longitudo() et b ≺ xs.longitudo() {\n        n ← xs.sectio(a, b).longitudo()\n    }",
     ));
 }
 
@@ -310,11 +310,11 @@ fn unknown_endpoints_keep_the_handler() {
 fn a_slice_on_a_mutable_list_after_append_keeps_the_handler() {
     accepted(&int_fn(
         "varia lista<numerus> xs, numerus i",
-        "    si i ≥ 0 et i ≺ xs.longitudo() { n ← xs.sectio(i, i + 1).longitudo() }",
+        "    si i ≽ 0 et i ≺ xs.longitudo() { n ← xs.sectio(i, i + 1).longitudo() }",
     ));
     rejected(&int_fn(
         "varia lista<numerus> xs, numerus i",
-        "    si i ≥ 0 et i ≺ xs.longitudo() {\n        xs.appende(1)\n        n ← xs.sectio(i, i + 1).longitudo()\n    }",
+        "    si i ≽ 0 et i ≺ xs.longitudo() {\n        xs.appende(1)\n        n ← xs.sectio(i, i + 1).longitudo()\n    }",
     ));
 }
 

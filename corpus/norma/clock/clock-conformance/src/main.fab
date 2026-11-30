@@ -8,7 +8,7 @@ main {
     let void ? ← call 'tempus:dormiet' (0) ↦ void
     let int before ← call 'tempus:monotonicum' ↦ int
     let int after ← call 'tempus:monotonicum' ↦ int
-    assert after ≥ before
+    assert after ≽ before
     print "clock-ok"
 }
 

@@ -29,7 +29,7 @@ fn element_stiffness(mesh.Mesh model) → tensor<f32, [24, 24]> ⇥ string {
             throw "FEA015 device_stiffness_f32_nonfinite"
         }
 
-        if i % 25 ≡ 0 and value ≤ (0.0 ↦ f32) {
+        if i % 25 ≡ 0 and value ≼ (0.0 ↦ f32) {
             throw "FEA015 device_stiffness_f32_nonpositive_diagonal"
         }
 

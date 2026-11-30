@@ -4,7 +4,7 @@ locale = "en"
 +++ faber
 # G18: on Metal a `d64` compared with a decimal literal gives the wrong answer; the same
 # comparison against a `const d64`, a `d64` parameter or an element is right, and `--device cpu`
-# is right for all of them. Found porting the swarm decision step (`x ≥ 1.0` in rsqrt looped
+# is right for all of them. Found porting the swarm decision step (`x ≽ 1.0` in rsqrt looped
 # forever on the device, `p ≺ 10.0` picked the wrong grid cell).
 #
 #   faber run --device cpu   repros/g18-metal-d64-compare-literal.fab
@@ -12,7 +12,7 @@ locale = "en"
 #   faber run --device metal repros/g18-metal-d64-compare-literal.fab
 #       1 1 0 0 0 1 / 0 0 0 0 0 1 / 0 0 0 0 0 1
 #
-# Columns: x ≺ y (element), x ≺ TEN (const), x ≺ 10.0, x ≤ 10.0, 10.0 ≻ x (literals), x ≻ 3.0.
+# Columns: x ≺ y (element), x ≺ TEN (const), x ≺ 10.0, x ≼ 10.0, 10.0 ≻ x (literals), x ≻ 3.0.
 # For x = 5 columns 3 to 5 print 0 instead of 1: the literal is compared as the integer 10 (scale 0)
 # against the scale-8 mantissa 500000000. `x ≻ 3.0` prints the right 1 only because 5e8 > 3.
 # Arithmetic with literals (`x * 0.5`, `... - 1.5`) is right on Metal; only the comparison path misses
@@ -26,7 +26,7 @@ kernel k<size N>(tensor<d64, [N]> xs, tensor<d64, [N]> ys, mut tensor<i32, [N]> 
         o1[[i]] ← x ≺ y ✓ 1 ✗ 0
         o2[[i]] ← x ≺ TEN ✓ 1 ✗ 0
         o3[[i]] ← x ≺ 10.0 ✓ 1 ✗ 0
-        o4[[i]] ← x ≤ 10.0 ✓ 1 ✗ 0
+        o4[[i]] ← x ≼ 10.0 ✓ 1 ✗ 0
         o5[[i]] ← 10.0 ≻ x ✓ 1 ✗ 0
         o6[[i]] ← x ≻ 3.0 ✓ 1 ✗ 0
     }

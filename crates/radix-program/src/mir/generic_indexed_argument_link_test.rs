@@ -15,7 +15,7 @@ locale = "en"
 @ public
 kernel kv_write_row<size C, size K>(tensor<f32, [K]> row, mut tensor<f32, [C, K]> cache, i32 pos) → void {
     for from row at [j] thread lane let v {
-        if pos ≥ 0 and pos ≺ C {
+        if pos ≽ 0 and pos ≺ C {
             cache[[pos, j]] ← v
         }
     }

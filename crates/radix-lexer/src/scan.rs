@@ -479,8 +479,13 @@ impl<'a> Lexer<'a> {
             '≇' => TokenKind::ApproxNotEq,
             '≈' => TokenKind::FuzzyEq,
             '≉' => TokenKind::FuzzyNotEq,
-            '≤' => TokenKind::LtEq,
-            '≥' => TokenKind::GtEq,
+            '≼' => TokenKind::LtEq,
+            '≽' => TokenKind::GtEq,
+            // U+2264/U+2265 are retired in favor of the `≺`/`≻` family
+            // (`≼`/`≽`). Distinct recovery tokens let the parser report
+            // `PARSE030 ordering_glyph_retired` and keep parsing.
+            '≤' => TokenKind::LtEqRetired,
+            '≥' => TokenKind::GtEqRetired,
             '→' => TokenKind::Arrow,
             '⇥' => TokenKind::ExitArrow,
             // Default channel: `↦ T ⊥ value`. Same glyph in every locale.
@@ -1356,6 +1361,12 @@ fn homoglyph_suggestion(c: char) -> Option<&'static str> {
 
         // U+27C2 PERPENDICULAR looks like the `⊥` (U+22A5) default glyph.
         '⟂' => Some("⊥"),
+        // Close ordering lookalikes outside the canonical `U+227A..U+227D`
+        // family; suggest the canonical inclusive glyph.
+        '⩽' => Some("≼"),
+        '⩾' => Some("≽"),
+        '⪯' => Some("≼"),
+        '⪰' => Some("≽"),
         // Heavy dingbat variants are not the exact conditional operator scalars.
         '✔' => Some("✓"),
         '✘' => Some("✗"),

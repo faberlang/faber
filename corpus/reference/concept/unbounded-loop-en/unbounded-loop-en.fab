@@ -49,7 +49,7 @@ main {
     for ∞ step 2 let i {
         print i
 
-        if i ≥ 4 {
+        if i ≽ 4 {
             break
         }
     }
@@ -66,7 +66,7 @@ main {
     for range 10 ‥ -∞ step 3 let i {
         print i
 
-        if i ≤ 4 {
+        if i ≼ 4 {
             break
         }
     }

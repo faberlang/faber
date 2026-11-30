@@ -148,7 +148,7 @@ fn apply_reply(mut list<b8> stream, mut list<b8> frame, list<int> reply, int wid
 
 @ public
 fn encode_frames(list<b8> input, int width, int height, int count, int qp, int workers, bool profile) → Encoded ⇥ string {
-    if width ≤ 0 or height ≤ 0 {
+    if width ≼ 0 or height ≼ 0 {
         panic "dimensions must be positive"
     }
 
@@ -164,7 +164,7 @@ fn encode_frames(list<b8> input, int width, int height, int count, int qp, int w
         panic "dimensions exceed level 4 macroblock bound"
     }
 
-    if count ≤ 0 {
+    if count ≼ 0 {
         panic "frame count must be positive"
     }
 

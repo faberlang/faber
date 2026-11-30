@@ -707,7 +707,7 @@ impl TypeChecker<'_> {
 
     /// Comparisons over aggregates. `≡ ≢` compare whole values on every type
     /// and give one `bivalens` (see `check_aggregate_equality`);
-    /// `< > ≤ ≥ ≅ ≇` lift per element like `+`, over a tensor or a register
+    /// `< > ≼ ≽ ≅ ≇` lift per element like `+`, over a tensor or a register
     /// `vector`/`matrix` against a scalar or a same-shape peer, giving a bool
     /// aggregate of the same kind and shape. The element rule is the scalar
     /// rule for the glyph (ordering and `≅ ≇` join by value). `≈ ≉` fail

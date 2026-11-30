@@ -61,8 +61,8 @@ main {
     let b32 all ← 4294967295
     let b32 one ← 1
     print all ≻ one
-    print all ≥ one
-    print all ≤ one
+    print all ≽ one
+    print all ≼ one
     print all ≢ one
     print one ≡ all
     let b64 x ← 81985529216486895

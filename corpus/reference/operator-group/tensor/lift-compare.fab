@@ -5,7 +5,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "tensor"
 canonical = true
 summary = "Tensor comparisons and logic lift per element: comparisons give a bool tensor, and/or/not and the ✓ ✗ select evaluate both sides, and coalesce each fills the none elements."
-syntax = "tensor > tensor | tensor ≤ scalar | mask and mask | not mask | mask ✓ a ✗ b | tensor coalesce each fallback"
+syntax = "tensor > tensor | tensor ≼ scalar | mask and mask | not mask | mask ✓ a ✗ b | tensor coalesce each fallback"
 related = ["tensor", "vel", "✓ ✗"]
 locale = "en"
 
@@ -15,7 +15,7 @@ locale = "en"
 # =============================================================================
 #
 # What this teaches:
-#   • Comparisons — `< > ≤ ≥ ≅ ≇` on tensors give `tensor<bool, S>`, one verdict per element
+#   • Comparisons — `< > ≼ ≽ ≅ ≇` on tensors give `tensor<bool, S>`, one verdict per element
 #   • Whole values — `≡` and `≢` compare the whole tensor and give one bool (see equality-whole)
 #   • Logic — `and`, `or`, `not` act per element on bool tensors and always evaluate both sides
 #   • Select — `mask ✓ a ✗ b` takes `a` where the mask is true and `b` elsewhere; both branches are evaluated
@@ -55,7 +55,7 @@ main {
     let tensor<bool, [2, 2]> greater ← a ≻ b
     let list<bool> greater_out ← greater.flatten()
     print greater_out
-    let tensor<bool, [2, 2]> small ← a ≤ 2.0
+    let tensor<bool, [2, 2]> small ← a ≼ 2.0
     let list<bool> small_out ← small.flatten()
     print small_out
     let tensor<bool, [2, 2]> level ← a ≅ 2.0

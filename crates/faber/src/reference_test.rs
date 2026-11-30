@@ -213,6 +213,20 @@ fn latin_none_entry_states_type_value_rule() {
 }
 
 #[test]
+fn explain_ordering_glyph_reference_pack_and_redirects() {
+    let pack = ReferencePack::embedded().expect("embedded reference pack");
+    let registry = pack.build_registry().expect("reference registry");
+    for (old, current) in [("≤", "≼"), ("≥", "≽")] {
+        assert!(
+            matches!(registry.lookup(current), Some(Lookup::Exact(entry)) if entry.term == current)
+        );
+        assert!(
+            matches!(registry.lookup(old), Some(Lookup::Legacy { canonical, .. }) if canonical.term == current)
+        );
+    }
+}
+
+#[test]
 fn extrema_glyphs_and_legacy_redirects_resolve() {
     let registry = Registry::load().expect("embedded registry");
     for glyph in ["⊔", "⊓"] {

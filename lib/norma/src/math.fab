@@ -98,16 +98,16 @@ fn greater(float a, float b) → bool {
     return a ≻ b
 }
 
-# Why: Perfectum twin of `≤` — returns whether a is at most b.
+# Why: Perfectum twin of `≼` — returns whether a is at most b.
 @ public
 fn at_most(float a, float b) → bool {
-    return a ≤ b
+    return a ≼ b
 }
 
-# Why: Perfectum twin of `≥` — returns whether a is at least b.
+# Why: Perfectum twin of `≽` — returns whether a is at least b.
 @ public
 fn at_least(float a, float b) → bool {
-    return a ≥ b
+    return a ≽ b
 }
 
 # -------------------------------------------------------------------------
@@ -170,7 +170,7 @@ fn sin(float x) → float {
 
     let float a ← x.abs()
 
-    if a ≤ 0.7853981633974483 then return sin_series(x)
+    if a ≼ 0.7853981633974483 then return sin_series(x)
 
     let AngleReduction reduced ← reduce_half_pi(a)
     mut float v ← cos_series(reduced.angle)
@@ -179,7 +179,7 @@ fn sin(float x) → float {
         v ← sin_series(reduced.angle)
     }
 
-    if reduced.quadrant ≥ 2 {
+    if reduced.quadrant ≽ 2 {
         v ← -v
     }
 
@@ -195,7 +195,7 @@ fn cos(float x) → float {
 
     let float a ← x.abs()
 
-    if a ≤ 0.7853981633974483 then return cos_series(x)
+    if a ≼ 0.7853981633974483 then return cos_series(x)
 
     let AngleReduction reduced ← reduce_half_pi(a)
     mut float v ← sin_series(reduced.angle)
@@ -216,7 +216,7 @@ fn tan(float x) → float {
 
     let float a ← x.abs()
 
-    if a ≤ 0.7853981633974483 then return sin_series(x) / cos_series(x)
+    if a ≼ 0.7853981633974483 then return sin_series(x) / cos_series(x)
 
     let AngleReduction reduced ← reduce_half_pi(a)
     let float s ← sin_series(reduced.angle)
@@ -232,7 +232,7 @@ fn tan(float x) → float {
     return v
 }
 
-# Why: Natural exponential e^x — x = k·ln2 + r, series on |r| ≤ ln2/2, scale by 2^k.
+# Why: Natural exponential e^x — x = k·ln2 + r, series on |r| ≼ ln2/2, scale by 2^k.
 # The body lives on the public `exp_impl` because a binding named like a math
 # word is refused bare, so neither this module's code nor its test section can
 # call the public `exp` name.
@@ -395,7 +395,7 @@ fn unit_mantissa(float x) → float {
 # Why: Exact 2^k for normal exponents k in [-1022, 1023].
 @ private
 fn pow2(int k) → float {
-    # k ≥ -1022 keeps k + 1023 non-negative, so the default never applies.
+    # k ≽ -1022 keeps k + 1023 non-negative, so the default never applies.
     let u64 field ← (k + 1023) ↦ u64 ⊥ 0
     # The shift is bit movement: it acts on the b64 pattern, then the pattern
     # is read as a float.
@@ -472,7 +472,7 @@ fn reduce_half_pi(float a) → AngleReduction {
         for exclusive 8 let l {
             let int i ← l - 1 + q + j
 
-            if i ≥ 0 and i ≺ table.length() {
+            if i ≽ 0 and i ≺ table.length() {
                 acc[l] ← acc[l] + limbs[j] * table[i]
             }
         }
@@ -488,7 +488,7 @@ fn reduce_half_pi(float a) → AngleReduction {
 
     # Round to the nearest quadrant; take the fraction as ±(distance) in [0, ½].
     mut int quadrant ← acc[0] ∧ 7
-    let bool upper ← acc[1] ≥ 8388608
+    let bool upper ← acc[1] ≽ 8388608
 
     if upper {
         quadrant ← quadrant + 1
@@ -519,7 +519,7 @@ fn reduce_half_pi(float a) → AngleReduction {
 # Private series / iteration helpers (reduced arguments only)
 # -------------------------------------------------------------------------
 
-# Why: Taylor series for sin(x) on |x| ≤ π/4 (12 terms, far below f64 ulp).
+# Why: Taylor series for sin(x) on |x| ≼ π/4 (12 terms, far below f64 ulp).
 @ private
 fn sin_series(float x) → float {
     mut float term ← x
@@ -536,7 +536,7 @@ fn sin_series(float x) → float {
     return sum
 }
 
-# Why: Taylor series for cos(x) on |x| ≤ π/4.
+# Why: Taylor series for cos(x) on |x| ≼ π/4.
 @ private
 fn cos_series(float x) → float {
     mut float term ← 1.0
@@ -553,7 +553,7 @@ fn cos_series(float x) → float {
     return sum
 }
 
-# Why: Taylor series for e^r on |r| ≤ ln2/2 (20 terms).
+# Why: Taylor series for e^r on |r| ≼ ln2/2 (20 terms).
 @ private
 fn exp_series(float x) → float {
     mut float term ← 1.0
@@ -569,7 +569,7 @@ fn exp_series(float x) → float {
     return sum
 }
 
-# Why: ln(m) = 2·atanh((m−1)/(m+1)) for m in [√½, √2], where |s| ≤ 0.172.
+# Why: ln(m) = 2·atanh((m−1)/(m+1)) for m in [√½, √2], where |s| ≼ 0.172.
 @ private
 fn ln_series(float m) → float {
     let float f ← m - 1.0
@@ -614,7 +614,7 @@ fn sum_pi(float x) → float {
 # Relative error against a reference value (absolute when the reference is 0).
 fn close(float actual, float expected) → bool {
     let float scale ← expected.abs().maximum(1.0e-300)
-    return (actual - expected).abs() / scale ≤ 1.0e-12
+    return (actual - expected).abs() / scale ≼ 1.0e-12
 }
 
 # NaN check through the IEEE bit fields — independent of how any lane

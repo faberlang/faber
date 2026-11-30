@@ -9,9 +9,9 @@ importa ex "./orbita"
 @ operandus { typus = numerus, binding = dt_micro }
 @ operandus { typus = numerus, binding = gradus }
 incipit argumenta args {
-    adfirma args.casus ≥ 0 et args.casus ≤ 1
-    adfirma args.dt_micro ≥ 1 et args.dt_micro ≤ 100000
-    adfirma args.gradus ≥ 1 et args.gradus ≤ 5000
+    adfirma args.casus ≽ 0 et args.casus ≼ 1
+    adfirma args.dt_micro ≽ 1 et args.dt_micro ≼ 100000
+    adfirma args.gradus ≽ 1 et args.gradus ≼ 5000
     sit f32 delta_t ← (args.dt_micro ↦ f32) / 1000000.0
     varia tensor<f32, [33, 33, 3]> tabula ← tf32[33, 33, 3] {}
 

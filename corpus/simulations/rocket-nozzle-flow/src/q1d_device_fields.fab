@@ -76,7 +76,7 @@ kernel assemble_face_states<size N, size F>(tensor<f32, [N]> rho_left_face, tens
         else {
             let i32 cell_l ← face - 1
 
-            if cell_l ≥ 0 and cell_l ≺ N {
+            if cell_l ≽ 0 and cell_l ≺ N {
                 let f32 rho_l ← rho_right_face[[cell_l]]
                 let f32 vel_l ← velocity_right_face[[cell_l]]
                 let f32 pres_l ← pressure_right_face[[cell_l]]
@@ -87,14 +87,14 @@ kernel assemble_face_states<size N, size F>(tensor<f32, [N]> rho_left_face, tens
         }
 
         if face ≡ N {
-            if N - 1 ≥ 0 and N - 1 ≺ N {
+            if N - 1 ≽ 0 and N - 1 ≺ N {
                 density_right[[face]] ← outlet_density[[N - 1]]
                 momentum_right[[face]] ← outlet_momentum[[N - 1]]
                 energy_right[[face]] ← outlet_energy[[N - 1]]
             }
         }
         else {
-            if face ≥ 0 and face ≺ N {
+            if face ≽ 0 and face ≺ N {
                 let f32 rho_r ← rho_left_face[[face]]
                 let f32 vel_r ← velocity_left_face[[face]]
                 let f32 pres_r ← pressure_left_face[[face]]
@@ -112,7 +112,7 @@ kernel cell_face_coordinates<size N, size F>(tensor<f32, [F]> face_x, tensor<f32
         let i32 c0 ← cell
         let i32 c1 ← cell + 1
 
-        if c0 ≥ 0 and c0 ≺ F and c1 ≥ 0 and c1 ≺ F {
+        if c0 ≽ 0 and c0 ≺ F and c1 ≽ 0 and c1 ≺ F {
             left_face_x[[cell]] ← face_x[[c0]]
             right_face_x[[cell]] ← face_x[[c1]]
         }

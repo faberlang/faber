@@ -66,11 +66,11 @@ kernel ridge_faces<size R, size C>(tensor<f64, [R, C]> bed, mut tensor<f64, [R, 
         mut f64 ox ← mx
         mut f64 oy ← my
 
-        if sxl ≥ 0.0 {
+        if sxl ≽ 0.0 {
             ox ← 0.0
         }
 
-        if syl ≥ 0.0 {
+        if syl ≽ 0.0 {
             oy ← 0.0
         }
 
@@ -95,7 +95,7 @@ kernel vel_mag<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [R, C]> h, ten
     for from out at [i, j] thread lane let old {
         let f64 hv ← h[[i, j]]
 
-        if hv ≥ h_dry {
+        if hv ≽ h_dry {
             out[[i, j]] ← (qx[[i, j]] * qx[[i, j]] + qy[[i, j]] * qy[[i, j]] + qz[[i, j]] * qz[[i, j]]).sqrt() / hv
         }
         else {

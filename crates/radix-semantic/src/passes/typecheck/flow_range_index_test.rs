@@ -192,7 +192,7 @@ fn an_upper_bound_chain_through_immutable_bindings_proves_a_list_read() {
 fn a_non_strict_upper_bound_chain_keeps_the_list_check() {
     let source = list_fn(
         "lista<numerus> s, numerus limit, numerus x",
-        "    sit numerus c ← x ⊔ 0\n    si c ≤ limit {\n        si limit ≤ s.longitudo() { n ← s[c] }\n    }",
+        "    sit numerus c ← x ⊔ 0\n    si c ≼ limit {\n        si limit ≼ s.longitudo() { n ← s[c] }\n    }",
     );
     assert_eq!(proofs(&source), vec![false]);
 }
@@ -498,9 +498,9 @@ fn flattened_three_component_index_is_proven() {
 fn finite_device_multiplication_requires_a_width_fit() {
     for (max_node, expected) in [(1, true), (3, false)] {
         let source = format!(
-            "@ nucleum\nfunctio k(tensor<f32, [512]> src, i8 node) → vacuum {{\n    si node ≥ 0 et node ≤ {max_node} {{\n        sit f32 value ← src[node * 100]\n    }}\n}}"
+            "@ nucleum\nfunctio k(tensor<f32, [512]> src, i8 node) → vacuum {{\n    si node ≽ 0 et node ≼ {max_node} {{\n        sit f32 value ← src[node * 100]\n    }}\n}}"
         );
-        assert_eq!(proofs(&source), vec![expected], "node ≤ {max_node}");
+        assert_eq!(proofs(&source), vec![expected], "node ≼ {max_node}");
     }
 }
 
@@ -588,7 +588,7 @@ fn with_shrinker(source: &str) -> String {
 fn a_later_conjunct_that_mutates_the_list_kills_the_guard() {
     let source = with_shrinker(
         "functio f(varia lista<numerus> xs, numerus i) → numerus {
-    si i ≥ 0 et i ≺ xs.longitudo() et contrahe(varia xs) {
+    si i ≽ 0 et i ≺ xs.longitudo() et contrahe(varia xs) {
         redde xs[i]
     }
     redde 0
@@ -601,7 +601,7 @@ fn a_later_conjunct_that_mutates_the_list_kills_the_guard() {
 fn a_mutating_call_in_the_condition_kills_a_guard_before_it() {
     let source = list_fn(
         "varia lista<numerus> xs, numerus i",
-        "    si i ≥ 0 et i ≺ xs.longitudo() et g(1) ≡ 1 {\n        n ← xs[i]\n    }",
+        "    si i ≽ 0 et i ≺ xs.longitudo() et g(1) ≡ 1 {\n        n ← xs[i]\n    }",
     );
     assert_eq!(proofs(&source), vec![false]);
 }
@@ -610,7 +610,7 @@ fn a_mutating_call_in_the_condition_kills_a_guard_before_it() {
 fn a_mutating_intrinsic_in_a_later_conjunct_kills_the_guard() {
     let source = list_fn(
         "varia lista<numerus> xs, numerus i",
-        "    si i ≥ 0 et i ≺ xs.longitudo() et xs.detrahe() non est nihil {\n        n ← xs[i]\n    }",
+        "    si i ≽ 0 et i ≺ xs.longitudo() et xs.detrahe() non est nihil {\n        n ← xs[i]\n    }",
     );
     assert_eq!(proofs(&source), vec![false]);
 }
@@ -620,7 +620,7 @@ fn a_guard_after_the_last_effect_in_the_condition_still_proves() {
     // The call runs first; the length is read after it, so the fact is fresh.
     let source = with_shrinker(
         "functio f(varia lista<numerus> xs, numerus i) → numerus {
-    si contrahe(varia xs) et i ≥ 0 et i ≺ xs.longitudo() {
+    si contrahe(varia xs) et i ≽ 0 et i ≺ xs.longitudo() {
         redde xs[i]
     }
     redde 0
@@ -634,7 +634,7 @@ fn a_disjunct_that_mutates_after_the_guard_kills_it() {
     // `si not (A or B)` carries the else facts of both disjuncts.
     let source = with_shrinker(
         "functio f(varia lista<numerus> xs, numerus i) → numerus {
-    si non (i ≺ 0 aut i ≥ xs.longitudo() aut contrahe(varia xs)) {
+    si non (i ≺ 0 aut i ≽ xs.longitudo() aut contrahe(varia xs)) {
         redde xs[i]
     }
     redde 0
@@ -648,7 +648,7 @@ fn pure_conjuncts_after_a_guard_keep_the_proof() {
     // Reading the length again, or comparing integers, is not an effect.
     let source = list_fn(
         "varia lista<numerus> xs, numerus i, numerus j",
-        "    si i ≥ 0 et i ≺ xs.longitudo() et j ≥ 0 et xs.longitudo() ≻ 0 {\n        n ← xs[i]\n    }",
+        "    si i ≽ 0 et i ≺ xs.longitudo() et j ≽ 0 et xs.longitudo() ≻ 0 {\n        n ← xs[i]\n    }",
     );
     assert_eq!(proofs(&source), vec![true]);
 }
@@ -657,7 +657,7 @@ fn pure_conjuncts_after_a_guard_keep_the_proof() {
 fn a_while_that_empties_the_list_kills_the_proof_made_before_it() {
     let source = list_fn(
         "varia lista<numerus> xs, numerus i",
-        "    si i ≥ 0 et i ≺ xs.longitudo() {
+        "    si i ≽ 0 et i ≺ xs.longitudo() {
         dum xs.longitudo() ≻ 0 {
             xs.detrahe()
         }
@@ -671,7 +671,7 @@ fn a_while_that_empties_the_list_kills_the_proof_made_before_it() {
 fn a_while_that_calls_out_kills_the_proof_made_before_it() {
     let source = list_fn(
         "varia lista<numerus> xs, numerus i",
-        "    si i ≥ 0 et i ≺ xs.longitudo() {
+        "    si i ≽ 0 et i ≺ xs.longitudo() {
         dum n ≺ 3 {
             n ← g(n)
         }
@@ -685,7 +685,7 @@ fn a_while_that_calls_out_kills_the_proof_made_before_it() {
 fn a_while_that_only_reads_keeps_the_proof_made_before_it() {
     let source = list_fn(
         "varia lista<numerus> xs, numerus i",
-        "    si i ≥ 0 et i ≺ xs.longitudo() {
+        "    si i ≽ 0 et i ≺ xs.longitudo() {
         dum n ≺ xs.longitudo() {
             n ← n + 1
         }
@@ -699,7 +699,7 @@ fn a_while_that_only_reads_keeps_the_proof_made_before_it() {
 fn a_range_loop_that_empties_the_list_kills_the_proof_made_before_it() {
     let source = list_fn(
         "varia lista<numerus> xs, numerus i",
-        "    si i ≥ 0 et i ≺ xs.longitudo() {
+        "    si i ≽ 0 et i ≺ xs.longitudo() {
         itera ab 0‥3 sit k {
             xs.detrahe()
         }
@@ -715,9 +715,9 @@ fn a_fact_proven_inside_a_loop_does_not_outlive_a_break() {
     // the other path, so the guard's fact is not true after the loop.
     let source = list_fn(
         "lista<numerus> xs, numerus i",
-        "    si i ≥ 0 {
+        "    si i ≽ 0 {
         itera ab 0‥3 sit k {
-            si i ≥ xs.longitudo() { rumpe }
+            si i ≽ xs.longitudo() { rumpe }
         }
         n ← xs[i]
     }",

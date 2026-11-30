@@ -129,8 +129,8 @@ fn lista_form(types: &TypeTable, expr: &HirExpression) -> Option<&'static str> {
                     match op {
                         HirBinOp::Lt => "≺",
                         HirBinOp::Gt => "≻",
-                        HirBinOp::LtEq => "≤",
-                        HirBinOp::GtEq => "≥",
+                        HirBinOp::LtEq => "≼",
+                        HirBinOp::GtEq => "≽",
                         HirBinOp::ApproxEq => "≅",
                         _ => "≇",
                     }

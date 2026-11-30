@@ -212,7 +212,7 @@ fn check_padding() → void ⇥ string {
     for exclusive 64 let dof {
         mut f32 value ← ((dof * 7 % 37 - 18) ↦ f32) / 37.0
 
-        if dof ≥ 60 {
+        if dof ≽ 60 {
             value ← 123.0
         }
 

@@ -33,11 +33,11 @@ fn load_checkpoint(string path, string current_case_content, int expected_cells,
 
 @ public
 fn parse_checkpoint(string wire, string current_case_content, int expected_cells, f64 horizon) → Checkpoint ⇥ string {
-    if expected_cells ≤ 0 {
+    if expected_cells ≼ 0 {
         throw "Q1DCHK expected_cell_count_invalid"
     }
 
-    if not finite_f64(horizon) or horizon ≤ 0.0 {
+    if not finite_f64(horizon) or horizon ≼ 0.0 {
         throw "Q1DCHK horizon_invalid"
     }
 
@@ -103,7 +103,7 @@ fn parse_checkpoint(string wire, string current_case_content, int expected_cells
     let f64 next_diagnostic_time ← number_field(seed_fields, "next_diagnostic_time", "checkpoint.seed") ↦ f64
     let f64 next_snapshot_time ← number_field(seed_fields, "next_snapshot_time", "checkpoint.seed") ↦ f64
 
-    if not finite_f64(next_diagnostic_time) or not finite_f64(next_snapshot_time) or next_diagnostic_time ≤ time or next_snapshot_time ≤ time {
+    if not finite_f64(next_diagnostic_time) or not finite_f64(next_snapshot_time) or next_diagnostic_time ≼ time or next_snapshot_time ≼ time {
         throw "Q1DCHK seed_next_event_not_future"
     }
 
@@ -302,13 +302,13 @@ fn case_gamma(string case_content) → f32 ⇥ string {
     let map<string, value> model ← object_value(required(root, "model", "case"), "case.model")
     let f64 gamma_value ← number_field(model, "gamma", "case.model") ↦ f64
 
-    if not finite_f64(gamma_value) or gamma_value ≤ 1.0 {
+    if not finite_f64(gamma_value) or gamma_value ≼ 1.0 {
         throw "Q1DCHK case_gamma_invalid"
     }
 
     let f32 gamma ← gamma_value ↦ f32 ⊥ 0.0
 
-    if not finite_f32(gamma) or gamma ≤ 1.0 {
+    if not finite_f32(gamma) or gamma ≼ 1.0 {
         throw "Q1DCHK case_gamma_invalid"
     }
 
@@ -323,7 +323,7 @@ fn validate_state(list<f32> density, list<f32> momentum_x, list<f32> total_energ
         let f32 momentum ← momentum_x[index]
         let f32 energy ← total_energy[index]
 
-        if not finite_f32(rho) or not finite_f32(momentum) or not finite_f32(energy) or rho ≤ 0.0 {
+        if not finite_f32(rho) or not finite_f32(momentum) or not finite_f32(energy) or rho ≼ 0.0 {
             throw "Q1DCHK state_invalid"
         }
 
@@ -331,7 +331,7 @@ fn validate_state(list<f32> density, list<f32> momentum_x, list<f32> total_energ
         let f32 internal ← energy - kinetic
         let f32 pressure ← (gamma - 1.0) * internal
 
-        if not finite_f32(kinetic) or not finite_f32(internal) or not finite_f32(pressure) or internal ≤ 0.0 or pressure ≤ 0.0 or pressure ≻ finite_limit {
+        if not finite_f32(kinetic) or not finite_f32(internal) or not finite_f32(pressure) or internal ≼ 0.0 or pressure ≼ 0.0 or pressure ≻ finite_limit {
             throw "Q1DCHK state_eos_invalid"
         }
     }
@@ -356,7 +356,7 @@ fn validate_diagnostics(list<f64> times, list<f64> residuals, list<f64> mass_flo
         let f64 diagnostic_time ← times[index]
         let f64 residual ← residuals[index]
 
-        if not finite_f64(diagnostic_time) or diagnostic_time ≺ 0.0 or index ≻ 0 and diagnostic_time ≤ previous_time or diagnostic_time ≻ time {
+        if not finite_f64(diagnostic_time) or diagnostic_time ≺ 0.0 or index ≻ 0 and diagnostic_time ≼ previous_time or diagnostic_time ≻ time {
             throw "Q1DCHK history_time_invalid"
         }
 
@@ -372,7 +372,7 @@ fn validate_diagnostics(list<f64> times, list<f64> residuals, list<f64> mass_flo
 
 fn finite_f32(f32 number) → bool {
     let f32 finite_limit ← 3.4028234e38
-    return number ≡ number and number ≤ finite_limit and number ≥ -finite_limit
+    return number ≡ number and number ≼ finite_limit and number ≽ -finite_limit
 }
 
 fn finite_f64(f64 number) → bool {

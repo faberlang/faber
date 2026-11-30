@@ -71,15 +71,15 @@ functio valida_ingressum(aeqdsk.Aequilibrium aequilibrium) → vacuum ⇥ textus
 }
 
 functio valida_reticulum(Reticulum reticulum) → vacuum ⇥ textus {
-    si non finitus(reticulum.r_min) aut reticulum.r_min ≤ 0.0 {
+    si non finitus(reticulum.r_min) aut reticulum.r_min ≼ 0.0 {
         iace "rounded R minimum must be finite and positive"
     }
 
-    si non finitus(reticulum.z_min) aut non finitus(reticulum.dr) aut reticulum.dr ≤ 0.0 aut non finitus(reticulum.dz) aut reticulum.dz ≤ 0.0 {
+    si non finitus(reticulum.z_min) aut non finitus(reticulum.dr) aut reticulum.dr ≼ 0.0 aut non finitus(reticulum.dz) aut reticulum.dz ≼ 0.0 {
         iace "rounded grid spacing and origin must be finite and valid"
     }
 
-    si non finitus(reticulum.r_max) aut non finitus(reticulum.z_max) aut reticulum.r_max ≤ reticulum.r_min aut reticulum.z_max ≤ reticulum.z_min {
+    si non finitus(reticulum.r_max) aut non finitus(reticulum.z_max) aut reticulum.r_max ≼ reticulum.r_min aut reticulum.z_max ≼ reticulum.z_min {
         iace "rounded field grid bounds must be finite and span the nodes"
     }
 }
@@ -161,14 +161,14 @@ functio f_ad_fluxum(lista<f64> fpol, f64 psi, f64 simag, f64 sibry) → f64 ⇥ 
     }
 
     si spatium_fluxus ≻ 0.0 {
-        si psi ≤ simag ergo redde fpol[0]
+        si psi ≼ simag ergo redde fpol[0]
 
-        si psi ≥ sibry ergo redde fpol[numerus - 1]
+        si psi ≽ sibry ergo redde fpol[numerus - 1]
     }
     secus {
-        si psi ≥ simag ergo redde fpol[0]
+        si psi ≽ simag ergo redde fpol[0]
 
-        si psi ≤ sibry ergo redde fpol[numerus - 1]
+        si psi ≼ sibry ergo redde fpol[numerus - 1]
     }
 
     sit f64 coordinata ← (psi - simag) / spatium_fluxus * ((numerus - 1) ↦ f64)
@@ -179,7 +179,7 @@ functio f_ad_fluxum(lista<f64> fpol, f64 psi, f64 simag, f64 sibry) → f64 ⇥ 
 
     varia numerus index ← ⌊coordinata⌋
 
-    si index ≥ numerus - 1 {
+    si index ≽ numerus - 1 {
         index ← numerus - 2
     }
 
@@ -199,7 +199,7 @@ functio bphi_communis(lista<f64> psi, lista<f64> fpol, Reticulum reticulum) → 
     itera ante reticulum.nr sit ir {
         sit f64 radius ← reticulum.r_min + (ir ↦ f64) * reticulum.dr
 
-        si non finitus(radius) aut radius ≤ 0.0 {
+        si non finitus(radius) aut radius ≼ 0.0 {
             iace "prepared field node R must be finite and positive"
         }
 
@@ -229,7 +229,7 @@ functio valida_lineam(lista<f64> valores, f64 spatium) → f64 ⇥ textus {
         iace "natural spline extent must be at least three"
     }
 
-    si non finitus(spatium) aut spatium ≤ 0.0 {
+    si non finitus(spatium) aut spatium ≼ 0.0 {
         iace "natural spline spacing must be finite and positive"
     }
 
@@ -271,7 +271,7 @@ functio secunda_unitatis(lista<f64> valores) → lista<f64> ⇥ textus {
     itera ab 1 ‥ numerus - 1 sit i {
         sit f64 divisor ← 4.0 - pivota[i - 1]
 
-        si non finitus(divisor) aut divisor ≤ 0.0 {
+        si non finitus(divisor) aut divisor ≼ 0.0 {
             iace "natural spline system has an invalid pivot"
         }
 

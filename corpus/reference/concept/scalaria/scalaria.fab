@@ -50,7 +50,7 @@ fn fracta(float a, float b) → float {
 }
 
 fn comparata(int a, int b) → bool {
-    return a ≤ b
+    return a ≼ b
 }
 
 fn logica(bool a, bool b) → bool {

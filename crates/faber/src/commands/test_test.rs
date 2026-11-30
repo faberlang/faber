@@ -590,7 +590,7 @@ fn an_overrunning_case_is_killed_and_fails_without_ending_the_run() {
 fn a_call_the_jit_does_not_serve_blocks_only_the_case_that_reaches_it() {
     crate::commands::configure_embedded_library_fallback_if_needed(true);
     let report = run_english(
-        "import from \"norma:random\" random\n\ntest \"draws\" {\n    random.seed(7)\n    let int drawn ← random.random_int(1, 9)\n    assert drawn ≥ 1\n}\n\ntest \"plain\" {\n    assert 1 ≡ 1\n}\n",
+        "import from \"norma:random\" random\n\ntest \"draws\" {\n    random.seed(7)\n    let int drawn ← random.random_int(1, 9)\n    assert drawn ≽ 1\n}\n\ntest \"plain\" {\n    assert 1 ≡ 1\n}\n",
         &super::TestRunOptions::default(),
     );
     assert_eq!(report.passed(), 1, "{report:?}");

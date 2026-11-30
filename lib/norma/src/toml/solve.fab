@@ -182,7 +182,7 @@ fn parse_basic_string(string wire, int start) → cursor.Scan ⇥ string {
         }
 
         if c ≡ "\\" {
-            if index + 1 ≥ wire_size {
+            if index + 1 ≽ wire_size {
                 throw "norma:toml.parse: truncated escape"
             }
 
@@ -267,7 +267,7 @@ fn parse_key(string wire, int start) → cursor.Scan ⇥ string {
     let int wire_size ← wire.length()
     let int index ← skip_space(wire, start)
 
-    if index ≥ wire_size {
+    if index ≽ wire_size {
         throw "norma:toml.parse: expected key"
     }
 
@@ -325,7 +325,7 @@ fn parse_array(string wire, int start) → cursor.Scan ⇥ string {
         items.append(item.payload)
         index ← skip_ignored(wire, item.index)
 
-        if index ≥ wire_size {
+        if index ≽ wire_size {
             throw "norma:toml.parse: unterminated array"
         }
 
@@ -357,7 +357,7 @@ fn parse_inline_table(string wire, int start) → cursor.Scan ⇥ string {
         let cursor.Scan path ← parse_key_path(wire, index)
         index ← skip_space(wire, path.index)
 
-        if index ≥ wire_size or (wire.slice(index, index + 1)) ≢ "=" {
+        if index ≽ wire_size or (wire.slice(index, index + 1)) ≢ "=" {
             throw "norma:toml.parse: expected '=' in inline table"
         }
 
@@ -366,7 +366,7 @@ fn parse_inline_table(string wire, int start) → cursor.Scan ⇥ string {
         fields ← put_path(fields, keys, scanned.payload)
         index ← skip_space(wire, scanned.index)
 
-        if index ≥ wire_size {
+        if index ≽ wire_size {
             throw "norma:toml.parse: unterminated inline table"
         }
 
@@ -388,7 +388,7 @@ fn take_digits(string wire, int start) → int ⇥ string {
     let int wire_size ← wire.length()
     mut int index ← start
 
-    if index ≥ wire_size or not is_digit(wire.slice(index, index + 1)) {
+    if index ≽ wire_size or not is_digit(wire.slice(index, index + 1)) {
         throw "norma:toml.parse: expected digit"
     }
 
@@ -399,7 +399,7 @@ fn take_digits(string wire, int start) → int ⇥ string {
             index ← index + 1
         }
         elif c ≡ "_" {
-            if index + 1 ≥ wire_size or not is_digit(wire.slice(index + 1, index + 2)) {
+            if index + 1 ≽ wire_size or not is_digit(wire.slice(index + 1, index + 2)) {
                 throw "norma:toml.parse: underscore must be between digits"
             }
 
@@ -529,7 +529,7 @@ fn parse_prefixed_int(string wire, int token_start, int digits_start, string mar
 
         let int d ← digit ↦ int ⊥ 0
 
-        if d ≥ radix {
+        if d ≽ radix {
             break
         }
 
@@ -564,7 +564,7 @@ fn parse_value(string wire, int start) → cursor.Scan ⇥ string {
     let int wire_size ← wire.length()
     let int index ← skip_space(wire, start)
 
-    if index ≥ wire_size {
+    if index ≽ wire_size {
         throw "norma:toml.parse: expected value"
     }
 
@@ -592,7 +592,7 @@ fn parse_keyval(string wire, int start) → cursor.Scan ⇥ string {
     let cursor.Scan path ← parse_key_path(wire, start)
     let int eq ← skip_space(wire, path.index)
 
-    if eq ≥ wire_size or (wire.slice(eq, eq + 1)) ≢ "=" {
+    if eq ≽ wire_size or (wire.slice(eq, eq + 1)) ≢ "=" {
         throw "norma:toml.parse: expected '='"
     }
 
@@ -616,14 +616,14 @@ fn parse_header(string wire, int start) → cursor.Scan ⇥ string {
     let cursor.Scan path ← parse_key_path(wire, index)
     index ← skip_space(wire, path.index)
 
-    if index ≥ wire_size or (wire.slice(index, index + 1)) ≢ "]" {
+    if index ≽ wire_size or (wire.slice(index, index + 1)) ≢ "]" {
         throw "norma:toml.parse: expected ']'"
     }
 
     index ← index + 1
 
     if array {
-        if index ≥ wire_size or (wire.slice(index, index + 1)) ≢ "]" {
+        if index ≽ wire_size or (wire.slice(index, index + 1)) ≢ "]" {
             throw "norma:toml.parse: expected ']]'"
         }
 

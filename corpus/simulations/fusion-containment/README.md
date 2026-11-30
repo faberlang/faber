@@ -394,12 +394,12 @@ cum sententia de promptitudine segmentorum in `PARTITION_AUDIT.md` est.
 
 Exitus CSV habet locum, velocitatem, gradum ultimum et errorem energiae.
 Numerus muri: 0 intus, 1 extra/supra, 2 intra/supra, 3 intra/infra,
-4 extra/infra. “Extra” et “intra” hic R ≥ 3 et R < 3 significant.
+4 extra/infra. “Extra” et “intra” hic R ≽ 3 et R < 3 significant.
 Locus scriptus est post transitum muri, non punctum exactum intersectionis.
 
 Comparatio postulat eandem fractionem intra murum et easdem quattuor
 fractiones ictuum, errore unius particulae permisso in singulis ordinibus.
-Error relativus energiae debet esse ≤ 10⁻⁴. Distantia locorum ultimorum
+Error relativus energiae debet esse ≼ 10⁻⁴. Distantia locorum ultimorum
 refertur, sed non est lex comparationis orbitarum longarum.
 
 ## Convergentia temporis ad horizonem fixum
@@ -477,8 +477,8 @@ repellunt. Maxima pars admissa mensa: 0.47 ULP.
 
 Omnis 256 ordines orbitarum per backend examinantur: status finitus,
 consistentia terminationis et muri, energia (limites 10⁻⁴) et discrepantia a
-referentia binary64, scilicet differentiae classium muri ≤ 2, differentia
-gradus evasionis ≤ 1, locus ultimus — si graduatione evasionis differunt, ad
+referentia binary64, scilicet differentiae classium muri ≼ 2, differentia
+gradus evasionis ≼ 1, locus ultimus — si graduatione evasionis differunt, ad
 tempus commune (prior gradus, reflexo transitu ulterioris cum velocitate
 dimidii gradus reddita) — tolerantia 5 × 10⁻⁴ comparatur. `receipt.sha256`
 recipissum JSON signat. Mensura huius mutationis servatur in

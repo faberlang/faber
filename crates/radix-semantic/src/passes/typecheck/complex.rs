@@ -5,7 +5,7 @@
 //!   (`cf32(re, im)`, `complex<T>(re, im)`) construction.
 //! - Component field access (`.re`, `.im`).
 //! - Scalar arithmetic (`+`, `-`, `*`, `/` / `÷`, unary `-`), equality (`≡`, `≢`, `≅`, `≇`,
-//!   `≈`, `≉`), and refusal of ordering (`≺`, `≻`, `≤`, `≥`), modulo (`%`), and bitwise ops.
+//!   `≈`, `≉`), and refusal of ordering (`≺`, `≻`, `≼`, `≽`), modulo (`%`), and bitwise ops.
 //! - Explicit conversions (`↦`): `complex<A> ↦ complex<B>`, `float ↦ complex<B>`,
 //!   `list<b8> ↔ complex<T> via le|be`, and `list<b8> ↔ list<complex<T>> via le|be`
 //!   for byte-aligned signed IEEE float component formats (`8`, `16`, `32`, `64` bits).

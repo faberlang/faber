@@ -80,7 +80,7 @@ main {
     let instant seconds ← fine ↦ instant
     assert (seconds ↦ string) ≡ "1979-05-27T07:32:00Z" panic "narrow to seconds strips sub-second wire"
     let instant<ms> wider ← secunda ↦ instant<ms>
-    assert wider ≤ millis panic "cross-precision comparison at coarser operand"
+    assert wider ≼ millis panic "cross-precision comparison at coarser operand"
 
     # --- wire emit and parse-back through a value (same instant) ---
     let string wire ← epoch_wire(parsed)

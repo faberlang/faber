@@ -1,6 +1,6 @@
 //! Comparisons, logic and masks over aggregates (advisor rulings 2026-10-04,
 //! gpu-reset rule 15): `≡`/`≢` compare WHOLE values on every type, the numeric
-//! comparison glyphs `< > ≤ ≥ ≅ ≇` lift per element over a tensor, vector or
+//! comparison glyphs `< > ≼ ≽ ≅ ≇` lift per element over a tensor, vector or
 //! matrix (against a scalar on either side or a same-shape peer), `et`/`aut`/
 //! `non` and the `✓ ✗` select lift over a bool aggregate, and a bool aggregate
 //! is never a truth value.
@@ -260,7 +260,7 @@ fn the_shape_mismatch_names_both_types() {
 
 #[test]
 fn a_register_comparison_gives_a_bool_register_of_the_same_shape() {
-    for op in ["≺", "≻", "≤", "≥", "≅", "≇"] {
+    for op in ["≺", "≻", "≼", "≽", "≅", "≇"] {
         accepts(&function(
             &format!("{V} a, {V} b"),
             "vector<bivalens, magnitudo 3>",
@@ -345,7 +345,7 @@ fn register_comparisons_need_the_same_shape_and_numeric_operands() {
         &function(
             "matrix<f32, [2, 3]> a, matrix<f32, [3, 2]> b",
             "matrix<bivalens, [2, 3]>",
-            "a ≤ b",
+            "a ≼ b",
         ),
         SemanticErrorKind::TypeMismatch,
         "incompatible_tensor_index",
@@ -383,7 +383,7 @@ fn approximate_comparison_over_a_register_stays_deferred() {
 
 #[test]
 fn a_literal_beside_a_register_float_comparison_takes_the_element_type() {
-    for op in ["≺", "≤", "≻", "≥"] {
+    for op in ["≺", "≼", "≻", "≽"] {
         assert_literal_is_f32(&function(
             &format!("{V} a, {V} b"),
             "vector<bivalens, magnitudo 3>",
@@ -399,7 +399,7 @@ fn a_literal_beside_a_register_float_comparison_takes_the_element_type() {
 
 #[test]
 fn a_literal_beside_a_tensor_float_comparison_takes_the_element_type() {
-    for op in ["≺", "≤", "≻", "≥", "≅", "≇"] {
+    for op in ["≺", "≼", "≻", "≽", "≅", "≇"] {
         assert_literal_is_f32(&function(
             &format!("{T} a"),
             "tensor<bivalens, [2, 2]>",

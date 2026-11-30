@@ -202,7 +202,7 @@ kernel minmod4(tensor<f32, [4]> a, tensor<f32, [4]> b, mut tensor<f32, [4]> out)
         let vector<f32, size 4> product ← va ⊙ vb
         let vector<f32, size 4> zero ← va - va
         let vector<f32, size 4> small ← product
-        let vector<f32, size 4> picked ← (product ≤ 0.0) ✓ zero ✗ small
+        let vector<f32, size 4> picked ← (product ≼ 0.0) ✓ zero ✗ small
         out[[i]] ← picked[0]
     }
 }

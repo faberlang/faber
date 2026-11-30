@@ -945,7 +945,7 @@ pub(super) enum ContainmentSource {
     DeclaredCell,
 }
 
-/// One folded literal against an exclusive extent: contained iff `0 ≤ value < extent`.
+/// One folded literal against an exclusive extent: contained iff `0 ≼ value < extent`.
 fn literal_containment(value: i128, extent: u64) -> Containment {
     if value >= 0 && u128::try_from(value).is_ok_and(|v| v < u128::from(extent)) {
         Containment::Contained(ContainmentSource::Literal)
@@ -2353,7 +2353,7 @@ pub(super) fn record_coordinate_binder_extents(
 /// checker cannot prove in range using current interval facts, literals, or coordinate binders.
 ///
 /// A component is proven when it is an in-range literal, its interval proves
-/// both `0 ≤ index` and `index <` that axis, or an `apud` coordinate binder of
+/// both `0 ≼ index` and `index <` that axis, or an `apud` coordinate binder of
 /// a tensor iteration has the same extent on that axis. Compile-time expressions
 /// accepted by the static classifier also count as proven. Other expressions
 /// count only when their current interval proves both inequalities; an unbounded

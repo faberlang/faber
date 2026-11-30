@@ -15,7 +15,7 @@ locale = "en"
 # =============================================================================
 #
 # What this teaches:
-#   • any rank ≥ 1 works — arity is the only rank gate; rank 4 binds four
+#   • any rank ≽ 1 works — arity is the only rank gate; rank 4 binds four
 #     `numerus` coordinates in one statement
 #   • first-bound coordinate is the outer axis: i outermost, then j, k, and
 #     l innermost — the print lanes run in lexicographic coordinate order

@@ -52,7 +52,7 @@ main {
     assert encoding.hex(|61 62 63|) ≡ "616263"
     assert encoding.base64(|61 62 63|) ≡ "YWJj"
     let list<list<string>> rows ← csv.parse("name,age\nalice,30")
-    assert rows.length() ≥ 2
+    assert rows.length() ≽ 2
     let json ∪ none parsed ← json.try_parse("{\"n\":1}")
     assert parsed not is none
     let json doc ↤ parsed
@@ -66,7 +66,7 @@ main {
     fs.write_file(path, "ok")
     assert fs.exists(path)
     fs.delete(path)
-    assert process.argv().length() ≥ 0
+    assert process.argv().length() ≽ 0
     let time.Ticker ticks ← time.interval(0)
     assert (ticks.next() ↦ string).length() ≻ 0
     assert math.add(1.0, 2.0) ≡ 3.0

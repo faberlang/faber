@@ -2160,7 +2160,8 @@ fn generate_c_from_analyzed(
     r#gen.set_discard_binding_exprs(
         analysis
             .presentation()
-            .discard_binding_stmts
+            .bindings
+            .discards
             .iter()
             .map(|binding| binding.expr_id),
     );
@@ -2217,7 +2218,8 @@ pub fn generate_c_cli(
         r#gen.set_display_tokens(display_tokens.clone());
         r#gen.set_discard_binding_exprs(
             presentation
-                .discard_binding_stmts
+                .bindings
+                .discards
                 .iter()
                 .map(|binding| binding.expr_id),
         );
