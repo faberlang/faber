@@ -164,3 +164,13 @@ fn static_genus_member_is_retired_as_a_member_not_a_declaration() {
     );
     let _ = parse_ok_la("genus Capsa {\n    fixum numerus MAXIMUM = 8\n    varia numerus n\n}");
 }
+
+#[test]
+fn retired_static_does_not_consume_following_modified_function() {
+    let result = parse_program_la("generis numerus A = 1\nfunctio f() purus → vacuum { tacet }");
+    assert_retired(&result, "generis", "A");
+    assert_eq!(result.errors.len(), 1, "{:?}", result.errors);
+    let program = result.program.as_ref().expect("program");
+    assert_eq!(program.statements.len(), 2);
+    assert!(matches!(program.statements[1].kind, StmtKind::Func(_)));
+}
