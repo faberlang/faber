@@ -438,6 +438,36 @@ impl WidthLowerIssue {
 }
 
 impl NumericWidth {
+    /// Validate an integer extent index. `None` preserves a static symbolic term
+    /// for later substitution; concrete expressions are checked against the width bounds.
+    /// Index IDs must belong to `types` and their recursive terms must be acyclic.
+    pub fn parameterized_integer_index(
+        index: IndexId,
+        signed: bool,
+        types: &TypeTable,
+    ) -> Result<Option<Self>, WidthLowerIssue> {
+        fn is_static(index: IndexId, types: &TypeTable) -> bool {
+            match types.get_index(index) {
+                IndexExpr::Literal(_) | IndexExpr::Param(_) => true,
+                IndexExpr::Affine { base, .. } => is_static(*base, types),
+                IndexExpr::Divide { numerator, .. } => is_static(*numerator, types),
+                IndexExpr::Runtime(_)
+                | IndexExpr::Tuple(_)
+                | IndexExpr::LengthRange { .. }
+                | IndexExpr::Infer(_)
+                | IndexExpr::Unspecified => false,
+            }
+        }
+        if !is_static(index, types) {
+            return Err(WidthLowerIssue::ParamIntExtentNotStatic);
+        }
+        match crate::evaluate_index_dimension(index, types) {
+            Ok(Some(bits)) => Self::parameterized_integer(bits, signed).map(Some),
+            Ok(None) => Ok(None),
+            Err(_) => Err(WidthLowerIssue::ParamIntInvalidWidth),
+        }
+    }
+
     /// Validate a concrete parameterized integer extent without truncating it to a byte.
     pub fn parameterized_integer(bits: u64, signed: bool) -> Result<Self, WidthLowerIssue> {
         let bits = u8::try_from(bits).map_err(|_| WidthLowerIssue::ParamIntInvalidWidth)?;

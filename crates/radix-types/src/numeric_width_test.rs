@@ -1738,3 +1738,127 @@ fn parameterized_integer_width_bounds_and_aliases() {
         Err(WidthLowerIssue::ParamIntInvalidWidth)
     );
 }
+
+#[test]
+fn parameterized_integer_index_validation() {
+    use crate::{IndexExpr, WidthLowerIssue};
+    let mut types = TypeTable::new();
+    for (bits, signed, expected) in [
+        (1, true, Err(WidthLowerIssue::ParamIntInvalidWidth)),
+        (1, false, Ok(Some(NumericWidth::UnsignedBits(1)))),
+        (64, true, Ok(Some(NumericWidth::I64))),
+        (65, false, Err(WidthLowerIssue::ParamIntInvalidWidth)),
+        (u64::MAX, true, Err(WidthLowerIssue::ParamIntInvalidWidth)),
+    ] {
+        let index = types.intern_index(IndexExpr::Literal(bits));
+        assert_eq!(
+            NumericWidth::parameterized_integer_index(index, signed, &types),
+            expected
+        );
+    }
+    let eight = types.intern_index(IndexExpr::Literal(8));
+    for (expr, signed, expected) in [
+        (
+            IndexExpr::Affine {
+                base: eight,
+                offset: 56,
+            },
+            true,
+            Ok(Some(NumericWidth::I64)),
+        ),
+        (
+            IndexExpr::Affine {
+                base: eight,
+                offset: 57,
+            },
+            false,
+            Err(WidthLowerIssue::ParamIntInvalidWidth),
+        ),
+        (
+            IndexExpr::Affine {
+                base: eight,
+                offset: -9,
+            },
+            true,
+            Err(WidthLowerIssue::ParamIntInvalidWidth),
+        ),
+        (
+            IndexExpr::Divide {
+                numerator: eight,
+                divisor: 4,
+            },
+            true,
+            Ok(Some(NumericWidth::SignedBits(2))),
+        ),
+        (
+            IndexExpr::Divide {
+                numerator: eight,
+                divisor: 8,
+            },
+            true,
+            Err(WidthLowerIssue::ParamIntInvalidWidth),
+        ),
+        (
+            IndexExpr::Divide {
+                numerator: eight,
+                divisor: 3,
+            },
+            false,
+            Err(WidthLowerIssue::ParamIntInvalidWidth),
+        ),
+        (
+            IndexExpr::Divide {
+                numerator: eight,
+                divisor: 0,
+            },
+            false,
+            Err(WidthLowerIssue::ParamIntInvalidWidth),
+        ),
+    ] {
+        let index = types.intern_index(expr);
+        assert_eq!(
+            NumericWidth::parameterized_integer_index(index, signed, &types),
+            expected
+        );
+    }
+    let parameter = types.intern_index(IndexExpr::Param(radix_lexer::Symbol(10)));
+    let affine = types.intern_index(IndexExpr::Affine {
+        base: parameter,
+        offset: 1,
+    });
+    let divide = types.intern_index(IndexExpr::Divide {
+        numerator: affine,
+        divisor: 2,
+    });
+    for index in [parameter, affine, divide] {
+        assert_eq!(
+            NumericWidth::parameterized_integer_index(index, true, &types),
+            Ok(None)
+        );
+    }
+    let hole = types.intern_index(IndexExpr::Infer(crate::index::IndexVar(1)));
+    let runtime = types.intern_index(IndexExpr::Runtime(
+        crate::index::RuntimeExtentId::ScalarParameter { parameter: 0 },
+    ));
+    let runtime_divide = types.intern_index(IndexExpr::Divide {
+        numerator: runtime,
+        divisor: 2,
+    });
+    let nested = types.intern_index(IndexExpr::Affine {
+        base: hole,
+        offset: 1,
+    });
+    let tuple = types.intern_index(IndexExpr::Tuple(vec![parameter]));
+    let range = types.intern_index(IndexExpr::LengthRange {
+        min: 1,
+        max: Some(2),
+        inclusive: true,
+    });
+    let omitted = types.intern_index(IndexExpr::Unspecified);
+    for index in [hole, nested, runtime, runtime_divide, tuple, range, omitted] {
+        assert_eq!(
+            NumericWidth::parameterized_integer_index(index, false, &types),
+            Err(WidthLowerIssue::ParamIntExtentNotStatic)
+        );
+    }
+}
