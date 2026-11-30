@@ -63,14 +63,14 @@ fn edge_resolution_error_is_method_neutral() {
 fn err_forma_constants_have_correct_text() {
     assert_eq!(
         ERR_FORMA_RESHAPE_COUNT,
-        "tensor forma (reshape) element count mismatch"
+        "tensor reshape element count mismatch"
     );
     assert_eq!(
         ERR_FORMA_ELEMENT_COUNT,
-        "tensor forma element count mismatch"
+        "tensor reshape element count mismatch"
     );
-    assert_eq!(ERR_ACCIPE_INVALID_INDEX, "tensor accipe invalid index");
-    assert_eq!(ERR_PONDE_INVALID_INDEX, "tensor ponde invalid index");
+    assert_eq!(ERR_ACCIPE_INVALID_INDEX, "tensor get invalid index");
+    assert_eq!(ERR_PONDE_INVALID_INDEX, "tensor set invalid index");
     assert_eq!(ERR_CREA_INVALID_SHAPE, "tensor crea invalid shape");
     assert_eq!(
         ERR_SECTIO_INVALID_SLICE_BOUNDS,

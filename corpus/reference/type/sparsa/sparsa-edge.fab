@@ -11,7 +11,7 @@ locale = "en"
 
 [case.expect]
 exit = 70
-stderr_contains = "tensor ponde invalid index"
+stderr_contains = "tensor set invalid index"
 
 +++ faber
 # =============================================================================

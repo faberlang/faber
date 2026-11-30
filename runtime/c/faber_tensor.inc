@@ -204,7 +204,7 @@
         size_t offset;                                                                \
         if (!faber_tensor_##NAME##_offset(tensor, rank, indices, &offset) ||          \
             offset >= tensor.storage->data_length) {                                  \
-            faber_trap("tensor accipe invalid index");                               \
+            faber_trap("tensor get invalid index");                               \
         }                                                                             \
         return tensor.storage->data[offset];                                          \
     }                                                                                 \
@@ -213,7 +213,7 @@
         size_t offset;                                                                \
         if (!faber_tensor_##NAME##_offset(tensor, rank, indices, &offset) ||          \
             offset >= tensor.storage->data_length) {                                  \
-            faber_trap("tensor ponde invalid index");                                \
+            faber_trap("tensor set invalid index");                                \
         }                                                                             \
         tensor.storage->data[offset] = value;                                         \
     }                                                                                 \
@@ -221,7 +221,7 @@
         faber_tensor_##NAME tensor, int64_t index) {                                 \
         if (tensor.storage == NULL || index < 0 ||                                   \
             (uint64_t)index >= (uint64_t)tensor.storage->data_length) {               \
-            faber_trap("tensor accipe invalid index");                               \
+            faber_trap("tensor get invalid index");                               \
         }                                                                             \
         return tensor.storage->data[index];                                           \
     }                                                                                 \

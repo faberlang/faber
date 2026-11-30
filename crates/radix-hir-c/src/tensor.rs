@@ -2523,7 +2523,7 @@ impl Emitter<'_> {
             return Ok(format!(
                 "{prelude}{{ size_t {offset}; {cell} {logged} = ({cell})({item}); \
                  if (!faber_tensor_{}_offset({tensor}, {rank}, {indices}, &{offset}) || \
-                 {offset} >= ({tensor}).storage->data_length) faber_trap(\"tensor ponde invalid index\"); \
+                 {offset} >= ({tensor}).storage->data_length) faber_trap(\"tensor set invalid index\"); \
                  faber_lane_log_write(log, {ordinal}, {offset}, sizeof {logged}, &{logged}); }}",
                 elem.marker(),
                 item = item.text
@@ -2552,7 +2552,7 @@ impl Emitter<'_> {
         self.temps += 1;
         let result = format!("faber_r{}", self.temps);
         self.temps += 1;
-        let payload = self.text_literal("tensor accipe invalid index")?;
+        let payload = self.text_literal("tensor get invalid index")?;
         let route = self.fault_route(&payload);
         let c_type = elem.c_type();
         let text = format!(
@@ -2579,7 +2579,7 @@ impl Emitter<'_> {
         let suffix = elem.marker();
         let offset = format!("faber_w{}", self.temps);
         self.temps += 1;
-        let payload = self.text_literal("tensor ponde invalid index")?;
+        let payload = self.text_literal("tensor set invalid index")?;
         let route = self.fault_route(&payload);
         let text = format!(
             "(__extension__ ({{ {prelude}size_t {offset}; \

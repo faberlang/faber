@@ -106,7 +106,7 @@ fn matrix_bracket_read_traps_on_a_computed_out_of_bounds_coordinate() {
     let stderr = run_c_failure(
         "main {\n    let matrix<f32, [2, 2]> value ← [[1.0, 2.0], [3.0, 4.0]] ↦ matrix<f32, [2, 2]>\n    let int row ← 5\n    print value[[row, 0]]\n}",
     );
-    assert_eq!(stderr, "error: tensor accipe invalid index\n");
+    assert_eq!(stderr, "error: tensor get invalid index\n");
 }
 
 #[test]

@@ -42,19 +42,19 @@ pub const ERR_ELEMENT_COUNT_OVERFLOW: &str = "tensor element count overflow";
 /// hold the same number of elements as the tensor (the runtime's `forma`
 /// raises it; the MIR runner also uses it when the shape argument itself is
 /// not a valid shape list).
-pub const ERR_FORMA_RESHAPE_COUNT: &str = "tensor forma (reshape) element count mismatch";
+pub const ERR_FORMA_RESHAPE_COUNT: &str = "tensor reshape element count mismatch";
 /// `forma` may change shape only when the existing strides represent that
 /// view; a layout that cannot be reinterpreted as the requested shape
 /// refuses instead of copying.
 pub const ERR_FORMA_LAYOUT_NOT_VIEWABLE: &str =
-    "tensor forma layout cannot be represented as a view";
+    "tensor reshape layout cannot be represented as a view";
 /// The requested `forma` shape holds a different number of elements than the
 /// tensor has (a reshape never drops or invents elements).
-pub const ERR_FORMA_ELEMENT_COUNT: &str = "tensor forma element count mismatch";
+pub const ERR_FORMA_ELEMENT_COUNT: &str = "tensor reshape element count mismatch";
 /// `accipe` (get) invalid index: the read coordinate is not a valid cell.
-pub const ERR_ACCIPE_INVALID_INDEX: &str = "tensor accipe invalid index";
+pub const ERR_ACCIPE_INVALID_INDEX: &str = "tensor get invalid index";
 /// `ponde` (set) invalid index: the write coordinate is not a valid cell.
-pub const ERR_PONDE_INVALID_INDEX: &str = "tensor ponde invalid index";
+pub const ERR_PONDE_INVALID_INDEX: &str = "tensor set invalid index";
 /// `crea` (create) invalid shape: the shape argument is not a valid shape
 /// list (a negative dimension, or a count that overflows).
 pub const ERR_CREA_INVALID_SHAPE: &str = "tensor crea invalid shape";

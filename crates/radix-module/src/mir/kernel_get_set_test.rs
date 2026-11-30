@@ -86,7 +86,7 @@ fn unhandled_get_and_set_lower_to_compare_and_recoverable_sites_without_a_try_ca
         .map(|(_, text)| *text)
         .collect();
     // Block order: the `get` (evaluated first) then the `set`.
-    assert_eq!(recoverable, ["tensor accipe invalid index", "tensor ponde invalid index"]);
+    assert_eq!(recoverable, ["tensor get invalid index", "tensor set invalid index"]);
     // Every Fatal index site precedes the Recoverable ones.
     let first_recoverable = sites
         .iter()

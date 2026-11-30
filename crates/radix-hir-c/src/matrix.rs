@@ -211,7 +211,7 @@ impl Emitter<'_> {
         let prelude = self.sequence(&mut operands)?;
         let [matrix, row, column] = operands;
         self.support.need(Helper::Trap);
-        let route = "faber_trap(\"tensor accipe invalid index\");";
+        let route = "faber_trap(\"tensor get invalid index\");";
         let text = format!(
             "(__extension__ ({{ if ({} < 0 || {} >= INT64_C({rows}) || {} < 0 || {} >= INT64_C({columns})) {{ {route} }} ({})->cells[(size_t){} * {columns} + (size_t){}]; }}))",
             row.text, row.text, column.text, column.text, matrix.text, row.text, column.text

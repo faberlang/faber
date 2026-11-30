@@ -1095,8 +1095,8 @@ fn tensor_negative_coordinate_keeps_the_operations_trap_text() {
         panic!("negative coordinate returned");
     }
     for (operation, expected) in [
-        ("get", "error: tensor accipe invalid index\n"),
-        ("set", "error: tensor ponde invalid index\n"),
+        ("get", "error: tensor get invalid index\n"),
+        ("set", "error: tensor set invalid index\n"),
     ] {
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
@@ -1780,7 +1780,7 @@ fn packed_tensor_failures_end_the_run_by_name() {
     }
     for (case, expected) in [
         ("create-rank0", "error: tensor crea invalid shape\n"),
-        ("create-negative", "error: tensor accipe invalid index\n"),
+        ("create-negative", "error: tensor get invalid index\n"),
         ("create-width-low", "error: clif tensor element kind\n"),
         ("create-width-high", "error: clif tensor element kind\n"),
         ("create-signed-one", "error: clif tensor element kind\n"),
@@ -1790,8 +1790,8 @@ fn packed_tensor_failures_end_the_run_by_name() {
             "create-count-overflow",
             "error: tensor element count overflow\n",
         ),
-        ("get-index", "error: tensor accipe invalid index\n"),
-        ("set-index", "error: tensor ponde invalid index\n"),
+        ("get-index", "error: tensor get invalid index\n"),
+        ("set-index", "error: tensor set invalid index\n"),
         ("linear-index", "error: tensor index out of bounds\n"),
         ("linear-store-index", "error: tensor index out of bounds\n"),
         ("set-range", "error: integer overflow\n"),
@@ -2471,27 +2471,27 @@ fn packed_outer_views_share_storage_and_survive_collection() {
         ("write", "error: tensor edge views do not support writes\n"),
         (
             "reshape-inner",
-            "error: tensor forma layout cannot be represented as a view\n",
+            "error: tensor reshape layout cannot be represented as a view\n",
         ),
         (
             "reshape-count",
-            "error: tensor forma (reshape) element count mismatch\n",
+            "error: tensor reshape element count mismatch\n",
         ),
         (
             "slice-inner",
-            "error: tensor forma layout cannot be represented as a view\n",
+            "error: tensor reshape layout cannot be represented as a view\n",
         ),
         (
             "slice-nonleading",
-            "error: tensor forma layout cannot be represented as a view\n",
+            "error: tensor reshape layout cannot be represented as a view\n",
         ),
         (
             "transpose",
-            "error: tensor forma layout cannot be represented as a view\n",
+            "error: tensor reshape layout cannot be represented as a view\n",
         ),
         (
             "view-regroup",
-            "error: tensor forma layout cannot be represented as a view\n",
+            "error: tensor reshape layout cannot be represented as a view\n",
         ),
     ] {
         let output = std::process::Command::new(std::env::current_exe().unwrap())
