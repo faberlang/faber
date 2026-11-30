@@ -1024,7 +1024,9 @@ pub(super) fn check_intrinsic_method_call(
 /// forwarded `magnitudo` parameter, and the result is a read-only view of
 /// exactly `N` bytes. A runtime `N` is refused rather than boxed into a
 /// run-time-sized view; the offset stays a runtime `numerus` and is checked
-/// by the failable alternate-exit contract.
+/// by the failable alternate-exit contract. Both refusals are declared
+/// unconditionally by the grammar, so they precede the backend gate that
+/// rejects a lowering this target does not provide.
 fn check_byte_slice_view(
     checker: &mut TypeChecker<'_>,
     payload_ty: TypeId,
@@ -1032,11 +1034,6 @@ fn check_byte_slice_view(
     args: &mut [HirCallArg],
     span: radix_lexer::Span,
 ) -> TypeId {
-    if checker.config.check_backend && checker.config.target != radix_target::Target::HirRust {
-        checker.typecheck_call_arg_exprs(args);
-        checker.invalid_operand_types("slice_view_target_unsupported", span);
-        return checker.error_type;
-    }
     let resolved = checker.resolve_inferred_type(payload_ty);
     let byte = match checker.types.get(resolved).clone() {
         Type::Array(element) | Type::BoundedArray { element, .. }
@@ -1079,6 +1076,13 @@ fn check_byte_slice_view(
     ) {
         checker.invalid_operand_types(ISSUE_SLICE_VIEW_SIZE_NOT_STATIC, span);
         checker.typecheck_call_arg_exprs(args);
+        return checker.error_type;
+    }
+    // The receiver and size refusals above are language rules and hold on every
+    // target; only a well-formed view is refused for its lowering.
+    if checker.config.check_backend && checker.config.target != radix_target::Target::HirRust {
+        checker.typecheck_call_arg_exprs(args);
+        checker.invalid_operand_types("slice_view_target_unsupported", span);
         return checker.error_type;
     }
     let bounded = checker.types.bounded_array(byte, size);

@@ -7,7 +7,11 @@
 use crate::test_support::{analyze_source_with_config, issue};
 
 fn analyzed(source: &str) -> Vec<String> {
-    let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+    analyzed_on(radix_target::Target::HirRust, source)
+}
+
+fn analyzed_on(target: radix_target::Target, source: &str) -> Vec<String> {
+    let mut config = crate::PassConfig::for_target(target);
     config.locale_pack = Some(
         crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
             .expect("load English locale pack"),
@@ -66,6 +70,41 @@ fn a_runtime_size_is_refused() {
 fn a_missing_size_is_refused() {
     let source = "main {\n    let list<b8> raw ← |00 01 02 03|\n    print raw.slice(1)\n}\n";
     assert_eq!(analyzed(source), ["SEM011:slice_view_size_required"]);
+}
+
+#[test]
+fn a_non_byte_receiver_is_refused_before_the_lowering_gate() {
+    let source =
+        "main {\n    let list<int> raw ← [1, 2, 3]\n    print raw.slice<size 2>(1).length()\n}\n";
+    let issues = analyzed_on(radix_target::Target::MirClif, source);
+    assert_eq!(
+        issues.first().map(String::as_str),
+        Some("SEM011:slice_view_requires_byte_list"),
+        "{issues:?}"
+    );
+    assert!(
+        !issues
+            .iter()
+            .any(|i| i == "SEM011:slice_view_target_unsupported"),
+        "{issues:?}"
+    );
+}
+
+#[test]
+fn a_runtime_size_is_refused_before_the_lowering_gate() {
+    let source = "main {\n    let list<b8> raw ← |00 01 02 03|\n    let size n ← 2\n    print raw.slice<size n>(1).length()\n}\n";
+    let issues = analyzed_on(radix_target::Target::MirClif, source);
+    assert_eq!(
+        issues.first().map(String::as_str),
+        Some("SEM011:slice_view_size_not_static"),
+        "{issues:?}"
+    );
+    assert!(
+        !issues
+            .iter()
+            .any(|i| i == "SEM011:slice_view_target_unsupported"),
+        "{issues:?}"
+    );
 }
 
 #[test]
