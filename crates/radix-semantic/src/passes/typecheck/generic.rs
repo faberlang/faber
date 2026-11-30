@@ -913,6 +913,13 @@ impl TypeChecker<'_> {
                 if self.is_policy_param_symbol(sym) {
                     continue;
                 }
+                if param
+                    .domain
+                    .as_ref()
+                    .is_some_and(|domain| domain.contains(sym))
+                {
+                    continue;
+                }
             }
             if !is_valid_concrete_policy_name(&name, self.config.locale_pack) {
                 self.invalid_operand_types_with_args(
@@ -2320,23 +2327,29 @@ impl TypeChecker<'_> {
                                 return None;
                             };
                             if let radix_types::GenericPolicyArg::Policy(member) = policy {
-                                let invalid = self
-                                    .interner
-                                    .map(|interner| interner.resolve(member).to_owned())
-                                    .filter(|name| {
-                                        !name.is_empty()
-                                            && !is_valid_concrete_policy_name(
-                                                name,
-                                                self.config.locale_pack,
-                                            )
-                                    });
-                                if let Some(name) = invalid {
-                                    self.invalid_operand_types_with_args(
-                                        ISSUE_GENERIC_POLICY_ARG_INVALID,
-                                        span,
-                                        &[("policy", name)],
-                                    );
-                                    return None;
+                                let in_domain = param
+                                    .domain
+                                    .as_ref()
+                                    .is_some_and(|domain| domain.contains(member));
+                                if !in_domain {
+                                    let invalid = self
+                                        .interner
+                                        .map(|interner| interner.resolve(member).to_owned())
+                                        .filter(|name| {
+                                            !name.is_empty()
+                                                && !is_valid_concrete_policy_name(
+                                                    name,
+                                                    self.config.locale_pack,
+                                                )
+                                        });
+                                    if let Some(name) = invalid {
+                                        self.invalid_operand_types_with_args(
+                                            ISSUE_GENERIC_POLICY_ARG_INVALID,
+                                            span,
+                                            &[("policy", name)],
+                                        );
+                                        return None;
+                                    }
                                 }
                             }
                             (GenericBindingSource::Defaulted, GenericWitness::Via(policy))

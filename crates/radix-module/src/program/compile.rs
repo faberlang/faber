@@ -2551,6 +2551,8 @@ struct SnapshotContext {
     bindings: BTreeMap<String, InterfaceLibraryIdentity>,
     /// Whether parameter type access modes become portable `Ref` wrappers.
     preserve_param_access_markers: bool,
+    /// Enum member spellings by declared enum name, in source order.
+    enum_members: BTreeMap<String, Vec<String>>,
 }
 
 impl SnapshotContext {
@@ -2566,8 +2568,18 @@ impl SnapshotContext {
             module_identity: module_identity.cloned(),
             bindings: BTreeMap::new(),
             preserve_param_access_markers,
+            enum_members: BTreeMap::new(),
         };
         for stmt in &program.statements {
+            if let StmtKind::Enum(decl) = &stmt.kind {
+                ctx.enum_members.insert(
+                    interner.resolve(decl.name.name).to_owned(),
+                    decl.members
+                        .iter()
+                        .map(|member| interner.resolve(member.name.name).to_owned())
+                        .collect(),
+                );
+            }
             let StmtKind::Import(decl) = &stmt.kind else {
                 continue;
             };
@@ -3293,11 +3305,21 @@ fn interface_callable_params(
     params
         .iter()
         .map(|param| {
-            // Domain transport is not implemented yet; never advertise a bounded parameter as
-            // unrestricted while constructing a syntax-only interface.
-            if param.domain.is_some() {
-                return None;
-            }
+            // A bounded parameter rides with its resolved member spellings; an
+            // unresolvable Named enum drops the callable rather than advertising
+            // the parameter as unrestricted.
+            let domain = match &param.domain {
+                Some(crate::syntax::TypeParamDomain::Named(ident)) => {
+                    Some(ctx.enum_members.get(interner.resolve(ident.name))?.clone())
+                }
+                Some(crate::syntax::TypeParamDomain::Members(members)) => Some(
+                    members
+                        .iter()
+                        .map(|member| interner.resolve(member.name).to_owned())
+                        .collect(),
+                ),
+                None => None,
+            };
             Some(InterfaceCallableParam {
                 name: interner.resolve(param.name.name).to_owned(),
                 kind: param.kind,
@@ -3320,6 +3342,7 @@ fn interface_callable_params(
                     }
                     None => None,
                 },
+                domain,
             })
         })
         .collect()

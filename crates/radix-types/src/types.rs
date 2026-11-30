@@ -4193,6 +4193,10 @@ pub struct GenericParamDescriptor {
     pub constraint: TypeParamConstraint,
     /// Declaration-time `=` default; `None` when the parameter has none.
     pub default: Option<SemanticGenericParamDefault>,
+    /// Resolved scoped policy domain (`via P ∈ MyEnum` / `via P ∈ [a, b]`),
+    /// or `None` when the parameter's policy words are unrestricted.
+    #[serde(default)]
+    pub domain: Option<PolicyDomain>,
 }
 
 /// Admission rule a concrete type argument must satisfy for one generic

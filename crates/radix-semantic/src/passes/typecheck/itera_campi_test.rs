@@ -966,6 +966,7 @@ functio count_fields<T>(T res) → numerus {
         name: "count_fields".to_owned(),
         kind: FileExportKind::Function(InterfaceCallable {
             type_params: vec![InterfaceCallableParam {
+                domain: None,
                 name: "T".to_owned(),
                 kind: GenericParamKind::Typus,
                 constraint: crate::file_interface::InterfaceTypeParamConstraint::Any,
@@ -1075,6 +1076,7 @@ fn cross_package_template_call_without_body_reports_template_call_unresolved() {
         name: "walk".to_owned(),
         kind: FileExportKind::Function(InterfaceCallable {
             type_params: vec![InterfaceCallableParam {
+                domain: None,
                 name: "T".to_owned(),
                 kind: GenericParamKind::Typus,
                 constraint: crate::file_interface::InterfaceTypeParamConstraint::Any,

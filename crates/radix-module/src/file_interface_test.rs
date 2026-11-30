@@ -69,6 +69,7 @@ fn failable_generic_callable_round_trips() {
     let lista_t = source_types.array(param_ty);
     let sig = crate::semantic::FuncSig {
         type_params: vec![GenericParamDescriptor {
+            domain: None,
             name: param_t,
             sort: GenericParamSort::Typus,
             constraint: TypeParamConstraint::OneOf(vec![textus, numerus]),
@@ -196,6 +197,7 @@ fn manual_snapshot_imports_records_unions_and_sized_types() {
 fn callable_snapshot_can_be_constructed_without_source_type_table() {
     let callable = InterfaceCallable {
         type_params: vec![InterfaceCallableParam {
+            domain: None,
             name: "T".to_owned(),
             kind: crate::syntax::GenericParamKind::Typus,
             constraint: InterfaceTypeParamConstraint::Any,

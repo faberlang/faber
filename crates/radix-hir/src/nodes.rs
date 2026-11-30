@@ -649,6 +649,25 @@ pub struct HirTypeParam {
     /// Declaration-time `=` default; the variant always matches `kind` because
     /// the parser enforces the pairing at the source spelling.
     pub default: Option<SemanticGenericParamDefault>,
+
+    /// Scoped policy domain written `via P ∈ MyEnum` or `via P ∈ [a, b]`,
+    /// resolved to bare member spellings during lowering.
+    #[serde(default)]
+    pub domain: Option<HirTypeParamDomain>,
+}
+
+/// Resolved scoped policy domain of one `via` parameter.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum HirTypeParamDomain {
+    /// `via P ∈ MyEnum`: the written enum name and its member spellings.
+    Named {
+        /// Source spelling of the enum that supplies the members.
+        enum_name: Symbol,
+        /// Member spellings in ascending definition-ID order.
+        members: Vec<Symbol>,
+    },
+    /// `via P ∈ [a, b]`: an anonymous member list in declaration order.
+    Members(Vec<Symbol>),
 }
 
 /// Admission rule a concrete type argument must satisfy at instantiation.
@@ -737,6 +756,14 @@ impl HirTypeParam {
                 HirTypeParamConstraint::Page => TypeParamConstraint::Page,
             },
             default: self.default.clone(),
+            domain: self.domain.as_ref().map(|domain| match domain {
+                HirTypeParamDomain::Named { members, .. } => radix_types::PolicyDomain {
+                    members: members.clone(),
+                },
+                HirTypeParamDomain::Members(members) => radix_types::PolicyDomain {
+                    members: members.clone(),
+                },
+            }),
         }
     }
 

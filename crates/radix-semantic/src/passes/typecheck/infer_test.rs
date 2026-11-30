@@ -352,6 +352,7 @@ fn occurs_in_detects_var_in_type_param_constraints() {
 
     let sig = FuncSig {
         type_params: vec![GenericParamDescriptor {
+            domain: None,
             name: Symbol(0),
             sort: GenericParamSort::Typus,
             constraint: TypeParamConstraint::OneOf(vec![infer, number]),
@@ -384,6 +385,7 @@ fn occurs_in_ignores_any_constraint() {
     // Create a FuncSig with TypeParamConstraint::Any (no TypeId references).
     let sig = FuncSig {
         type_params: vec![GenericParamDescriptor {
+            domain: None,
             name: Symbol(0),
             sort: GenericParamSort::Typus,
             constraint: TypeParamConstraint::Any,

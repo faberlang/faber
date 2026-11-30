@@ -82,6 +82,7 @@ fn tensor_edge_policy_markers_keep_compiler_identity_and_are_non_value_types() {
 /// One unconstrained, default-free `typus` descriptor for `FuncSig` tests.
 fn type_param(symbol: radix_lexer::Symbol) -> GenericParamDescriptor {
     GenericParamDescriptor {
+        domain: None,
         name: symbol,
         sort: GenericParamSort::Typus,
         constraint: TypeParamConstraint::Any,
@@ -1512,14 +1513,17 @@ fn gpd2_descriptor_equality_distinguishes_sort_and_default() {
     let name = radix_lexer::Symbol(7);
     let typus = type_param(name);
     let magnitudo = GenericParamDescriptor {
+        domain: None,
         sort: GenericParamSort::Magnitudo,
         ..typus.clone()
     };
     let defaulted = GenericParamDescriptor {
+        domain: None,
         default: Some(SemanticGenericParamDefault::Magnitudo(64)),
         ..magnitudo.clone()
     };
     let renamed = GenericParamDescriptor {
+        domain: None,
         name: radix_lexer::Symbol(8),
         ..typus.clone()
     };
@@ -1531,6 +1535,7 @@ fn gpd2_descriptor_equality_distinguishes_sort_and_default() {
     assert_ne!(
         typus,
         GenericParamDescriptor {
+            domain: None,
             constraint: TypeParamConstraint::OneOf(vec![TypeId(1)]),
             ..typus.clone()
         },
@@ -1550,6 +1555,7 @@ fn gpd2_descriptor_hash_agrees_with_equality() {
     };
     let typus = type_param(radix_lexer::Symbol(7));
     let magnitudo = GenericParamDescriptor {
+        domain: None,
         sort: GenericParamSort::Magnitudo,
         default: Some(SemanticGenericParamDefault::Magnitudo(64)),
         ..typus.clone()
@@ -1575,12 +1581,14 @@ fn gpd2_descriptor_serde_round_trip_preserves_fields() {
         SemanticGenericParamDefault::Typus(number)
     };
     let descriptor = GenericParamDescriptor {
+        domain: None,
         name: radix_lexer::Symbol(7),
         sort: GenericParamSort::Magnitudo,
         constraint: TypeParamConstraint::OneOf(vec![TypeId(3), TypeId(4)]),
         default: Some(SemanticGenericParamDefault::Magnitudo(64)),
     };
     let other = GenericParamDescriptor {
+        domain: None,
         name: radix_lexer::Symbol(9),
         sort: GenericParamSort::Typus,
         constraint: TypeParamConstraint::OneOf(vec![TypeId(3), TypeId(4)]),
@@ -1602,6 +1610,7 @@ fn gpd2_func_sig_equals_includes_sort_and_default() {
     let vacuum = types.primitive(Primitive::Vacuum);
     let sig_of = |default: Option<SemanticGenericParamDefault>, sort: GenericParamSort| FuncSig {
         type_params: vec![GenericParamDescriptor {
+            domain: None,
             name: radix_lexer::Symbol(42),
             sort,
             constraint: TypeParamConstraint::Any,
@@ -1651,6 +1660,7 @@ fn float_type_param_constraint_equals_only_itself() {
     let vacuum = types.primitive(Primitive::Vacuum);
     let sig_of = |constraint: TypeParamConstraint| FuncSig {
         type_params: vec![GenericParamDescriptor {
+            domain: None,
             name: radix_lexer::Symbol(42),
             sort: GenericParamSort::Typus,
             constraint,

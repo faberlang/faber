@@ -33,7 +33,7 @@ use radix_hir::{
     DefId, HirAnnotation, HirAvailability, HirBlock, HirConst, HirEnum, HirExpressionKind,
     HirFunction, HirFunctionModifierKind, HirImport, HirInterface, HirItem, HirItemKind,
     HirOwnerRef, HirParam, HirStatementKind, HirStruct, HirTestModifier, HirTypeParam,
-    HirTypeParamConstraint, HirTypeSite, HirTypeSlot,
+    HirTypeParamConstraint, HirTypeParamDomain, HirTypeSite, HirTypeSlot,
 };
 use radix_lexer::{Interner, Symbol, TokenKind};
 use radix_syntax::{CallablePosture, GenericParamKind};
@@ -1383,6 +1383,24 @@ impl super::FaberCodegen<'_> {
                     writer.write(surface.keyword(TokenKind::Via));
                     writer.write(" ");
                     writer.write(&self.symbol_to_string(param.name));
+                }
+            }
+            if let Some(domain) = &param.domain {
+                writer.write(" ∈ ");
+                match domain {
+                    HirTypeParamDomain::Named { enum_name, .. } => {
+                        writer.write(&self.symbol_to_string(*enum_name));
+                    }
+                    HirTypeParamDomain::Members(members) => {
+                        writer.write("[");
+                        for (index, member) in members.iter().enumerate() {
+                            if index > 0 {
+                                writer.write(", ");
+                            }
+                            writer.write(&self.symbol_to_string(*member));
+                        }
+                        writer.write("]");
+                    }
                 }
             }
             if let Some(default) = &param.default {

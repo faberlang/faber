@@ -556,6 +556,7 @@ fn canonical_reemission_is_idempotent_for_the_cs1_fixture() {
         &mut interner,
         "f",
         vec![HirTypeParam {
+            domain: None,
             def_id: DefId(1),
             kind: GenericParamKind::Typus,
             name: type_name,

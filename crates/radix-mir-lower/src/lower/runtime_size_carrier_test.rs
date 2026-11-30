@@ -5,6 +5,7 @@ use radix_semantic::RuntimeExtentId;
 
 fn size_param(def_id: u32, name: u32) -> HirTypeParam {
     HirTypeParam {
+        domain: None,
         def_id: radix_hir::DefId(def_id),
         kind: radix_syntax::GenericParamKind::Magnitudo,
         name: Symbol(name),

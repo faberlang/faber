@@ -79,6 +79,7 @@ fn file_interface_identity_rejects_empty_provider_and_module_path() {
 fn round_trip_preserves_float_generic_constraint() {
     let mut artifact = stub_artifact();
     stub_function(&mut artifact).type_params = vec![radix_hir::HirTypeParam {
+        domain: None,
         def_id: DefId(USER_DEF_ID_BASE + 1),
         kind: radix_syntax::GenericParamKind::Typus,
         name: Symbol(1),
@@ -1094,6 +1095,7 @@ fn generic_alias_named_form_artifact(child: Type) -> crate::artifact::HirArtifac
         kind: radix_hir::HirItemKind::TypeAlias(radix_hir::HirTypeAlias {
             name: Symbol(2),
             type_params: vec![radix_hir::HirTypeParam {
+                domain: None,
                 def_id: param_def,
                 kind: radix_syntax::GenericParamKind::Typus,
                 name: param_symbol,
@@ -1309,6 +1311,7 @@ fn generic_alias_type_artifact(element: Type) -> crate::artifact::HirArtifact {
         kind: radix_hir::HirItemKind::TypeAlias(radix_hir::HirTypeAlias {
             name: Symbol(1),
             type_params: vec![radix_hir::HirTypeParam {
+                domain: None,
                 def_id: param_def,
                 kind: radix_syntax::GenericParamKind::Typus,
                 name: Symbol(2),
@@ -1912,6 +1915,7 @@ fn dangling_type_param_constraint_fails_closed() {
         panic!("stub artifact item must be a function");
     };
     function.type_params.push(radix_hir::HirTypeParam {
+        domain: None,
         def_id: DefId(USER_DEF_ID_BASE + 1),
         kind: radix_syntax::GenericParamKind::Typus,
         name: Symbol(0),
@@ -1955,6 +1959,7 @@ fn function_export_dangling_generic_param_name_fails_closed() {
                     Symbol(1),
                     FileExportSnapshot::Function(FuncSig {
                         type_params: vec![GenericParamDescriptor {
+                            domain: None,
                             name: Symbol(99_999),
                             sort: GenericParamSort::Typus,
                             constraint: TypeParamConstraint::Any,
@@ -2019,6 +2024,7 @@ fn function_export_valid_generic_param_name_loads() {
                     Symbol(1),
                     FileExportSnapshot::Function(FuncSig {
                         type_params: vec![GenericParamDescriptor {
+                            domain: None,
                             name: Symbol(1),
                             sort: GenericParamSort::Typus,
                             constraint: TypeParamConstraint::Any,
@@ -2216,6 +2222,7 @@ fn collect_generic_alias_params_maps_typus_only() {
             name: Symbol(2),
             type_params: vec![
                 radix_hir::HirTypeParam {
+                    domain: None,
                     def_id: DefId(USER_DEF_ID_BASE + 2),
                     kind: radix_syntax::GenericParamKind::Typus,
                     name: Symbol(3),
@@ -2224,6 +2231,7 @@ fn collect_generic_alias_params_maps_typus_only() {
                     default: None,
                 },
                 radix_hir::HirTypeParam {
+                    domain: None,
                     def_id: DefId(USER_DEF_ID_BASE + 3),
                     kind: radix_syntax::GenericParamKind::Magnitudo,
                     name: Symbol(4),
@@ -2883,5 +2891,205 @@ fn air_callables_survive_fhir_roundtrip_and_reject_invalid_members() {
             decode(&encode(&bad).expect("encode malformed air_callables")).is_err(),
             "{corruption}"
         );
+    }
+}
+
+#[test]
+fn policy_domain_hir_symbols_validate_on_decode() {
+    use radix_hir::HirTypeParamDomain;
+    let invalid = Symbol(99_999);
+    let domains = [
+        HirTypeParamDomain::Named {
+            enum_name: invalid,
+            members: vec![Symbol(1)],
+        },
+        HirTypeParamDomain::Named {
+            enum_name: Symbol(1),
+            members: vec![invalid],
+        },
+        HirTypeParamDomain::Members(vec![invalid]),
+    ];
+    for domain in domains {
+        let mut artifact = stub_artifact();
+        stub_function(&mut artifact)
+            .type_params
+            .push(radix_hir::HirTypeParam {
+                domain: Some(domain),
+                def_id: DefId(USER_DEF_ID_BASE + 1),
+                kind: radix_syntax::GenericParamKind::Via,
+                name: Symbol(1),
+                span: Span::default(),
+                constraint: radix_hir::HirTypeParamConstraint::Any,
+                default: None,
+            });
+        let err = decode(&encode(&artifact).expect("encode")).expect_err("dangling domain symbol");
+        assert!(
+            matches!(
+                err,
+                crate::error::HirArtifactError::DanglingIndex { kind: "Symbol", .. }
+            ),
+            "{err:?}"
+        );
+    }
+    let mut artifact = stub_artifact();
+    stub_function(&mut artifact)
+        .type_params
+        .push(radix_hir::HirTypeParam {
+            domain: Some(HirTypeParamDomain::Named {
+                enum_name: Symbol(0),
+                members: vec![Symbol(1)],
+            }),
+            def_id: DefId(USER_DEF_ID_BASE + 1),
+            kind: radix_syntax::GenericParamKind::Via,
+            name: Symbol(1),
+            span: Span::default(),
+            constraint: radix_hir::HirTypeParamConstraint::Any,
+            default: None,
+        });
+    decode(&encode(&artifact).expect("encode")).expect("valid domain");
+}
+
+#[test]
+fn policy_domain_descriptor_symbols_validate_on_decode() {
+    use crate::artifact::{FileExportSnapshot, FileInterfaceSnapshot};
+    use radix_types::{
+        FuncSig, GenericParamDescriptor, GenericParamSort, PolicyDomain, TypeParamConstraint,
+    };
+    for arena in [false, true] {
+        for member in [Symbol(99_999), Symbol(1)] {
+            let mut artifact = stub_artifact();
+            let mut types = TypeTable::new();
+            let sig = FuncSig {
+                type_params: vec![GenericParamDescriptor {
+                    domain: Some(PolicyDomain {
+                        members: vec![member],
+                    }),
+                    name: Symbol(1),
+                    sort: GenericParamSort::Via,
+                    constraint: TypeParamConstraint::Any,
+                    default: None,
+                }],
+                params: Vec::new(),
+                ret: types.primitive(Primitive::Numerus),
+                err: None,
+                is_async: false,
+                is_generator: false,
+                is_free: false,
+                is_pure: false,
+            };
+            if arena {
+                types.intern(Type::Func(sig));
+            } else {
+                artifact.resolver.file_interfaces.push((
+                    Symbol(0),
+                    FileInterfaceSnapshot {
+                        eligibility_contracts: Vec::new(),
+                        device_contracts: Vec::new(),
+                        exports: vec![(Symbol(1), FileExportSnapshot::Function(sig))],
+                        unavailable: Vec::new(),
+                        const_values: Vec::new(),
+                        const_members: Vec::new(),
+                        canonical_exports: Vec::new(),
+                        field_walk_templates: Vec::new(),
+                        air_callables: Vec::new(),
+                        identity: None,
+                    },
+                ));
+            }
+            artifact.types = types.snapshot();
+            let result = decode(&encode(&artifact).expect("encode"));
+            if member == Symbol(1) {
+                result.expect("valid domain member");
+            } else {
+                let err = result.expect_err("dangling domain member");
+                assert!(
+                    matches!(
+                        err,
+                        crate::error::HirArtifactError::DanglingIndex { kind: "Symbol", .. }
+                    ),
+                    "{err:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn policy_domain_method_descriptor_symbols_validate_on_decode() {
+    use crate::artifact::{FileExportSnapshot, FileInterfaceSnapshot, StructMethodSnapshot};
+    use radix_types::{
+        FuncSig, GenericParamDescriptor, GenericParamSort, PolicyDomain, TypeParamConstraint,
+    };
+    for member in [Symbol(99_999), Symbol(1)] {
+        let mut artifact = stub_artifact();
+        let mut types = TypeTable::new();
+        let owner = DefId(USER_DEF_ID_BASE + 12);
+        let method = DefId(USER_DEF_ID_BASE + 13);
+        let ty = types.intern(Type::Struct(owner));
+        let sig = FuncSig {
+            type_params: vec![GenericParamDescriptor {
+                name: Symbol(1),
+                sort: GenericParamSort::Via,
+                constraint: TypeParamConstraint::Any,
+                default: None,
+                domain: Some(PolicyDomain {
+                    members: vec![member],
+                }),
+            }],
+            params: Vec::new(),
+            ret: types.primitive(Primitive::Numerus),
+            err: None,
+            is_async: false,
+            is_generator: false,
+            is_free: false,
+            is_pure: false,
+        };
+        artifact.types = types.snapshot();
+        artifact.resolver.file_interfaces.push((
+            Symbol(0),
+            FileInterfaceSnapshot {
+                eligibility_contracts: Vec::new(),
+                device_contracts: Vec::new(),
+                exports: vec![(
+                    Symbol(1),
+                    FileExportSnapshot::Struct {
+                        def_id: owner,
+                        ty,
+                        type_params: Vec::new(),
+                        fields: Vec::new(),
+                        methods: vec![StructMethodSnapshot {
+                            def_id: method,
+                            name: Symbol(1),
+                            surface_name: Symbol(1),
+                            sig,
+                            visibility: radix_syntax::MemberVisibility::Publica,
+                            unavailable: Vec::new(),
+                        }],
+                        is_json: false,
+                        implements: Vec::new(),
+                    },
+                )],
+                unavailable: Vec::new(),
+                const_values: Vec::new(),
+                const_members: Vec::new(),
+                canonical_exports: Vec::new(),
+                field_walk_templates: Vec::new(),
+                air_callables: Vec::new(),
+                identity: None,
+            },
+        ));
+        let result = decode(&encode(&artifact).expect("encode"));
+        if member == Symbol(1) {
+            result.expect("valid domain member");
+        } else {
+            let err = result.expect_err("dangling domain member");
+            assert!(
+                matches!(
+                    err,
+                    crate::error::HirArtifactError::DanglingIndex { kind: "Symbol", .. }
+                ),
+                "{err:?}"
+            );
+        }
     }
 }

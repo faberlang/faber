@@ -29,9 +29,14 @@ fn rejects_with_issue(fixture: &AnalyzedFixture, issue: &str) {
 }
 
 #[test]
-fn refuses_a_scoped_policy_domain_by_name() {
+fn accepts_a_scoped_policy_domain() {
     let named = crate::test_support::analyze_source_la(
-        r"functio tag<via V ∈ Strategy>(numerus x) → numerus {
+        r"ordo Strategy {
+    summa,
+    alia
+}
+
+functio tag<via V ∈ Strategy>(numerus x) → numerus {
     redde x
 }
 
@@ -39,7 +44,7 @@ incipit {
     sit numerus y ← tag<via summa>(7)
 }",
     );
-    rejects_with_issue(&named, "generic_policy_domain_unsupported");
+    accepts(&named);
 
     let listed = crate::test_support::analyze_source_la(
         r"functio tag<via V ∈ [par, impar] = par>(numerus x) → numerus {
@@ -50,11 +55,11 @@ incipit {
     sit numerus y ← tag(7)
 }",
     );
-    rejects_with_issue(&listed, "generic_policy_domain_unsupported");
+    accepts(&listed);
 }
 
 #[test]
-fn scoped_policy_list_reports_invalid_members_before_the_unsupported_refusal() {
+fn scoped_policy_reports_invalid_members_without_the_unsupported_refusal() {
     for (domain, issue) in [
         ("[par, impar, par] = par", "policy_domain_duplicate_member"),
         ("[par, impar] = alia", "policy_arg_outside_domain"),
@@ -74,20 +79,31 @@ fn scoped_policy_list_reports_invalid_members_before_the_unsupported_refusal() {
             "expected SEM011:{issue}, got {:?}",
             fixture.result.diagnostics
         );
-        rejects_with_issue(&fixture, "generic_policy_domain_unsupported");
+        rejects_with_issue(&fixture, issue);
+        assert!(!fixture.result.diagnostics.iter().any(|diag| {
+            diag.args
+                .iter()
+                .any(|arg| arg.name == "issue" && arg.value == "generic_policy_domain_unsupported")
+        }));
     }
 
     let fixture = crate::test_support::analyze_source_la(
         "functio tag<via V ∈ [par, impar] = impar>(numerus x) → numerus { redde x }\nincipit { }",
     );
-    rejects_with_issue(&fixture, "generic_policy_domain_unsupported");
-    assert!(!fixture.result.diagnostics.iter().any(|diag| {
-        diag.args.iter().any(|arg| {
-            arg.name == "issue"
-                && (arg.value == "policy_domain_duplicate_member"
-                    || arg.value == "policy_arg_outside_domain")
-        })
-    }));
+    accepts(&fixture);
+}
+
+#[test]
+fn rejects_a_named_domain_that_is_not_an_enum() {
+    let missing = crate::test_support::analyze_source_la(
+        "functio tag<via V ∈ Strategy>(numerus x) → numerus { redde x }\nincipit { }",
+    );
+    rejects_with_issue(&missing, "unknown_type");
+
+    let non_enum = crate::test_support::analyze_source_la(
+        "typus Strategy = numerus\nfunctio tag<via V ∈ Strategy>(numerus x) → numerus { redde x }\nincipit { }",
+    );
+    rejects_with_issue(&non_enum, "unknown_type");
 }
 
 #[test]

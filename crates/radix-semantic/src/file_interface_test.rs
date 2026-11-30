@@ -19,6 +19,7 @@ use radix_types::AppliedArg;
 /// One unconstrained, default-free `magnitudo` descriptor for call fixtures.
 fn size_param(symbol: radix_lexer::Symbol) -> GenericParamDescriptor {
     GenericParamDescriptor {
+        domain: None,
         name: symbol,
         sort: GenericParamSort::Magnitudo,
         constraint: crate::TypeParamConstraint::Any,
@@ -749,6 +750,7 @@ fn callable_snapshot_keeps_nominal_type_param_constraint() {
     let t = interner.intern("T");
     let sig = FuncSig {
         type_params: vec![GenericParamDescriptor {
+            domain: None,
             name: t,
             sort: GenericParamSort::Typus,
             constraint: crate::TypeParamConstraint::OneOf(vec![foo, text]),
@@ -790,6 +792,7 @@ fn callable_import_resolves_nominal_type_param_constraint() {
     let (resolver, _, foo) = resolver_with_struct_foo(&mut types, &mut interner);
     let callable = InterfaceCallable {
         type_params: vec![InterfaceCallableParam {
+            domain: None,
             name: "T".to_owned(),
             kind: GenericParamKind::Typus,
             constraint: InterfaceTypeParamConstraint::OneOf(vec![InterfaceTypeSnapshot::Nominal(
@@ -835,6 +838,7 @@ fn callable_float_type_param_constraint_round_trips() {
     let t = interner.intern("F");
     let sig = FuncSig {
         type_params: vec![GenericParamDescriptor {
+            domain: None,
             name: t,
             sort: GenericParamSort::Typus,
             constraint: crate::TypeParamConstraint::Float,
@@ -1082,5 +1086,61 @@ fn ordinary_eligibility_contract_rejects_missing_body_and_wrong_signature() {
     assert_eq!(
         import_interface_callable_with_resolver(&callable, &mut types, &mut interner, &resolver),
         Err(FileInterfaceError::EligibilityContractInvalid)
+    );
+}
+
+#[test]
+fn via_policy_domain_round_trips_through_the_interface() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let v = interner.intern("V");
+    let par = interner.intern("par");
+    let impar = interner.intern("impar");
+    let sig = FuncSig {
+        type_params: vec![GenericParamDescriptor {
+            name: v,
+            sort: GenericParamSort::Via,
+            constraint: crate::TypeParamConstraint::Any,
+            default: Some(crate::SemanticGenericParamDefault::Via(par)),
+            domain: Some(radix_types::PolicyDomain {
+                members: vec![par, impar],
+            }),
+        }],
+        params: Vec::new(),
+        ret: types.primitive(Primitive::Vacuum),
+        err: None,
+        is_async: false,
+        is_generator: false,
+        is_free: false,
+        is_pure: false,
+    };
+    let resolver = Resolver::new();
+    let callable = snapshot_interface_callable_with_resolver(&sig, &types, &interner, &resolver)
+        .expect("policy domain snapshots");
+    assert_eq!(
+        callable.type_params[0].domain.as_deref(),
+        Some(&["par".to_owned(), "impar".to_owned()][..])
+    );
+
+    let mut target_types = TypeTable::new();
+    let mut target_interner = Interner::new();
+    let imported = import_interface_callable_with_resolver(
+        &callable,
+        &mut target_types,
+        &mut target_interner,
+        &resolver,
+    )
+    .expect("policy domain imports");
+    let domain = imported.type_params[0]
+        .domain
+        .as_ref()
+        .expect("imported domain");
+    assert_eq!(
+        domain
+            .members
+            .iter()
+            .map(|member| target_interner.resolve(*member).to_owned())
+            .collect::<Vec<_>>(),
+        vec!["par".to_owned(), "impar".to_owned()]
     );
 }

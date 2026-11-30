@@ -134,6 +134,16 @@ fn lower_generic_param_descriptor(
         }
         None => None,
     };
+    let mut domain_errors = Vec::new();
+    let domain = param.domain.as_ref().and_then(|written| {
+        crate::lower::policy_domain::resolve_policy_domain(
+            written,
+            param.default.as_ref(),
+            resolver,
+            &mut domain_errors,
+        )
+    });
+    errors.extend(domain_errors);
     GenericParamDescriptor {
         name: param.name.name,
         sort: match param.kind {
@@ -143,6 +153,7 @@ fn lower_generic_param_descriptor(
         },
         constraint: crate::TypeParamConstraint::Any,
         default,
+        domain,
     }
 }
 

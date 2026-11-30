@@ -572,7 +572,10 @@ locale pack.
 Generic parameters follow the declaration name in `<>`, ordered as type parameters, then `size`
 parameters, then `via` policy parameters: `fn f<T, size N, via V>(...)` (la `functio f<T, magnitudo N, via V>(...)`).
 A policy parameter is written `via V` (contextual: `<via>` alone remains an ordinary type parameter named `via`)
-and does not take an `=` default. Call sites pass policy arguments inside angle brackets with
+and may take a bare-member `= default`. An optional scoped domain follows the name: `via P ∈ MyEnum`
+(a named `ordo` supplies its members) or `via P ∈ [a, b]` (an anonymous list); lowering resolves the
+members and rejects a duplicate list member, an unknown named domain, and a default outside the
+domain. Call sites pass policy arguments inside angle brackets with
 `via` (`f<via sum>(x)`, or forwarding an enclosing policy parameter `g<via V>(x)`); writing `f(x) via sum`
 after a call is rejected (`PARSE030 call_trailing_via_policy`), while conversion `via` clauses (`x ↦ u32 via hex`,
 `let u32 y ↤ f(x) via le`) keep their trailing syntax. A float-constrained

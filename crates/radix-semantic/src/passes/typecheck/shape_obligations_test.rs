@@ -502,6 +502,7 @@ fn runtime_size_binding_uses_generic_ordinal_and_keeps_runtime_source() {
         .expect("runtime affine extent");
     checker.shape_site.call = Some(HirId(44));
     let params = [radix_types::GenericParamDescriptor {
+        domain: None,
         name: n,
         sort: radix_types::GenericParamSort::Magnitudo,
         constraint: radix_types::TypeParamConstraint::Any,
@@ -566,6 +567,7 @@ fn affine_record_field_size_binding_uses_formal_axes_and_checks_repeats() {
         span: radix_lexer::Span::default(),
     };
     let generic = radix_hir::HirTypeParam {
+        domain: None,
         def_id: DefId(9),
         kind: radix_syntax::GenericParamKind::Magnitudo,
         name: n,
@@ -654,6 +656,7 @@ fn list_element_size_binding_is_witnessed_by_the_first_element_after_tensor_axes
         span: radix_lexer::Span::default(),
     };
     let generic = radix_hir::HirTypeParam {
+        domain: None,
         def_id: DefId(9),
         kind: radix_syntax::GenericParamKind::Magnitudo,
         name: n,
@@ -744,6 +747,7 @@ fn tensor_param(
 
 fn size_param(def_id: DefId, name: radix_lexer::Symbol) -> radix_hir::HirTypeParam {
     radix_hir::HirTypeParam {
+        domain: None,
         def_id,
         kind: radix_syntax::GenericParamKind::Magnitudo,
         name,

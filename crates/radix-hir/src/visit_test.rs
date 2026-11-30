@@ -341,6 +341,7 @@ fn program_with_generic_type_alias() -> HirModule {
             kind: HirItemKind::TypeAlias(HirTypeAlias {
                 name: Symbol(0),
                 type_params: vec![HirTypeParam {
+                    domain: None,
                     def_id: DefId(2),
                     kind: GenericParamKind::Typus,
                     name: Symbol(3),

@@ -90,6 +90,8 @@ mod insere;
 mod literal;
 /// Pattern lowering for `discerne` arms and binding-sensitive forms.
 mod pattern;
+
+pub(crate) mod policy_domain;
 /// Statement lowering: executable statements into HIR flow.
 mod stmt;
 /// Type-syntax lowering into interned semantic types.

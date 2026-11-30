@@ -3459,7 +3459,16 @@ incipit {
 fn interface_snapshot_does_not_widen_scoped_policy_parameters() {
     let (program, interner) = super::parse_program_for_namespace_exports(
         "producer.fab",
-        r#"@ publica
+        r#"+++
+locale = "la"
++++
+@ publica
+ordo Strategy {
+    Celer,
+    Tardus
+}
+
+@ publica
 functio named<via V ∈ Strategy>(numerus x) → numerus { redde x }
 @ publica
 functio listed<via V ∈ [par, impar] = par>(numerus x) → numerus { redde x }
@@ -3470,9 +3479,30 @@ functio unrestricted<via V = par>(numerus x) → numerus { redde x }
     )
     .expect("parse callable declarations");
     let interface = super::file_interface_for_program(&program, &interner, None);
-    assert!(!interface.exports.contains_key("named"));
-    assert!(!interface.exports.contains_key("listed"));
-    assert!(interface.exports.contains_key("unrestricted"));
+    let named = interface.exports.get("named").expect("named export");
+    let crate::file_interface::FileExportKind::Function(named) = &named.kind else {
+        panic!("named must be a function");
+    };
+    assert_eq!(
+        named.type_params[0].domain.as_deref(),
+        Some(&["Celer".to_owned(), "Tardus".to_owned()][..])
+    );
+    let listed = interface.exports.get("listed").expect("listed export");
+    let crate::file_interface::FileExportKind::Function(listed) = &listed.kind else {
+        panic!("listed must be a function");
+    };
+    assert_eq!(
+        listed.type_params[0].domain.as_deref(),
+        Some(&["par".to_owned(), "impar".to_owned()][..])
+    );
+    let unrestricted = interface
+        .exports
+        .get("unrestricted")
+        .expect("unrestricted export");
+    let crate::file_interface::FileExportKind::Function(unrestricted) = &unrestricted.kind else {
+        panic!("unrestricted must be a function");
+    };
+    assert_eq!(unrestricted.type_params[0].domain, None);
 }
 
 #[test]

@@ -2096,9 +2096,6 @@ help = "fix the AST construct for lowering"
 message = "atomic requires compiler-owned syntax; use atomic<T>"
 help = "Use the dedicated `atomic<T>` type form"
 
-[diagnostics.SEM008.issues.generic_policy_domain_unsupported]
-message = "scoped policy domains are not lowered yet"
-help = "remove the `∈` domain bound and pass the policy explicitly at call sites"
 
 [diagnostics.SEM008.issues.implet_bound_on_type_declaration]
 message = "an {implet} bound is allowed only on a function's type parameter"

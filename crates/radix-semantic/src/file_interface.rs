@@ -36,7 +36,7 @@ use crate::{
 use radix_hir::DefId;
 use radix_lexer::Interner;
 use radix_syntax::GenericParamKind;
-use radix_types::{BuiltinTensorEdgePolicy, FloatPolicy};
+use radix_types::{BuiltinTensorEdgePolicy, FloatPolicy, PolicyDomain};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -933,6 +933,9 @@ pub struct InterfaceCallableParam {
     pub constraint: InterfaceTypeParamConstraint,
     /// Declaration-time default, or `None` when no default was attached.
     pub default: Option<InterfaceGenericParamDefault>,
+    /// Resolved scoped policy domain as bare member spellings, or `None` when the
+    /// parameter's policy words are unrestricted.
+    pub domain: Option<Vec<String>>,
 }
 
 /// Snapshot form of a generic parameter's declaration-time default.
@@ -2156,6 +2159,12 @@ fn import_interface_callable_inner(
                             }
                         })
                         .transpose()?,
+                    domain: param.domain.as_ref().map(|members| PolicyDomain {
+                        members: members
+                            .iter()
+                            .map(|member| interner.intern(member))
+                            .collect(),
+                    }),
                 })
             })
             .collect::<FileInterfaceResult<Vec<_>>>()?,
@@ -2300,6 +2309,13 @@ fn snapshot_interface_callable_inner(
                             )),
                         })
                         .transpose()?,
+                    domain: param.domain.as_ref().map(|domain| {
+                        domain
+                            .members
+                            .iter()
+                            .map(|member| interner.resolve(*member).to_owned())
+                            .collect()
+                    }),
                 })
             })
             .collect::<FileInterfaceResult<Vec<_>>>()?,

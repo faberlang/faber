@@ -44,6 +44,7 @@ fn page_param_constraint_round_trips_through_fhir() {
     let param_ty = types.intern(Type::Param(sym));
     let fn_ty = types.function(FuncSig {
         type_params: vec![GenericParamDescriptor {
+            domain: None,
             name: sym,
             sort: GenericParamSort::Typus,
             constraint: TypeParamConstraint::Page,
@@ -62,6 +63,7 @@ fn page_param_constraint_round_trips_through_fhir() {
     artifact.types = types.snapshot();
     if let HirItemKind::Function(func) = &mut artifact.hir.items[0].kind {
         func.type_params.push(HirTypeParam {
+            domain: None,
             def_id: radix_hir::DefId(11),
             kind: GenericParamKind::Typus,
             name: sym,

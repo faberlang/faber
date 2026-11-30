@@ -371,6 +371,7 @@ fn interface_contract_metadata_function_metadata_and_ad_routes_install() {
 
     let mut policy_callable = plain_callable(InterfaceTypeSnapshot::Primitive(Primitive::Numerus));
     policy_callable.type_params.push(InterfaceCallableParam {
+        domain: None,
         name: "V".to_owned(),
         kind: GenericParamKind::Via,
         constraint: InterfaceTypeParamConstraint::Any,

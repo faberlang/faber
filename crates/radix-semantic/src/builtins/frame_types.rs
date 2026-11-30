@@ -740,6 +740,7 @@ fn inject_scrinium(
         kind: HirItemKind::Struct(HirStruct {
             name: interner.intern(SCRINIUM_NAME),
             type_params: vec![radix_hir::HirTypeParam {
+                domain: None,
                 def_id: resolver.fresh_def_id(),
                 kind: radix_syntax::GenericParamKind::Typus,
                 name: payload_param,
@@ -819,6 +820,7 @@ fn inject_directional_view(
         kind: HirItemKind::Struct(HirStruct {
             name: interner.intern(name),
             type_params: vec![radix_hir::HirTypeParam {
+                domain: None,
                 def_id: resolver.fresh_def_id(),
                 kind: radix_syntax::GenericParamKind::Typus,
                 name: payload_param,

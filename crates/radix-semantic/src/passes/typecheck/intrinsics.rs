@@ -255,6 +255,7 @@ pub(super) fn interned_catalog_generics(
             None => None,
         };
         out.push(GenericParamDescriptor {
+            domain: None,
             name,
             sort: param.sort,
             constraint: TypeParamConstraint::Any,

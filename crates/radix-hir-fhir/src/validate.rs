@@ -2025,6 +2025,23 @@ pub(crate) fn validate_referential_integrity(
     ) -> Result<(), HirArtifactError> {
         checks.check_def(tp.def_id)?;
         checks.check_symbol(tp.name)?;
+        if let Some(domain) = &tp.domain {
+            match domain {
+                radix_hir::HirTypeParamDomain::Named {
+                    enum_name, members, ..
+                } => {
+                    checks.check_symbol(*enum_name)?;
+                    for member in members {
+                        checks.check_symbol(*member)?;
+                    }
+                }
+                radix_hir::HirTypeParamDomain::Members(members) => {
+                    for member in members {
+                        checks.check_symbol(*member)?;
+                    }
+                }
+            }
+        }
         match &tp.constraint {
             radix_hir::HirTypeParamConstraint::Any => {}
             radix_hir::HirTypeParamConstraint::OneOf(tys) => {
@@ -2079,6 +2096,18 @@ pub(crate) fn validate_referential_integrity(
             | radix_types::TypeParamConstraint::Bits
             | radix_types::TypeParamConstraint::Word
             | radix_types::TypeParamConstraint::Page => {}
+        }
+        Ok(())
+    }
+
+    fn validate_generic_param_domain(
+        param: &radix_types::GenericParamDescriptor,
+        checks: &IntegrityChecks<'_>,
+    ) -> Result<(), HirArtifactError> {
+        if let Some(domain) = &param.domain {
+            for member in &domain.members {
+                checks.check_symbol(*member)?;
+            }
         }
         Ok(())
     }
@@ -3263,6 +3292,7 @@ pub(crate) fn validate_referential_integrity(
                 }
                 for param in &sig.type_params {
                     validate_generic_param_constraint(&param.constraint, checks)?;
+                    validate_generic_param_domain(param, checks)?;
                     if let Some(radix_types::SemanticGenericParamDefault::Typus(ty)) = param.default
                     {
                         checks.check_type(ty)?;
@@ -3550,6 +3580,7 @@ pub(crate) fn validate_referential_integrity(
                     for param in &sig.type_params {
                         checks.check_symbol(param.name)?;
                         validate_generic_param_constraint(&param.constraint, checks)?;
+                        validate_generic_param_domain(param, checks)?;
                         if let Some(radix_types::SemanticGenericParamDefault::Typus(ty)) =
                             param.default
                         {
@@ -3642,6 +3673,7 @@ pub(crate) fn validate_referential_integrity(
                         for param in &method.sig.type_params {
                             checks.check_symbol(param.name)?;
                             validate_generic_param_constraint(&param.constraint, checks)?;
+                            validate_generic_param_domain(param, checks)?;
                             if let Some(radix_types::SemanticGenericParamDefault::Typus(ty)) =
                                 param.default
                             {

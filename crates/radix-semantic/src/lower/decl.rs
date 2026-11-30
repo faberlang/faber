@@ -41,7 +41,8 @@ use radix_hir::{
     HirFunction, HirImport, HirImportItem, HirInterface, HirInterfaceMethod, HirItem, HirItemKind,
     HirLocal, HirMethod, HirOwnerRef, HirParam, HirParamMode, HirReceiver, HirSchema,
     HirSchemaColumn, HirStatement, HirStatementKind, HirStruct, HirTriviaOwnerKind, HirTypeAlias,
-    HirTypeParam, HirTypeParamConstraint, HirTypeSlot, HirVariant, HirVariantField,
+    HirTypeParam, HirTypeParamConstraint, HirTypeParamDomain, HirTypeSlot, HirVariant,
+    HirVariantField,
     visit::{HirVisitor, walk_expr, walk_stmt},
 };
 use radix_lexer::{Span, Symbol};
@@ -178,48 +179,33 @@ impl Lowerer<'_> {
         params
             .iter()
             .map(|param| {
-                // A scoped policy domain (`via P ∈ MyEnum` / `via P ∈ [a, b]`)
-                // is parsed and carried by the syntax tree, but its member
-                // resolution and admission checks are not lowered yet. Refuse
-                // it by name instead of silently letting the parameter widen
-                // to every policy word.
-                if let Some(domain) = &param.domain {
-                    if let radix_syntax::TypeParamDomain::Members(members) = domain {
-                        for (index, member) in members.iter().enumerate() {
-                            if members[..index]
-                                .iter()
-                                .any(|earlier| earlier.name == member.name)
-                            {
-                                self.push_error(
-                                    crate::SemanticErrorKind::OperandTypesInvalid,
-                                    vec![DiagnosticArg::new(
-                                        "issue",
-                                        "policy_domain_duplicate_member",
-                                    )],
-                                    member.span,
-                                );
-                            }
-                        }
-                        if let Some(radix_syntax::GenericParamDefault::Via(default, _)) =
-                            &param.default
-                        {
-                            if !members.iter().any(|member| member.name == default.name) {
-                                self.push_error(
-                                    crate::SemanticErrorKind::OperandTypesInvalid,
-                                    vec![DiagnosticArg::new("issue", "policy_arg_outside_domain")],
-                                    default.span,
-                                );
-                            }
-                        }
-                    }
-                    self.current_span = match domain {
-                        radix_syntax::TypeParamDomain::Named(ident) => ident.span,
-                        radix_syntax::TypeParamDomain::Members(members) => {
-                            members.first().map_or(param.span, |first| first.span)
-                        }
-                    };
-                    self.error("generic_policy_domain_unsupported");
+                // Resolve a scoped policy domain (`via P ∈ MyEnum` /
+                // `via P ∈ [a, b]`) to bare member spellings. The shared
+                // helper also reports duplicate list members and a default
+                // outside the resolved domain.
+                let mut domain_errors = Vec::new();
+                let resolved_domain = param.domain.as_ref().and_then(|written| {
+                    super::policy_domain::resolve_policy_domain(
+                        written,
+                        param.default.as_ref(),
+                        self.resolver,
+                        &mut domain_errors,
+                    )
+                });
+                for error in domain_errors {
+                    self.push_error(error.kind, error.args, error.span);
                 }
+                let domain = param.domain.as_ref().and_then(|written| {
+                    resolved_domain.as_ref().map(|domain| match written {
+                        radix_syntax::TypeParamDomain::Named(ident) => HirTypeParamDomain::Named {
+                            enum_name: ident.name,
+                            members: domain.members.clone(),
+                        },
+                        radix_syntax::TypeParamDomain::Members(_) => {
+                            HirTypeParamDomain::Members(domain.members.clone())
+                        }
+                    })
+                });
                 HirTypeParam {
                     def_id: self.next_def_id(),
                     kind: param.kind,
@@ -256,6 +242,7 @@ impl Lowerer<'_> {
                             radix_types::SemanticGenericParamDefault::Via(member.name)
                         }
                     }),
+                    domain,
                 }
             })
             .collect()

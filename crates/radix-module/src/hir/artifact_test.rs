@@ -1433,6 +1433,7 @@ fn serialize_load_roundtrip_ok() {
         kind: radix_hir::HirItemKind::Function(Box::new(radix_hir::HirFunction {
             name: radix_lexer::Symbol(0),
             type_params: vec![radix_hir::HirTypeParam {
+                domain: None,
                 def_id: radix_types::DefId(radix_types::USER_DEF_ID_BASE + 1),
                 name: radix_lexer::Symbol(1),
                 kind: radix_syntax::GenericParamKind::Typus,

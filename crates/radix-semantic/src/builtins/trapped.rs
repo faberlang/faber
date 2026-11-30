@@ -195,6 +195,7 @@ pub fn inject_hir_item(
     let error_param = interner.intern(ERROR_PARAM);
     let type_params: Vec<_> = [result_param, error_param]
         .map(|name| HirTypeParam {
+            domain: None,
             def_id: resolver.fresh_def_id(),
             kind: radix_syntax::GenericParamKind::Typus,
             name,

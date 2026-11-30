@@ -136,6 +136,7 @@ pub fn inject_hir_item(
         kind: HirItemKind::Struct(HirStruct {
             name: interner.intern(ERRATUM_NAME),
             type_params: vec![HirTypeParam {
+                domain: None,
                 def_id: resolver.fresh_def_id(),
                 kind: radix_syntax::GenericParamKind::Typus,
                 name: payload_param,

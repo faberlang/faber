@@ -51,6 +51,7 @@ fn emit_float_param_program(surface: &impl KeywordSurface) -> String {
     let function = HirFunction {
         name: interner.intern("f"),
         type_params: vec![HirTypeParam {
+            domain: None,
             def_id: DefId(USER_DEF_ID_BASE + 1),
             kind: GenericParamKind::Typus,
             name,

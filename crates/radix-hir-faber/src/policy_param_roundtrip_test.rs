@@ -2,7 +2,7 @@
 
 use crate::FaberCodegen;
 use crate::surface::{KeywordSurface, TypeBindingKind};
-use radix_hir::HirItemKind;
+use radix_hir::{HirItemKind, HirTypeParamDomain};
 use radix_lexer::{KeywordPack, TokenKind, lex_with_locale_pack};
 use radix_parser::parse;
 use radix_semantic::PassConfig;
@@ -32,6 +32,7 @@ impl KeywordPack for PolicyParamLocale {
             "main" => Some("incipit"),
             "let" => Some("sit"),
             "via" => Some("via"),
+            "enum" => Some("ordo"),
             _ => None,
         }
     }
@@ -63,6 +64,7 @@ impl KeywordSurface for PolicyParamLocale {
             (true, TokenKind::Redde) => "return",
             (true, TokenKind::Incipit) => "main",
             (true, TokenKind::Sit) => "let",
+            (true, TokenKind::Ordo) => "enum",
             (false, TokenKind::Functio) => "functio",
             (false, TokenKind::Redde) => "redde",
             (false, TokenKind::Incipit) => "incipit",
@@ -195,4 +197,80 @@ incipit {
         "functio tag<via V>",
         "wrap<via maxima>(7)",
     );
+}
+
+#[test]
+fn roundtrips_anonymous_policy_domain_and_default() {
+    assert_roundtrip(
+        r"fn tag<via V ∈ [par, impar] = par>(int x) → int {
+    return x
+}
+
+main {
+    let int y ← tag<via impar>(7)
+}",
+        PolicyParamLocale { english: true },
+        "fn tag<via V ∈ [par, impar] = par>",
+        "tag<via impar>(7)",
+    );
+}
+
+#[test]
+fn roundtrips_named_policy_domain() {
+    let locale = PolicyParamLocale { english: true };
+    let source = r"enum Strategy {
+    first,
+    second
+}
+
+fn tag<via V ∈ Strategy = first>(int x) → int {
+    return x
+}";
+    let mut parsed = parse(lex_with_locale_pack(source, &locale));
+    assert!(parsed.success(), "parse errors: {:?}", parsed.errors);
+    let program = parsed.program.take().expect("parsed program");
+    let mut interner = parsed.interner;
+    let mut config = PassConfig::base();
+    config.locale_pack = Some(
+        radix_semantic::locale::LocalePack::from_toml_path(
+            radix_semantic::locale::workspace_locale_pack_path("en"),
+        )
+        .expect("load en pack"),
+    );
+    let analysis = radix_semantic::analyze(&program, &config, &mut interner);
+    assert!(
+        analysis.success(),
+        "analysis diagnostics: {:?}",
+        analysis.diagnostics
+    );
+    let hir = analysis.hir.as_ref().expect("analyzed HIR");
+    let function = hir
+        .items
+        .iter()
+        .find_map(|item| match &item.kind {
+            HirItemKind::Function(function) => Some(function),
+            _ => None,
+        })
+        .expect("function item");
+    let HirTypeParamDomain::Named { members, .. } = function.type_params[0]
+        .domain
+        .as_ref()
+        .expect("named domain")
+    else {
+        panic!("expected a named domain");
+    };
+    assert_eq!(
+        members
+            .iter()
+            .map(|member| interner.resolve(*member).to_owned())
+            .collect::<Vec<_>>(),
+        vec!["first".to_owned(), "second".to_owned()]
+    );
+
+    let emitted = FaberCodegen::new(&analysis.types, &interner)
+        .generate(hir, &analysis.presentation, &locale)
+        .expect("named domain re-emits")
+        .code;
+    assert!(emitted.contains("∈ Strategy = first"), "{emitted}");
+    assert!(parse(lex_with_locale_pack(&emitted, &locale)).success());
 }
