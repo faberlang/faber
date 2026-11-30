@@ -5,8 +5,8 @@
 //! `reple`, flatten, iteration, float-family elementwise arithmetic and rank-two matmul,
 //! integer-element arithmetic under the store-time range rule, unary float math and integer
 //! absolute value, elementwise extrema, materialized rank-two transpose and materialize, and
-//! the whole-tensor reductions `summa` (exact float and checked integer), `mean`, and `norm`
-//! use that carrier; extrema, `forma`, slices, axis reductions, and other tensor methods
+//! the whole-tensor reductions `summa` (exact float and checked integer), `mean`, `norm`, and float extrema
+//! use that carrier; integer extrema, `forma`, slices, axis reductions, and other tensor methods
 //! remain named refusals.
 
 use crate::Emitter;
@@ -1082,9 +1082,8 @@ impl Emitter<'_> {
 
     /// Lower the catalogued count, shape, `accipe`, `ponde`, `reple`, flatten, and rank-two transpose methods.
     /// Elementwise float math and integer absolute value are supported; the whole-tensor
-    /// reductions `summa`, `mean`, and `norm` lower through per-family helpers.
-    /// Materialize copies the dense carrier into independent storage. Extrema and other
-    /// unsupported methods retain refusals.
+    /// reductions `summa`, `mean`, `norm`, and float extrema lower through per-family helpers.
+    /// Materialize copies the dense carrier into independent storage; unsupported methods refuse.
     pub(crate) fn tensor_method(
         &mut self,
         receiver: &HirExpression,
@@ -1364,10 +1363,34 @@ impl Emitter<'_> {
                 )
                 .with_effect(tensor.effect))
             }
-            // The scalar carrier cannot represent the runner's nil for an empty tensor.
             IntrinsicMirKind::Collection(
-                MirCollectionOp::TensorMax | MirCollectionOp::TensorMin,
-            ) if args.is_empty() => Err(not_yet("whole-tensor extrema without an absence carrier")),
+                op @ (MirCollectionOp::TensorMax | MirCollectionOp::TensorMin),
+            ) if args.is_empty() => {
+                if !matches!(elem, TensorElem::Float | TensorElem::Float32) {
+                    return Err(not_yet(
+                        "whole-tensor extrema outside the float element families",
+                    ));
+                }
+                let direction = if matches!(op, MirCollectionOp::TensorMax) {
+                    "max"
+                } else {
+                    "min"
+                };
+                self.support
+                    .need(Helper::TensorExtremum(elem.family(), direction));
+                let release = u8::from(is_fresh_tensor(receiver, self.names, self.types));
+                let call = format!(
+                    "faber_tensor_{}_{direction}({}, {release}u)",
+                    elem.marker(),
+                    tensor.text
+                );
+                let (text, class) = if matches!(elem, TensorElem::Float32) {
+                    (format!("(float){call}"), Value::Float32)
+                } else {
+                    (call, Value::Float)
+                };
+                Ok(Operand::new(text, class).with_effect(tensor.effect))
+            }
             // The norm squares into binary64 and takes one square root; integer
             // elements truncate the result in-expression, as the runner does.
             IntrinsicMirKind::Collection(MirCollectionOp::TensorNorm) if args.is_empty() => {

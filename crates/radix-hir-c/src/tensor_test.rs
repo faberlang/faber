@@ -1383,15 +1383,15 @@ fn whole_tensor_mean_divides_binary64_cells_and_yields_nan_when_empty() {
 }
 
 #[test]
-fn whole_tensor_extrema_refuse_without_an_absence_carrier() {
+fn whole_tensor_integer_extrema_remain_named_refusals() {
     for method in ["max", "min"] {
         for size in [0, 3] {
             let body = format!(
-                "main {{\n    let tensor<f32, [{size}]> t ← empty\n    print t.{method}()\n}}"
+                "main {{\n    let tensor<int, [{size}]> t ← empty\n    print t.{method}()\n}}"
             );
             let issue = rejected_construct("tensor_extrema.fab", &body);
             assert!(
-                issue.contains("whole-tensor extrema without an absence carrier"),
+                issue.contains("whole-tensor extrema outside the float element families"),
                 "{issue}"
             );
         }
@@ -1537,4 +1537,32 @@ fn whole_tensor_binderless_extrema_refuse_filters() {
     let body = "main {\n    let tensor<f32, [3]> values ← [1.0, 4.0, 2.0] ↦ tensor<f32, [3]>\n    print reduce via max from values at [i] let x if x ≻ 1.0 { return x } coalesce 0.0\n}";
     let issue = rejected_construct("filtered_extrema.fab", body);
     assert!(issue.contains("filtered reduction"), "{issue}");
+}
+
+#[test]
+fn whole_tensor_method_extrema_values_and_effects() {
+    let body = "fn values() → tensor<f64, [3]> {\n    print 42\n    let f64 nan ← 0.0 / 0.0\n    return [nan, 3.0, -2.0] ↦ tensor<f64, [3]>\n}\nmain {\n    let tensor<f32, [2]> t ← [0.1, 0.2] ↦ tensor<f32, [2]>\n    print t.max()\n    print t.min()\n    print values().max()\n    print values().min()\n    let f64 nan ← 0.0 / 0.0\n    let tensor<f64, [2]> n ← [nan, nan] ↦ tensor<f64, [2]>\n    print n.max()\n    print n.min()\n}";
+    assert_eq!(
+        crate::test_support::run_c(body),
+        "0.2\n0.1\n42\n3.0\n42\n-2.0\nNaN\nNaN\n"
+    );
+}
+
+#[test]
+fn whole_tensor_method_extrema_empty_trap() {
+    for method in ["max", "min"] {
+        let body =
+            format!("main {{\n    let tensor<f32, [0]> t ← empty\n    print t.{method}()\n}}");
+        let stderr = run_c_failure(&body);
+        assert!(
+            stderr.contains(&format!("tensor {method} of an empty tensor")),
+            "{stderr}"
+        );
+    }
+}
+
+#[test]
+fn matrix_length_evaluates_receiver_once() {
+    let body = "fn make() → matrix<f32, [2, 2]> {\n    print 42\n    return [[1.0, 2.0], [3.0, 4.0]] ↦ matrix<f32, [2, 2]>\n}\nmain {\n    print make().length()\n}";
+    assert_eq!(crate::test_support::run_c(body), "42\n4\n");
 }

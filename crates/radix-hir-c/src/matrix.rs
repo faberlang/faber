@@ -412,6 +412,7 @@ impl Emitter<'_> {
         }
     }
 
+    /// Lower supported matrix methods, including the fixed element count.
     pub(crate) fn matrix_method(
         &mut self,
         expr: &HirExpression,
@@ -443,6 +444,14 @@ impl Emitter<'_> {
         matrix.effect = false;
         self.matrices.insert((element, rows, columns));
         match (name, args) {
+            ("longitudo" | "length", []) => Ok(Operand::new(
+                wrap(
+                    &receiver_prelude,
+                    &format!("((int64_t){rows} * (int64_t){columns})"),
+                ),
+                Value::Int,
+            )
+            .with_effect(effect)),
             ("transpose", []) => {
                 let (out_element, out_rows, out_columns) =
                     matrix_result_layout(self.types, expr.ty)?;
