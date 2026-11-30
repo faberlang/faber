@@ -69,11 +69,20 @@ fn tagged_classes_map_to_their_statuses() {
     for (class, status) in [
         (CLASS_UNAVAILABLE, UNAVAILABLE),
         (CLASS_SOFTWARE, SOFTWARE),
+        (CLASS_INTERNAL, SOFTWARE),
         (CLASS_CANT_CREATE, CANT_CREATE),
     ] {
         let diag = error(DiagnosticPhase::Tool).with_arg(CLASS_ARG, class);
         assert_eq!(status_for_diagnostic(&diag), status, "{class}");
     }
+}
+
+#[test]
+fn an_internal_refusal_is_a_software_failure_not_unavailable() {
+    let internal = error(DiagnosticPhase::Tool).with_arg(CLASS_ARG, CLASS_INTERNAL);
+    assert_eq!(status_for_diagnostic(&internal), SOFTWARE);
+    let unavailable = error(DiagnosticPhase::Tool).with_arg(CLASS_ARG, CLASS_UNAVAILABLE);
+    assert_eq!(status_for_diagnostic(&unavailable), UNAVAILABLE);
 }
 
 #[test]

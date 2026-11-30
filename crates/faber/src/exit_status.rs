@@ -14,7 +14,7 @@
 //! | 65 | `DATA_ERROR` | the source has error diagnostics |
 //! | 66 | `NO_INPUT` | an input file or path is missing or unreadable, or stdin cannot be read |
 //! | 69 | `UNAVAILABLE` | a feature, runner or target this binary was not built with |
-//! | 70 | `SOFTWARE` | an internal serialization or render failure |
+//! | 70 | `SOFTWARE` | an internal serialization, render or consistency failure |
 //! | 73 | `CANT_CREATE` | an output file or directory cannot be written |
 //! | 78 | `CONFIG` | a bad `faber.toml` manifest key, or a locale pack that fails to load |
 //!
@@ -85,6 +85,10 @@ pub const CLASS_UNAVAILABLE: &str = "unavailable";
 
 /// [`CLASS_ARG`] value for an internal serialization or render failure.
 pub const CLASS_SOFTWARE: &str = "software";
+
+/// [`CLASS_ARG`] value for an internal consistency failure, such as a KIR refusal that reports
+/// the compiler reached an inconsistent state rather than an unsupported operation.
+pub const CLASS_INTERNAL: &str = "internal";
 
 /// Build a `PKG001` diagnostic for a bad manifest key or a locale pack that fails to load.
 ///
@@ -182,6 +186,7 @@ fn classify(diag: &Diagnostic, back_end_is_source: bool) -> i32 {
         Some(CLASS_CANT_CREATE) => return CANT_CREATE,
         Some(CLASS_UNAVAILABLE) => return UNAVAILABLE,
         Some(CLASS_SOFTWARE) => return SOFTWARE,
+        Some(CLASS_INTERNAL) => return SOFTWARE,
         _ => {}
     }
     if diag
