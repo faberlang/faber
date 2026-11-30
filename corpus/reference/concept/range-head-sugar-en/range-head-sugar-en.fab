@@ -259,6 +259,20 @@ main {
     print reduce via sum from 0 ‥ -3
     print reduce via sum inclusive 4 step 2
 
+    print "empty reduction body identities"
+    print reduce via product inclusive negative_bound let k {
+        return k + 1
+    }
+    print reduce via count exclusive negative_bound let k {
+        return k ≻ 0
+    }
+    print reduce via max exclusive negative_bound let k {
+        return k + 1
+    }
+    print reduce via min inclusive negative_bound let k {
+        return k + 1
+    }
+
     print "dynamic reduction bodies"
     print reduce via sum exclusive zero_bound let k {
         return k + 1
@@ -370,6 +384,11 @@ none
 2
 -3
 6
+empty reduction body identities
+1
+0
+none
+none
 dynamic reduction bodies
 0
 1
