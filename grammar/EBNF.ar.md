@@ -3010,8 +3010,10 @@ only the parts that make sense: `[fill][align][sign][0][width][.precision][kind]
   `42.00` and integers/floats line up in one column); width (`"5"` →
   `   42`, right-aligned by default); `0` zero-pad (`"05"` → `00042`); `<`
   `>` `^` align, with an optional fill character before the align (`"*^7"` →
-  `**42***`); `+` always shows the sign; kinds `x` `b` `o` (hex, binary,
-  octal) and `e` (scientific); combinable (`"08x"`).
+  `**42***`); `+` always shows the sign; integer kinds `d` (decimal), `x`/`X`
+  (lower/uppercase hexadecimal), `b` (binary), and `o` (octal); `e` is
+  scientific for numbers. Parts are combinable (`"08x"`). Radix kinds including `d` reject
+  precision and format negative values as a sign followed by the magnitude.
 - **`textus`:** fill, align, width, and `.N` — **truncate to N characters**
   (`littera`), following C `%.3s` / Python `{:.3}` / Rust `{:.3}`
   (`"Aurelia" ¶ ".3"` = `Aur`). `.N` is precision on numbers, maximum length

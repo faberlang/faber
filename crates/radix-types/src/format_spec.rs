@@ -35,6 +35,10 @@ pub enum FormatAlign {
 /// Presentation kind for numbers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FormatKind {
+    /// `d` decimal.
+    Decimal,
+    /// `X` uppercase hexadecimal.
+    UpperHex,
     /// `x` lowercase hexadecimal.
     Hex,
     /// `b` binary.
@@ -50,7 +54,8 @@ impl FormatKind {
     #[must_use]
     pub fn radix(self) -> Option<u32> {
         match self {
-            Self::Hex => Some(16),
+            Self::Decimal => Some(10),
+            Self::Hex | Self::UpperHex => Some(16),
             Self::Binary => Some(2),
             Self::Octal => Some(8),
             Self::Scientific => None,
@@ -256,6 +261,8 @@ pub fn parse_format_spec(text: &str) -> Result<FormatSpec, FormatSpecError> {
         spec.precision = Some(digits(&chars, &mut at)?.ok_or(FormatSpecError::Malformed)?);
     }
     spec.kind = match chars.get(at) {
+        Some('d') => Some(FormatKind::Decimal),
+        Some('X') => Some(FormatKind::UpperHex),
         Some('x') => Some(FormatKind::Hex),
         Some('b') => Some(FormatKind::Binary),
         Some('o') => Some(FormatKind::Octal),
@@ -428,6 +435,8 @@ fn sign_of(negative: bool, plus: bool) -> &'static str {
 pub fn render_integer(value: i128, spec: &LayoutSpec) -> String {
     let magnitude = value.unsigned_abs();
     let body = match spec.kind {
+        Some(FormatKind::Decimal) => magnitude.to_string(),
+        Some(FormatKind::UpperHex) => format!("{magnitude:X}"),
         Some(FormatKind::Hex) => format!("{magnitude:x}"),
         Some(FormatKind::Binary) => format!("{magnitude:b}"),
         Some(FormatKind::Octal) => format!("{magnitude:o}"),
@@ -461,6 +470,8 @@ pub fn render_integer(value: i128, spec: &LayoutSpec) -> String {
 pub fn render_magnus(value: &Magnus, spec: &LayoutSpec) -> String {
     let magnitude = value.abs();
     let body = match spec.kind {
+        Some(FormatKind::Decimal) => magnitude.to_string_radix(Radix::Dec),
+        Some(FormatKind::UpperHex) => magnitude.to_string_radix(Radix::Hex).to_ascii_uppercase(),
         Some(FormatKind::Hex) => magnitude.to_string_radix(Radix::Hex),
         Some(FormatKind::Binary) => magnitude.to_string_radix(Radix::Bin),
         Some(FormatKind::Octal) => magnitude.to_string_radix(Radix::Oct),

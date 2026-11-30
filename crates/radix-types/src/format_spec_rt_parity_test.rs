@@ -46,7 +46,7 @@ fn validated_reference_matches_rust_and_clif_renderers_for_existing_bases() {
         }
     }
 
-    for kind in [' ', 'x', 'b', 'o'] {
+    for kind in [' ', 'd', 'x', 'X', 'b', 'o'] {
         for prefix in ["", "07", "+08", "*<9", "·^10", ">5"] {
             let text = if kind == ' ' {
                 prefix.to_owned()

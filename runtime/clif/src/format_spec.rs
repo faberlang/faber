@@ -5,8 +5,7 @@
 //! on the compiler crates, as `regex_program.rs` is a copy for the same
 //! reason). Validation against the subject type stays in the compiler; a spec
 //! reaching this module has already passed it. The MIR runner executes the
-//! reference renderer and the corpus golden pins the two together. The `d` and
-//! `X` runtime paths are building blocks; the compiler does not yet admit them.
+//! reference renderer and the corpus golden pins the two together.
 
 use super::magnus::{Magnus, Radix};
 
