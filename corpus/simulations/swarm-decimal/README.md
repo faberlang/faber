@@ -73,9 +73,16 @@ not a source-build verification.
 | Rust (release) | 9.6 s (9.5, 9.6, 9.9 over 3 runs) | 2026-11-30, Apple M5 Max, macOS 27.2.1 | the release binary `cargo test --locked -p radix-hir-rust swarm_decimal` emits and builds (`compile_emitted_rust_binary_release`, cargo `--release` profile), timed with `/usr/bin/time -p`; all five output sections match the goldens byte for byte. A `faber`-built receipt still uses `compare.py --faber <release faber built with --features hir-rust> --targets rust --release` |
 
 On that host the Rust release run is about 1.7x the Python reference (9.6 s against 16.4 s); the
-row is an observation, not a build gate. The STT E1 mel probe (`exempla/stt-mel-probe`) lives in
-the external gradus repo (`peer/stt-e1-mel`), not in this tree, so its Rust-target timing cannot be
-taken from here.
+row is an observation, not a build gate.
+
+The before receipt is in `corpus/acceptance/swarm-decimal/GAPS.md`: a release build of the emitted
+Rust from `33b9a051cf` (before native division and remainder) ran the 500 ticks in 10.3 s against
+17.8 s for the Python reference on 2026-10-30, on the same Apple M5 Max with a one-minute load of
+3 to 63, so that wall time is an upper bound. The 9.6 s row above is the after value on that host;
+both rows are observations, not build gates.
+
+The STT E1 mel probe (`exempla/stt-mel-probe`) lives in the external gradus repo
+(`peer/stt-e1-mel`), not in this tree, so its Rust-target timing cannot be taken from here.
 
 ## Reference tests and output
 
