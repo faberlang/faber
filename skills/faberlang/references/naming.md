@@ -147,8 +147,12 @@ To reproduce the detailed candidates on the current checkout:
 SEAM2_INVENTORY=1 cargo test --locked -p radix-hygiene --test naming_hygiene -- --nocapture --test-threads=1 > seam2-inventory.log 2>&1
 ```
 
-Records containing `SEAM2` have a tab-separated category, path (and line for a
-literal), and spelling or declaration. `literal-candidate` is counted by the
+Records containing `SEAM2` have a tab-separated category, path (and line plus
+one-based occurrence number for a literal), and spelling or declaration. The
+occurrence number distinguishes repeated copies of the same literal on one
+line, which may have different roles. Identifier records number repeated
+declarations of the same name within each file and add a fifth field with the
+matched spelling pairs or rowless stems. `literal-candidate` is counted by the
 ratchet and requires contextual classification; `literal-allowlisted-file`
 shows otherwise hidden candidates without treating the file-wide exemption as
 proof. `literal-wire-tag` highlights a same-line serde rename for review but
@@ -193,3 +197,56 @@ candidates and exemption contents need their owning phases reviewed. Follow-up
 work covers emitter dispatch, other literals and boundaries, enum/identifier
 findings, and detector coverage. Those findings must be resolved before the
 migration can be closed.
+
+The first classified slice is recorded in
+[`2026-11-30-emitter-literals.tsv`](../../../crates/radix-hygiene/audits/2026-11-30-emitter-literals.tsv).
+It covers all 571 counted occurrences in five high-volume emitter files on
+`f64d11b9f6`: 555 intrinsic-dispatch leaks, one nominal-identity leak, eight
+canonical names used in Python diagnostic output, and seven generated-runtime
+member spellings that must be treated as compatibility boundaries. The latter
+are not permission to retain raw-name dispatch elsewhere. The table identifies
+individual occurrences even when a dispatch comparison and emitted runtime
+spelling appear on the same line.
+
+The separate
+[`2026-11-30-runtime-contracts.tsv`](../../../crates/radix-hygiene/audits/2026-11-30-runtime-contracts.tsv)
+classifies 77 counted occurrences in the runtime fault and ABI tables: 23 in
+diagnostic type-name projection, 27 stable fault identities, and 27 ABI runtime
+keys. These are boundaries to preserve while improving the typed interface,
+not evidence that an entire source file should be exempt. A third table,
+[`2026-11-30-conversion-traps.tsv`](../../../crates/radix-hygiene/audits/2026-11-30-conversion-traps.tsv),
+classifies 123 conversion-path occurrences: 116 inputs to the diagnostic
+projection, one stable fault identity, and six unlocalized outputs. In the six,
+`type_word` passes the canonical `verba` or `paginae` through unchanged, so the
+trap can render those words instead of English `words` or `pages`. The scanner
+also misses the composite literal `ranged lista`, showing why these totals do
+not prove complete coverage.
+
+[`2026-11-30-dispatch-and-diagnostics.tsv`](../../../crates/radix-hygiene/audits/2026-11-30-dispatch-and-diagnostics.tsv)
+classifies 176 more occurrences: 155 intrinsic-dispatch leaks, 12 Python
+diagnostic-output leaks, eight nominal-identity leaks, and one raw annotation
+key comparison.
+
+[`2026-11-30-identity-and-loss-output.tsv`](../../../crates/radix-hygiene/audits/2026-11-30-identity-and-loss-output.tsv)
+accounts for another 165: 136 raw identity-dispatch uses and 29 diagnostic-output
+uses. The latter include source-inventory keys passed into `CODEGEN006` loss
+diagnostics and Go lift-error labels. Together the five tables account for
+1,112 of the 1,897 private counted literal candidates; the rest remain to be
+classified.
+
+[`2026-11-30-allowlisted-files.tsv`](../../../crates/radix-hygiene/audits/2026-11-30-allowlisted-files.tsv)
+classifies all 454 exact matches hidden by the six file-wide exemptions in this
+snapshot. Eleven are leaks: four raw method comparisons in `reads_list_end`,
+six missing-argument fallbacks that emit canonical Latin keywords in direct
+English diagnostics, and one `ad` statement branch whose English message
+hardcodes the canonical spelling. The other 443 are identified as catalog,
+typed type, locale, diagnostic-key, or fault-identity boundaries. This is an
+accounting of the scanner's exact matches, not evidence that those whole files
+are safe or that the scanner catches every unlocalized message.
+
+[`2026-11-30-identifier-false-positives.tsv`](../../../crates/radix-hygiene/audits/2026-11-30-identifier-false-positives.tsv)
+records 46 declaration occurrences whose *reported match* is not a violation:
+11 ordinary English `per`/`step` pairs, 22 ordinary English `non`/`not` pairs,
+and 13 uses of the universal mathematical term `signum`. A false positive for
+one matched pair does not certify every other word in that declaration. The
+two parser cases where `non` actually names the Faber token are not included.

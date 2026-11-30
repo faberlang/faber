@@ -1,0 +1,455 @@
+path	line	ordinal	literal	classification	evidence
+crates/radix-intrinsics/src/registry.rs	59	1	accipe	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	62	1	adde	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	63	1	addita	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	64	1	addita_bias	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	65	1	alterna	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	66	1	alternata	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	67	1	appende	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	68	1	applica	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	69	1	approximata	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	70	1	apud	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	71	1	argmaxima	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	72	1	argminima	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	82	1	claves	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	83	1	coetus	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	84	1	collecta	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	86	1	complementa	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	87	1	complementata	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	88	1	coniuncta	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	89	1	coniunge	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	91	1	consentit	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	92	1	continet	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	97	1	crea	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	100	1	cumulata	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	102	1	decapita	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	103	1	dele	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	104	1	densata	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	105	1	detrahe	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	106	1	dextra	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	107	1	dextrata	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	108	1	differentia	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	110	1	disiuncta	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	111	1	disiunge	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	112	1	disloco	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	113	1	divida	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	115	1	divisa	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	118	1	exhauri	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	121	1	expande	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	123	1	extende	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	124	1	filtrata	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	125	1	fini	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	126	1	finis	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	129	1	formata	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	132	1	habet	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	134	1	immerge	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	135	1	initium	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	136	1	inter	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	137	1	intersectio	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	138	1	inventa	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	139	1	inventum	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	140	1	inversa	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	141	1	inverte	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	145	1	limes	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	151	1	longitudo	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	153	1	maior	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	154	1	maiuscula	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	155	1	mappata	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	158	1	maxima	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	159	1	maxime	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	160	1	maximus	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	162	1	minima	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	163	1	minime	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	164	1	minimus	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	165	1	minor	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	166	1	minuscula	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	167	1	modula	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	168	1	modulata	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	169	1	multiplica	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	170	1	multiplicata	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	171	1	munita	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	172	1	muta	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	173	1	nega	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	174	1	negativa	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	175	1	nominatus	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	178	1	omissa	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	179	1	omnia	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	180	1	ordina	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	181	1	ordinata	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	182	1	ponde	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	183	1	pone	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	185	1	prima	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	186	1	primus	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	187	1	principium	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	188	1	quilibet	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	190	1	recide	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	191	1	reducta	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	193	1	reperta	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	194	1	reple	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	200	1	sectio	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	207	1	sinistra	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	208	1	sinistrata	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	215	1	subtracta	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	216	1	subtrahe	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	217	1	summa	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	220	1	symmetrica	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	223	1	terminus	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	226	1	ultima	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	227	1	ultimus	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	228	1	unio	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	231	1	vacua	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	232	1	valores	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	656	1	decapita	intrinsic-dispatch-leak	reads_list_end compares faber_name
+crates/radix-intrinsics/src/registry.rs	656	1	detrahe	intrinsic-dispatch-leak	reads_list_end compares faber_name
+crates/radix-intrinsics/src/registry.rs	656	1	primus	intrinsic-dispatch-leak	reads_list_end compares faber_name
+crates/radix-intrinsics/src/registry.rs	656	1	ultimus	intrinsic-dispatch-leak	reads_list_end compares faber_name
+crates/radix-intrinsics/src/registry.rs	794	1	crea	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	905	1	accipe	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	906	1	addita	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	907	1	appende	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	910	1	immerge	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	915	1	apud	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	919	1	argmaxima	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	920	1	argminima	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	921	1	continet	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	924	1	cumulata	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	930	1	decapita	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	933	1	filtrata	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	943	1	reperta	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	953	1	extende	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	959	1	inversa	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	960	1	inverte	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	961	1	longitudo	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	962	1	maximus	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	963	1	minimus	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	966	1	mappata	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	976	1	omissa	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	980	1	omnia	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	986	1	ordina	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	989	1	ordina	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	995	1	ordinata	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	998	1	ordinata	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1008	1	prima	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1010	1	primus	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1013	1	quilibet	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1021	1	reducta	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1027	1	detrahe	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1034	1	sectio	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1050	1	sectio	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1057	1	summa	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1062	1	ultima	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1064	1	ultimus	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1065	1	vacua	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1067	1	accipe	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1072	1	apud	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1074	1	claves	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1075	1	dele	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1076	1	habet	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1077	1	longitudo	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1080	1	pone	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1086	1	vacua	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1087	1	valores	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1089	1	adde	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1090	1	immerge	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1091	1	dele	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1092	1	differentia	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1095	1	filtrata	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1101	1	habet	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1102	1	intersectio	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1103	1	longitudo	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1106	1	mappata	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1114	1	symmetrica	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1115	1	unio	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1116	1	vacua	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1128	1	accipe	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1133	1	apud	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1135	1	continet	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1138	1	finis	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1139	1	initium	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1140	1	longitudo	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1141	1	maiuscula	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1142	1	minuscula	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1143	1	munita	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1144	1	muta	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1145	1	recide	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1148	1	sectio	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1154	1	vacua	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1156	1	appende	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1157	1	decapita	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1158	1	longitudo	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1160	1	appende	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1161	1	detrahe	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1162	1	longitudo	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1167	1	addita	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1175	1	adde	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1183	1	alterna	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1191	1	alternata	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1197	1	complementa	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1200	1	complementata	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1208	1	coniuncta	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1216	1	coniunge	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1224	1	disiuncta	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1232	1	disiunge	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1242	1	dextra	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1253	1	dextrata	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1264	1	divida	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1275	1	divisa	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1284	1	maior	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1292	1	maxime	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1298	1	maximus	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1301	1	minime	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1307	1	minimus	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1310	1	minor	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1320	1	modula	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1331	1	modulata	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1340	1	multiplica	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1348	1	multiplicata	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1354	1	nega	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1355	1	negativa	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1372	1	sinistra	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1383	1	sinistrata	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1392	1	subtrahe	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1400	1	subtracta	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1409	1	approximata	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1485	1	accipe	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1486	1	densata	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1487	1	longitudo	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1492	1	ponde	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1501	1	longitudo	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1520	1	accipe	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1529	1	addita	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1540	1	addita_bias	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1548	1	subtracta	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1556	1	multiplicata	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1564	1	divisa	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1572	1	nega	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1586	1	maximus	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1587	1	minimus	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1588	1	summa	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1592	1	maxima	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1593	1	minima	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1601	1	ponde	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1608	1	reple	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1611	1	formata	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1853	1	sectio	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1864	1	sectio	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1877	1	expande	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1885	1	disloco	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1893	1	limes	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1911	1	addita	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1919	1	subtracta	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1927	1	multiplicata	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1935	1	divisa	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1957	1	applica	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1965	1	inversa	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1972	1	maximus	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1980	1	minimus	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1987	1	longitudo	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	1993	1	accipe	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	2004	1	apud	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	2016	1	ponde	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	2053	1	addita	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	2061	1	subtracta	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	2069	1	multiplicata	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	2077	1	divisa	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	2103	1	maximus	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	2111	1	minimus	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	2118	1	longitudo	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	2129	1	crea	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	2158	1	continet	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	2161	1	inter	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	2175	1	longitudo	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	2179	1	consentit	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	2180	1	inventa	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	2181	1	collecta	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	2185	1	muta	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	2187	1	inventum	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	2188	1	principium	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	2189	1	terminus	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	2190	1	coetus	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	2191	1	nominatus	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	2280	1	fini	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	2284	1	accipe	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	2292	1	exhauri	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	2296	1	fini	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	2308	1	sermo	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	2309	1	meus	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	2319	1	sermo	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-intrinsics/src/registry.rs	2320	1	tuus	intrinsic-catalog-boundary	IntrinsicId mapping or static signature row
+crates/radix-semantic/src/builtins/faults.rs	71	1	ConversioFault	stable-fault-identity	built-in fault family name
+crates/radix-semantic/src/builtins/faults.rs	75	1	ArithmeticaFault	stable-fault-identity	built-in fault family name
+crates/radix-semantic/src/catalog_semantic.rs	1698	1	cede	stable-diagnostic-identity	issue or diagnostic argument key
+crates/radix-semantic/src/catalog_semantic.rs	1708	1	iace	stable-diagnostic-identity	issue or diagnostic argument key
+crates/radix-semantic/src/catalog_semantic.rs	1716	1	mori	stable-diagnostic-identity	issue or diagnostic argument key
+crates/radix-semantic/src/catalog_semantic.rs	1733	1	tacet	stable-diagnostic-identity	issue or diagnostic argument key
+crates/radix-semantic/src/catalog_semantic.rs	1780	1	publica	stable-diagnostic-identity	issue or diagnostic argument key
+crates/radix-semantic/src/catalog_semantic.rs	1781	1	privata	stable-diagnostic-identity	issue or diagnostic argument key
+crates/radix-semantic/src/catalog_syntax.rs	425	1	functio	diagnostic-fallback-leak	keyword_or_latin emits canonical key when argument absent
+crates/radix-semantic/src/catalog_syntax.rs	429	1	functio	diagnostic-fallback-leak	keyword_or_latin emits canonical key when argument absent
+crates/radix-semantic/src/catalog_syntax.rs	433	1	genus	diagnostic-fallback-leak	keyword_or_latin emits canonical key when argument absent
+crates/radix-semantic/src/catalog_syntax.rs	437	1	genus	diagnostic-fallback-leak	keyword_or_latin emits canonical key when argument absent
+crates/radix-semantic/src/catalog_syntax.rs	444	1	ergo	diagnostic-argument-key	quote_arg lookup key
+crates/radix-semantic/src/catalog_syntax.rs	453	1	casu	diagnostic-argument-key	quote_arg lookup key
+crates/radix-semantic/src/catalog_syntax.rs	454	1	ceterum	diagnostic-argument-key	quote_arg lookup key
+crates/radix-semantic/src/catalog_syntax.rs	498	1	functio	diagnostic-fallback-leak	keyword_or_latin emits canonical key when argument absent
+crates/radix-semantic/src/catalog_syntax.rs	506	1	genus	diagnostic-fallback-leak	keyword_or_latin emits canonical key when argument absent
+crates/radix-semantic/src/catalog_syntax.rs	510	1	genus	diagnostic-argument-key	quote_arg lookup key
+crates/radix-semantic/src/catalog_syntax.rs	517	1	ergo	diagnostic-argument-key	quote_arg lookup key
+crates/radix-semantic/src/catalog_syntax.rs	530	1	casu	diagnostic-argument-key	quote_arg lookup key
+crates/radix-semantic/src/catalog_syntax.rs	531	1	ceterum	diagnostic-argument-key	quote_arg lookup key
+crates/radix-semantic/src/catalog_syntax.rs	572	1	ad	diagnostic-output-leak	invalid_statement_message hardcodes ad
+crates/radix-semantic/src/catalog_syntax.rs	759	1	lege	diagnostic-argument-key	quote_arg lookup key
+crates/radix-semantic/src/catalog_syntax.rs	760	1	lineam	diagnostic-argument-key	quote_arg lookup key
+crates/radix-semantic/src/catalog_syntax.rs	764	1	fixum	diagnostic-argument-key	quote_arg lookup key
+crates/radix-semantic/src/catalog_syntax.rs	765	1	varia	diagnostic-argument-key	quote_arg lookup key
+crates/radix-semantic/src/catalog_syntax.rs	769	1	functio	diagnostic-argument-key	quote_arg lookup key
+crates/radix-semantic/src/catalog_syntax.rs	775	1	praepara	diagnostic-argument-key	quote_arg lookup key
+crates/radix-semantic/src/catalog_syntax.rs	776	1	praeparabit	diagnostic-argument-key	quote_arg lookup key
+crates/radix-semantic/src/catalog_syntax.rs	777	1	postpara	diagnostic-argument-key	quote_arg lookup key
+crates/radix-semantic/src/catalog_syntax.rs	778	1	postparabit	diagnostic-argument-key	quote_arg lookup key
+crates/radix-semantic/src/catalog_syntax.rs	784	1	scribe	diagnostic-argument-key	quote_arg lookup key
+crates/radix-semantic/src/catalog_syntax.rs	785	1	vide	diagnostic-argument-key	quote_arg lookup key
+crates/radix-semantic/src/catalog_syntax.rs	786	1	mone	diagnostic-argument-key	quote_arg lookup key
+crates/radix-semantic/src/catalog_syntax.rs	787	1	nota	diagnostic-argument-key	quote_arg lookup key
+crates/radix-semantic/src/catalog_syntax.rs	793	1	incipit	diagnostic-argument-key	quote_arg lookup key
+crates/radix-semantic/src/catalog_syntax.rs	913	1	proba	diagnostic-argument-key	quote_arg lookup key
+crates/radix-semantic/src/catalog_syntax.rs	914	1	probandum	diagnostic-argument-key	quote_arg lookup key
+crates/radix-semantic/src/locale.rs	949	1	ante	locale-projection	locale pack and canonical identity mapping
+crates/radix-semantic/src/locale.rs	949	1	usque	locale-projection	locale pack and canonical identity mapping
+crates/radix-semantic/src/locale.rs	1100	1	ignotum	locale-projection	locale pack and canonical identity mapping
+crates/radix-semantic/src/locale.rs	1104	1	ignotum	locale-projection	locale pack and canonical identity mapping
+crates/radix-semantic/src/locale.rs	1108	1	ignotum	locale-projection	locale pack and canonical identity mapping
+crates/radix-semantic/src/locale.rs	1109	1	signatus	locale-projection	locale pack and canonical identity mapping
+crates/radix-semantic/src/locale.rs	1110	1	insignatus	locale-projection	locale pack and canonical identity mapping
+crates/radix-semantic/src/locale.rs	1111	1	modulus	locale-projection	locale pack and canonical identity mapping
+crates/radix-semantic/src/locale.rs	1112	1	saturatus	locale-projection	locale pack and canonical identity mapping
+crates/radix-semantic/src/locale.rs	1113	1	exactus	locale-projection	locale pack and canonical identity mapping
+crates/radix-semantic/src/locale.rs	1118	1	filtrum	locale-projection	locale pack and canonical identity mapping
+crates/radix-semantic/src/locale.rs	1122	1	ratio	locale-projection	locale pack and canonical identity mapping
+crates/radix-semantic/src/locale.rs	1123	1	verba	locale-projection	locale pack and canonical identity mapping
+crates/radix-semantic/src/locale.rs	1124	1	paginae	locale-projection	locale pack and canonical identity mapping
+crates/radix-semantic/src/locale.rs	1125	1	complexus	locale-projection	locale pack and canonical identity mapping
+crates/radix-semantic/src/locale.rs	1126	1	erratum	locale-projection	locale pack and canonical identity mapping
+crates/radix-semantic/src/locale.rs	1134	1	finitus	locale-projection	locale pack and canonical identity mapping
+crates/radix-semantic/src/locale.rs	1390	1	sermo	locale-projection	locale pack and canonical identity mapping
+crates/radix-semantic/src/locale.rs	1391	1	scrinium	locale-projection	locale pack and canonical identity mapping
+crates/radix-semantic/src/locale.rs	1392	1	meus	locale-projection	locale pack and canonical identity mapping
+crates/radix-semantic/src/locale.rs	1393	1	tuus	locale-projection	locale pack and canonical identity mapping
+crates/radix-semantic/src/locale.rs	1725	1	penes	locale-projection	locale pack and canonical identity mapping
+crates/radix-semantic/src/locale.rs	1726	1	exemplum	locale-projection	locale pack and canonical identity mapping
+crates/radix-semantic/src/locale.rs	1727	1	varia	locale-projection	locale pack and canonical identity mapping
+crates/radix-semantic/src/locale.rs	1807	1	modulus	locale-projection	locale pack and canonical identity mapping
+crates/radix-semantic/src/locale.rs	1807	1	modulus_t	locale-projection	locale pack and canonical identity mapping
+crates/radix-semantic/src/locale.rs	1822	1	cursor_t	locale-projection	locale pack and canonical identity mapping
+crates/radix-semantic/src/locale.rs	1856	1	modulus	locale-projection	locale pack and canonical identity mapping
+crates/radix-semantic/src/locale.rs	1856	1	modulus_t	locale-projection	locale pack and canonical identity mapping
+crates/radix-semantic/src/locale.rs	1857	1	saturatus	locale-projection	locale pack and canonical identity mapping
+crates/radix-semantic/src/locale.rs	1857	2	saturatus	locale-projection	locale pack and canonical identity mapping
+crates/radix-semantic/src/locale.rs	1858	1	exactus	locale-projection	locale pack and canonical identity mapping
+crates/radix-semantic/src/locale.rs	1858	2	exactus	locale-projection	locale pack and canonical identity mapping
+crates/radix-semantic/src/locale.rs	1888	1	interceptum	locale-projection	locale pack and canonical identity mapping
+crates/radix-semantic/src/locale.rs	1913	1	filtrum	locale-projection	locale pack and canonical identity mapping
+crates/radix-semantic/src/locale.rs	1924	1	signatus	locale-projection	locale pack and canonical identity mapping
+crates/radix-semantic/src/locale.rs	1925	1	insignatus	locale-projection	locale pack and canonical identity mapping
+crates/radix-semantic/src/locale.rs	1926	1	ratio	locale-projection	locale pack and canonical identity mapping
+crates/radix-semantic/src/locale.rs	1927	1	verba	locale-projection	locale pack and canonical identity mapping
+crates/radix-semantic/src/locale.rs	1928	1	paginae	locale-projection	locale pack and canonical identity mapping
+crates/radix-semantic/src/locale.rs	1929	1	complexus	locale-projection	locale pack and canonical identity mapping
+crates/radix-semantic/src/locale.rs	1930	1	erratum	locale-projection	locale pack and canonical identity mapping
+crates/radix-semantic/src/locale.rs	1931	1	sermo	locale-projection	locale pack and canonical identity mapping
+crates/radix-semantic/src/locale.rs	1932	1	scrinium	locale-projection	locale pack and canonical identity mapping
+crates/radix-semantic/src/locale.rs	1933	1	meus	locale-projection	locale pack and canonical identity mapping
+crates/radix-semantic/src/locale.rs	1934	1	tuus	locale-projection	locale pack and canonical identity mapping
+crates/radix-semantic/src/locale.rs	1935	1	finitus	locale-projection	locale pack and canonical identity mapping
+crates/radix-semantic/src/locale.rs	2756	1	varia	locale-projection	locale pack and canonical identity mapping
+crates/radix-semantic/src/locale.rs	2764	1	ante	locale-projection	locale pack and canonical identity mapping
+crates/radix-semantic/src/locale.rs	2764	1	usque	locale-projection	locale pack and canonical identity mapping
+crates/radix-semantic/src/locale.rs	3452	1	modulus	locale-projection	locale pack and canonical identity mapping
+crates/radix-semantic/src/locale.rs	3455	1	saturatus	locale-projection	locale pack and canonical identity mapping
+crates/radix-semantic/src/locale.rs	3458	1	exactus	locale-projection	locale pack and canonical identity mapping
+crates/radix-semantic/src/locale.rs	3467	1	signatus	locale-projection	locale pack and canonical identity mapping
+crates/radix-semantic/src/locale.rs	3468	1	insignatus	locale-projection	locale pack and canonical identity mapping
+crates/radix-semantic/src/locale.rs	3469	1	filtrum	locale-projection	locale pack and canonical identity mapping
+crates/radix-semantic/src/locale.rs	3472	1	ratio	locale-projection	locale pack and canonical identity mapping
+crates/radix-semantic/src/locale.rs	3473	1	verba	locale-projection	locale pack and canonical identity mapping
+crates/radix-semantic/src/locale.rs	3474	1	paginae	locale-projection	locale pack and canonical identity mapping
+crates/radix-semantic/src/locale.rs	3475	1	complexus	locale-projection	locale pack and canonical identity mapping
+crates/radix-semantic/src/locale.rs	3476	1	erratum	locale-projection	locale pack and canonical identity mapping
+crates/radix-semantic/src/locale.rs	3478	1	ConversioFault	locale-projection	locale pack and canonical identity mapping
+crates/radix-semantic/src/locale.rs	3498	1	ArithmeticaFault	locale-projection	locale pack and canonical identity mapping
+crates/radix-semantic/src/locale.rs	3503	1	sermo	locale-projection	locale pack and canonical identity mapping
+crates/radix-semantic/src/locale.rs	3504	1	scrinium	locale-projection	locale pack and canonical identity mapping
+crates/radix-semantic/src/locale.rs	3505	1	meus	locale-projection	locale pack and canonical identity mapping
+crates/radix-semantic/src/locale.rs	3506	1	tuus	locale-projection	locale pack and canonical identity mapping
+crates/radix-semantic/src/locale.rs	3507	1	finitus	locale-projection	locale pack and canonical identity mapping
+crates/radix-types/src/types.rs	3195	1	clampa	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3196	1	reflexa	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3197	1	involuta	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3255	1	exactus	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3256	1	modulus	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3257	1	saturatus	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3265	1	exactus	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3266	1	modulus	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3267	1	saturatus	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3401	1	textus	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3402	1	numerus	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3403	1	fractus	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3404	1	bivalens	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3405	1	nihil	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3406	1	vacuum	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3407	1	numquam	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3408	1	ignotum	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3413	1	valor	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3414	1	instans	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3415	1	littera	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3441	1	textus	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3446	1	littera	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3451	1	numerus	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3456	1	fractus	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3461	1	bivalens	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3466	1	nihil	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3471	1	vacuum	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3476	1	numquam	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3481	1	ignotum	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3496	1	valor	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3501	1	instans	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3506	1	objectum	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3511	1	quidlibet	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3564	1	lista	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3565	1	tabula	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3566	1	tabulae	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3567	1	copia	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3568	1	promissum	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3648	1	lista	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3653	1	tabula	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3660	1	tabulae	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3665	1	copia	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3670	1	promissum	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3759	1	sparsa	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3769	1	intervallum	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3803	1	sparsa	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3805	1	intervallum	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3876	1	verba	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3877	1	paginae	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3878	1	complexus	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3879	1	iuncta	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3880	1	ratio	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3882	1	erratum	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3885	1	signatus	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3886	1	insignatus	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3887	1	scrinium	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3889	1	sermo	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3890	1	meus	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3891	1	tuus	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3904	1	verba	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3905	1	paginae	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3906	1	complexus	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3907	1	iuncta	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3908	1	ratio	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3910	1	erratum	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3913	1	signatus	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3914	1	insignatus	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3915	1	scrinium	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3917	1	sermo	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3918	1	meus	typed-type-projection	canonical type or policy mapping
+crates/radix-types/src/types.rs	3919	1	tuus	typed-type-projection	canonical type or policy mapping

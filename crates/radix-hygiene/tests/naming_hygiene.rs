@@ -165,18 +165,34 @@ fn workspace_identifiers_follow_naming_ratchets() {
                 continue;
             };
             let rel = relative_unix_path(&root, &path);
-            for name in declaration_identifiers(&radix_hygiene::scrub_rust_source(&source)) {
-                let identifier = words(&name);
-                if pair_words.iter().any(|(la, en)| {
-                    contains_sequence(&identifier, la) && contains_sequence(&identifier, en)
-                }) {
-                    println!("SEAM2\tidentifier-mixed\t{rel}\t{name}");
-                }
-                if rowless_words
+            let names = declaration_identifiers(&radix_hygiene::scrub_rust_source(&source));
+            for (ordinal, name) in numbered_identifiers(&names) {
+                let identifier = words(name);
+                let matched_pairs: Vec<_> = pairs
                     .iter()
-                    .any(|stem| contains_sequence(&identifier, stem))
-                {
-                    println!("SEAM2\tidentifier-rowless\t{rel}\t{name}");
+                    .zip(&pair_words)
+                    .filter(|(_, (la, en))| {
+                        contains_sequence(&identifier, la) && contains_sequence(&identifier, en)
+                    })
+                    .map(|((la, en), _)| format!("{la}={en}"))
+                    .collect();
+                if !matched_pairs.is_empty() {
+                    println!(
+                        "SEAM2\tidentifier-mixed\t{rel}\t{name}#{ordinal}\t{}",
+                        matched_pairs.join(",")
+                    );
+                }
+                let matched_stems: Vec<_> = ROWLESS_LATIN_STEMS
+                    .iter()
+                    .zip(&rowless_words)
+                    .filter(|(_, stem)| contains_sequence(&identifier, stem))
+                    .map(|(stem, _)| *stem)
+                    .collect();
+                if !matched_stems.is_empty() {
+                    println!(
+                        "SEAM2\tidentifier-rowless\t{rel}\t{name}#{ordinal}\t{}",
+                        matched_stems.join(",")
+                    );
                 }
             }
         }
@@ -459,6 +475,28 @@ fn seam2_inventory_distinguishes_wire_tags_from_unclassified_literals() {
 }
 
 #[test]
+fn seam2_inventory_numbers_repeated_literals_on_the_same_line() {
+    let literals = rust_string_literals("let x = (\"same\", \"same\", \"other\");");
+    assert_eq!(
+        numbered_literals(&literals),
+        vec![(1, 1, "same"), (1, 2, "same"), (1, 1, "other")]
+    );
+}
+
+#[test]
+fn seam2_inventory_numbers_repeated_declarations_within_a_file() {
+    let names = vec![
+        "PerStep".to_owned(),
+        "Other".to_owned(),
+        "PerStep".to_owned(),
+    ];
+    assert_eq!(
+        numbered_identifiers(&names),
+        vec![(1, "PerStep"), (1, "Other"), (2, "PerStep")]
+    );
+}
+
+#[test]
 fn seam2_ratchet_enforces_public_budget_as_ceiling_and_floor() {
     let public_root = Path::new("nonexistent-public-export-root");
     let public_budget = budget("mixed_language_enums_public");
@@ -513,11 +551,11 @@ fn english_zone_latin_string_literals_follow_seam2_ratchet() {
             .collect();
         if std::env::var_os("SEAM2_INVENTORY").is_some() {
             let lines: Vec<_> = source.lines().collect();
-            for (line, literal) in &literals {
+            for (line, ordinal, literal) in numbered_literals(&literals) {
                 let source_line = lines.get(line.saturating_sub(1)).copied().unwrap_or("");
                 let category =
                     literal_inventory_category(allowlist.contains(rel.as_str()), source_line);
-                println!("SEAM2\t{category}\t{rel}:{line}\t{literal}");
+                println!("SEAM2\t{category}\t{rel}:{line}#{ordinal}\t{literal}");
             }
         }
         if allowlist.contains(rel.as_str()) {
@@ -542,6 +580,30 @@ fn english_zone_latin_string_literals_follow_seam2_ratchet() {
             "replace raw Latin string literals with typed identities (KeywordId / BuiltinType / AnnotationKey / IntrinsicId) per skills/faberlang/references/naming.md. Top files: {preview:?}"
         ),
     );
+}
+
+fn numbered_literals(literals: &[(usize, String)]) -> Vec<(usize, usize, &str)> {
+    let mut occurrences: BTreeMap<(usize, &str), usize> = BTreeMap::new();
+    literals
+        .iter()
+        .map(|(line, literal)| {
+            let ordinal = occurrences.entry((*line, literal.as_str())).or_default();
+            *ordinal += 1;
+            (*line, *ordinal, literal.as_str())
+        })
+        .collect()
+}
+
+fn numbered_identifiers(names: &[String]) -> Vec<(usize, &str)> {
+    let mut occurrences: BTreeMap<&str, usize> = BTreeMap::new();
+    names
+        .iter()
+        .map(|name| {
+            let ordinal = occurrences.entry(name.as_str()).or_default();
+            *ordinal += 1;
+            (*ordinal, name.as_str())
+        })
+        .collect()
 }
 
 /// Reporting classification only: wire tags are still included in the ratchet.
