@@ -69,3 +69,158 @@ fn different_bytes_land_under_different_names() {
     assert_eq!(fs::read(&one).unwrap(), b"one");
     assert_eq!(fs::read(&two).unwrap(), b"two");
 }
+
+/// An installed library manifest that declares `build.targets` must pass the
+/// public package tool's validation, and a library method's option-chain call on
+/// a sibling-imported nominal must link and run from the library home.
+#[test]
+fn clif_package_runs_library_home_option_chain_method_with_installed_manifest() {
+    let dir = crate::package::test_support::test_temp_dir("clif-library-home-option-chain");
+    let library = dir.join("libhome").join("geolib");
+    let library_src = library.join("src");
+    fs::create_dir_all(&library_src).expect("create geolib src");
+    fs::write(
+        library.join("faber.toml"),
+        r#"
+[package]
+name = "geolib"
+version = "1.0.0"
+edition = "2026"
+
+[library]
+provider = "geolib"
+
+[paths]
+source = "src"
+
+[build]
+kind = "lib"
+targets = ["fmir"]
+"#,
+    )
+    .expect("write geolib faber.toml");
+    fs::write(
+        library_src.join("attribute.fab"),
+        r#"+++
+locale = "en"
++++
+
+@ public
+class Attribute {
+    mut string name
+    mut int count
+
+    fn scalar_count() → int {
+        return self.count
+    }
+}
+"#,
+    )
+    .expect("write attribute.fab");
+    fs::write(
+        library_src.join("data.fab"),
+        r#"+++
+locale = "en"
++++
+
+import from "geolib:attribute" attribute
+
+@ public
+class Geometry {
+    mut list<attribute.Attribute> attributes
+
+    fn attribute_scalar_count(string name) → int ∪ none {
+        let attribute.Attribute ∪ none found ← self.attributes.find(
+            (attribute.Attribute attr) → bool ∴ attr.name ≡ name
+        )
+        return found?.scalar_count()
+    }
+}
+
+@ public
+fn sample() → Geometry {
+    return Geometry {
+        attributes = [
+            attribute.Attribute { name = "width", count = 3 },
+            attribute.Attribute { name = "height", count = 7 }
+        ]
+    }
+}
+"#,
+    )
+    .expect("write data.fab");
+
+    let package = dir.join("pkg");
+    let package_src = package.join("src");
+    fs::create_dir_all(&package_src).expect("create entry package src");
+    fs::write(
+        package.join("faber.toml"),
+        r#"
+[package]
+name = "library-option-chain"
+version = "1.0.0"
+edition = "2026"
+
+[paths]
+source = "src"
+entry = "main.fab"
+
+[build]
+kind = "bin"
+"#,
+    )
+    .expect("write entry faber.toml");
+    let entry = package_src.join("main.fab");
+    fs::write(
+        &entry,
+        r#"+++
+locale = "en"
++++
+
+import from "geolib:data" data
+
+main {
+    let data.Geometry g ← data.sample()
+    print g.attribute_scalar_count("width")
+    print g.attribute_scalar_count("missing")
+}
+"#,
+    )
+    .expect("write main.fab");
+
+    let config = radix::module::driver::Config::default()
+        .with_target(radix::module::codegen::Target::MirClif)
+        .with_library_home(dir.join("libhome"));
+    let result = radix::program::emit::compile_package_clif(
+        &config,
+        &entry,
+        &crate::package::mir::faber_mir_seams(),
+    );
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .all(|diagnostic| !diagnostic.is_error()),
+        "unexpected diagnostics: {:?}",
+        result.diagnostics
+    );
+    let Some(radix::module::Output::ClifObject(object)) = result.output else {
+        panic!("expected a clif object output");
+    };
+    let binary = link_executable(&object.bytes, &dir.join("out"), "library-home-option-chain")
+        .expect("link library-home option-chain executable");
+    let run = Command::new(&binary)
+        .output()
+        .expect("run linked executable");
+    assert!(
+        run.status.success(),
+        "run failed: stdout={} stderr={}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "3\nnone\n",
+        "the hit prints 3 and the miss prints none"
+    );
+}
