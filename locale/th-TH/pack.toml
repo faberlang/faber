@@ -2915,6 +2915,22 @@ help = "เขียน `x.softmax<{via} causal>()`"
 [diagnostics.SEM011.issues.rope_policy_invalid]
 message = "นโยบายเลย์เอาต์ rope ต้องเป็น `{interleaved}` หรือ `{half}`"
 help = "เขียน `x.rope<{magnitudo} dim, {via} {interleaved}>` หรือ `x.rope<{magnitudo} dim, {via} {half}>`"
+[diagnostics.SEM011.issues.attention_policy_unknown]
+message = "นโยบาย mask ของ attention ต้องเป็น `{full}` หรือ `{causal}`"
+help = "เขียน `{via} {full}` หรือ `{via} {causal}`"
+
+[diagnostics.SEM011.issues.attention_shape_unsupported]
+message = "attention ต้องใช้ Q รูปร่าง [kv, qpk, rows, D] และ K/V รูปร่าง [kv, T, D]"
+help = "ให้จำนวนหัว KV ความยาวลำดับและมิติหัวตรงกัน"
+
+[diagnostics.SEM011.issues.attention_element_unsupported]
+message = "attention ต้องใช้องค์ประกอบ tensor และ scale ชนิด f32"
+help = "ใช้ f32 สำหรับ Q, K, V และ scale"
+
+[diagnostics.SEM011.issues.attention_cached_pending]
+message = "ยังไม่รองรับ attention แบบแคช"
+help = "ใช้ attention แบบสามอาร์กิวเมนต์"
+
 [diagnostics.SEM011.issues.softmax_policy_invalid]
 message = "นโยบายมาสก์ softmax ต้องเป็น `{full}` หรือ `{causal}`"
 help = "เขียน `x.softmax<{via} {full}>()` หรือ `x.softmax<{via} {causal}>()`"

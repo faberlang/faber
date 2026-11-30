@@ -2936,6 +2936,22 @@ help = "viết `x.softmax<{via} causal>()`"
 [diagnostics.SEM011.issues.rope_policy_invalid]
 message = "chính sách bố cục rope phải là `{interleaved}` hoặc `{half}`"
 help = "viết `x.rope<{magnitudo} dim, {via} {interleaved}>` hoặc `x.rope<{magnitudo} dim, {via} {half}>`"
+[diagnostics.SEM011.issues.attention_policy_unknown]
+message = "chính sách mặt nạ attention phải là `{full}` hoặc `{causal}`"
+help = "viết `{via} {full}` hoặc `{via} {causal}`"
+
+[diagnostics.SEM011.issues.attention_shape_unsupported]
+message = "attention cần Q hình dạng [kv, qpk, rows, D] và K/V hình dạng [kv, T, D]"
+help = "khớp số đầu KV, độ dài chuỗi và kích thước đầu"
+
+[diagnostics.SEM011.issues.attention_element_unsupported]
+message = "attention cần phần tử tensor và hệ số tỷ lệ f32"
+help = "dùng f32 cho Q, K, V và hệ số tỷ lệ"
+
+[diagnostics.SEM011.issues.attention_cached_pending]
+message = "attention có bộ nhớ đệm chưa được hỗ trợ"
+help = "dùng dạng attention ba đối số"
+
 [diagnostics.SEM011.issues.softmax_policy_invalid]
 message = "chính sách mặt nạ softmax phải là `{full}` hoặc `{causal}`"
 help = "viết `x.softmax<{via} {full}>()` hoặc `x.softmax<{via} {causal}>()`"

@@ -2915,6 +2915,22 @@ help = "`x.softmax<{via} causal>()` लिखें"
 [diagnostics.SEM011.issues.rope_policy_invalid]
 message = "rope लेआउट नीति `{interleaved}` या `{half}` होनी चाहिए"
 help = "`x.rope<{magnitudo} dim, {via} {interleaved}>` या `x.rope<{magnitudo} dim, {via} {half}>` लिखें"
+[diagnostics.SEM011.issues.attention_policy_unknown]
+message = "attention मास्क नीति `{full}` या `{causal}` होनी चाहिए"
+help = "`{via} {full}` या `{via} {causal}` लिखें"
+
+[diagnostics.SEM011.issues.attention_shape_unsupported]
+message = "attention को Q आकार [kv, qpk, rows, D] और K/V आकार [kv, T, D] चाहिए"
+help = "KV हेड, अनुक्रम लंबाई और हेड आयाम मिलाएँ"
+
+[diagnostics.SEM011.issues.attention_element_unsupported]
+message = "attention को f32 टेंसर तत्व और f32 स्केल चाहिए"
+help = "Q, K, V और स्केल के लिए f32 प्रयोग करें"
+
+[diagnostics.SEM011.issues.attention_cached_pending]
+message = "कैश किया हुआ attention अभी समर्थित नहीं है"
+help = "तीन तर्क वाला attention प्रयोग करें"
+
 [diagnostics.SEM011.issues.softmax_policy_invalid]
 message = "softmax मास्क नीति `{full}` या `{causal}` होनी चाहिए"
 help = "`x.softmax<{via} {full}>()` या `x.softmax<{via} {causal}>()` लिखें"

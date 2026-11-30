@@ -2900,6 +2900,22 @@ help = "اكتب `x.softmax<{via} causal>()`"
 [diagnostics.SEM011.issues.rope_policy_invalid]
 message = "سياسة تخطيط rope يجب أن تكون `{interleaved}` أو `{half}`"
 help = "اكتب `x.rope<{magnitudo} dim, {via} {interleaved}>` أو `x.rope<{magnitudo} dim, {via} {half}>`"
+[diagnostics.SEM011.issues.attention_policy_unknown]
+message = "يجب أن تكون سياسة قناع attention هي `{full}` أو `{causal}`"
+help = "استخدم `{via} {full}` أو `{via} {causal}`"
+
+[diagnostics.SEM011.issues.attention_shape_unsupported]
+message = "يتطلب attention الشكل Q [kv, qpk, rows, D] والشكل K/V [kv, T, D]"
+help = "طابق رؤوس KV وأطوال التسلسل وأبعاد الرأس"
+
+[diagnostics.SEM011.issues.attention_element_unsupported]
+message = "يتطلب attention عناصر موتر ومقياساً من النوع f32"
+help = "استخدم f32 للقيم Q و K و V والمقياس"
+
+[diagnostics.SEM011.issues.attention_cached_pending]
+message = "attention المخزن مؤقتاً غير مدعوم بعد"
+help = "استخدم صيغة attention ذات المعاملات الثلاثة"
+
 [diagnostics.SEM011.issues.softmax_policy_invalid]
 message = "سياسة قناع softmax يجب أن تكون `{full}` أو `{causal}`"
 help = "اكتب `x.softmax<{via} {full}>()` أو `x.softmax<{via} {causal}>()`"

@@ -2940,6 +2940,22 @@ help = "寫入 `x.softmax<{via} causal>()`"
 [diagnostics.SEM011.issues.rope_policy_invalid]
 message = "rope 佈局策略必須是 `{interleaved}` 或 `{half}`"
 help = "寫入 `x.rope<{magnitudo} dim, {via} {interleaved}>` 或 `x.rope<{magnitudo} dim, {via} {half}>`"
+[diagnostics.SEM011.issues.attention_policy_unknown]
+message = "attention 遮罩策略必須是 `{full}` 或 `{causal}`"
+help = "使用 `{via} {full}` 或 `{via} {causal}`"
+
+[diagnostics.SEM011.issues.attention_shape_unsupported]
+message = "attention 需要 Q 形狀 [kv, qpk, rows, D] 和 K/V 形狀 [kv, T, D]"
+help = "使 KV 頭數、序列長度和頭維度相符"
+
+[diagnostics.SEM011.issues.attention_element_unsupported]
+message = "attention 需要 f32 張量元素和 f32 縮放值"
+help = "對 Q、K、V 和縮放值使用 f32"
+
+[diagnostics.SEM011.issues.attention_cached_pending]
+message = "尚不支援快取 attention"
+help = "使用三個引數的 attention 形式"
+
 [diagnostics.SEM011.issues.softmax_policy_invalid]
 message = "softmax 遮罩策略必須是 `{full}` 或 `{causal}`"
 help = "寫入 `x.softmax<{via} {full}>()` 或 `x.softmax<{via} {causal}>()`"

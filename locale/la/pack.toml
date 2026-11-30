@@ -3936,6 +3936,22 @@ help = "write `x.softmax<{via} causal>()`"
 message = "rope layout policy must be `{interleaved}` or `{half}`"
 help = "write `x.rope<{magnitudo} dim, {via} {interleaved}>` or `x.rope<{magnitudo} dim, {via} {half}>`"
 
+[diagnostics.SEM011.issues.attention_policy_unknown]
+message = "attention mask policy must be `{full}` or `{causal}`"
+help = "write `q.attention<{via} {full}>(k, v, scale)` or `q.attention<{via} {causal}>(k, v, scale)`"
+
+[diagnostics.SEM011.issues.attention_shape_unsupported]
+message = "attention requires Q shape [kv, qpk, rows, D] and K/V shape [kv, T, D]"
+help = "use matching KV heads, sequence lengths, and head dimensions"
+
+[diagnostics.SEM011.issues.attention_element_unsupported]
+message = "attention requires f32 tensor elements and an f32 scale"
+help = "use f32 Q, K, V, and scale"
+
+[diagnostics.SEM011.issues.attention_cached_pending]
+message = "cached attention is not yet supported"
+help = "use the three-argument attention form"
+
 [diagnostics.SEM011.issues.softmax_policy_invalid]
 message = "softmax mask policy must be `{full}` or `{causal}`"
 help = "write `x.softmax<{via} {full}>()` or `x.softmax<{via} {causal}>()`"

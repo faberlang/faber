@@ -4252,6 +4252,28 @@ fn evm_refusal_templates_accept_the_structured_backend_facts() {
 }
 
 #[test]
+fn attention_issue_templates_render_in_all_installed_packs() {
+    for locale in ["en", "la", "ar", "hi", "vi", "th-TH", "zh-Hans", "zh-Hant"] {
+        let pack = owned_pack(locale);
+        for issue in [
+            "attention_policy_unknown",
+            "attention_shape_unsupported",
+            "attention_element_unsupported",
+            "attention_cached_pending",
+        ] {
+            assert_issue_template(&pack, "SEM011", issue);
+            let diagnostic = diagnostic_with_code("SEM011", vec![diagnostic_arg("issue", issue)]);
+            let rendered = pack
+                .render_diagnostic_text(&diagnostic)
+                .expect("attention issue template should render")
+                .expect("attention issue row should exist");
+            assert!(!rendered.message.is_empty(), "{locale}.{issue}");
+            assert!(rendered.help.is_some(), "{locale}.{issue}");
+        }
+    }
+}
+
+#[test]
 fn tensor_lockstep_shape_issue_renders_in_all_installed_packs() {
     let issue = "itera_lockstep_tensor_shape_unproven";
     let diagnostic = diagnostic_with_code("SEM010", vec![diagnostic_arg("issue", issue)]);
