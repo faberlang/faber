@@ -390,6 +390,18 @@ fn tensor_matmul_f32_accumulates_in_f64_and_rounds_once() {
     assert_eq!(element(arena, product, &[0, 0]), 1.0);
 }
 
+/// Vector products also accumulate in f64 rather than rounding each partial.
+#[test]
+fn tensor_matmul_f32_vector_accumulates_in_f64() {
+    let arena = arena();
+    let left = float_tensor(arena, 0, &[1.0e8, 1.0, -1.0e8, 1.0e8, 2.0, -1.0e8], &[2, 3]);
+    let right = float_tensor(arena, 0, &[1.0, 1.0, 1.0], &[3]);
+    // SAFETY: the arena and both tensor handles are live.
+    let product = unsafe { __faber_clif_v1_tensor_matmul(arena, left, right, 0) };
+    assert_eq!(element(arena, product, &[0]), 1.0);
+    assert_eq!(element(arena, product, &[1]), 2.0);
+}
+
 /// An exact integer product checks every partial and stores each finished cell.
 #[test]
 fn tensor_matmul_multiplies_exact_integers() {
