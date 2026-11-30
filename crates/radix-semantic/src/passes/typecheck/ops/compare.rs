@@ -301,6 +301,15 @@ impl TypeChecker<'_> {
             self.instans_join(lhs_ty, rhs_ty, lhs.span);
             return self.bool_type();
         }
+        // Cross-carrier text: `≅`/`≇` compare the character sequence across
+        // `string`, `string<size N>`, `ascii` and `ascii<size N>`; lowering
+        // widens both sides to `string` before the exact comparison.
+        if matches!(op, HirBinOp::ApproxEq | HirBinOp::ApproxNotEq)
+            && self.is_cord_text(lhs_ty)
+            && self.is_cord_text(rhs_ty)
+        {
+            return self.bool_type();
+        }
         self.check_approximate_scalar_equality(op, lhs, rhs, lhs_ty, rhs_ty);
         self.bool_type()
     }

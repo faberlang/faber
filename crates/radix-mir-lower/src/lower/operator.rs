@@ -286,6 +286,14 @@ impl FunctionBuilder<'_> {
             lhs_value = self.widen_bounded_cord_operand(lhs_value, lhs)?;
             rhs_value = self.widen_bounded_cord_operand(rhs_value, rhs)?;
         }
+        // Cross-carrier text `≅`/`≇` compares character sequences: both sides widen to `string`.
+        if matches!(op, HirBinOp::ApproxEq | HirBinOp::ApproxNotEq)
+            && self.is_cord_text_expr(lhs)
+            && self.is_cord_text_expr(rhs)
+        {
+            lhs_value = self.widen_text_argument(lhs_value, lhs)?;
+            rhs_value = self.widen_text_argument(rhs_value, rhs)?;
+        }
         let ty = self.expr_ty(expr)?;
         // Device arithmetic joins plain peers at the wider width (`u8 + i32` types
         // as `i32`), so a scalar numeric operand lifts to the result width before
@@ -333,6 +341,18 @@ impl FunctionBuilder<'_> {
             return Some(operand);
         }
         Some(self.convert_operand_to(operand, source_ty, result_payload, expr.span))
+    }
+
+    /// Whether the expression's checked type is a text or ASCII carrier, bounded or not.
+    fn is_cord_text_expr(&self, expr: &HirExpression) -> bool {
+        expr.ty.is_some_and(|ty| {
+            matches!(
+                self.normalized_type(self.types.peel_access_marker(ty).1),
+                Type::Primitive(Primitive::String | Primitive::Ascii)
+                    | Type::BoundedString { .. }
+                    | Type::BoundedAscii { .. }
+            )
+        })
     }
 
     /// Widen bounded text operands to the unbounded text carrier required by MIR.

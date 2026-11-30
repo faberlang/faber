@@ -1257,7 +1257,7 @@ fn semantic_invalid_operand_types_help(args: &[DiagnosticArg]) -> Option<String>
         }
         "numeric_operand_required" => Some("use a numeric operand for this operator".to_owned()),
         "numeric_value_equality_operands_required" => Some(
-            "use numeric operands with ≈ for fuzzy equality; use ≅ for promoted exact equality or .approx for explicit tolerance".to_owned(),
+            "compare numbers with ≅ or ≈, text with ≅ or ≡, and use .approx for an explicit tolerance".to_owned(),
         ),
         "boolean_operand_required" => Some("use a bivalens operand for this operator".to_owned()),
         "condition_must_be_bivalens" => Some("use a bivalens expression as the condition".to_owned()),

@@ -3799,8 +3799,8 @@ message = "exponens `ldexp` integer latitudinis fixae esse debet"
 help = "da integrum signatum vel non-signatum (e.g. `numerus`, `i32`, `u8`) aut vas integrum eiusdem figurae"
 
 [diagnostics.SEM011.issues.numeric_value_equality_operands_required]
-message = "≈ requires numeric operands; use ≅ for promoted exact equality or .approx for explicit tolerance"
-help = "use numeric operands with ≈ for fuzzy equality; use ≅ for promoted exact equality or .approx for explicit tolerance"
+message = "value equality operands must both be numbers, or (for ≅ and ≇ only) both text; ≈ and ≉ are numeric only"
+help = "compare numbers with ≅ or ≈, text with ≅ or ≡, and use .approx for an explicit tolerance"
 
 [diagnostics.SEM011.issues.boolean_operand_required]
 message = "boolean operand required"

@@ -23,6 +23,20 @@ fn fuzzy_equality_rejects_same_typed_non_numeric_operands() {
 }
 
 #[test]
+fn promoted_equality_admits_cross_carrier_text_but_fuzzy_does_not() {
+    assert_accepts_la("functio eq(textus a, ascii b) → bivalens { redde a ≅ b }");
+    assert_accepts_la("functio eq(ascii a, textus b) → bivalens { redde a ≇ b }");
+    assert_rejects_with_issue_la(
+        "functio eq(textus a, ascii b) → bivalens { redde a ≈ b }",
+        "numeric_value_equality_operands_required",
+    );
+    assert_rejects_with_issue_la(
+        "functio eq(textus a, numerus b) → bivalens { redde a ≅ b }",
+        "numeric_value_equality_operands_required",
+    );
+}
+
+#[test]
 fn ordo_ordering_records_declared_integer_discriminants_in_edge_policies() {
     let fixture = analyze_source_la(
         r#"

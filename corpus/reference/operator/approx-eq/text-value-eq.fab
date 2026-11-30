@@ -1,0 +1,47 @@
++++ toml
+term = "≅"
+kind = "operator"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "cast_expr", "equality", "equality_tail", "expression", "literal", "nota_stmt"]
+category = "comparison"
+canonical = false
+summary = "≅ compares text by character sequence across string, ascii and their sized carriers."
+syntax = "<text> ≅ <text> | <text> ≇ <text>"
+related = ["≡", "≢", "string", "ascii"]
+locale = "en"
+
++++ faber
+# =============================================================================
+# ≅ — text value equality across carriers
+# =============================================================================
+#
+# What this teaches:
+#   • `≅` and `≇` compare two text values by their character sequence, across
+#     `string`, `ascii`, `string<size N>` and `ascii<size N>`.
+#   • `"hi" ≅ 'hi'` is true; the carriers differ but the characters agree.
+#   • `≡` still needs identical types; reach for `≅` when the carriers differ.
+#
+# Common mistakes:
+#   • Expecting `≈` to compare text — `≈` is numeric only.
+#   • Expecting a capacity to matter — `string<size 8>` holding "hi" equals "hi".
+#
+# See also: ≡, ≢, string, ascii
+# =============================================================================
+
+main {
+    let string s ← "hi"
+    let ascii a ← 'hi'
+    let string<size 8> sized ← s ↦ string<size 8>
+    let ascii<size 4> code ← a ↦ ascii<size 4>
+    print s ≅ a
+    print a ≅ sized
+    print sized ≅ code
+    print "hé" ≅ 'he'
+    print s ≇ 'ho'
+}
+
++++ text stdout
+true
+true
+true
+false
+true

@@ -1,0 +1,36 @@
++++ toml
+term = "≅"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "equality", "equality_tail", "expression", "literal", "nota_stmt"]
+category = "comparison"
+canonical = false
+summary = "`≅` compares numbers with numbers or text with text; text beside a number is a compile error."
+syntax = "<string> ≅ <int> — rejected"
+related = ["≡", "≅", "string"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "SEM011:numeric_value_equality_operands_required"
+
+[case.expect]
+check_only = true
+
++++ faber
+# =============================================================================
+# ≅ — text and numbers never compare
+# =============================================================================
+#
+# What this teaches:
+#   • `≅` crosses carriers within one domain: numbers with numbers, text with
+#     text. A string beside an int has no shared value to compare.
+#
+# Common mistakes:
+#   • Expecting "42" ≅ 42 to parse the text; convert explicitly with `↦`.
+#
+# See also: ≡, ≅, string
+# =============================================================================
+
+main {
+    let string s ← "42"
+    let int n ← 42
+    print s ≅ n
+}

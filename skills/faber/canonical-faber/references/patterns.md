@@ -1181,7 +1181,7 @@ main {
 }
 ```
 
-`≅` is numeric-only. It is the promoted-exact tier, not fuzzy equality and not
+`≅` compares numbers across widths and text across carriers (`"hi" ≅ 'hi'`). It is the promoted-exact tier, not fuzzy equality and not
 collection equality (a `≅` over lists is refused: distinct list types are `SEM011
 numeric_value_equality_operands_required`, same-type list operands give `SEM011
 aggregate_mask_not_truth_value` in a condition); use `≇` for its negation. The
