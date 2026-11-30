@@ -319,6 +319,29 @@ fn parameterized_policy_words_are_reemitted_verbatim() {
             &mut interner,
         );
         assert!(analysis.success(), "{:?}", analysis.diagnostics);
+        if form == "scan" {
+            // Check the ordinary operator too: preserving a parameter must not
+            // disturb the concrete scan spelling.
+            let output = FaberCodegen::new(&analysis.types, &interner)
+                .generate(
+                    analysis.hir.as_ref().unwrap(),
+                    &analysis.presentation,
+                    &Locale(false),
+                )
+                .unwrap()
+                .code;
+            let authored_op = source
+                .split("scan via ")
+                .nth(1)
+                .unwrap()
+                .split_whitespace()
+                .next()
+                .unwrap();
+            assert!(
+                output.contains(&format!("scan via {authored_op}")),
+                "{output}"
+            );
+        }
         let sym = interner.intern("MyPolicy");
         let mut hir = analysis.hir.clone().unwrap();
         let HirItemKind::Function(f) = &mut hir.items[0].kind else {

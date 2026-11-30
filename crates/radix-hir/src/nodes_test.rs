@@ -310,3 +310,37 @@ fn shaped_conversion_carriers_preserve_operands_and_tails() {
     assert!(assignment.recovery.is_none());
     assert_eq!(assignment.span, Span::new(5, 7));
 }
+
+#[test]
+fn policy_param_roundtrips_without_a_keyword_identity() {
+    use super::{HirReductionOp, HirSortDirection};
+    use radix_lexer::Symbol;
+
+    let reduction = HirReductionOp::Param(Symbol(37));
+    let sort = HirSortDirection::Param(Symbol(42));
+    assert_eq!(reduction.keyword_key(), "");
+    assert_eq!(sort.keyword_key(), "");
+    assert!(!HirReductionOp::Sum.keyword_key().is_empty());
+    assert!(!HirSortDirection::Descending.keyword_key().is_empty());
+
+    let bytes = postcard::to_allocvec(&reduction).unwrap();
+    assert_eq!(
+        postcard::from_bytes::<HirReductionOp>(&bytes).unwrap(),
+        reduction
+    );
+    let bytes = postcard::to_allocvec(&sort).unwrap();
+    assert_eq!(
+        postcard::from_bytes::<HirSortDirection>(&bytes).unwrap(),
+        sort
+    );
+    let json = serde_json::to_string(&reduction).unwrap();
+    assert_eq!(
+        serde_json::from_str::<HirReductionOp>(&json).unwrap(),
+        reduction
+    );
+    let json = serde_json::to_string(&sort).unwrap();
+    assert_eq!(
+        serde_json::from_str::<HirSortDirection>(&json).unwrap(),
+        sort
+    );
+}
