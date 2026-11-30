@@ -826,12 +826,6 @@ fn births(int t, mut Pop pop, list<int> alive, d64 repro, int cap, mut int next_
     }
 }
 
-fn append_pop(mut Pop pop, Pop extra) → void {
-    for exclusive extra.count() let i {
-        pop.add(extra.ids[i], extra.px[i], extra.py[i], extra.pz[i], extra.vx[i], extra.vy[i], extra.vz[i], extra.en[i], extra.st[i])
-    }
-}
-
 # ---- one tick ----
 
 fn step(mut World w) → void {
@@ -955,8 +949,15 @@ fn step(mut World w) → void {
     w.next_id ← nid
     w.prey ← compact(w.prey, alive_p)
     w.pred ← compact(w.pred, alive_q)
-    append_pop(mut w.prey, kids_p)
-    append_pop(mut w.pred, kids_q)
+
+    for exclusive kids_p.count() let i {
+        w.prey.add(kids_p.ids[i], kids_p.px[i], kids_p.py[i], kids_p.pz[i], kids_p.vx[i], kids_p.vy[i], kids_p.vz[i], kids_p.en[i], kids_p.st[i])
+    }
+
+    for exclusive kids_q.count() let j {
+        w.pred.add(kids_q.ids[j], kids_q.px[j], kids_q.py[j], kids_q.pz[j], kids_q.vx[j], kids_q.vy[j], kids_q.vz[j], kids_q.en[j], kids_q.st[j])
+    }
+
     w.tick ← t
 }
 
