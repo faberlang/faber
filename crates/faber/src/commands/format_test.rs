@@ -2605,6 +2605,41 @@ fn warning_only_exemplars_format_with_full_output() {
             formatted, expected,
             "{example}: warning-only format must return the pinned canonical document"
         );
+
+        // A warning must also leave an already canonical document unchanged.
+        let dir = tempfile::tempdir().expect("fixture directory");
+        let canonical_path = dir.path().join("canonical.fab");
+        fs::write(&canonical_path, &expected).expect("write canonical document");
+        let canonical_session =
+            format_session(&canonical_path, None, &expected).expect("format session");
+        let canonical_result = reemit_faber(
+            &canonical_session,
+            canonical_session
+                .config
+                .locale_pack
+                .as_ref()
+                .expect("locale pack"),
+            &canonical_path.display().to_string(),
+            &expected,
+        );
+        assert!(
+            canonical_result
+                .diagnostics
+                .iter()
+                .any(|d| d.code == Some("WARN013"))
+        );
+        match super::format::format_single_doc_with_pack(
+            &canonical_path,
+            &expected,
+            None,
+            radix::services::DiagnosticMode::Normal,
+            None,
+            &radix::module::driver::WarnPolicy::default(),
+            false,
+        ) {
+            Ok(super::format::FormatDoc::Full(output)) => assert_eq!(output, expected),
+            other => panic!("{example}: canonical warning-only source refused: {other:?}"),
+        }
     }
 }
 
