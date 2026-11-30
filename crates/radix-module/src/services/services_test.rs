@@ -1919,7 +1919,44 @@ fn fhir_range_facts(unit: &crate::driver::AnalyzedModule) -> Vec<FhirRangeFacts>
 
 #[cfg(all(feature = "hir-fhir", feature = "hir-faber"))]
 fn assert_fhir_range_provenance(unit: &crate::driver::AnalyzedModule) -> Vec<FhirRangeFacts> {
+    use radix_hir::HirRangeKind::{Exclusive as Ex, Inclusive as In};
+
     let facts = fhir_range_facts(unit);
+    // This independent source-order oracle also checks the original analysis:
+    // comparing original and loaded HIR alone could preserve the same mistake.
+    let ordered: Vec<_> = facts
+        .iter()
+        .map(|fact| (fact.kind, fact.implied_start, fact.end.as_str(), fact.step.is_some()))
+        .collect();
+    assert_eq!(
+        ordered,
+        [
+            (Ex, true, "literal:Int(4)", false),
+            (In, true, "literal:Int(2)", false),
+            (In, true, "literal:Int(2)", false),
+            (Ex, true, "unary:Neg(literal:Int(3))", false),
+            (Ex, true, "literal:Int(6)", true),
+            (Ex, false, "literal:Int(3)", false),
+            (Ex, true, "literal:Int(2)", false),
+            (In, true, "literal:Int(1)", false),
+            (In, true, "literal:Int(1)", false),
+            (Ex, false, "literal:Int(3)", true),
+            (Ex, true, "literal:Int(5)", true),
+            (Ex, false, "literal:Int(5)", true),
+            (Ex, false, "literal:Int(2)", false),
+            (In, true, "literal:Int(1)", false),
+            (In, true, "literal:Int(1)", false),
+            (Ex, true, "literal:Int(2)", false),
+            (In, true, "literal:Int(1)", false),
+            (Ex, true, "literal:Int(2)", false),
+            (Ex, true, "literal:Int(4)", false),
+            (In, true, "literal:Int(3)", false),
+            (In, true, "unary:Neg(literal:Int(2))", false),
+            (Ex, true, "literal:Int(4)", false),
+            (In, true, "literal:Int(3)", true),
+        ],
+        "each source range retains its ordered semantics"
+    );
     assert_eq!(facts.len(), 23, "fixture covers simple, comma-nested loops and reductions");
     assert_eq!(facts.iter().filter(|fact| fact.implied_start).count(), 19);
     assert_eq!(
