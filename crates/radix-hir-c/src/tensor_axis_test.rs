@@ -96,3 +96,15 @@ fn grouped_extrema_evaluate_each_term_once() {
     assert_eq!(code.matches("(l_value * 2.0f)").count(), 1);
     assert_eq!(run_c(body), "[6.0, 12.0]\n");
 }
+
+#[test]
+fn axis_and_whole_extrema_share_the_original_tensor() {
+    let body = "main {\n    let list<f32> flat ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]\n    let tf32[2, 3] grid ← flat ↦ tensor<f32, [2, 3]>\n    let tf32[2] highs ← grid.max(axis 1)\n    let tf32[2] lows ← grid.min(axis 1)\n    let f32 whole_high ← grid.max()\n    let f32 whole_low ← grid.min()\n    print highs[0]\n    print highs[1]\n    print lows[0]\n    print lows[1]\n    print whole_high\n    print whole_low\n}";
+    assert_eq!(run_c(body), "3.0\n6.0\n1.0\n4.0\n6.0\n1.0\n");
+}
+
+#[test]
+fn empty_reduced_axis_retains_zero_sum_buckets() {
+    let body = "main {\n    let list<f32> none ← []\n    let tensor<f32, [2, 0]> empty ← none ↦ tensor<f32, [2, 0]>\n    print empty.sum(axis 1)\n}";
+    assert_eq!(run_c(body), "[0.0, 0.0]\n");
+}
