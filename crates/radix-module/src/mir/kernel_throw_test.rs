@@ -304,3 +304,89 @@ fn an_inlined_lane_helper_keeps_its_throw_sites_beside_its_prelaunch_companion()
         "the companion still evaluates both checks: {companions:#?}"
     );
 }
+
+/// The single-site corpus spelling: one data-dependent throw (`v ≻ 40.0`) in
+/// the inlined helper, so the caller's lane region gains exactly one site.
+const INLINED_LANE_SINGLE: &str = r#"
+@ kernel
+fn guard(f32 v) → f32 ⇥ string {
+    if v ≻ 40.0 {
+        throw "large lane"
+    }
+
+    return v * 2.0
+}
+
+@ kernel
+@ public
+fn scale(tensor<f32, [32]> src, mut tensor<f32, [32]> dst) → void ⇥ string {
+    for from src at [k] thread lane let v {
+        dst[[k]] ← guard(v)
+    }
+}
+
+main {
+    mut tensor<f32, [32]> src ← tf32[32] {}
+    mut tensor<f32, [32]> dst ← tf32[32] {}
+    do all {
+        scale(src, mut dst)
+    }
+    catch err {
+        print err
+    }
+}
+"#;
+
+/// The caller keeps the inlined single throw (not just its prelaunch companion),
+/// so the lane launch reports `large lane` instead of exiting 0 with no fault.
+#[test]
+fn an_inlined_single_site_lane_helper_keeps_its_throw_and_prelaunch_companion() {
+    let unit = analyze(INLINED_LANE_SINGLE);
+    let lowered =
+        lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default()).expect("device lowering validates");
+    let functions = &lowered.validated.program().functions;
+    let error_sites = |function: &radix_mir::MirFunction| {
+        function
+            .blocks
+            .iter()
+            .filter(|block| matches!(block.terminator.kind, MirTerminatorKind::ReturnError(_)))
+            .count()
+    };
+    let caller = functions
+        .iter()
+        .find(|function| {
+            function
+                .name
+                .is_some_and(|symbol| lowered.interner.resolve(symbol) == "scale")
+        })
+        .expect("scale lowers");
+    assert_eq!(
+        error_sites(caller),
+        1,
+        "the caller's composed lane region keeps the single inlined site: {caller:#?}"
+    );
+
+    let companions: Vec<_> = functions
+        .iter()
+        .filter(|function| function.source.is_none() && function.error_ty.is_some())
+        .collect();
+    assert_eq!(companions.len(), 1, "one prelaunch companion survives: {companions:#?}");
+    assert_eq!(
+        error_sites(companions[0]),
+        1,
+        "the companion still evaluates the check: {companions:#?}"
+    );
+
+    let validation = lowered.validated.validation();
+    let signature =
+        MirKernelSignature::storage_buffer_kernel_with_interner_for_target_entry(caller, validation, &lowered.interner)
+            .expect("the throwing lane kernel has an ABI signature");
+    let mut reflection = MirKernelReflection::from_signature("scale", &signature, validation).expect("reflects");
+    reflection.apply_fault_sites(caller, validation);
+    let sites: Vec<_> = reflection
+        .fault_sites
+        .iter()
+        .map(|site| (site.kind, site.text.as_str()))
+        .collect();
+    assert_eq!(sites, [(MirFaultKind::Recoverable, "large lane")]);
+}
