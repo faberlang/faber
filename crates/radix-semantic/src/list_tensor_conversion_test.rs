@@ -339,3 +339,34 @@ fn list_tensor_conversion_rejects_rank_two_target_whose_leading_dim_matches_capa
     );
     assert_eq!(padded_literal_facts(list, tensor, &types), None);
 }
+
+// The corpus ascription fixture keeps its list and tensor on one `fractus`
+// element carrier, and the earlier `lista<f32>` source stays refused by the
+// same element check.
+#[test]
+fn list_tensor_conversion_unresolved_source_ascription_keeps_the_element_carrier() {
+    let corpus = include_str!(
+        "../../../corpus/behavior/lista-tensor-conversio/unresolved-source-ascription-to-tensor-typechecks/main.fab"
+    );
+    let source = corpus
+        .split("+++ faber\n")
+        .nth(1)
+        .expect("source section")
+        .split("\n+++ text")
+        .next()
+        .expect("source");
+    let accepted = crate::test_support::analyze_source_la(source);
+    assert!(accepted.is_ok(), "{:?}", accepted.diagnostics);
+
+    let mismatched = source.replace("sit lista<fractus> flat", "sit lista<f32> flat");
+    assert_ne!(mismatched, source);
+    let refused = crate::test_support::analyze_source_la(&mismatched);
+    assert!(
+        refused
+            .diagnostics
+            .iter()
+            .any(|d| d.issue() == Some("lista_to_tensor_element_mismatch")),
+        "{:?}",
+        refused.diagnostics
+    );
+}
