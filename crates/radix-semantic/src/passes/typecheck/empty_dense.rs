@@ -290,7 +290,7 @@ impl TypeChecker<'_> {
     /// `None` means the current size-parameter map has no entry for `symbol`;
     /// it does not rule out a constant or other value binding with that name.
     fn size_param_def(&self, symbol: radix_lexer::Symbol) -> Option<radix_hir::DefId> {
-        self.current_size_param_by_name.get(&symbol).copied()
+        self.fn_scope.size_params.def_for_name(symbol)
     }
 
     /// Evaluate a register dimension to a host allocation length.
@@ -317,6 +317,7 @@ impl TypeChecker<'_> {
     fn crea_symbol(&self) -> Option<radix_lexer::Symbol> {
         let interner = self.interner?;
         let surface = self
+            .config
             .locale_pack
             .map_or("crea", |pack| pack.intrinsic_surface("crea"));
         interner.lookup(surface).or_else(|| interner.lookup("crea"))

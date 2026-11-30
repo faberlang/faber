@@ -374,8 +374,7 @@ impl TypeChecker<'_> {
                 .into_iter()
                 .filter_map(|(def_id, name)| {
                     self.scopes
-                        .last()
-                        .and_then(|scope| scope.get(&def_id))
+                        .lookup_in_innermost(&def_id)
                         .map(|info| (def_id, name, info.ty))
                 })
                 .collect::<Vec<_>>();

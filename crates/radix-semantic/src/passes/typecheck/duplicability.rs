@@ -452,9 +452,12 @@ impl TypeChecker<'_> {
         } else {
             return None;
         };
-        let surface = self.locale_pack.map_or(kind.latin(), |pack: &LocalePack| {
-            pack.type_surface(TypeBindingKind::Frame(kind))
-        });
+        let surface = self
+            .config
+            .locale_pack
+            .map_or(kind.latin(), |pack: &LocalePack| {
+                pack.type_surface(TypeBindingKind::Frame(kind))
+            });
         Some(surface.to_owned())
     }
 

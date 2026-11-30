@@ -326,7 +326,7 @@ fn constrain_sectio_result_shape(
         checker.constrain_index_equal(result_shape, output, span);
         return;
     }
-    let Some(call) = checker.current_shape_call else {
+    let Some(call) = checker.shape_site.call else {
         return;
     };
     let resolved = checker.resolve_index(input_shape);
@@ -1437,10 +1437,7 @@ pub(super) fn check_matrix_bracket_slot_list_index(
                 }
             }
             if let Some(step_expr) = step {
-                let previous = checker.allow_intervallum_step;
-                checker.allow_intervallum_step = true;
-                let step_ty = checker.check_expr(step_expr);
-                checker.allow_intervallum_step = previous;
+                let step_ty = checker.with_intervallum_direct_step(|tc| tc.check_expr(step_expr));
                 if !checker.is_index_scalar(checker.resolve_inferred_type(step_ty)) {
                     checker.invalid_operand_types(
                         "tensor_bracket_slot_integer_or_range",
@@ -1644,10 +1641,7 @@ pub(super) fn check_tensor_bracket_slot_list_index(
                 }
             }
             if let Some(step_expr) = step {
-                let previous = checker.allow_intervallum_step;
-                checker.allow_intervallum_step = true;
-                let step_ty = checker.check_expr(step_expr);
-                checker.allow_intervallum_step = previous;
+                let step_ty = checker.with_intervallum_direct_step(|tc| tc.check_expr(step_expr));
                 if !checker.is_index_scalar(checker.resolve_inferred_type(step_ty)) {
                     checker.invalid_operand_types(
                         "tensor_bracket_slot_integer_or_range",
@@ -1734,7 +1728,7 @@ pub(super) fn check_tensor_bracket_slot_list_index(
             },
         );
     }
-    if has_range && checker.current_nucleum_entry {
+    if has_range && checker.body.posture.is_nucleum_entry() {
         check_kernel_slice_slots(checker, shape, index);
     }
     // Slot-wise checking bypasses the ordinary array-literal checker, but MIR still
@@ -1919,7 +1913,7 @@ pub(super) fn record_kernel_slice_binding(
     mutable: bool,
     init: Option<&HirExpression>,
 ) {
-    if !checker.current_nucleum_entry {
+    if !checker.body.posture.is_nucleum_entry() {
         return;
     }
     let Some(init) = init else {
@@ -1950,7 +1944,7 @@ pub(super) fn record_kernel_slice_binding(
         return;
     };
     if kernel_slice_index_admitted(checker, shape, index) {
-        checker.kernel_slice_bindings.insert(def_id);
+        checker.access_state.kernel_slice_bindings.insert(def_id);
     }
 }
 
@@ -1974,7 +1968,7 @@ pub(super) fn check_kernel_slice_access(
     let HirExpressionKind::Path(def_id) = &object.kind else {
         return;
     };
-    if !checker.kernel_slice_bindings.contains(def_id) {
+    if !checker.access_state.kernel_slice_bindings.contains(def_id) {
         return;
     }
     if index_contains_range(index) {
@@ -2057,10 +2051,7 @@ pub(super) fn check_tensor_bracket_range_index(
         // WHY: the step of an `intervallum` here is a direct step by
         // construction, so the flag admits it the same way the range
         // expression does.
-        let prev = checker.allow_intervallum_step;
-        checker.allow_intervallum_step = true;
-        let step_ty = checker.check_expr(step_expr);
-        checker.allow_intervallum_step = prev;
+        let step_ty = checker.with_intervallum_direct_step(|tc| tc.check_expr(step_expr));
         let step_ty = checker.resolve_inferred_type(step_ty);
         if !checker.is_index_scalar(step_ty) {
             checker.invalid_operand_types(
@@ -2149,10 +2140,7 @@ pub(super) fn check_vector_bracket_range_index(
         // WHY: the step of an `intervallum` here is a direct step by
         // construction, so the flag admits it the same way the range
         // expression does.
-        let prev = checker.allow_intervallum_step;
-        checker.allow_intervallum_step = true;
-        let step_ty = checker.check_expr(step_expr);
-        checker.allow_intervallum_step = prev;
+        let step_ty = checker.with_intervallum_direct_step(|tc| tc.check_expr(step_expr));
         let step_ty = checker.resolve_inferred_type(step_ty);
         if !checker.is_index_scalar(step_ty) {
             checker.invalid_operand_types(
@@ -2274,7 +2262,7 @@ pub(super) fn host_coordinate_types(
     fallback: TypeId,
     count: usize,
 ) -> Option<Vec<TypeId>> {
-    if checker.erase_coordinate_ranges {
+    if checker.config.erase_coordinate_ranges {
         return None;
     }
     let resolved = checker.resolve_inferred_type(dispatch_ty);
@@ -2344,7 +2332,7 @@ pub(super) fn record_coordinate_binder_extents(
     iterable_ty: TypeId,
     coordinates: &[(DefId, radix_lexer::Symbol)],
 ) {
-    if !checker.current_nucleum_entry {
+    if !checker.body.posture.is_nucleum_entry() {
         return;
     }
     let Some(extents) = tensor_axis_extents(checker, iterable_ty) else {
@@ -2381,7 +2369,7 @@ pub(super) fn warn_unproven_kernel_index(
     receiver_ty: TypeId,
     index: &HirExpression,
 ) {
-    if !checker.current_nucleum_entry {
+    if !checker.body.posture.is_nucleum_entry() {
         return;
     }
     let Some(extents) = tensor_axis_extents(checker, receiver_ty) else {

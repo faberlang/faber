@@ -381,7 +381,7 @@ impl TypeChecker<'_> {
         ) else {
             return bound;
         };
-        if !self.current_air_function || bound != self.number_type() {
+        if !self.body.posture.is_air_function() || bound != self.number_type() {
             return bound;
         }
         self.width_type(radix_types::numeric_range::smallest_width((
@@ -406,7 +406,7 @@ impl TypeChecker<'_> {
     /// suite. The driver selects the erasing targets through
     /// `PassConfig::erase_coordinate_ranges`; this pass never names them.
     fn kernel_apud_coordinates(&mut self, dispatch_ty: TypeId, coordinate_types: &mut [TypeId]) {
-        if self.erase_coordinate_ranges {
+        if self.config.erase_coordinate_ranges {
             let coordinate = self.width_type(radix_types::NumericWidth::I32);
             self.types.array(coordinate);
             coordinate_types.fill(coordinate);
@@ -1061,14 +1061,14 @@ impl TypeChecker<'_> {
         // Checking is not idempotent: an intrinsic call can canonicalize its
         // method symbol, which a second check can reject as a locale mismatch.
         // Adopt the probed type without rerunning its effects or expectations.
-        if let Some((probed, ty)) = self.twin_probed_receiver
+        if let Some((probed, ty)) = self.expr_handoff.twin_probed_receiver
             && probed == expr.id
         {
-            self.twin_probed_receiver = None;
+            self.expr_handoff.twin_probed_receiver = None;
             return ty;
         }
-        let saved_pending_conversion = self.pending_conversion.take();
-        let store = self.pending_store.take();
+        let saved_pending_conversion = self.expr_handoff.pending_conversion.take();
+        let store = self.store_state.pending.take();
         // A store site applies to exactly this node — the store entry point
         // stashes it just before calling in — so consume it here; the
         // preflight stage below reads it. The normal exit and preflight
@@ -1080,7 +1080,7 @@ impl TypeChecker<'_> {
         let (expected, in_place_twin, empty_refused) =
             match self.preflight_expr(expr, expected, store) {
                 ExprPreflight::Settled(settled) => {
-                    self.pending_conversion = saved_pending_conversion;
+                    self.expr_handoff.pending_conversion = saved_pending_conversion;
                     return settled;
                 }
                 ExprPreflight::Checked {
@@ -1245,7 +1245,7 @@ impl TypeChecker<'_> {
         // Do not treat `last_synthesized_type` as a per-node table: nested
         // checks overwrite it, and preflight exits above need not update it.
         // The call checker reads it immediately for lifting diagnostics.
-        self.last_synthesized_type = Some(ty);
+        self.expr_handoff.last_synthesized_type = Some(ty);
         let synthesized = ty;
         let ty = match (expected, store) {
             // An integer quotient cannot land in a float slot; the help
@@ -1285,7 +1285,7 @@ impl TypeChecker<'_> {
             (Some(expected), None) => self.unify_expected(ty, expected, expr.span),
             (None, _) => ty,
         };
-        self.pending_conversion = saved_conversion;
+        self.expr_handoff.pending_conversion = saved_conversion;
         // A bounded integer that landed in an `inf` slot keeps its own type
         // under an explicit widening node instead of being repainted.
         if let Some(slot) = expected
@@ -1384,17 +1384,17 @@ impl TypeChecker<'_> {
     ) -> TypeId {
         // A declared `⇥ T` channel is a slot: the thrown value is a store
         // into `T`. Local and trap sinks accumulate.
-        let value_ty = match self.current_error {
+        let value_ty = match self.body.error_sink {
             Some(ErrorSink::Function(slot)) => {
                 self.check_store_by_type(value, slot, StoreSite::new(HirStoreKind::Throw))
             }
             _ => self.check_expr(value),
         };
-        if let Some(err_ty) = self.current_error.map(|sink| match sink {
+        if let Some(err_ty) = self.body.error_sink.map(|sink| match sink {
             ErrorSink::Function(ty) | ErrorSink::Local(ty) => ty,
             // The throw payload accumulates into the trap hole — the same
             // funnel, no channel-specific typing.
-            ErrorSink::Trap(var) => self.trap_sink_type(var),
+            ErrorSink::Trap { hole: var, .. } => self.trap_sink_type(var),
         }) {
             self.unify_assign_issue(value_ty, err_ty, value.span, ISSUE_IACE_VALUE_TYPE_MISMATCH);
         } else {
@@ -1803,7 +1803,9 @@ impl TypeChecker<'_> {
             }
         }
 
-        if check_ex_coordinates && (self.current_air_function || self.current_nucleum_entry) {
+        if check_ex_coordinates
+            && (self.body.posture.is_air_function() || self.body.posture.is_nucleum_entry())
+        {
             self.kernel_apud_coordinates(dispatch_ty, &mut coordinate_types);
         } else if check_ex_coordinates
             && has_coordinates
@@ -1847,10 +1849,10 @@ impl TypeChecker<'_> {
             && self.intervallum_bound_type(iter_ty).is_some()
         {
             let (coord_def, coord_name) = coordinate_bindings[0];
-            let init_id = HirId(self.next_hir_id);
-            self.next_hir_id += 1;
-            let stmt_id = HirId(self.next_hir_id);
-            self.next_hir_id += 1;
+            let init_id = HirId(self.ids.next_hir_id);
+            self.ids.next_hir_id += 1;
+            let stmt_id = HirId(self.ids.next_hir_id);
+            self.ids.next_hir_id += 1;
             let coord_stmt = HirStatement {
                 id: stmt_id,
                 kind: HirStatementKind::Local(radix_hir::HirLocal {
@@ -1892,7 +1894,7 @@ impl TypeChecker<'_> {
         for (def_id, _) in &comma_head_unclaimed {
             self.insert_binding(*def_id, number);
         }
-        if matches!(mode, radix_hir::HirIteraMode::Ex) && self.current_nucleum_entry {
+        if matches!(mode, radix_hir::HirIteraMode::Ex) && self.body.posture.is_nucleum_entry() {
             super::tensor_index::record_coordinate_binder_extents(
                 self,
                 dispatch_ty,
@@ -1924,9 +1926,9 @@ impl TypeChecker<'_> {
                 };
                 for dimension in dimensions {
                     if let IndexExpr::Param(name) = self.types.get_index(dimension)
-                        && let Some(def_id) = self.current_size_param_by_name.get(name)
+                        && let Some(def_id) = self.fn_scope.size_params.def_for_name(*name)
                     {
-                        self.lane_positive_size_params.insert(*def_id);
+                        self.lane_positive_size_params.insert(def_id);
                     }
                 }
             }
@@ -2198,7 +2200,7 @@ impl TypeChecker<'_> {
         } else {
             HirExpressionKind::Unary(radix_hir::HirUnOp::Not, Box::new(comparison))
         };
-        self.twin_probed_receiver = Some((operand_id, operand_ty));
+        self.expr_handoff.twin_probed_receiver = Some((operand_id, operand_ty));
         self.check_expr_with_expected(expr, expected)
     }
 

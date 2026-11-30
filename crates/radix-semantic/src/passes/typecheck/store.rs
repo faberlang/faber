@@ -377,9 +377,9 @@ impl TypeChecker<'_> {
         if let Some(ty) = self.constant_store(expr, slot_ty, site) {
             return ty;
         }
-        self.pending_store = Some(site);
+        self.store_state.pending = Some(site);
         let ty = self.check_expr_with_expected(expr, Some(slot_ty));
-        self.pending_store = None;
+        self.store_state.pending = None;
         ty
     }
 
@@ -858,7 +858,7 @@ impl TypeChecker<'_> {
                 | HirBinOp::BitOr
                 | HirBinOp::BitXor
                 | HirBinOp::Shl => {
-                    self.word_ring.insert(lhs.id, word);
+                    self.store_state.word_ring.insert(lhs.id, word);
                     self.mark_word_ring_node(lhs, word);
                     self.mark_word_ring_node(rhs, word);
                 }
@@ -866,11 +866,11 @@ impl TypeChecker<'_> {
                 _ => {}
             },
             HirExpressionKind::Unary(HirUnOp::Neg | HirUnOp::BitNot, operand) => {
-                self.word_ring.insert(operand.id, word);
+                self.store_state.word_ring.insert(operand.id, word);
                 self.mark_word_ring_node(operand, word);
             }
             _ if super::integer_range::is_const_int(expr) => {
-                self.word_ring.insert(expr.id, word);
+                self.store_state.word_ring.insert(expr.id, word);
             }
             _ => {}
         }
@@ -880,7 +880,7 @@ impl TypeChecker<'_> {
     /// operator of a `wrapping<W>` store beside a `peer` of that word and fits
     /// it: it then takes the word. A constant that does not fit stays exact.
     pub(super) fn constant_joins_word_ring(&self, expr: &HirExpression, peer: TypeId) -> bool {
-        let Some(&word) = self.word_ring.get(&expr.id) else {
+        let Some(&word) = self.store_state.word_ring.get(&expr.id) else {
             return false;
         };
         self.types.equals(self.resolve_inferred_type(peer), word)
@@ -894,7 +894,7 @@ impl TypeChecker<'_> {
     /// of a `wrapping<W>` store and all its operands are that word: it is then
     /// typed in the word instead of exactly.
     pub(super) fn in_word_ring(&self, first: &HirExpression, operand_tys: &[TypeId]) -> bool {
-        let Some(&word) = self.word_ring.get(&first.id) else {
+        let Some(&word) = self.store_state.word_ring.get(&first.id) else {
             return false;
         };
         operand_tys
@@ -1595,6 +1595,7 @@ impl TypeChecker<'_> {
     pub(super) fn hir_store_site(&self, site: StoreSite) -> HirStoreSite {
         let inferred_text = site.inferred_from.and_then(|from| {
             let text = self
+                .config
                 .source_text
                 .as_deref()?
                 .get(from.start as usize..from.end as usize)?;

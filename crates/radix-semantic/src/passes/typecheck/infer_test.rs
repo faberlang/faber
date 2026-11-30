@@ -428,12 +428,12 @@ fn check_expr_early_return_restores_pending_conversion() {
         span,
     };
 
-    checker.pending_conversion = Some(DefId(7));
+    checker.expr_handoff.pending_conversion = Some(DefId(7));
     let ty = checker.check_expr_with_expected(&mut expr, None);
 
     assert_eq!(ty, checker.error_type, "the hole has no expected type");
     assert_eq!(
-        checker.pending_conversion,
+        checker.expr_handoff.pending_conversion,
         Some(DefId(7)),
         "an early return must restore the saved pending conversion",
     );

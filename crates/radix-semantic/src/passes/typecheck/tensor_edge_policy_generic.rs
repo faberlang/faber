@@ -277,11 +277,13 @@ impl TypeChecker<'_> {
     ///
     /// A traversed type handle outside this checker's arena can panic in `TypeTable::get`.
     pub(super) fn record_tensor_edge_policy_runtime_type_use(&mut self, ty: TypeId) {
-        let Some(owner) = self.current_function_def else {
+        let Some(owner) = self.fn_scope.def_id else {
             return;
         };
         for symbol in self
-            .current_generic_param_kinds
+            .fn_scope
+            .generics
+            .kinds
             .iter()
             .filter(|(_, kind)| **kind == radix_syntax::GenericParamKind::Typus)
             .map(|(symbol, _)| *symbol)

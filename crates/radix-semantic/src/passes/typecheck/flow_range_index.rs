@@ -40,7 +40,8 @@ impl TypeChecker<'_> {
         object: &HirExpression,
         index: &HirExpression,
     ) {
-        if self.index_proof_suppressed == 0 && self.index_access_proven(object, index) {
+        if self.access_state.index_proof_suppressed == 0 && self.index_access_proven(object, index)
+        {
             self.shape_obligations.proven_indexes.insert(access);
         }
     }
@@ -69,9 +70,9 @@ impl TypeChecker<'_> {
     /// Propagates a panic from `check` without restoring the suppression depth. With overflow
     /// checks enabled, also panics if the nested suppression counter overflows.
     pub(super) fn without_index_proofs<R>(&mut self, check: impl FnOnce(&mut Self) -> R) -> R {
-        self.index_proof_suppressed += 1;
+        self.access_state.index_proof_suppressed += 1;
         let result = check(self);
-        self.index_proof_suppressed -= 1;
+        self.access_state.index_proof_suppressed -= 1;
         result
     }
 
@@ -115,7 +116,7 @@ impl TypeChecker<'_> {
         let intermediate = match &endpoint.key {
             BoundKey::Binding(intermediate) => *intermediate,
             BoundKey::Axis(super::flow_range::AxisIdentity::Param(name)) => {
-                let Some(def_id) = self.current_size_param_by_name.get(name).copied() else {
+                let Some(def_id) = self.fn_scope.size_params.def_for_name(*name) else {
                     return false;
                 };
                 def_id

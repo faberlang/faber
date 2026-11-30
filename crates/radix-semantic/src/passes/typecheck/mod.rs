@@ -33,7 +33,6 @@
 //! Later semantic analyses establish flow, ownership, and legality facts before the driver
 //! assembles analyzed HIR for source emission or HIR-to-MIR lowering.
 
-use crate::locale::LocalePack;
 use crate::{
     FuncSig, GenericBindingSource, GenericParamSort, GenericWitness, IndexExpr, IndexId,
     IndexInferState, MarkerFamily, NumericWidth, ParamType, Primitive, ResolvedGenericBinding,
@@ -287,8 +286,23 @@ pub mod ops;
 mod ordering;
 /// Sinking-contract recognition; operand checking belongs to `call`.
 mod sinking;
+/// Pure scoped state machines and context frames for HIR typechecking.
+mod state;
+#[cfg(test)]
+#[path = "state_proof_test.rs"]
+mod state_proof_test;
 /// Typed landing positions and their implicit numeric conversion/trap policies.
 mod store;
+
+#[cfg(test)]
+pub(crate) use state::BodyPosture;
+use state::CheckerAssertStack;
+pub(crate) use state::{
+    AccessCheckState, BodyFrame, CallableSuspension, CheckerConfig, ErrorSink, ExprHandoffState,
+    FailableCallTracker, FunctionScopeFrame, GenericBoundsContext, GenericParamContext,
+    IntervallumMode, ReturnChannel, ScopeStack, ShapeBoundaryKind, ShapeParamSources,
+    ShapeSiteState, SizeParamContext, StoreCheckState, SyntheticIds,
+};
 
 #[cfg(test)]
 #[path = "closing_test.rs"]
@@ -433,23 +447,6 @@ struct StructFieldInfo {
     visibility: radix_syntax::MemberVisibility,
 }
 
-/// Current alternate-exit context for `iace` and handled failable calls.
-#[derive(Clone, Copy)]
-pub(crate) enum ErrorSink {
-    /// Function-level alternate-exit type declared on the current function.
-    Function(TypeId),
-
-    /// Local handler type introduced by `fac/cape` or handled blocks.
-    Local(TypeId),
-
-    /// Union hole collecting escaping error types inside `capta { ... }`.
-    ///
-    /// The hole supplies only the error parameter of the tagged `trapped` result;
-    /// the body's success type is kept separately. An infallible body gives the
-    /// error parameter `numquam` and an empty-channel warning, not an inference error.
-    Trap(InferVar),
-}
-
 /// Main's explicit exit value is a process status and must have an integer type.
 const ISSUE_MAIN_EXIT_REQUIRES_INTEGER: &str = "main_exit_requires_integer";
 /// A compile-time-known main process status must be representable by POSIX.
@@ -458,20 +455,17 @@ const ISSUE_MAIN_EXIT_OUT_OF_RANGE: &str = "main_exit_out_of_range";
 /// Mutable state for one HIR typecheck run.
 ///
 /// The checker is both a visitor and an inference engine. Collection tables hold
-/// declarations discovered before expression checking, while the scope stack
-/// tracks lexical bindings introduced by blocks and patterns. Inference state is
-/// deliberately separate from the shared type table: `Type::Infer` values are
-/// stored in the table, but their substitutions are only meaningful through this
-/// checker instance.
+/// declarations discovered before expression checking, while scoped context frames
+/// and state machines in [`state`] own lexical bindings, body posture, exit channels,
+/// function-local generic metadata, shape boundaries, interval admission, and store/access
+/// handoffs. Inference state is deliberately separate from the shared type table:
+/// `Type::Infer` values are stored in the table, but their substitutions are only
+/// meaningful through this checker instance.
 ///
 /// Construct a fresh checker for each module. Register imported and local contracts before
-/// checking bodies; `new` alone does not populate them. Optional `current_*` fields denote the
-/// innermost active checking context, with `None` meaning no such context unless stated otherwise.
-/// Scope/frame helpers restore nested contexts, while declaration and inference tables last for
-/// the run. Finalization consumes the gathered constraints before these private tables disappear.
-// WHY: the boolean fields are independent checking contexts (body kind, deferral,
-// lint, folding); collapsing them would not make an illegal combination impossible.
-#[allow(clippy::struct_excessive_bools)]
+/// checking bodies; `new` alone does not populate them. Scope/frame helpers restore nested
+/// contexts, while declaration and inference tables last for the run. Finalization consumes
+/// the gathered constraints before these private tables disappear.
 pub(crate) struct TypeChecker<'a> {
     /// Resolver from collection/resolution, including imported contracts and built-in identities.
     /// Must describe the same HIR, type arena, and symbol namespace as this checker.
@@ -490,14 +484,41 @@ pub(crate) struct TypeChecker<'a> {
     /// A nonempty list makes the wrapper return `Err`; admission still depends on severity.
     pub errors: Vec<SemanticError>,
 
-    /// Lexical binding stack keyed by resolver or lowering-created `DefId`, innermost scope last.
-    /// Empty outside a checked scope; binding insertion with no active scope is a no-op.
-    pub scopes: Vec<FxHashMap<DefId, BindingInfo>>,
+    /// Immutable per-run target, availability, locale, and source-text configuration.
+    pub(crate) config: CheckerConfig<'a>,
 
-    /// Nearest visible binding per `DefId` across the scope stack (O(1) lookup).
-    /// Keep synchronized through binding/scope helpers: insert updates both representations,
-    /// while pop restores the nearest outer row or removes the index entry entirely.
-    pub binding_shadow: FxHashMap<DefId, BindingInfo>,
+    /// Active per-body posture, normal return channel, and alternate-exit sink.
+    pub(crate) body: BodyFrame,
+
+    /// Declaration-level function scope swapped atomically on function entry/exit.
+    pub(crate) fn_scope: FunctionScopeFrame,
+
+    /// Lexical binding stack paired with its synchronized O(1) nearest-binding shadow index.
+    pub(crate) scopes: ScopeStack,
+
+    /// Synchronized stack of per-block assertion-refinement undo frames.
+    assert_stack: CheckerAssertStack,
+
+    /// Failable-call and proven-in-bounds counters for nested `⊥` call-default tracking.
+    pub(crate) failable_calls: FailableCallTracker,
+
+    /// Active interval step and unbounded `±∞` endpoint admission posture.
+    pub(crate) intervallum_mode: IntervallumMode,
+
+    /// Active call, argument, return-expression, field-path, and list-element shape boundary.
+    pub(crate) shape_site: ShapeSiteState,
+
+    /// Store-boundary state consumed at landing expressions and tracked for `wrapping` rings.
+    pub(crate) store_state: StoreCheckState,
+
+    /// Member-access, lvalue-write, kernel-slice receiver, and index-proof suppression context.
+    pub(crate) access_state: AccessCheckState,
+
+    /// Single-step expression handoff slots consumed by the next expression or closure check.
+    pub(crate) expr_handoff: ExprHandoffState,
+
+    /// Monotonic allocators for synthetic HIR node and local definition identities.
+    pub(crate) ids: SyntheticIds,
 
     /// Source spelling for HIR-local bindings (parameters/locals) that need not appear in the
     /// resolver symbol table. Name recovery lets a local path shadow an imported namespace.
@@ -583,19 +604,6 @@ pub(crate) struct TypeChecker<'a> {
     /// duplicability at the call's concrete argument, not at its declaration.
     pub current_call_declared_params: Vec<TypeId>,
 
-    /// `implet` bounds of the generic parameters on the body currently being
-    /// checked: bound members are callable on a `T` receiver, and a
-    /// bounded `T` satisfies the same bound at a nested call.
-    pub current_generic_bounds: FxHashMap<Symbol, Vec<radix_types::ContractRef>>,
-    /// Next synthesized HIR identity, seeded above the module maximum by `check_program`.
-    /// The constructor's provisional value is not a scan of the input module. Allocation uses
-    /// ordinary `u32` increments without diagnostic overflow handling; callers must leave enough
-    /// identity space for rewrites.
-    next_hir_id: u32,
-    /// Next synthesized local definition, seeded above the HIR maximum and no lower than
-    /// `HIR_SYNTHETIC_DEF_ID_BASE` by `check_program`. Shares the no-overflow requirement above.
-    next_synthetic_def: u32,
-
     /// Authored types for discard-binding initializer expressions. Name-hole and wildcard
     /// declarations retain no local HIR node, so type checking consults this side table when
     /// visiting the expression statement that evaluates their initializer.
@@ -604,80 +612,22 @@ pub(crate) struct TypeChecker<'a> {
     /// initializer is a promissum, so the slot comparison uses its success payload rather
     /// than the future type.
     discard_binding_awaits: FxHashSet<HirId>,
-    /// Store position of the expression about to be checked;
-    /// consumed by the next `check_expr_with_expected` so only that node, not
-    /// its operands, is treated as landing in the slot.
-    pending_store: Option<store::StoreSite>,
-    /// Initializer expression of the declaration store being checked; set by
-    /// `check_local` so opaque axes can pin to the annotation's terms there.
-    pub(crate) current_store_expr: Option<radix_hir::HirId>,
-    /// Ring operators of a store into a `wrapping<W>` slot, keyed by the id of
-    /// their first operand and mapped to the slot's word type. Where both
-    /// operands are that word, the operator is typed in the word and reduces
-    /// per operation, which cannot be observed because the store reduces the same value.
-    /// Every other `wrapping` expression is exact.
-    word_ring: FxHashMap<HirId, TypeId>,
-    /// The synthesized type of the expression `check_expr_with_expected` last
-    /// finished, before the expected-type unify replaced it with the error
-    /// type on a mismatch. Tensor lifting diagnostics need that original operand type.
-    last_synthesized_type: Option<TypeId>,
 
-    /// For a local whose type was inferred (`_`): the span of the expression
-    /// the type came from, named by an implicit store's trap.
-    inferred_slot_sources: FxHashMap<DefId, radix_lexer::Span>,
-    /// Analyzed source text for quoting an inferring expression in a trap.
-    /// `None` means source text is unavailable, not that the source module is empty.
-    pub(crate) source_text: Option<std::sync::Arc<str>>,
     /// `@ radix lane "air"` functions; the AIR subset admits no store node.
     pub(crate) air_lane_defs: FxHashSet<DefId>,
-    /// Whether the function being checked is an AIR-lane function.
-    pub(crate) current_air_function: bool,
     /// Locals and parameters iterated by the loops enclosing the expression
     /// being checked; the loop shape rule reads it (`loop_shape`).
     loop_iterated: Vec<DefId>,
-    /// Declaration currently owning the body being checked.
-    pub(crate) current_function_def: Option<DefId>,
-    /// HIR identity of the call currently checking its argument contracts.
-    pub(crate) current_shape_call: Option<HirId>,
-    /// Receiver already checked by a method-rewrite probe, or `None` when no result is pending.
-    /// Shared by numeric twins and axis-related probes. Checking is not
-    /// idempotent (an intrinsic call rewrites its method symbol to the
-    /// canonical spelling), so the next check of that expression adopts this
-    /// type instead of checking the receiver a second time.
-    pub(crate) twin_probed_receiver: Option<(HirId, TypeId)>,
-    /// Returned expression whose runtime shape is checked against the result contract.
-    pub(crate) current_shape_return_expr: Option<HirId>,
     /// Cross-module/cross-package calls to imported `field_walk_template`s recorded for
     /// per-concrete-type instantiation at the end of typechecking.
     pub(super) imported_field_walk_calls: Vec<ImportedFieldWalkCall>,
-    /// Zero-based value-argument ordinal currently being checked.
-    pub(crate) current_shape_argument: Option<u32>,
-    /// Field path while recursively checking a record-valued call argument.
-    pub(crate) current_shape_fields: Vec<Symbol>,
-    /// Set while relating the element types of lists at a call boundary, so a retained axis
-    /// equation reads the first element of the list argument rather than the list itself.
-    pub(crate) current_shape_element: bool,
-    /// Runtime carrier axes that witness generic size symbols in this function.
-    pub(crate) current_shape_param_sources: FxHashMap<Symbol, IndexId>,
-    /// Caller-owned binding witnesses used inside a nested call's index space.
-    pub(crate) current_shape_param_call_sources: FxHashMap<Symbol, IndexId>,
     /// Runtime shape relations discovered by typechecking.
     pub(crate) shape_obligations: ShapeObligationTable,
-    /// Kernel-local bindings whose initializer is an admitted tensor range slice.
-    /// A bare use of one has no value; only a proven element access is admitted.
-    pub(crate) kernel_slice_bindings: FxHashSet<DefId>,
-    /// Set while checking the receiver of a bracket access, so a kernel slice
-    /// binding may be named there but nowhere else.
-    pub(crate) allow_kernel_slice_receiver: bool,
     /// Resolved edge-policy callbacks selected by tensor `limes` calls.
     pub(crate) tensor_edge_policies: crate::TensorEdgePolicyTable,
     /// Generic call bindings retained until deferred edge-policy obligations
     /// can be discharged after every local body has been checked.
     tensor_edge_generic_calls: Vec<tensor_edge_policy_generic::GenericPolicyCall>,
-    /// Nesting depth of assignment-target checks. An index read inside a
-    /// target is evaluated at the store, not where the checker meets it, so it
-    /// records no proof that would incorrectly treat it as an earlier read.
-    index_proof_suppressed: u32,
     /// Generic edge-policy obligations imported with namespace functions.
     /// These remain separate from local HIR summaries and carry only
     /// consumer-arena type identities.
@@ -752,16 +702,6 @@ pub(crate) struct TypeChecker<'a> {
     pub unavailable_methods:
         FxHashMap<(DefId, Symbol), Vec<crate::file_interface::InterfaceUnavailable>>,
 
-    /// Backend target selected for target-aware availability gates.
-    pub target: Target,
-    /// Whether backend-specific refusals apply, independently of rewrite policy.
-    pub check_backend: bool,
-    /// Whether `apud` coordinate binders erase their loop-proven `0 ‥ E` range
-    /// to the plain integer carrier (`PassConfig::erase_coordinate_ranges`,
-    /// set by the driver for the target whose emitter suite is verified for
-    /// the erased shapes).
-    pub erase_coordinate_ranges: bool,
-
     /// Enum constructor payload types, including shared `commune` fields before variant fields.
     /// Parallel to `variant_field_names` in constructor order; empty means a payload-free variant.
     pub variant_fields: FxHashMap<DefId, Vec<TypeId>>,
@@ -780,107 +720,14 @@ pub(crate) struct TypeChecker<'a> {
     /// declaration order. Absent or empty means the nominal is not generic.
     pub type_params_by_def: FxHashMap<DefId, Vec<Symbol>>,
 
-    /// Sorts of the generic parameters on the function body currently being
-    /// checked. Explicit symbolic size arguments carry only a `Symbol` in
-    /// `Type::Param`, so the active declaration row is needed to distinguish
-    /// a caller-owned `magnitudo` witness from a caller-owned type parameter.
-    pub current_generic_param_kinds: FxHashMap<Symbol, radix_syntax::GenericParamKind>,
-    /// Type parameters of the genus whose method is being checked. They stay
-    /// rigid inside the method body exactly like the method's own generics:
-    /// a callee signature that mentions one (`out.append(x)` over `list<T>`)
-    /// keeps `T` rather than instantiating a fresh inference variable.
-    pub current_genus_type_params: FxHashSet<Symbol>,
-    /// Enclosing function or genus type parameters declared with a numeric-family
-    /// marker (`float F`, `signed I`, `unsigned U`), keyed by name. A rigid
-    /// `Type::Param` witness here satisfies a nested parameter of the same family.
-    pub current_numeric_type_params: FxHashMap<Symbol, radix_syntax::NumericParamKind>,
-
-    /// `DefIds` of the active function's `magnitudo` (size) generic params.
-    /// A size name in value position lowers as a `Path` on its `HirTypeParam`
-    /// definition, which has no resolver symbol; this set supplies its value type.
-    pub current_size_param_defs: FxHashSet<DefId>,
-    /// The same `size` parameters by source name, for synthesized extent values.
-    pub current_size_param_by_name: FxHashMap<Symbol, DefId>,
     /// Size generics whose positivity is implied by the active tensor lane domain.
     pub lane_positive_size_params: FxHashSet<DefId>,
-
-    /// Expected normal result in the active body; `None` when no declared expectation is set.
-    /// Inferred-return contexts additionally use `allow_inferred_return` and `inferred_return`.
-    pub current_return: Option<TypeId>,
 
     /// Expected carried state types for active enclosing `CarriedReduce` expressions (innermost last).
     pub(super) carried_reduce_stack: Vec<TypeId>,
 
-    /// Active alternate-exit target while checking `iace` or failable calls.
-    /// `None` means no declared or locally handled error channel in the current frame.
-    pub current_error: Option<ErrorSink>,
-
-    /// Whether the active frame is the module entry block itself.
-    /// Entry permits an otherwise unhandled failable call or await; helpers and closures clear
-    /// this flag because the entry exemption does not supply them with an error channel.
-    /// Runtime failure handling belongs to the downstream lowering/execution route.
-    pub in_main_frame: bool,
-
-    /// Count of failable calls (a signature with a `⇥` channel) checked so far.
-    /// A construct that must reject a failable operand (`vel`/`coalesce`)
-    /// compares the count around the operand's check.
-    pub failable_calls_checked: u32,
-
-    /// Count of `failable_calls_checked` entries whose bounds the interval facts
-    /// already prove, so no handler is needed. A call default consumes its own
-    /// nested proven calls and compares the remaining deltas: equal positive
-    /// deltas mean every failable call in the body was proven, so the default
-    /// value is unreachable.
-    proven_failable_calls: u32,
-
-    /// Spans of `⊥` defaults whose whole failable body was proven in range.
-    /// Recorded as data only: this never becomes a diagnostic. A follow-up
-    /// Norma regression test can assert it stays empty after cleanup.
-    pub dead_call_defaults: Vec<Span>,
-
-    /// Arm selected by the innermost checked failable call for function-level
-    /// propagation. The expression dispatcher consumes and restores this slot
-    /// so nested calls cannot leak their marker to an enclosing call.
-    pub pending_conversion: Option<DefId>,
-
-    /// Whether the active body is a systems device entry/helper.
-    pub current_device_function: bool,
-
-    /// Whether the active body is an `@ nucleum` device-entry kernel (not a
-    /// fragment). The `summa … filum` placement check admits the
-    /// distributed form only inside kernels.
-    pub current_nucleum_entry: bool,
-
-    /// Whether the active body is a cursor generator.
-    pub current_generator_function: bool,
-
-    /// Whether the active body may consume promissum values with await forms.
-    pub current_await_context: bool,
-
-    /// Whether the active body may use `reddet` to await and return.
-    pub current_await_return_context: bool,
-
-    /// Synthesized return type for expression contexts that allow inferred returns.
-    pub inferred_return: Option<TypeId>,
-
-    /// Whether the active return context may synthesize its normal return type from `redde`.
-    pub allow_inferred_return: bool,
-
-    /// Whether the current interval expression may carry a `per` step.
-    pub allow_intervallum_step: bool,
-
-    /// Whether the current root interval expression may use an unbounded `±∞` endpoint
-    /// (admitted only in direct host `itera` loop heads).
-    pub allow_unbounded_intervallum: bool,
-
     /// Monotonic counter for fresh inference variables within this checker.
     pub next_infer: u32,
-
-    /// Whether any alternate-exit payload flowed toward the innermost active
-    /// `capta` trap sink. Restored with `current_error` by `check_trap`;
-    /// distinguishes "the T slot received error types" from "nothing inside
-    /// the boundary can fail" (`trap_error_channel_empty`).
-    pub trap_error_flow: bool,
 
     /// Reverse map from inference variable token to its table-local `TypeId`.
     pub infer_ids: FxHashMap<InferVar, TypeId>,
@@ -952,22 +799,6 @@ pub(crate) struct TypeChecker<'a> {
     /// Table-local sentinel used to keep traversing after hard failures.
     pub error_type: TypeId,
 
-    /// When set, the next checked closure's first parameter is a chorda scalar predicate slot.
-    pub mark_chorda_scalar_closure_param: bool,
-
-    /// Active reader-locale pack for intrinsic surface→canonical resolution at
-    /// `check_intrinsic_method_call`. `None` when no pack is selected: lookup
-    /// keeps the surface-only (Latin-identity) behavior.
-    pub locale_pack: Option<&'a LocalePack>,
-
-    /// Assertion-refinement undo frames, one per checked block, applied in reverse on exit.
-    /// Each pair retains a binding's previous state; `None` means no previous binding existed.
-    /// `adfirma r est M` can therefore narrow the rest of its block without escaping it.
-    pub(crate) assert_refinements: Vec<Vec<(DefId, Option<BindingInfo>)>>,
-
-    /// Interval and equal-length assertion undo frames, paired with `assert_refinements`.
-    assert_range_undos: Vec<control::AssertRangeFrame>,
-
     /// Declared binding state remembered when a cross-statement fact first
     /// narrows a binding. Assignment invalidation restores this state instead
     /// of treating the narrowed type as the binding's new declaration.
@@ -988,11 +819,6 @@ pub(crate) struct TypeChecker<'a> {
     /// by route. Routes absent here type as bare `sermo`.
     pub ad_routes: FxHashMap<Symbol, sermo_route::AdRouteTypes>,
 
-    /// The `genus` whose members are being checked (its methods and field
-    /// defaults), used to disambiguate `ego` from a type-name `Genus.CONST`
-    /// read. `None` means no enclosing genus body.
-    pub current_member_owner: Option<DefId>,
-
     /// Imported `genus` declarations defined in another module (excluding a
     /// co-located `+++ faber test` section's own program section); their
     /// `@ privata` members are unreachable here.
@@ -1001,10 +827,6 @@ pub(crate) struct TypeChecker<'a> {
     /// Imported `genus` declarations from another package; their `@ interna`
     /// members are unreachable here.
     pub cross_package_structs: FxHashSet<DefId>,
-
-    /// Set by lvalue checking for the field access it is about to check, so
-    /// the member-visibility gate reports a write rather than a read.
-    pub(crate) place_write: bool,
 }
 
 /// Test convenience entry point using the Rust target policy and no interner.
@@ -1107,10 +929,10 @@ pub(crate) fn typecheck_with_config(
     dead_call_defaults: &mut Vec<Span>,
 ) -> Result<(), Vec<SemanticError>> {
     let mut checker = TypeChecker::new(resolver, types, interner, config.target);
-    checker.check_backend = !config.defer_backend_checks;
-    checker.erase_coordinate_ranges = config.erase_coordinate_ranges;
-    checker.locale_pack = config.locale_pack.as_ref();
-    checker.source_text.clone_from(&config.source_text);
+    checker.config.check_backend = !config.defer_backend_checks;
+    checker.config.erase_coordinate_ranges = config.erase_coordinate_ranges;
+    checker.config.locale_pack = config.locale_pack.as_ref();
+    checker.config.source_text.clone_from(&config.source_text);
     if let Some(coords) = comma_head_coords {
         checker.comma_head_coords = coords.clone();
     }
@@ -1199,7 +1021,7 @@ pub(crate) fn typecheck_with_config(
     // mere presence of output tables, determines whether this run was diagnostic-free.
     shape_obligations.clone_from(&checker.shape_obligations);
     tensor_edge_policies.clone_from(&checker.tensor_edge_policies);
-    dead_call_defaults.clone_from(&checker.dead_call_defaults);
+    dead_call_defaults.clone_from(&checker.failable_calls.dead_defaults);
 
     if checker.errors.is_empty() {
         Ok(())
@@ -1244,8 +1066,18 @@ impl<'a> TypeChecker<'a> {
             interner,
             types,
             errors: Vec::new(),
-            scopes: Vec::new(),
-            binding_shadow: FxHashMap::default(),
+            config: CheckerConfig::for_target(target),
+            body: BodyFrame::root_host(),
+            fn_scope: FunctionScopeFrame::default(),
+            scopes: ScopeStack::default(),
+            assert_stack: CheckerAssertStack::default(),
+            failable_calls: FailableCallTracker::default(),
+            intervallum_mode: IntervallumMode::Stored,
+            shape_site: ShapeSiteState::default(),
+            store_state: StoreCheckState::default(),
+            access_state: AccessCheckState::default(),
+            expr_handoff: ExprHandoffState::default(),
+            ids: SyntheticIds::default(),
             binding_names: FxHashMap::default(),
             namespace_aliases: FxHashSet::default(),
             const_locals: FxHashSet::default(),
@@ -1267,34 +1099,14 @@ impl<'a> TypeChecker<'a> {
             implemented_interfaces: FxHashMap::default(),
             implemented_contracts: FxHashMap::default(),
             current_call_declared_params: Vec::new(),
-            current_generic_bounds: FxHashMap::default(),
-            next_hir_id: u32::MAX / 2,
-            next_synthetic_def: radix_types::HIR_SYNTHETIC_DEF_ID_BASE,
             discard_binding_types: FxHashMap::default(),
             discard_binding_awaits: FxHashSet::default(),
-            pending_store: None,
-            current_store_expr: None,
-            word_ring: FxHashMap::default(),
-            last_synthesized_type: None,
-            inferred_slot_sources: FxHashMap::default(),
-            source_text: None,
             air_lane_defs: FxHashSet::default(),
-            current_air_function: false,
             loop_iterated: Vec::new(),
-            current_function_def: None,
-            current_shape_call: None,
-            twin_probed_receiver: None,
-            current_shape_return_expr: None,
             imported_field_walk_calls: Vec::new(),
-            current_shape_argument: None,
-            current_shape_fields: Vec::new(),
-            current_shape_element: false,
-            current_shape_param_sources: FxHashMap::default(),
-            current_shape_param_call_sources: FxHashMap::default(),
             shape_obligations: ShapeObligationTable::default(),
             tensor_edge_policies: crate::TensorEdgePolicyTable::default(),
             tensor_edge_generic_calls: Vec::new(),
-            index_proof_suppressed: 0,
             tensor_edge_policy_imported_requirements: FxHashMap::default(),
             tensor_edge_policy_runtime_params: FxHashSet::default(),
             compile_time_locals: FxHashSet::default(),
@@ -1314,39 +1126,14 @@ impl<'a> TypeChecker<'a> {
             trusted_imports: FxHashSet::default(),
             unavailable_functions: FxHashMap::default(),
             unavailable_methods: FxHashMap::default(),
-            target,
-            check_backend: true,
-            erase_coordinate_ranges: false,
             variant_fields: FxHashMap::default(),
             variant_field_names: FxHashMap::default(),
             variant_parent: FxHashMap::default(),
             ordo_members: FxHashMap::default(),
             type_params_by_def: FxHashMap::default(),
-            current_generic_param_kinds: FxHashMap::default(),
-            current_genus_type_params: FxHashSet::default(),
-            current_numeric_type_params: FxHashMap::default(),
-            current_size_param_defs: FxHashSet::default(),
-            current_size_param_by_name: FxHashMap::default(),
             lane_positive_size_params: FxHashSet::default(),
-            current_return: None,
             carried_reduce_stack: Vec::new(),
-            current_error: None,
-            in_main_frame: false,
-            failable_calls_checked: 0,
-            proven_failable_calls: 0,
-            dead_call_defaults: Vec::new(),
-            pending_conversion: None,
-            current_device_function: false,
-            current_nucleum_entry: false,
-            current_generator_function: false,
-            current_await_context: false,
-            current_await_return_context: false,
-            inferred_return: None,
-            allow_inferred_return: false,
-            allow_intervallum_step: false,
-            allow_unbounded_intervallum: false,
             next_infer: 0,
-            trap_error_flow: false,
             infer_ids: FxHashMap::default(),
             substitutions: RefCell::new(FxHashMap::default()),
             canonical_cache: FxHashMap::default(),
@@ -1355,8 +1142,6 @@ impl<'a> TypeChecker<'a> {
             trap_error_holes: FxHashSet::default(),
             index_infer,
             shape_witnesses: FxHashMap::default(),
-            kernel_slice_bindings: FxHashSet::default(),
-            allow_kernel_slice_receiver: false,
             static_collection_lengths: FxHashMap::default(),
             lockstep_path_aliases: FxHashMap::default(),
             lockstep_alias_unknown: FxHashSet::default(),
@@ -1367,18 +1152,12 @@ impl<'a> TypeChecker<'a> {
             range_coordinates: Vec::new(),
             errored_exprs: FxHashSet::default(),
             error_type,
-            mark_chorda_scalar_closure_param: false,
-            locale_pack: None,
-            assert_refinements: Vec::new(),
-            assert_range_undos: Vec::new(),
             flow_bases: FxHashMap::default(),
             field_facts: FxHashMap::default(),
             range_flow: flow_range::RangeFlow::default(),
             ad_routes: FxHashMap::default(),
-            current_member_owner: None,
             other_module_structs: FxHashSet::default(),
             cross_package_structs: FxHashSet::default(),
-            place_write: false,
         }
     }
 
@@ -1579,8 +1358,8 @@ impl<'a> TypeChecker<'a> {
     pub fn check_program(&mut self, hir: &mut HirModule) {
         // Rewrites allocate identities during traversal, so reserve space beyond the whole
         // module before entering its first body rather than growing from a traversal prefix.
-        self.next_hir_id = crate::passes::statica::max_hir_id(hir) + 1;
-        self.next_synthetic_def = (crate::passes::statica::max_def_id(hir) + 1)
+        self.ids.next_hir_id = crate::passes::statica::max_hir_id(hir) + 1;
+        self.ids.next_synthetic_def = (crate::passes::statica::max_def_id(hir) + 1)
             .max(radix_types::HIR_SYNTHETIC_DEF_ID_BASE);
         self.reject_json_annotations_on_site(&hir.entry_annotations, "incipit");
         self.collect_ad_route_types(hir);
@@ -1592,31 +1371,24 @@ impl<'a> TypeChecker<'a> {
 
         if let Some(entry) = &mut hir.entry {
             let entry_is_async = hir.entry_is_async;
-            self.with_body_frame(
-                BodyFrame {
-                    in_main_frame: true,
-                    current_await_context: entry_is_async,
-                    ..BodyFrame::default()
-                },
-                |tc| {
-                    let entry_ty = tc.check_block(entry, None);
-                    if let Some(exit_expr) = entry.expr.as_deref() {
-                        if !tc.is_integer(entry_ty) {
-                            tc.error_issue(
-                                SemanticErrorKind::TypeMismatch,
-                                ISSUE_MAIN_EXIT_REQUIRES_INTEGER,
-                                exit_expr.span,
-                            );
-                        } else if tc.main_exit_is_const_out_of_range(exit_expr) {
-                            tc.error_issue(
-                                SemanticErrorKind::TypeMismatch,
-                                ISSUE_MAIN_EXIT_OUT_OF_RANGE,
-                                exit_expr.span,
-                            );
-                        }
+            self.with_body_frame(BodyFrame::for_main_entry(entry_is_async), |tc| {
+                let entry_ty = tc.check_block(entry, None);
+                if let Some(exit_expr) = entry.expr.as_deref() {
+                    if !tc.is_integer(entry_ty) {
+                        tc.error_issue(
+                            SemanticErrorKind::TypeMismatch,
+                            ISSUE_MAIN_EXIT_REQUIRES_INTEGER,
+                            exit_expr.span,
+                        );
+                    } else if tc.main_exit_is_const_out_of_range(exit_expr) {
+                        tc.error_issue(
+                            SemanticErrorKind::TypeMismatch,
+                            ISSUE_MAIN_EXIT_OUT_OF_RANGE,
+                            exit_expr.span,
+                        );
                     }
-                },
-            );
+                }
+            });
         }
 
         // Instantiate and check field-walking generic templates per concrete witness before finalization.
@@ -1636,92 +1408,245 @@ pub(super) struct ImportedFieldWalkCall {
     pub(super) is_selective: bool,
 }
 
-/// Complete per-body checking context swapped atomically at every body boundary
-/// (functions, `praefixum` blocks, closures, and module entry) so no mode flag
-/// can leak across nested bodies.
-#[derive(Clone, Copy, Default)]
-// WHY: the frame carries independent per-body posture flags; each is saved and
-// restored separately at nested body boundaries.
-#[allow(clippy::struct_excessive_bools)]
-pub(crate) struct BodyFrame {
-    pub(crate) current_return: Option<TypeId>,
-    pub(crate) current_error: Option<ErrorSink>,
-    pub(crate) in_main_frame: bool,
-    pub(crate) current_device_function: bool,
-    pub(crate) current_air_function: bool,
-    pub(crate) current_nucleum_entry: bool,
-    pub(crate) current_generator_function: bool,
-    pub(crate) current_await_context: bool,
-    pub(crate) current_await_return_context: bool,
-    pub(crate) inferred_return: Option<TypeId>,
-    pub(crate) allow_inferred_return: bool,
-    pub(crate) trap_error_flow: bool,
-}
-
 impl TypeChecker<'_> {
-    fn swap_body_frame(&mut self, frame: BodyFrame) -> BodyFrame {
-        BodyFrame {
-            current_return: std::mem::replace(&mut self.current_return, frame.current_return),
-            current_error: std::mem::replace(&mut self.current_error, frame.current_error),
-            in_main_frame: std::mem::replace(&mut self.in_main_frame, frame.in_main_frame),
-            current_device_function: std::mem::replace(
-                &mut self.current_device_function,
-                frame.current_device_function,
-            ),
-            current_air_function: std::mem::replace(
-                &mut self.current_air_function,
-                frame.current_air_function,
-            ),
-            current_nucleum_entry: std::mem::replace(
-                &mut self.current_nucleum_entry,
-                frame.current_nucleum_entry,
-            ),
-            current_generator_function: std::mem::replace(
-                &mut self.current_generator_function,
-                frame.current_generator_function,
-            ),
-            current_await_context: std::mem::replace(
-                &mut self.current_await_context,
-                frame.current_await_context,
-            ),
-            current_await_return_context: std::mem::replace(
-                &mut self.current_await_return_context,
-                frame.current_await_return_context,
-            ),
-            inferred_return: std::mem::replace(&mut self.inferred_return, frame.inferred_return),
-            allow_inferred_return: std::mem::replace(
-                &mut self.allow_inferred_return,
-                frame.allow_inferred_return,
-            ),
-            trap_error_flow: std::mem::replace(&mut self.trap_error_flow, frame.trap_error_flow),
-        }
-    }
-
-    /// The frame for a body nested inside the current one: a closure or a
-    /// `praefixum` block. It runs where the enclosing body runs, so it keeps the
-    /// device, AIR, kernel-entry and shader context; its exit, error, generator,
-    /// trap and suspension channels start fresh.
-    pub(crate) fn nested_body_frame(&self) -> BodyFrame {
-        BodyFrame {
-            current_device_function: self.current_device_function,
-            current_air_function: self.current_air_function,
-            current_nucleum_entry: self.current_nucleum_entry,
-            ..BodyFrame::default()
-        }
+    /// Build a nested body frame (closure or `praefixum` block) with explicit
+    /// return and error channels, preserving the enclosing execution domain.
+    pub(crate) fn nested_body_frame(
+        &self,
+        return_channel: ReturnChannel,
+        error_sink: Option<ErrorSink>,
+    ) -> BodyFrame {
+        self.body.nested(return_channel, error_sink)
     }
 
     /// Execute `body` inside `frame`, restoring the exact previous [`BodyFrame`]
     /// on exit and returning `(result, inferred_return)`.
     pub(crate) fn with_body_frame<T>(
         &mut self,
-        frame: BodyFrame,
+        mut frame: BodyFrame,
         body: impl FnOnce(&mut Self) -> T,
     ) -> (T, Option<TypeId>) {
-        let prev = self.swap_body_frame(frame);
+        self.body.swap_with(&mut frame);
         let result = body(self);
-        let inferred = self.inferred_return.take();
-        self.swap_body_frame(prev);
+        let inferred = self.body.return_channel.take_inferred();
+        self.body.swap_with(&mut frame);
         (result, inferred)
+    }
+
+    /// Execute `body` with a fresh inferred normal-return channel, restoring the
+    /// enclosing return channel on exit and returning `(result, inferred_return)`.
+    pub(crate) fn with_inferred_return<T>(
+        &mut self,
+        body: impl FnOnce(&mut Self) -> T,
+    ) -> (T, Option<TypeId>) {
+        let prev = self.body.enter_inferred_return();
+        let result = body(self);
+        let inferred = self.body.exit_inferred_return(prev);
+        (result, inferred)
+    }
+
+    /// Execute `body` with a temporary alternate-exit sink, restoring the previous sink on exit.
+    pub(crate) fn with_error_sink<T>(
+        &mut self,
+        sink: Option<ErrorSink>,
+        body: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let prev = self.body.enter_error_sink(sink);
+        let result = body(self);
+        self.body.restore_error_sink(prev);
+        result
+    }
+
+    /// Execute `body` inside a `capta` trap boundary, restoring the outer sink on exit
+    /// and returning `(result, error_flowed)`.
+    pub(crate) fn with_trap_sink<T>(
+        &mut self,
+        hole: InferVar,
+        body: impl FnOnce(&mut Self) -> T,
+    ) -> (T, bool) {
+        let prev = self.body.enter_trap(hole);
+        let result = body(self);
+        let error_flowed = self.body.exit_trap(prev);
+        (result, error_flowed)
+    }
+
+    /// Execute `body` inside a fresh declaration-level [`FunctionScopeFrame`],
+    /// restoring the enclosing function scope on exit.
+    pub(crate) fn with_function_scope<T>(
+        &mut self,
+        mut frame: FunctionScopeFrame,
+        body: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        self.fn_scope.swap_with(&mut frame);
+        let result = body(self);
+        self.fn_scope.swap_with(&mut frame);
+        result
+    }
+
+    /// Execute `body` inside a `genus` member scope, restoring the enclosing member
+    /// owner and numeric type parameters on exit.
+    pub(crate) fn with_struct_member_scope<T>(
+        &mut self,
+        owner: DefId,
+        numeric_params: FxHashMap<Symbol, radix_syntax::NumericParamKind>,
+        body: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let prev_owner = self.access_state.enter_member_owner(owner);
+        let prev_numeric = self.fn_scope.enter_numeric_params(numeric_params);
+        let result = body(self);
+        self.fn_scope.restore_numeric_params(prev_numeric);
+        self.access_state.restore_member_owner(prev_owner);
+        result
+    }
+
+    /// Execute `body` with direct-step interval admission enabled, restoring the previous mode on exit.
+    pub(crate) fn with_intervallum_direct_step<T>(
+        &mut self,
+        body: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let prev = self.intervallum_mode.enter_direct_step();
+        let result = body(self);
+        self.intervallum_mode.restore(prev);
+        result
+    }
+
+    /// Execute `body` with direct unbounded `±∞` loop-head admission enabled,
+    /// restoring the previous mode on exit.
+    pub(crate) fn with_intervallum_unbounded_loop_head<T>(
+        &mut self,
+        body: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let prev = self.intervallum_mode.enter_unbounded_loop_head();
+        let result = body(self);
+        self.intervallum_mode.restore(prev);
+        result
+    }
+
+    /// Execute `body` under an active shape-obligation call site, restoring the previous site on exit.
+    pub(crate) fn with_shape_call<T>(
+        &mut self,
+        call: HirId,
+        body: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let prev = self.shape_site.enter_call(call);
+        let result = body(self);
+        self.shape_site.restore_call(prev);
+        result
+    }
+
+    /// Execute `body` under an active call-argument ordinal for shape obligations,
+    /// restoring the previous ordinal on exit.
+    pub(crate) fn with_shape_argument<T>(
+        &mut self,
+        argument: u32,
+        body: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let prev = self.shape_site.enter_argument(argument);
+        let result = body(self);
+        self.shape_site.restore_argument(prev);
+        result
+    }
+
+    /// Execute `body` under an optional return-expression shape site, restoring the previous site on exit.
+    pub(crate) fn with_shape_return_expr<T>(
+        &mut self,
+        expr: Option<HirId>,
+        body: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let prev = self.shape_site.enter_return_expr(expr);
+        let result = body(self);
+        self.shape_site.restore_return_expr(prev);
+        result
+    }
+
+    /// Execute `body` with both call-argument and return-expression shape boundaries cleared,
+    /// restoring both on exit.
+    pub(crate) fn with_cleared_shape_boundary<T>(
+        &mut self,
+        body: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let saved = self.shape_site.clear_boundary();
+        let result = body(self);
+        self.shape_site.restore_boundary(saved);
+        result
+    }
+
+    /// Execute `body` with `current_store_expr` installed, restoring the previous expression on exit.
+    pub(crate) fn with_store_expr<T>(
+        &mut self,
+        expr: HirId,
+        body: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let prev = self.store_state.enter_expr(expr);
+        let result = body(self);
+        self.store_state.restore_expr(prev);
+        result
+    }
+
+    /// Execute `body` with kernel-slice receiver admission set to `allowed`,
+    /// restoring the previous value on exit.
+    pub(crate) fn with_kernel_slice_receiver<T>(
+        &mut self,
+        allowed: bool,
+        body: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let prev = self.access_state.enter_kernel_slice_receiver(allowed);
+        let result = body(self);
+        self.access_state.restore_kernel_slice_receiver(prev);
+        result
+    }
+
+    /// Execute `body` with the lvalue field-write posture set to `write`,
+    /// clearing it to `false` on exit.
+    pub(crate) fn with_place_write<T>(
+        &mut self,
+        write: bool,
+        body: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        self.access_state.enter_place_write(write);
+        let result = body(self);
+        self.access_state.clear_place_write();
+        result
+    }
+
+    /// Execute `body` with the chorda-scalar closure-parameter handoff flag set to `armed`,
+    /// restoring the previous flag on exit.
+    pub(crate) fn with_chorda_scalar_closure_param<T>(
+        &mut self,
+        armed: bool,
+        body: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let prev = self.expr_handoff.enter_chorda_scalar_closure_param(armed);
+        let result = body(self);
+        self.expr_handoff.restore_chorda_scalar_closure_param(prev);
+        result
+    }
+
+    /// Execute `body` with pre-instantiation call parameter types installed,
+    /// restoring the previous list on exit.
+    pub(crate) fn with_call_declared_params<T>(
+        &mut self,
+        mut declared_params: Vec<TypeId>,
+        body: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        std::mem::swap(&mut self.current_call_declared_params, &mut declared_params);
+        let result = body(self);
+        std::mem::swap(&mut self.current_call_declared_params, &mut declared_params);
+        result
+    }
+
+    /// Override device-function posture directly in unit tests that bypass `check_function`.
+    #[cfg(test)]
+    pub(crate) fn set_device_function_for_test(&mut self, device: bool) {
+        self.body.posture = if device {
+            BodyPosture::Device {
+                nucleum_entry: false,
+                air_lane: false,
+                suspension: CallableSuspension::Sync,
+            }
+        } else {
+            BodyPosture::default_host()
+        };
     }
 }
 

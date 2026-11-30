@@ -62,11 +62,7 @@ impl TypeChecker<'_> {
             return self.check_expr(expr);
         }
 
-        let prev = self.allow_intervallum_step;
-        self.allow_intervallum_step = true;
-        let ty = self.check_expr(expr);
-        self.allow_intervallum_step = prev;
-        ty
+        self.with_intervallum_direct_step(|tc| tc.check_expr(expr))
     }
 
     /// Check an expression at a direct `itera` range-loop head where both dynamic
@@ -79,14 +75,7 @@ impl TypeChecker<'_> {
             return self.check_expr(expr);
         }
 
-        let prev_step = self.allow_intervallum_step;
-        let prev_unbounded = self.allow_unbounded_intervallum;
-        self.allow_intervallum_step = true;
-        self.allow_unbounded_intervallum = true;
-        let ty = self.check_expr(expr);
-        self.allow_intervallum_step = prev_step;
-        self.allow_unbounded_intervallum = prev_unbounded;
-        ty
+        self.with_intervallum_unbounded_loop_head(|tc| tc.check_expr(expr))
     }
 
     /// Check an unbounded `start ‥ ±∞ [per step]` interval expression.
@@ -162,7 +151,6 @@ impl TypeChecker<'_> {
             }
         }
 
-        self.allow_unbounded_intervallum = allowed;
         if bound == self.error_type {
             return self.error_type;
         }
@@ -204,7 +192,7 @@ impl TypeChecker<'_> {
         // Consume root loop-head admission immediately so nested intervals in
         // `start`, `end`, or `step` of either finite or unbounded loop heads
         // are checked as ordinary runtime range values.
-        let allow_unbounded = std::mem::take(&mut self.allow_unbounded_intervallum);
+        let allow_unbounded = self.intervallum_mode.consume_root_unbounded();
         if radix_hir::unbounded_range_direction(end).is_some() {
             return self.check_unbounded_intervallum_expr(
                 start,
@@ -242,7 +230,7 @@ impl TypeChecker<'_> {
             if !self.is_numeric(step_ty) {
                 self.invalid_operand_types(ISSUE_RANGE_STEP_MUST_BE_NUMERIC, step_expr.span);
             }
-            if !(implied_start && self.allow_intervallum_step)
+            if !(implied_start && self.intervallum_mode.allows_direct_step())
                 && constant_step_is_not_positive(step_expr)
             {
                 self.error_issue(
@@ -295,7 +283,7 @@ impl TypeChecker<'_> {
         use radix_hir::HirLiteral;
         // Dynamic stride expressions cannot be interned as literal type indices.
         // A direct consumer reads the HIR step even when it happens to be literal.
-        if self.allow_intervallum_step {
+        if self.intervallum_mode.allows_direct_step() {
             return None;
         }
         let step = step?;

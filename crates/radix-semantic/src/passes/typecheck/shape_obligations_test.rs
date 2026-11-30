@@ -87,7 +87,7 @@ fn duplicate_call_relations_ignore_spans_and_resolve_distinct_ids() {
     let mut types = TypeTable::new();
     let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
     let call = HirId(43);
-    checker.current_shape_call = Some(call);
+    checker.shape_site.call = Some(call);
 
     let left = checker
         .types
@@ -154,8 +154,8 @@ fn dynamic_call_shape_mismatch_becomes_a_call_obligation() {
     let expected_shape = checker
         .types
         .intern_index(IndexExpr::Tuple(vec![expected_dim]));
-    checker.current_shape_call = Some(call);
-    checker.current_shape_argument = Some(1);
+    checker.shape_site.call = Some(call);
+    checker.shape_site.argument = Some(1);
 
     let unified = checker
         .unify_shape_at_boundary(actual_shape, expected_shape, radix_lexer::Span::default())
@@ -205,8 +205,8 @@ fn dynamic_return_shape_mismatch_becomes_a_return_obligation() {
     let expected = checker
         .types
         .intern_index(IndexExpr::Tuple(vec![expected_dim]));
-    checker.current_function_def = Some(function);
-    checker.current_shape_return_expr = Some(expression);
+    checker.fn_scope.def_id = Some(function);
+    checker.shape_site.return_expr = Some(expression);
 
     checker
         .unify_shape_at_boundary(actual, expected, radix_lexer::Span::default())
@@ -235,8 +235,8 @@ fn static_call_shape_mismatch_remains_a_type_error() {
     let resolver = Resolver::new();
     let mut types = TypeTable::new();
     let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
-    checker.current_shape_call = Some(HirId(42));
-    checker.current_shape_argument = Some(0);
+    checker.shape_site.call = Some(HirId(42));
+    checker.shape_site.argument = Some(0);
     let actual_dim = checker.types.intern_index(IndexExpr::Literal(2));
     let expected_dim = checker.types.intern_index(IndexExpr::Literal(3));
     let actual = checker
@@ -261,8 +261,8 @@ fn affine_call_shape_keeps_actual_dimension_after_solving_generic_base() {
     let resolver = Resolver::new();
     let mut types = TypeTable::new();
     let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
-    checker.current_shape_call = Some(HirId(46));
-    checker.current_shape_argument = Some(0);
+    checker.shape_site.call = Some(HirId(46));
+    checker.shape_site.argument = Some(0);
     let size = checker.fresh_index_hole();
     let expected_dim = radix_types::add_index_constant(&mut checker.types, size, -1)
         .expect("affine generic dimension");
@@ -312,8 +312,8 @@ fn concrete_inexact_generic_division_rejects_instead_of_becoming_runtime_relatio
         .types
         .intern_index(IndexExpr::Tuple(vec![actual_dim]));
     let expected = checker.types.intern_index(IndexExpr::Tuple(vec![divided]));
-    checker.current_shape_call = Some(HirId(47));
-    checker.current_shape_argument = Some(1);
+    checker.shape_site.call = Some(HirId(47));
+    checker.shape_site.argument = Some(1);
 
     assert!(
         checker
@@ -465,8 +465,8 @@ fn whole_shape_hole_does_not_infer_an_unknown_rank_at_a_call() {
     let resolver = Resolver::new();
     let mut types = TypeTable::new();
     let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
-    checker.current_shape_call = Some(HirId(43));
-    checker.current_shape_argument = Some(0);
+    checker.shape_site.call = Some(HirId(43));
+    checker.shape_site.argument = Some(0);
     let unknown_rank = checker.fresh_index_hole();
     let three = checker.types.intern_index(IndexExpr::Literal(3));
     let rank_one = checker.types.intern_index(IndexExpr::Tuple(vec![three]));
@@ -500,7 +500,7 @@ fn runtime_size_binding_uses_generic_ordinal_and_keeps_runtime_source() {
         }));
     let witness = radix_types::add_index_constant(&mut checker.types, scalar, -1)
         .expect("runtime affine extent");
-    checker.current_shape_call = Some(HirId(44));
+    checker.shape_site.call = Some(HirId(44));
     let params = [radix_types::GenericParamDescriptor {
         name: n,
         sort: radix_types::GenericParamSort::Magnitudo,
@@ -573,7 +573,7 @@ fn affine_record_field_size_binding_uses_formal_axes_and_checks_repeats() {
         constraint: radix_hir::HirTypeParamConstraint::Any,
         default: None,
     };
-    checker.current_function_def = Some(DefId(10));
+    checker.fn_scope.def_id = Some(DefId(10));
     checker.install_function_shape_sources(
         &[generic],
         &[parameter(DefId(11), n), parameter(DefId(12), n)],
@@ -614,7 +614,7 @@ fn affine_record_field_size_binding_uses_formal_axes_and_checks_repeats() {
         }) if fields.as_slice() == &[grid]
     ));
 
-    checker.current_shape_call = Some(HirId(44));
+    checker.shape_site.call = Some(HirId(44));
     let call_witness = checker.runtime_substitute_shape_params(param_n);
     let IndexExpr::Affine { base, offset: 1 } = checker.types.get_index(call_witness) else {
         panic!("caller record witness should retain the inverse affine offset");
@@ -663,7 +663,7 @@ fn list_element_size_binding_is_witnessed_by_the_first_element_after_tensor_axes
     };
 
     // The list comes first, but a tensor parameter supplies the size when there is one.
-    checker.current_function_def = Some(DefId(10));
+    checker.fn_scope.def_id = Some(DefId(10));
     checker.install_function_shape_sources(
         &[generic.clone()],
         &[parameter(DefId(11), list), parameter(DefId(12), tensor)],
@@ -684,9 +684,9 @@ fn list_element_size_binding_is_witnessed_by_the_first_element_after_tensor_axes
 
     // A list alone carries the size through its first element, and a nested call reads the
     // caller's list binding.
-    checker.current_shape_param_sources.clear();
-    checker.current_shape_param_call_sources.clear();
-    checker.current_function_def = Some(DefId(20));
+    checker.fn_scope.shape_sources.sources.clear();
+    checker.fn_scope.shape_sources.call_sources.clear();
+    checker.fn_scope.def_id = Some(DefId(20));
     checker.install_function_shape_sources(&[generic], &[parameter(DefId(21), list)]);
     let binding = checker
         .shape_obligations
@@ -709,7 +709,7 @@ fn list_element_size_binding_is_witnessed_by_the_first_element_after_tensor_axes
             .is_none_or(Vec::is_empty),
         "a list element has no entry equation"
     );
-    checker.current_shape_call = Some(HirId(44));
+    checker.shape_site.call = Some(HirId(44));
     let call_witness = checker.runtime_substitute_shape_params(param_n);
     assert!(matches!(
         checker.types.get_index(call_witness),
@@ -766,8 +766,8 @@ fn entry_relation_count(device_function: bool, static_extent: bool) -> usize {
     };
     let first = tensor_param(&mut checker, DefId(11), n, dim);
     let second = tensor_param(&mut checker, DefId(12), n, dim);
-    checker.current_function_def = Some(DefId(10));
-    checker.current_device_function = device_function;
+    checker.fn_scope.def_id = Some(DefId(10));
+    checker.set_device_function_for_test(device_function);
     let generics = if static_extent {
         vec![]
     } else {
@@ -810,8 +810,8 @@ fn whole_shape_generic_hole_is_left_to_the_ordinary_unifier() {
         .types
         .intern_index(IndexExpr::Tuple(vec![actual_dim, actual_dim]));
     let hole = checker.fresh_index_hole();
-    checker.current_shape_call = Some(HirId(41));
-    checker.current_shape_argument = Some(0);
+    checker.shape_site.call = Some(HirId(41));
+    checker.shape_site.argument = Some(0);
 
     assert!(
         checker
@@ -835,8 +835,8 @@ fn callers_own_size_param_binds_the_callee_hole_without_runtime_rebase() {
         .intern_index(IndexExpr::Tuple(vec![caller_dim]));
     let hole_dim = checker.fresh_index_hole();
     let expected_shape = checker.types.intern_index(IndexExpr::Tuple(vec![hole_dim]));
-    checker.current_shape_call = Some(HirId(42));
-    checker.current_shape_argument = Some(0);
+    checker.shape_site.call = Some(HirId(42));
+    checker.shape_site.argument = Some(0);
 
     let unified = checker
         .unify_shape_at_boundary(actual_shape, expected_shape, radix_lexer::Span::default())
@@ -865,7 +865,7 @@ fn rank_tuple_size_argument_records_no_entry_shape_relation() {
     let literal = checker.types.intern_index(IndexExpr::Literal(1));
     let rank_tuple = checker.types.intern_index(IndexExpr::Tuple(vec![literal]));
     let param = tensor_param(&mut checker, DefId(11), name, rank_tuple);
-    checker.current_function_def = Some(DefId(10));
+    checker.fn_scope.def_id = Some(DefId(10));
     checker.install_function_shape_sources(&[], &[param]);
     assert!(checker.shape_obligations.functions.is_empty());
 }
@@ -880,7 +880,7 @@ fn unresolved_actual_shape_binds_to_a_whole_shape_expectation() {
     let mut interner = radix_lexer::Interner::new();
     let shape = interner.intern("Shape");
     let mut checker = TypeChecker::new(&resolver, &mut types, Some(&interner), Target::HirRust);
-    checker.current_shape_return_expr = Some(HirId(44));
+    checker.shape_site.return_expr = Some(HirId(44));
     let unresolved = checker.fresh_index_hole();
     let whole_shape = checker.types.intern_index(IndexExpr::Param(shape));
 
@@ -909,10 +909,12 @@ fn functions_own_size_param_returns_with_its_identity_and_no_relation() {
                 axis: 0,
             }));
     let shape = checker.types.intern_index(IndexExpr::Tuple(vec![own_dim]));
-    checker.current_function_def = Some(function);
-    checker.current_shape_return_expr = Some(HirId(45));
+    checker.fn_scope.def_id = Some(function);
+    checker.shape_site.return_expr = Some(HirId(45));
     checker
-        .current_shape_param_sources
+        .fn_scope
+        .shape_sources
+        .sources
         .insert(n, formal_witness);
 
     let unified = checker

@@ -117,7 +117,7 @@ impl TypeChecker<'_> {
             boundary,
         };
         if boundary == ShapeRelationBoundary::Call {
-            let Some(site) = self.current_shape_call else {
+            let Some(site) = self.shape_site.call else {
                 return;
             };
             let existing = self
@@ -155,10 +155,12 @@ impl TypeChecker<'_> {
         let rows = match boundary {
             ShapeRelationBoundary::Call => return,
             ShapeRelationBoundary::FunctionEntry | ShapeRelationBoundary::FunctionReturn => self
-                .current_function_def
+                .fn_scope
+                .def_id
                 .map(|def_id| self.shape_obligations.functions.entry(def_id).or_default()),
             ShapeRelationBoundary::Store => self
-                .current_store_expr
+                .store_state
+                .current_expr
                 .map(|expr| self.shape_obligations.stores.entry(expr).or_default()),
         };
         let Some(rows) = rows else {
@@ -181,27 +183,27 @@ impl TypeChecker<'_> {
         &mut self,
         axis: u32,
     ) -> Option<(IndexId, ShapeRelationBoundary)> {
-        let source = if let Some(argument) = self.current_shape_argument {
-            let source = if self.current_shape_element {
-                if !self.current_shape_fields.is_empty() {
+        let source = if let Some(argument) = self.shape_site.argument {
+            let source = if self.shape_site.element {
+                if !self.shape_site.fields.is_empty() {
                     return None;
                 }
                 RuntimeExtentId::CallArgumentElementAxis { argument, axis }
-            } else if self.current_shape_fields.is_empty() {
+            } else if self.shape_site.fields.is_empty() {
                 RuntimeExtentId::CallArgumentAxis { argument, axis }
             } else {
                 RuntimeExtentId::CallArgumentFieldAxis {
                     argument,
-                    fields: self.current_shape_fields.clone(),
+                    fields: self.shape_site.fields.clone(),
                     axis,
                 }
             };
             Some((source, ShapeRelationBoundary::Call))
-        } else if self.current_shape_element {
+        } else if self.shape_site.element {
             // Return and store boundaries have no first-element carrier for a list value.
             return None;
-        } else if let Some(expression) = self.current_shape_return_expr {
-            let source = if self.current_shape_fields.is_empty() {
+        } else if let Some(expression) = self.shape_site.return_expr {
+            let source = if self.shape_site.fields.is_empty() {
                 RuntimeExtentId::ExpressionAxis {
                     expression: expression.0,
                     axis,
@@ -209,12 +211,12 @@ impl TypeChecker<'_> {
             } else {
                 RuntimeExtentId::ExpressionFieldAxis {
                     expression: expression.0,
-                    fields: self.current_shape_fields.clone(),
+                    fields: self.shape_site.fields.clone(),
                     axis,
                 }
             };
             Some((source, ShapeRelationBoundary::FunctionReturn))
-        } else if let Some(expression) = self.current_store_expr {
+        } else if let Some(expression) = self.store_state.current_expr {
             let source = RuntimeExtentId::ExpressionAxis {
                 expression: expression.0,
                 axis,
@@ -279,14 +281,13 @@ impl TypeChecker<'_> {
         expected_shape: IndexId,
         span: Span,
     ) -> Option<Result<IndexId, ()>> {
-        let boundary = if self.current_shape_argument.is_some() {
-            ShapeRelationBoundary::Call
-        } else if self.current_shape_return_expr.is_some() {
-            ShapeRelationBoundary::FunctionReturn
-        } else if self.current_store_expr.is_some() {
-            ShapeRelationBoundary::Store
-        } else {
-            return None;
+        let boundary = match self.shape_site.active_boundary() {
+            ShapeBoundaryKind::Argument(_) => ShapeRelationBoundary::Call,
+            ShapeBoundaryKind::ReturnExpr(_) => ShapeRelationBoundary::FunctionReturn,
+            ShapeBoundaryKind::None if self.store_state.current_expr.is_some() => {
+                ShapeRelationBoundary::Store
+            }
+            ShapeBoundaryKind::None => return None,
         };
         let actual_shape = self.resolve_index(actual_shape);
         let expected_shape = self.resolve_index(expected_shape);
@@ -524,10 +525,10 @@ impl TypeChecker<'_> {
                 // A formal ordinal at a call boundary denotes the callee's
                 // argument, not this function's parameter. Caller size symbols
                 // must retain their carrier's binding identity instead.
-                let sources = if self.current_shape_call.is_some() {
-                    &self.current_shape_param_call_sources
+                let sources = if self.shape_site.call.is_some() {
+                    &self.fn_scope.shape_sources.call_sources
                 } else {
-                    &self.current_shape_param_sources
+                    &self.fn_scope.shape_sources.sources
                 };
                 sources.get(&symbol).copied().unwrap_or(index)
             }
@@ -677,7 +678,7 @@ impl TypeChecker<'_> {
                     self.types.get_index(expected),
                     IndexExpr::Infer(_) | IndexExpr::LengthRange { .. }
                 ) || self.extent_binding_is_value_shape(expected);
-                if !self.current_device_function
+                if !self.body.posture.is_device_function()
                     && !no_entry_equation
                     && !self.types.index_equals(actual, expected)
                 {
@@ -755,7 +756,7 @@ impl TypeChecker<'_> {
                 }) else {
                     continue;
                 };
-                if self.current_shape_param_sources.contains_key(&symbol) {
+                if self.fn_scope.shape_sources.sources.contains_key(&symbol) {
                     continue;
                 }
                 let Some(inverse) = offset.checked_neg() else {
@@ -786,8 +787,10 @@ impl TypeChecker<'_> {
                 else {
                     continue;
                 };
-                self.current_shape_param_sources.insert(symbol, witness);
-                self.current_shape_param_call_sources
+                self.fn_scope.shape_sources.sources.insert(symbol, witness);
+                self.fn_scope
+                    .shape_sources
+                    .call_sources
                     .insert(symbol, call_witness);
                 self.record_function_size_binding(
                     u32::try_from(ordinal).unwrap_or(u32::MAX),
@@ -803,7 +806,7 @@ impl TypeChecker<'_> {
     /// descriptor list; repeated occurrences must be checked by shape relations,
     /// not by replacing the already recorded witness.
     fn record_function_size_binding(&mut self, parameter: u32, witness: IndexId, span: Span) {
-        let Some(def_id) = self.current_function_def else {
+        let Some(def_id) = self.fn_scope.def_id else {
             return;
         };
         let binding = RuntimeSizeBinding {
@@ -839,7 +842,7 @@ impl TypeChecker<'_> {
         shape_vars: &FxHashMap<Symbol, IndexId>,
         span: Span,
     ) -> FxHashSet<Symbol> {
-        let Some(call) = self.current_shape_call else {
+        let Some(call) = self.shape_site.call else {
             return FxHashSet::default();
         };
         let mut runtime_symbols = FxHashSet::default();

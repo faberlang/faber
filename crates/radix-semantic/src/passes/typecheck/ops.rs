@@ -586,7 +586,7 @@ impl TypeChecker<'_> {
     /// Diagnostics can accompany a retained result type, including a fallback mismatch.
     /// The right side is checked for types even though runtime defaulting is conditional.
     fn check_coalesce(&mut self, lhs: &mut HirExpression, rhs: &mut HirExpression) -> TypeId {
-        let failable_before = self.failable_calls_checked;
+        let failable_before = self.failable_calls.checked;
         let lhs_ty = self.check_expr(lhs);
         self.reject_coalesce_on_failable_call(lhs, lhs_ty, failable_before);
         if let Some(result) = self.refuse_plain_tensor_coalesce(lhs_ty, lhs.span, rhs) {
@@ -616,7 +616,7 @@ impl TypeChecker<'_> {
         // A failable call whose success type is not optional fails through its
         // `⇥` channel, which the optional default never handles: `⊥` does.
         let lhs_resolved = self.resolve_inferred_type(lhs_ty);
-        if self.failable_calls_checked > failable_before
+        if self.failable_calls.checked > failable_before
             && matches!(
                 lhs.kind,
                 HirExpressionKind::Call(..) | HirExpressionKind::MethodCall(..)

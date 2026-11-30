@@ -178,6 +178,7 @@ impl TypeChecker<'_> {
         };
         let surface = interner.resolve(*name).to_owned();
         let canonical = self
+            .config
             .locale_pack
             .and_then(|pack| {
                 pack.intrinsic_canonical(radix_intrinsics::IntrinsicReceiver::Tensor, &surface)
@@ -209,7 +210,7 @@ impl TypeChecker<'_> {
         let receiver_ty = self.check_expr(receiver);
         // The receiver is checked exactly once, whether the probe declines or
         // the call is rewritten (see `twin_probed_receiver`).
-        self.twin_probed_receiver = Some((receiver.id, receiver_ty));
+        self.expr_handoff.twin_probed_receiver = Some((receiver.id, receiver_ty));
         let resolved = self.resolve_inferred_type(receiver_ty);
         let dispatch = self.types.peel_access_marker(resolved).1;
         let (element, shape) = match self.types.get(dispatch) {
@@ -373,9 +374,9 @@ impl TypeChecker<'_> {
         };
         let result = self.types.tensor_with_shape(result_element, result_shape);
         let coordinate_ids: Vec<DefId> = (0..rank_u32)
-            .map(|offset| DefId(self.next_synthetic_def + offset))
+            .map(|offset| DefId(self.ids.next_synthetic_def + offset))
             .collect();
-        self.next_synthetic_def += rank_u32;
+        self.ids.next_synthetic_def += rank_u32;
         let group = axis_group_expression(self, &kept, &coordinate_ids, span);
         let kind = std::mem::replace(&mut expr.kind, HirExpressionKind::Vacua);
         let HirExpressionKind::MethodCall(receiver, ..) = kind else {
@@ -396,8 +397,8 @@ impl TypeChecker<'_> {
             _ => None,
         };
         let (reduction_source, count_source, source_local) = if dynamic_mean {
-            let local_id = DefId(self.next_synthetic_def);
-            self.next_synthetic_def += 1;
+            let local_id = DefId(self.ids.next_synthetic_def);
+            self.ids.next_synthetic_def += 1;
             let main_source = self.synthesized(HirExpressionKind::Path(local_id), span);
             let count_source = self.synthesized(HirExpressionKind::Path(local_id), span);
             (
@@ -458,8 +459,8 @@ impl TypeChecker<'_> {
             };
             let mut sum_reduction = reduction;
             if integer_mean {
-                let binding_id = DefId(self.next_synthetic_def);
-                self.next_synthetic_def += 1;
+                let binding_id = DefId(self.ids.next_synthetic_def);
+                self.ids.next_synthetic_def += 1;
                 let value = self.synthesized(HirExpressionKind::Path(binding_id), span);
                 let converted = self.synthesized(
                     HirExpressionKind::Conversio {
@@ -507,8 +508,8 @@ impl TypeChecker<'_> {
                 return AxisReduction::Refused;
             };
             let count_group = axis_group_expression(self, &kept, &coordinate_ids, span);
-            let binding_id = DefId(self.next_synthetic_def);
-            self.next_synthetic_def += 1;
+            let binding_id = DefId(self.ids.next_synthetic_def);
+            self.ids.next_synthetic_def += 1;
             let one_literal = self.synthesized(
                 HirExpressionKind::Literal(radix_hir::HirLiteral::Float(1.0)),
                 span,
@@ -777,6 +778,7 @@ impl TypeChecker<'_> {
         };
         let surface = interner.resolve(*name).to_owned();
         let canonical = self
+            .config
             .locale_pack
             .and_then(|pack| {
                 pack.intrinsic_canonical(radix_intrinsics::IntrinsicReceiver::Tensor, &surface)
@@ -788,7 +790,7 @@ impl TypeChecker<'_> {
         let receiver_ty = self.check_expr(receiver);
         // The receiver is checked exactly once, whether the probe declines or
         // the marker is consumed (see `twin_probed_receiver`).
-        self.twin_probed_receiver = Some((receiver.id, receiver_ty));
+        self.expr_handoff.twin_probed_receiver = Some((receiver.id, receiver_ty));
         let resolved = self.resolve_inferred_type(receiver_ty);
         let dispatch = self.types.peel_access_marker(resolved).1;
         let shape = match self.types.get(dispatch) {
@@ -1058,8 +1060,8 @@ pub(super) fn check_reduction_expr(
     if !lockstep.is_empty() && coordinates.is_empty() && walk_coordinates.is_empty() {
         let name = binding.map_or(Symbol(0), |(_, name)| name);
         for _ in 0..rank {
-            walk_coordinates.push((DefId(checker.next_synthetic_def), name));
-            checker.next_synthetic_def += 1;
+            walk_coordinates.push((DefId(checker.ids.next_synthetic_def), name));
+            checker.ids.next_synthetic_def += 1;
         }
     }
     let arity = if !lockstep.is_empty() && coordinates.is_empty() {
@@ -1087,7 +1089,7 @@ pub(super) fn check_reduction_expr(
         ),
     }
     if thread {
-        if !checker.current_nucleum_entry {
+        if !checker.body.posture.is_nucleum_entry() {
             checker.error_issue(
                 SemanticErrorKind::TypeMismatch,
                 ISSUE_REDUCTA_THREAD_REQUIRES_NUCLEUM_KERNEL,
@@ -1108,13 +1110,13 @@ pub(super) fn check_reduction_expr(
     // extents (falling back to `numerus` otherwise); the list type is interned
     // here because lowering reads it from the read-only type table.
     let number = checker.number_type();
-    let integer = if checker.current_nucleum_entry {
+    let integer = if checker.body.posture.is_nucleum_entry() {
         checker.width_type(radix_types::NumericWidth::I32)
     } else {
         number
     };
     checker.types.array(integer);
-    let coordinate_types = if checker.current_nucleum_entry {
+    let coordinate_types = if checker.body.posture.is_nucleum_entry() {
         vec![integer; coordinates.len()]
     } else {
         super::tensor_index::host_coordinate_types(checker, dispatch, number, coordinates.len())
@@ -1126,7 +1128,7 @@ pub(super) fn check_reduction_expr(
         checker.dimension_binders.insert(*id);
     }
     checker.seed_coordinates(dispatch, None, coordinates);
-    if checker.current_nucleum_entry {
+    if checker.body.posture.is_nucleum_entry() {
         super::tensor_index::record_coordinate_binder_extents(checker, dispatch, coordinates);
     }
     let expected_group = expected.and_then(|ty| {
@@ -1180,7 +1182,8 @@ pub(super) fn check_reduction_expr(
         }
         if op == HirReductionOp::First
             || (matches!(op, HirReductionOp::ArgMax | HirReductionOp::ArgMin)
-                && (checker.current_device_function || (rank > 1 && grouped_arg_axis.is_none())))
+                && (checker.body.posture.is_device_function()
+                    || (rank > 1 && grouped_arg_axis.is_none())))
         {
             // First has no grouped meaning. Grouped arg-extrema need one source axis to name;
             // multi-axis coordinates stay refused. Empty arg buckets are optional.
@@ -1217,15 +1220,10 @@ pub(super) fn check_reduction_expr(
         }
         // A term's `redde` infers the fold value, not the enclosing function's return type.
         // Restore these channels before checking an identity in the outer scope.
-        let prev_return = checker.current_return.take();
-        let prev_inferred = checker.inferred_return.take();
-        let prev_allow = checker.allow_inferred_return;
-        checker.allow_inferred_return = true;
-        checker.check_block(body, None);
-        let term = checker.inferred_return.unwrap_or(checker.error_type);
-        checker.current_return = prev_return;
-        checker.inferred_return = prev_inferred;
-        checker.allow_inferred_return = prev_allow;
+        let ((), inferred) = checker.with_inferred_return(|tc| {
+            tc.check_block(body, None);
+        });
+        let term = inferred.unwrap_or(checker.error_type);
         check_reducta_body_laws(checker, coordinates, binding, body);
         checker.resolve_inferred_type(term)
     } else {
@@ -1560,15 +1558,10 @@ fn check_range_reduction_expr(
                 checker.check_condition(filter);
             }
             // A term's `redde` infers the fold value, not the enclosing function's return type.
-            let prev_return = checker.current_return.take();
-            let prev_inferred = checker.inferred_return.take();
-            let prev_allow = checker.allow_inferred_return;
-            checker.allow_inferred_return = true;
-            checker.check_block(body, None);
-            let term = checker.inferred_return.unwrap_or(checker.error_type);
-            checker.current_return = prev_return;
-            checker.inferred_return = prev_inferred;
-            checker.allow_inferred_return = prev_allow;
+            let ((), inferred) = checker.with_inferred_return(|tc| {
+                tc.check_block(body, None);
+            });
+            let term = inferred.unwrap_or(checker.error_type);
             check_reducta_body_laws(checker, &[], binding, body);
             let term_ty = checker.resolve_inferred_type(term);
             let released = match raw_binding {
@@ -1601,7 +1594,7 @@ fn check_range_reduction_expr(
     let result = match op {
         HirReductionOp::All | HirReductionOp::Any => boolean,
         // A count is a coordinate-width integer, as for a tensor source.
-        HirReductionOp::Count if checker.current_nucleum_entry => {
+        HirReductionOp::Count if checker.body.posture.is_nucleum_entry() => {
             checker.width_type(radix_types::NumericWidth::I32)
         }
         HirReductionOp::Count => checker.number_type(),

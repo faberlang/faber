@@ -813,9 +813,9 @@ impl TypeChecker<'_> {
         }
         // Neither common checking nor artifact production selects a build target, and
         // authored-form emission keeps the import's target word instead of binding it.
-        if !self.check_backend
+        if !self.config.check_backend
             || matches!(
-                self.target,
+                self.config.target,
                 radix_target::Target::HirFhir | radix_target::Target::HirFaber
             )
         {
@@ -825,7 +825,7 @@ impl TypeChecker<'_> {
             return;
         };
         if let Some(error) =
-            crate::passes::import_target::mismatch(import, span, interner, self.target)
+            crate::passes::import_target::mismatch(import, span, interner, self.config.target)
         {
             self.errors.push(error);
         }

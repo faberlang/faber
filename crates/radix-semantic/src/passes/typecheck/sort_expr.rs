@@ -127,15 +127,9 @@ pub(super) fn check_sort_expr(
         // The outer scope holds the term binder; check_block opens the body's inner scope.
         checker.push_scope();
         checker.insert_binding(binding.0, element);
-        let prev_return = checker.current_return.take();
-        let prev_inferred = checker.inferred_return.take();
-        let prev_allow = checker.allow_inferred_return;
-        checker.allow_inferred_return = true;
-        checker.check_block(body, None);
-        let inferred = checker.inferred_return;
-        checker.current_return = prev_return;
-        checker.inferred_return = prev_inferred;
-        checker.allow_inferred_return = prev_allow;
+        let ((), inferred) = checker.with_inferred_return(|tc| {
+            tc.check_block(body, None);
+        });
         checker.pop_scope();
         let Some(key) = inferred else {
             checker.error_issue(

@@ -112,7 +112,7 @@ impl TypeChecker<'_> {
                 } else if let Some(ty) = self.consts.get(def_id).copied() {
                     self.immutable_assignment("assignment_to_constant", target.span);
                     ty
-                } else if self.current_size_param_defs.contains(def_id) {
+                } else if self.fn_scope.size_params.defs().contains(def_id) {
                     // Lexical size parameters denote extents, not writable storage.
                     self.immutable_assignment("assignment_to_size_param", target.span);
                     self.types.primitive(Primitive::Numerus)
@@ -143,7 +143,7 @@ impl TypeChecker<'_> {
                 }
             }
             HirExpressionKind::Field(object, name) => {
-                self.place_write = true;
+                self.access_state.place_write = true;
                 let ty = self.check_field(object, *name);
                 if let Some(object_ty) = object.ty
                     && let Some(enum_def) = self.enum_def_from_type(object_ty)
@@ -1240,12 +1240,9 @@ impl TypeChecker<'_> {
     pub fn check_index(&mut self, object: &mut HirExpression, index: &mut HirExpression) -> TypeId {
         let slice_receiver = matches!(
             &object.kind,
-            HirExpressionKind::Path(def_id) if self.kernel_slice_bindings.contains(def_id)
+            HirExpressionKind::Path(def_id) if self.access_state.kernel_slice_bindings.contains(def_id)
         );
-        let previous_slice_receiver = self.allow_kernel_slice_receiver;
-        self.allow_kernel_slice_receiver = slice_receiver;
-        let obj_ty = self.check_expr(object);
-        self.allow_kernel_slice_receiver = previous_slice_receiver;
+        let obj_ty = self.with_kernel_slice_receiver(slice_receiver, |tc| tc.check_expr(object));
         if self
             .tensor_edge_policies
             .shifted_expressions
@@ -1440,16 +1437,14 @@ impl TypeChecker<'_> {
         index: &mut HirExpression,
     ) -> TypeId {
         // `p.xs[0] ← …` writes through the field `xs`.
-        self.place_write = matches!(object.kind, HirExpressionKind::Field(..));
+        let write_field = matches!(object.kind, HirExpressionKind::Field(..));
         let slice_receiver = matches!(
             &object.kind,
-            HirExpressionKind::Path(def_id) if self.kernel_slice_bindings.contains(def_id)
+            HirExpressionKind::Path(def_id) if self.access_state.kernel_slice_bindings.contains(def_id)
         );
-        let previous_slice_receiver = self.allow_kernel_slice_receiver;
-        self.allow_kernel_slice_receiver = slice_receiver;
-        let obj_ty = self.check_expr(object);
-        self.allow_kernel_slice_receiver = previous_slice_receiver;
-        self.place_write = false;
+        let obj_ty = self.with_place_write(write_field, |tc| {
+            tc.with_kernel_slice_receiver(slice_receiver, |tc| tc.check_expr(object))
+        });
         let idx_ty = match self.check_tuple_key_bracket(obj_ty, index) {
             Some(ty) => ty,
             None => self.check_expr_allowing_direct_intervallum_step(index),
@@ -1541,7 +1536,7 @@ impl TypeChecker<'_> {
     /// return early and do not pass through ordinary visibility/projection checks.
     /// A namespace constant or variant hit can leave `object.ty` unannotated.
     pub fn check_field(&mut self, object: &mut HirExpression, name: Symbol) -> TypeId {
-        let write = std::mem::take(&mut self.place_write);
+        let write = std::mem::take(&mut self.access_state.place_write);
         // Namespace const data members (`module.CONST`) are first-class value
         // references: resolve the const's remapped type from the installed
         // file interface, mirroring how the call path resolves namespace
@@ -1603,13 +1598,12 @@ impl TypeChecker<'_> {
         };
         if !write
             && let Some(type_def) = type_name_def
-            && self.current_member_owner != Some(type_def)
+            && self.access_state.member_owner != Some(type_def)
         {
             return self.check_static_field_read(object, type_def, name);
         }
-        self.place_write = write && matches!(object.kind, HirExpressionKind::Field(..));
-        let obj_ty = self.check_expr(object);
-        self.place_write = false;
+        let nested_write = write && matches!(object.kind, HirExpressionKind::Field(..));
+        let obj_ty = self.with_place_write(nested_write, |tc| tc.check_expr(object));
         // In a program bound to a target by a target-native import, member
         // access on an `ignotum` value is admitted unchecked: the target's own
         // compiler or runtime judges it.
@@ -1730,7 +1724,7 @@ impl TypeChecker<'_> {
     /// inside kernels, and ordinary `numerus` elsewhere. This selects a value
     /// type only; the separate lvalue rule refuses writes to size parameters.
     fn size_value_type(&mut self) -> TypeId {
-        if self.current_nucleum_entry {
+        if self.body.posture.is_nucleum_entry() {
             self.width_type(radix_types::NumericWidth::I32)
         } else {
             self.types.primitive(Primitive::Numerus)
@@ -1762,7 +1756,9 @@ impl TypeChecker<'_> {
     pub fn check_path(&mut self, def_id: DefId, span: radix_lexer::Span) -> TypeId {
         // A kernel range slice is an alias with no value of its own: only the
         // receiver position of an element access may name it.
-        if self.kernel_slice_bindings.contains(&def_id) && !self.allow_kernel_slice_receiver {
+        if self.access_state.kernel_slice_bindings.contains(&def_id)
+            && !self.access_state.allow_kernel_slice_receiver
+        {
             self.error_issue_with_args(
                 SemanticErrorKind::TypeMismatch,
                 super::tensor_index::ISSUE_KERNEL_SLICE_UNPROVEN,
@@ -1826,7 +1822,7 @@ impl TypeChecker<'_> {
 
         // Function-local size parameters can lack resolver symbols, so the
         // active lexical definition set is a separate read-only fallback.
-        if self.current_size_param_defs.contains(&def_id) {
+        if self.fn_scope.size_params.defs().contains(&def_id) {
             return self.size_value_type();
         }
 

@@ -91,7 +91,7 @@ impl TypeChecker<'_> {
         rhs: &HirExpression,
         rhs_ty: TypeId,
     ) -> bool {
-        if self.current_device_function {
+        if self.body.posture.is_device_function() {
             return false;
         }
         let (Some((lf, lc)), Some((rf, rc))) = (
@@ -129,7 +129,7 @@ impl TypeChecker<'_> {
         rhs: &HirExpression,
         rhs_ty: TypeId,
     ) -> bool {
-        if self.current_device_function {
+        if self.body.posture.is_device_function() {
             return false;
         }
         (self.is_policy_float_type(lhs_ty) && is_numeric_literal(rhs))

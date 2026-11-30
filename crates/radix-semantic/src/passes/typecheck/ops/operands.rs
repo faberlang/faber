@@ -27,7 +27,7 @@ impl TypeChecker<'_> {
         rhs: &mut HirExpression,
         expected: Option<TypeId>,
     ) -> (TypeId, TypeId) {
-        if self.current_device_function {
+        if self.body.posture.is_device_function() {
             return self.check_arithmetic_operands_legacy(lhs, rhs, expected);
         }
         match (
@@ -136,7 +136,7 @@ impl TypeChecker<'_> {
     ) -> (TypeId, TypeId) {
         // A shift count is an integer of any width, never a `bN`.
         let shift = matches!(op, HirBinOp::Shl | HirBinOp::Shr);
-        if !self.current_device_function
+        if !self.body.posture.is_device_function()
             && let Some(pair) = self.check_host_integer_operands(shift, lhs, rhs, expected)
         {
             return pair;
@@ -249,7 +249,7 @@ impl TypeChecker<'_> {
         expr: &mut HirExpression,
         peer: TypeId,
     ) -> Option<TypeId> {
-        if self.current_device_function
+        if self.body.posture.is_device_function()
             || !(is_numeric_literal(expr) || integer_range::is_const_int(expr))
         {
             return None;

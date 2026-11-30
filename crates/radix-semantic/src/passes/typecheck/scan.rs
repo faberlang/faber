@@ -142,7 +142,7 @@ pub(super) fn check_scan_expr(
                 .with_arg("actual", actual.to_string()),
         ),
     }
-    if !checker.current_nucleum_entry {
+    if !checker.body.posture.is_nucleum_entry() {
         checker.error_issue(
             SemanticErrorKind::TypeMismatch,
             ISSUE_SCAN_REQUIRES_KERNEL,
@@ -163,7 +163,7 @@ pub(super) fn check_scan_expr(
     // Coordinates are `i32` inside a kernel (the device index width) and
     // `numerus` elsewhere; the scan itself is kernel-only, so the `numerus`
     // arm only accompanies the kernel-placement diagnostic above.
-    let coordinate_ty = if checker.current_nucleum_entry {
+    let coordinate_ty = if checker.body.posture.is_nucleum_entry() {
         checker.width_type(NumericWidth::I32)
     } else {
         checker.number_type()
@@ -224,15 +224,10 @@ pub(super) fn check_scan_expr(
     checker.insert_binding(binding.0, element);
     // A scan term's `redde` must not constrain the enclosing function's return channel.
     // Infer its type locally, then restore the outer channels before enforcing body laws.
-    let previous_return = checker.current_return.take();
-    let previous_inferred = checker.inferred_return.take();
-    let previous_allow = checker.allow_inferred_return;
-    checker.allow_inferred_return = true;
-    checker.check_block(body, None);
-    let term_ty = checker.inferred_return.unwrap_or(checker.error_type);
-    checker.current_return = previous_return;
-    checker.inferred_return = previous_inferred;
-    checker.allow_inferred_return = previous_allow;
+    let ((), inferred) = checker.with_inferred_return(|tc| {
+        tc.check_block(body, None);
+    });
+    let term_ty = inferred.unwrap_or(checker.error_type);
     super::reduction::check_reducta_body_laws(checker, coordinates, binding, body);
     checker.release_range_binders(coordinates.iter().map(|(id, _)| *id));
     checker.pop_scope();

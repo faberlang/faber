@@ -117,7 +117,7 @@ impl TypeChecker<'_> {
     /// Whether the current error context is a local default or handler, rather than a
     /// function error channel or no sink. Used to preserve local handling on a proven call.
     pub(super) fn has_local_error_sink(&self) -> bool {
-        matches!(self.current_error, Some(ErrorSink::Local(_)))
+        matches!(self.body.error_sink, Some(ErrorSink::Local(_)))
     }
 
     /// Test the limited ordering relations representable here for already-checked arguments.

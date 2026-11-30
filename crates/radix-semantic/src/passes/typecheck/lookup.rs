@@ -231,7 +231,7 @@ impl TypeChecker<'_> {
     /// `None` means no visible local binding; it does not imply that the ID is
     /// absent from the resolver's declaration tables.
     pub fn lookup_binding(&self, def_id: DefId) -> Option<BindingInfo> {
-        self.binding_shadow.get(&def_id).copied()
+        self.scopes.lookup(&def_id)
     }
 
     /// Whether a name denotes a module namespace, directly or through a local
@@ -278,15 +278,14 @@ impl TypeChecker<'_> {
         scalar_text: bool,
         mutable: bool,
     ) {
-        if let Some(scope) = self.scopes.last_mut() {
-            let info = BindingInfo {
+        self.scopes.insert(
+            def_id,
+            BindingInfo {
                 ty,
                 scalar_text,
                 mutable,
-            };
-            scope.insert(def_id, info);
-            self.binding_shadow.insert(def_id, info);
-        }
+            },
+        );
     }
 
     /// Whether a bare path names a currently visible mutable binding.
@@ -305,7 +304,7 @@ impl TypeChecker<'_> {
     ///
     /// Pair with `pop_scope` after checking block, branch, loop, or pattern locals.
     pub fn push_scope(&mut self) {
-        self.scopes.push(FxHashMap::default());
+        self.scopes.push_scope();
     }
 
     /// Pop a lexical scope and restore each affected ID's nearest outer binding.
@@ -314,23 +313,7 @@ impl TypeChecker<'_> {
     /// scope stack is a no-op. This does not clear names, namespace aliases, or
     /// range facts; their owners manage those lifetimes separately.
     pub fn pop_scope(&mut self) {
-        let Some(popped) = self.scopes.pop() else {
-            return;
-        };
-        // Restore by definition identity, not spelling: branch refinements can
-        // temporarily bind an existing ID in an inner scope.
-        for def_id in popped.keys() {
-            if let Some(info) = self
-                .scopes
-                .iter()
-                .rev()
-                .find_map(|scope| scope.get(def_id).copied())
-            {
-                self.binding_shadow.insert(*def_id, info);
-            } else {
-                self.binding_shadow.remove(def_id);
-            }
-        }
+        self.scopes.pop_scope();
     }
 
     /// Whether the type belongs to either integer or floating operator categories.
@@ -366,7 +349,7 @@ impl TypeChecker<'_> {
         &self,
         symbol: Symbol,
     ) -> Option<radix_syntax::NumericParamKind> {
-        self.current_numeric_type_params.get(&symbol).copied()
+        self.fn_scope.generics.numeric_params.get(&symbol).copied()
     }
 
     /// Whether `symbol` names an active rigid `float F` parameter.
@@ -758,7 +741,12 @@ impl TypeChecker<'_> {
     /// Deferred backend checks never match. No parsing, case folding, or
     /// feature-availability check occurs here.
     pub(super) fn target_name_matches(&self, target: &str) -> bool {
-        self.check_backend && self.target.availability_spellings().contains(&target)
+        self.config.check_backend
+            && self
+                .config
+                .target
+                .availability_spellings()
+                .contains(&target)
     }
 
     /// Extract a struct identity through aliases, inference, references, and applied bases.
@@ -860,7 +848,7 @@ impl TypeChecker<'_> {
                 }
                 let literal_ty = match self.expected_number_literal_type(expected) {
                     Some(slot) => slot,
-                    None if self.current_device_function => self
+                    None if self.body.posture.is_device_function() => self
                         .types
                         .sized_numeric(Primitive::Numerus, NumericWidth::I32),
                     None => self.number_type(),

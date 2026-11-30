@@ -64,148 +64,119 @@ impl TypeChecker<'_> {
         genus_type_params: &[radix_hir::HirTypeParam],
     ) {
         self.reject_json_annotations_on_site(annotations, "functio");
-        let previous_function_def = self.current_function_def.replace(def_id);
-        let previous_shape_sources = std::mem::take(&mut self.current_shape_param_sources);
-        let previous_shape_call_sources =
-            std::mem::take(&mut self.current_shape_param_call_sources);
         let func_name = self.function_display_name(def_id).unwrap_or_default();
-        let previous_generic_param_kinds = std::mem::replace(
-            &mut self.current_generic_param_kinds,
-            func.type_params
-                .iter()
-                .map(|param| (param.name, param.kind))
-                .collect(),
-        );
-        let previous_genus_type_params = std::mem::replace(
-            &mut self.current_genus_type_params,
-            genus_type_params.iter().map(|param| param.name).collect(),
-        );
-        let previous_size_param_defs = std::mem::replace(
-            &mut self.current_size_param_defs,
-            func.type_params
-                .iter()
-                .filter(|param| matches!(param.kind, radix_syntax::GenericParamKind::Magnitudo))
-                .map(|param| param.def_id)
-                .collect(),
-        );
-        let previous_size_param_names = std::mem::replace(
-            &mut self.current_size_param_by_name,
-            func.type_params
-                .iter()
-                .filter(|param| matches!(param.kind, radix_syntax::GenericParamKind::Magnitudo))
-                .map(|param| (param.name, param.def_id))
-                .collect(),
-        );
-        let mut numeric_type_params = numeric_type_param_families(genus_type_params);
-        numeric_type_params.extend(numeric_type_param_families(&func.type_params));
-        let previous_numeric_type_params =
-            std::mem::replace(&mut self.current_numeric_type_params, numeric_type_params);
-        self.validate_numeric_type_param_defaults(&func.type_params);
-        let previous_generic_bounds = self.enter_generic_bounds(&func.type_params);
-        self.push_scope();
-        // Signature extents cannot depend on runtime value parameters. Keep
-        // their spellings available for a diagnostic suggesting size parameters.
-        let value_param_names: Vec<radix_lexer::Symbol> =
-            func.params.iter().map(|param| param.name).collect();
-        for (idx, param) in func.params.iter_mut().enumerate() {
-            self.reject_tensor_edge_policy_value_type(param.ty, param.span);
-            self.validate_applied_policy_args(param.ty, param.span);
-            self.reject_signature_value_name_extents(param.ty, &value_param_names, param.span);
-            if let Some(default) = &mut param.default {
-                let site = StoreSite::new(HirStoreKind::ParameterDefault).named(param.name);
-                let default_ty = self.check_store_expr(default, param.ty, site);
-                self.unify_assign_issue(
-                    default_ty,
-                    param.ty,
-                    default.span,
-                    ISSUE_PARAMETER_DEFAULT_TYPE_MISMATCH,
-                );
-            }
-            let scalar_text = self.interval_bound_param_is_scalar_text(&func_name, idx, param.ty);
-            // Caller-mutating parameters and exclusive value carriers permit
-            // writes; ordinary and shared-reference parameters remain read-only.
-            let mutable =
-                matches!(param.mode, HirParamMode::In) || self.types.is_exclusive_value(param.ty);
-            if !mutable {
-                self.read_only_param_roots.insert(param.def_id);
-            }
-            // A `copy` parameter duplicates at entry, so identity-bearing members
-            // cannot be hidden in its payload. Generic payloads are decided at
-            // call sites, where their actual types are available.
-            self.refuse_copy_slot_of_nonduplicable(param.ty, param.span);
-            self.warn_union_annotation_guardrails(param.ty, param.span);
-            self.check_hashable_keys(param.ty, param.span);
-            self.record_binding_name(param.def_id, param.name);
-            self.insert_binding_with_scalar(param.def_id, param.ty, scalar_text, mutable);
-        }
-        if let Some(param) = &func.cli_args {
-            self.record_binding_name(param.def_id, param.name);
-            self.insert_binding(param.def_id, param.ty);
-        }
-
-        let frame = super::BodyFrame {
-            current_return: func.ret_ty,
-            current_error: func.err_ty.map(ErrorSink::Function),
-            current_device_function: func.is_kernel,
-            current_air_function: self.air_lane_defs.contains(&def_id),
-            current_nucleum_entry: func.is_kernel,
-            current_generator_function: func.is_generator,
-            current_await_context: func.is_async,
-            current_await_return_context: func.is_async && !func.is_generator,
-            ..super::BodyFrame::default()
+        let mut numeric_params = numeric_type_param_families(genus_type_params);
+        numeric_params.extend(numeric_type_param_families(&func.type_params));
+        let scope_frame = FunctionScopeFrame {
+            def_id: Some(def_id),
+            generics: GenericParamContext {
+                kinds: func
+                    .type_params
+                    .iter()
+                    .map(|param| (param.name, param.kind))
+                    .collect(),
+                genus_params: genus_type_params.iter().map(|param| param.name).collect(),
+                numeric_params,
+            },
+            size_params: SizeParamContext::from_type_params(&func.type_params),
+            generic_bounds: GenericBoundsContext::default(),
+            shape_sources: ShapeParamSources::default(),
         };
-        let ((), inferred) = self.with_body_frame(frame, |tc| {
-            tc.install_function_shape_sources(&func.type_params, &func.params);
-            if let Some(ret) = func.ret_ty {
-                tc.reject_tensor_edge_policy_value_type(ret, radix_lexer::Span::default());
-                tc.validate_applied_policy_args(ret, radix_lexer::Span::default());
-                // Return extents cannot remotely bind runtime value parameters any
-                // more than parameter extents can.
-                tc.reject_signature_value_name_extents(
-                    ret,
-                    &value_param_names,
-                    radix_lexer::Span::default(),
-                );
+        self.with_function_scope(scope_frame, |tc| {
+            tc.validate_numeric_type_param_defaults(&func.type_params);
+            tc.fn_scope.generic_bounds = tc.collect_validated_generic_bounds(&func.type_params);
+            tc.push_scope();
+            // Signature extents cannot depend on runtime value parameters. Keep
+            // their spellings available for a diagnostic suggesting size parameters.
+            let value_param_names: Vec<radix_lexer::Symbol> =
+                func.params.iter().map(|param| param.name).collect();
+            for (idx, param) in func.params.iter_mut().enumerate() {
+                tc.reject_tensor_edge_policy_value_type(param.ty, param.span);
+                tc.validate_applied_policy_args(param.ty, param.span);
+                tc.reject_signature_value_name_extents(param.ty, &value_param_names, param.span);
+                if let Some(default) = &mut param.default {
+                    let site = StoreSite::new(HirStoreKind::ParameterDefault).named(param.name);
+                    let default_ty = tc.check_store_expr(default, param.ty, site);
+                    tc.unify_assign_issue(
+                        default_ty,
+                        param.ty,
+                        default.span,
+                        ISSUE_PARAMETER_DEFAULT_TYPE_MISMATCH,
+                    );
+                }
+                let scalar_text = tc.interval_bound_param_is_scalar_text(&func_name, idx, param.ty);
+                // Caller-mutating parameters and exclusive value carriers permit
+                // writes; ordinary and shared-reference parameters remain read-only.
+                let mutable =
+                    matches!(param.mode, HirParamMode::In) || tc.types.is_exclusive_value(param.ty);
+                if !mutable {
+                    tc.read_only_param_roots.insert(param.def_id);
+                }
+                // A `copy` parameter duplicates at entry, so identity-bearing members
+                // cannot be hidden in its payload. Generic payloads are decided at
+                // call sites, where their actual types are available.
+                tc.refuse_copy_slot_of_nonduplicable(param.ty, param.span);
+                tc.warn_union_annotation_guardrails(param.ty, param.span);
+                tc.check_hashable_keys(param.ty, param.span);
+                tc.record_binding_name(param.def_id, param.name);
+                tc.insert_binding_with_scalar(param.def_id, param.ty, scalar_text, mutable);
             }
-            if let Some(err) = func.err_ty {
-                tc.reject_tensor_edge_policy_value_type(err, radix_lexer::Span::default());
-                tc.validate_applied_policy_args(err, radix_lexer::Span::default());
+            if let Some(param) = &func.cli_args {
+                tc.record_binding_name(param.def_id, param.name);
+                tc.insert_binding(param.def_id, param.ty);
             }
-            if !func.field_walk_template
-                && let Some(body) = &mut func.body
-            {
-                tc.check_block(body, None);
-            }
-        });
 
-        // Declaration metadata uses body channels in HIR, but callers consume a
-        // promise/cursor boundary for async/generator functions. Update both views
-        // only when the authored return annotation was absent.
-        if !func.field_walk_template && func.ret_ty.is_none() {
-            let ret_ty = inferred.unwrap_or(self.vacuum_type());
-            func.ret_ty = Some(ret_ty);
-            let (ret, err) = self.callable_boundary_return(
-                ret_ty,
+            let frame = BodyFrame::for_function(
+                func.is_kernel,
+                tc.air_lane_defs.contains(&def_id),
+                CallableSuspension::from_flags(func.is_async, func.is_generator),
+                func.ret_ty,
                 func.err_ty,
-                func.is_async,
-                func.is_generator,
             );
-            if let Some(sig) = self.functions.get_mut(&def_id) {
-                sig.ret = ret;
-                sig.err = err;
-            }
-        }
+            let ((), inferred) = tc.with_body_frame(frame, |tc| {
+                tc.install_function_shape_sources(&func.type_params, &func.params);
+                if let Some(ret) = func.ret_ty {
+                    tc.reject_tensor_edge_policy_value_type(ret, radix_lexer::Span::default());
+                    tc.validate_applied_policy_args(ret, radix_lexer::Span::default());
+                    // Return extents cannot remotely bind runtime value parameters any
+                    // more than parameter extents can.
+                    tc.reject_signature_value_name_extents(
+                        ret,
+                        &value_param_names,
+                        radix_lexer::Span::default(),
+                    );
+                }
+                if let Some(err) = func.err_ty {
+                    tc.reject_tensor_edge_policy_value_type(err, radix_lexer::Span::default());
+                    tc.validate_applied_policy_args(err, radix_lexer::Span::default());
+                }
+                if !func.field_walk_template
+                    && let Some(body) = &mut func.body
+                {
+                    tc.check_block(body, None);
+                }
+            });
 
-        self.pop_scope();
-        self.current_generic_param_kinds = previous_generic_param_kinds;
-        self.current_genus_type_params = previous_genus_type_params;
-        self.current_size_param_defs = previous_size_param_defs;
-        self.current_size_param_by_name = previous_size_param_names;
-        self.current_generic_bounds = previous_generic_bounds;
-        self.current_numeric_type_params = previous_numeric_type_params;
-        self.current_shape_param_sources = previous_shape_sources;
-        self.current_shape_param_call_sources = previous_shape_call_sources;
-        self.current_function_def = previous_function_def;
+            // Declaration metadata uses body channels in HIR, but callers consume a
+            // promise/cursor boundary for async/generator functions. Update both views
+            // only when the authored return annotation was absent.
+            if !func.field_walk_template && func.ret_ty.is_none() {
+                let ret_ty = inferred.unwrap_or(tc.vacuum_type());
+                func.ret_ty = Some(ret_ty);
+                let (ret, err) = tc.callable_boundary_return(
+                    ret_ty,
+                    func.err_ty,
+                    func.is_async,
+                    func.is_generator,
+                );
+                if let Some(sig) = tc.functions.get_mut(&def_id) {
+                    sig.ret = ret;
+                    sig.err = err;
+                }
+            }
+
+            tc.pop_scope();
+        });
     }
 
     /// Check a global value initializer and record its declaration type.
@@ -291,20 +262,18 @@ impl TypeChecker<'_> {
         let HirExpressionKind::Block(body) = &mut inner.kind else {
             return self.check_expr(inner);
         };
-        let ((), inferred) = self.with_body_frame(
-            super::BodyFrame {
-                current_return: expected,
-                allow_inferred_return: expected.is_none(),
-                ..self.nested_body_frame()
-            },
-            |tc| {
+        let return_channel = match expected {
+            Some(ty) => ReturnChannel::Expected(ty),
+            None => ReturnChannel::Infer(None),
+        };
+        let ((), inferred) =
+            self.with_body_frame(self.nested_body_frame(return_channel, None), |tc| {
                 tc.push_scope();
                 // This is a statement-return initializer, not an expression-bodied closure:
                 // checking the tail must not silently make it the initializer's result.
                 tc.check_block(body, None);
                 tc.pop_scope();
-            },
-        );
+            });
         let ty = expected.or(inferred).unwrap_or_else(|| self.vacuum_type());
         inner.ty = Some(ty);
         ty
@@ -332,45 +301,41 @@ impl TypeChecker<'_> {
             HirItemKind::Struct(struct_item) => {
                 // Field defaults and methods execute within the type's access
                 // boundary, so its private members are visible while checking them.
-                let outer_owner = self.current_member_owner.replace(item.def_id);
-                let previous_numeric_type_params = std::mem::replace(
-                    &mut self.current_numeric_type_params,
-                    numeric_type_param_families(&struct_item.type_params),
-                );
-                self.validate_numeric_type_param_defaults(&struct_item.type_params);
-                for contract in &struct_item.implements {
-                    for arg in &contract.args {
-                        self.validate_applied_policy_args(*arg, item.span);
+                let numeric_params = numeric_type_param_families(&struct_item.type_params);
+                self.with_struct_member_scope(item.def_id, numeric_params, |tc| {
+                    tc.validate_numeric_type_param_defaults(&struct_item.type_params);
+                    for contract in &struct_item.implements {
+                        for arg in &contract.args {
+                            tc.validate_applied_policy_args(*arg, item.span);
+                        }
                     }
-                }
-                self.check_json_struct_contract(item.def_id, struct_item);
-                for field in &mut struct_item.fields {
-                    self.reject_tensor_edge_policy_value_type(field.ty, item.span);
-                    self.validate_applied_policy_args(field.ty, item.span);
-                    self.check_hashable_keys(field.ty, item.span);
-                    if let Some(init) = &mut field.init {
-                        let site = StoreSite::new(HirStoreKind::Field)
-                            .named(field.name)
-                            .compile_time();
-                        let init_ty = self.check_store_expr(init, field.ty, site);
-                        self.unify_assign_issue(
-                            init_ty,
-                            field.ty,
-                            init.span,
-                            ISSUE_FIELD_DEFAULT_TYPE_MISMATCH,
+                    tc.check_json_struct_contract(item.def_id, struct_item);
+                    for field in &mut struct_item.fields {
+                        tc.reject_tensor_edge_policy_value_type(field.ty, item.span);
+                        tc.validate_applied_policy_args(field.ty, item.span);
+                        tc.check_hashable_keys(field.ty, item.span);
+                        if let Some(init) = &mut field.init {
+                            let site = StoreSite::new(HirStoreKind::Field)
+                                .named(field.name)
+                                .compile_time();
+                            let init_ty = tc.check_store_expr(init, field.ty, site);
+                            tc.unify_assign_issue(
+                                init_ty,
+                                field.ty,
+                                init.span,
+                                ISSUE_FIELD_DEFAULT_TYPE_MISMATCH,
+                            );
+                        }
+                    }
+                    for method in &mut struct_item.methods {
+                        tc.check_function(
+                            method.def_id,
+                            &method.annotations,
+                            &mut method.func,
+                            &struct_item.type_params,
                         );
                     }
-                }
-                for method in &mut struct_item.methods {
-                    self.check_function(
-                        method.def_id,
-                        &method.annotations,
-                        &mut method.func,
-                        &struct_item.type_params,
-                    );
-                }
-                self.current_numeric_type_params = previous_numeric_type_params;
-                self.current_member_owner = outer_owner;
+                });
             }
             HirItemKind::Enum(enum_item) => {
                 self.validate_numeric_type_param_defaults(&enum_item.type_params);

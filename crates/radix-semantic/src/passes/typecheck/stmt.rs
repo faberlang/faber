@@ -123,7 +123,7 @@ impl TypeChecker<'_> {
     ///
     /// Panics if a type ID inspected while checking belongs outside this checker's type table.
     pub fn check_return(&mut self, value: Option<&mut HirExpression>, span: radix_lexer::Span) {
-        if self.current_return.is_none() && !self.allow_inferred_return {
+        if !self.body.return_channel.allows_return() {
             if let Some(expr) = value {
                 self.check_expr(expr);
             }
@@ -135,7 +135,6 @@ impl TypeChecker<'_> {
             return;
         }
 
-        let previous_shape_return = self.current_shape_return_expr;
         let value_span = value
             .as_deref()
             .map_or(radix_lexer::Span::default(), |expr| expr.span);
@@ -144,61 +143,58 @@ impl TypeChecker<'_> {
                 .shifted_expressions
                 .contains(&expr.id)
         });
-        if let Some(expr) = value.as_deref() {
-            self.current_shape_return_expr = Some(expr.id);
-        }
+        let value_id = value.as_deref().map(|expr| expr.id);
+        let expected_return = self.body.return_channel.expected();
         let errors_before_value = self.errors.len();
-        let value_ty = match value {
-            Some(expr) => {
-                if let Some(expected) = self.current_return {
-                    self.check_store_expr(expr, expected, StoreSite::new(HirStoreKind::Return))
-                } else {
-                    self.check_expr(expr)
+        let inferred_value_ty = self.with_shape_return_expr(value_id, |tc| {
+            let value_ty = match value {
+                Some(expr) => {
+                    if let Some(expected) = expected_return {
+                        tc.check_store_expr(expr, expected, StoreSite::new(HirStoreKind::Return))
+                    } else {
+                        tc.check_expr(expr)
+                    }
                 }
+                None => tc.vacuum_type(),
+            };
+
+            if unresolved_edge_value {
+                tc.invalid_operand_types(
+                    super::intrinsics::ISSUE_TENSOR_EDGE_VIEW_REQUIRES_RESOLUTION,
+                    value_span,
+                );
+                return None;
             }
-            None => self.vacuum_type(),
-        };
 
-        if unresolved_edge_value {
-            self.invalid_operand_types(
-                super::intrinsics::ISSUE_TENSOR_EDGE_VIEW_REQUIRES_RESOLUTION,
-                value_span,
-            );
-            self.current_shape_return_expr = previous_shape_return;
-            return;
-        }
+            // A refused axis reduction returns the error sentinel after adding its
+            // specific diagnostic. Do not assign that failed value to the return
+            // slot, which would turn the original refusal into a second mismatch.
+            // Other expression failures retain the existing return-check behavior;
+            // concrete, mismatched values always reach the check below.
+            if tc.resolve_inferred_type(value_ty) == tc.error_type
+                && tc.errors[errors_before_value..].iter().any(|error| {
+                    error.is_error()
+                        && error
+                            .issue()
+                            .is_some_and(|issue| issue.starts_with("axis_reduction_"))
+                })
+            {
+                return None;
+            }
 
-        // A refused axis reduction returns the error sentinel after adding its
-        // specific diagnostic. Do not assign that failed value to the return
-        // slot, which would turn the original refusal into a second mismatch.
-        // Other expression failures retain the existing return-check behavior;
-        // concrete, mismatched values always reach the check below.
-        if self.resolve_inferred_type(value_ty) == self.error_type
-            && self.errors[errors_before_value..].iter().any(|error| {
-                error.is_error()
-                    && error
-                        .issue()
-                        .is_some_and(|issue| issue.starts_with("axis_reduction_"))
-            })
+            if let Some(expected) = expected_return {
+                tc.unify_carrier_assign(value_ty, expected, span, ISSUE_RETURN_TYPE_MISMATCH);
+                return None;
+            }
+            Some(value_ty)
+        });
+
+        if let Some(value_ty) = inferred_value_ty
+            && let Some(existing) = self.body.return_channel.record_inferred(value_ty)
         {
-            self.current_shape_return_expr = previous_shape_return;
-            return;
-        }
-
-        if let Some(expected) = self.current_return {
-            self.unify_carrier_assign(value_ty, expected, span, ISSUE_RETURN_TYPE_MISMATCH);
-            self.current_shape_return_expr = previous_shape_return;
-            return;
-        }
-        self.current_shape_return_expr = previous_shape_return;
-
-        match self.inferred_return {
-            None => self.inferred_return = Some(value_ty),
-            Some(existing) => {
-                // Neither branch is a receiving slot, so use a symmetric join rather than
-                // letting source order choose the direction of assignment compatibility.
-                self.unify_join(value_ty, existing, span, ISSUE_INCOMPATIBLE_RETURN_TYPES);
-            }
+            // Neither branch is a receiving slot, so use a symmetric join rather than
+            // letting source order choose the direction of assignment compatibility.
+            self.unify_join(value_ty, existing, span, ISSUE_INCOMPATIBLE_RETURN_TYPES);
         }
     }
 
@@ -320,55 +316,60 @@ impl TypeChecker<'_> {
                 // A declaration store is a pin boundary — opaque
                 // initializer axes record runtime obligations against the
                 // annotation's named size terms instead of failing the check.
-                let prev_store_expr = self.current_store_expr.replace(init.id);
-                let errors_before_init = self.errors.len();
-                let init_ty = self.check_store_expr(init, *ty, site);
-                if self
-                    .tensor_edge_policies
-                    .shifted_expressions
-                    .contains(&init.id)
-                {
-                    let resolved_ty = self.resolve_inferred_type(*ty);
-                    if let Type::Tensor(element, _) = self.types.get(resolved_ty) {
-                        let element = *element;
-                        let resolved_element = self.resolve_inferred_type(element);
-                        if !matches!(self.types.get(resolved_element), Type::Option(_)) {
-                            self.invalid_operand_types(
-                                super::intrinsics::ISSUE_TENSOR_EDGE_VIEW_REQUIRES_RESOLUTION,
-                                init.span,
-                            );
+                let init_id = init.id;
+                let init_span = init.span;
+                self.with_store_expr(init_id, |tc| {
+                    let errors_before_init = tc.errors.len();
+                    let init_ty = tc.check_store_expr(init, *ty, site);
+                    if tc
+                        .tensor_edge_policies
+                        .shifted_expressions
+                        .contains(&init_id)
+                    {
+                        let resolved_ty = tc.resolve_inferred_type(*ty);
+                        if let Type::Tensor(element, _) = tc.types.get(resolved_ty) {
+                            let element = *element;
+                            let resolved_element = tc.resolve_inferred_type(element);
+                            if !matches!(tc.types.get(resolved_element), Type::Option(_)) {
+                                tc.invalid_operand_types(
+                                    super::intrinsics::ISSUE_TENSOR_EDGE_VIEW_REQUIRES_RESOLUTION,
+                                    init_span,
+                                );
+                            }
                         }
                     }
-                }
-                // An annotated declaration store folds static `const size`
-                // values into its affine extents; a provably negative extent
-                // fails the size lift at this store.
-                if let Type::Tensor(_, shape) = self.types.get(*ty) {
-                    let shape = *shape;
-                    self.reject_negative_static_affine_extents(shape, init.span);
-                }
-                if inferred_slot {
-                    self.inferred_slot_sources.insert(local.def_id, init.span);
-                    if self.current_device_function && is_untyped_int_literal_expr(init) {
-                        self.warn_nucleum_untyped_int_literal(init.span);
+                    // An annotated declaration store folds static `const size`
+                    // values into its affine extents; a provably negative extent
+                    // fails the size lift at this store.
+                    if let Type::Tensor(_, shape) = tc.types.get(*ty) {
+                        let shape = *shape;
+                        tc.reject_negative_static_affine_extents(shape, init_span);
                     }
-                }
-                let refused_axis_reduction = self.resolve_inferred_type(init_ty) == self.error_type
-                    && self.errors[errors_before_init..].iter().any(|error| {
-                        error.is_error()
-                            && error
-                                .issue()
-                                .is_some_and(|issue| issue.starts_with("axis_reduction_"))
-                    });
-                if !refused_axis_reduction {
-                    self.unify_carrier_assign(
-                        init_ty,
-                        *ty,
-                        init.span,
-                        ISSUE_INITIALIZER_ANNOTATION_MISMATCH,
-                    );
-                }
-                self.current_store_expr = prev_store_expr;
+                    if inferred_slot {
+                        tc.store_state
+                            .inferred_slot_sources
+                            .insert(local.def_id, init_span);
+                        if tc.body.posture.is_device_function() && is_untyped_int_literal_expr(init)
+                        {
+                            tc.warn_nucleum_untyped_int_literal(init_span);
+                        }
+                    }
+                    let refused_axis_reduction = tc.resolve_inferred_type(init_ty) == tc.error_type
+                        && tc.errors[errors_before_init..].iter().any(|error| {
+                            error.is_error()
+                                && error
+                                    .issue()
+                                    .is_some_and(|issue| issue.starts_with("axis_reduction_"))
+                        });
+                    if !refused_axis_reduction {
+                        tc.unify_carrier_assign(
+                            init_ty,
+                            *ty,
+                            init_span,
+                            ISSUE_INITIALIZER_ANNOTATION_MISMATCH,
+                        );
+                    }
+                });
                 if self.types.is_own_view(*ty) {
                     self.check_own_bind_rhs(init);
                 }
@@ -390,12 +391,14 @@ impl TypeChecker<'_> {
             }
             (None, Some(init)) => {
                 let inferred = self.check_expr(init);
-                if self.current_device_function && is_untyped_int_literal_expr(init) {
+                if self.body.posture.is_device_function() && is_untyped_int_literal_expr(init) {
                     self.warn_nucleum_untyped_int_literal(init.span);
                 }
                 let site = StoreSite::new(HirStoreKind::Declaration).named(local.name);
                 let inferred = self.word_inferred_slot(init, inferred, site);
-                self.inferred_slot_sources.insert(local.def_id, init.span);
+                self.store_state
+                    .inferred_slot_sources
+                    .insert(local.def_id, init.span);
                 super::tensor_index::record_shape_witness_from_init(self, local.def_id, init);
                 inferred
             }
@@ -706,7 +709,7 @@ impl TypeChecker<'_> {
                 && families.is_none_or(|families| families.contains(&entry.receiver))
                 && radix_intrinsics::mir_collection_op(entry)
                     == Some(radix_types::MirCollectionOp::Values)
-                && match self.locale_pack {
+                && match self.config.locale_pack {
                     Some(pack) if pack.metadata.id != "la" => {
                         pack.intrinsic_surface(entry.faber_name) == name
                     }
@@ -874,7 +877,7 @@ impl TypeChecker<'_> {
     /// does not run all the ordinary expression-store rules, but immutable await bindings still
     /// participate in deep-const alias checks.
     fn check_await_local(&mut self, local: &mut HirLocal) {
-        if !self.current_await_context {
+        if !self.body.posture.allows_await() {
             let span = Self::local_init_span(local);
             self.error_issue(
                 SemanticErrorKind::TypeMismatch,
@@ -936,7 +939,7 @@ impl TypeChecker<'_> {
     /// The discarded value is never stored, so no `await_store` witness is
     /// recorded.
     fn check_await_discard(&mut self, expr: &mut HirExpression) -> TypeId {
-        if !self.current_await_context {
+        if !self.body.posture.allows_await() {
             self.error_issue(
                 SemanticErrorKind::TypeMismatch,
                 ISSUE_AWAIT_BIND_REQUIRES_ASYNC_CONTEXT,
@@ -1003,17 +1006,17 @@ impl TypeChecker<'_> {
     /// panics at run time, the same exemption a bare failable call gets),
     /// everything else is refused by name.
     fn check_await_alternate_channel(&mut self, alternate: TypeId, span: radix_lexer::Span) {
-        let Some(error_ty) = self.current_error.map(|sink| match sink {
+        let Some(error_ty) = self.body.error_sink.map(|sink| match sink {
             ErrorSink::Function(ty) | ErrorSink::Local(ty) => ty,
             // A trap sink must accumulate this failure just like an ordinary failable
             // call; checking it against a fixed type would lose the trap's inferred union.
-            ErrorSink::Trap(var) => self.trap_sink_type(var),
+            ErrorSink::Trap { hole, .. } => self.trap_sink_type(hole),
         }) else {
             // An unhandled failure directly in `main {}` / `main async {}`
             // panics — the same main-frame exemption `reject_failable_call`
             // applies to a bare failable call. Helpers and closures clear the
             // frame and stay errors.
-            if self.in_main_frame {
+            if self.body.posture.in_main_frame() {
                 return;
             }
             self.error_issue(
@@ -1061,19 +1064,20 @@ impl TypeChecker<'_> {
                 let expr_ty = if self.discard_binding_awaits.contains(&expr.id) {
                     self.check_await_discard(expr)
                 } else if let Some(slot_ty) = self.discard_binding_types.get(&expr.id).copied() {
-                    let prev_store_expr = self.current_store_expr.replace(expr.id);
-                    let init_ty = self.check_store_expr(
-                        expr,
-                        slot_ty,
-                        StoreSite::new(HirStoreKind::Declaration),
-                    );
-                    self.unify_carrier_assign(
-                        init_ty,
-                        slot_ty,
-                        expr.span,
-                        ISSUE_INITIALIZER_ANNOTATION_MISMATCH,
-                    );
-                    self.current_store_expr = prev_store_expr;
+                    let expr_id = expr.id;
+                    self.with_store_expr(expr_id, |tc| {
+                        let init_ty = tc.check_store_expr(
+                            expr,
+                            slot_ty,
+                            StoreSite::new(HirStoreKind::Declaration),
+                        );
+                        tc.unify_carrier_assign(
+                            init_ty,
+                            slot_ty,
+                            expr.span,
+                            ISSUE_INITIALIZER_ANNOTATION_MISMATCH,
+                        );
+                    });
                     slot_ty
                 } else {
                     self.check_expr(expr)

@@ -370,7 +370,7 @@ impl TypeChecker<'_> {
         // Runtime extent identities support the lane's strict trailing-suffix read. Keep this
         // narrow to addition: subtraction, literal rank extension, prefix shapes, and ambiguous
         // prefix/suffix shapes still require equal complete shapes.
-        if self.current_device_function
+        if self.body.posture.is_device_function()
             && op == HirBinOp::Add
             && self.runtime_identity_suffix(lhs_shape, rhs_shape)
         {

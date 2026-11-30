@@ -468,7 +468,7 @@ pub(super) fn is_float_same_as_receiver_method(
     let surface = interner.resolve(name).to_owned();
     let probe = checker.float_type();
     let probe = checker.types.get(probe);
-    let canonical = match checker.locale_pack {
+    let canonical = match checker.config.locale_pack {
         Some(pack) if pack.metadata.id != "la" => receiver_families(probe)
             .iter()
             .find_map(|family| pack.intrinsic_canonical(*family, surface.as_str())),
@@ -524,7 +524,7 @@ pub(super) fn check_intrinsic_method_call(
             entry =
                 lookup_intrinsic_row_for_id(checker, payload_ty, resolved, canonical, args.len());
         } else {
-            match checker.locale_pack {
+            match checker.config.locale_pack {
                 Some(pack) if pack.metadata.id != "la" => {
                     if let Some(canonical) = receiver_families_for_id(checker, payload_ty, resolved)
                         .iter()
@@ -933,7 +933,7 @@ fn check_byte_slice_view(
     args: &mut [HirCallArg],
     span: radix_lexer::Span,
 ) -> TypeId {
-    if checker.check_backend && checker.target != radix_target::Target::HirRust {
+    if checker.config.check_backend && checker.config.target != radix_target::Target::HirRust {
         checker.typecheck_call_arg_exprs(args);
         checker.invalid_operand_types("slice_view_target_unsupported", span);
         return checker.error_type;
@@ -1124,7 +1124,7 @@ fn check_registered_intrinsic(
                         // default is recorded as dead. Without a sink nothing
                         // is needed.
                         if checker.has_local_error_sink() {
-                            checker.proven_failable_calls += 1;
+                            checker.failable_calls.record_proven_call();
                             let err = checker.text_type();
                             let sig = FuncSig {
                                 type_params: Vec::new(),
@@ -1175,7 +1175,7 @@ fn check_registered_intrinsic(
         let access_proven = checker.list_text_access_proven(entry, receiver, args);
         if !access_proven || checker.has_local_error_sink() {
             if access_proven {
-                checker.proven_failable_calls += 1;
+                checker.failable_calls.record_proven_call();
             }
             let err = checker.text_type();
             let sig = FuncSig {
@@ -2207,44 +2207,42 @@ fn check_tensor_method_args(
     // as a whole. Its peer operands are checked against intrinsic parameter
     // types, so inheriting that boundary would reject a fresh TensorPeer shape
     // hole before the intrinsic can relate it to the receiver.
-    let previous_shape_argument = checker.current_shape_argument.take();
-    let previous_shape_return_expr = checker.current_shape_return_expr.take();
-    for (arg_index, ((arg, kind), param)) in args
-        .iter_mut()
-        .zip(entry.params.iter())
-        .zip(params.iter())
-        .enumerate()
-    {
-        if *kind == IntrinsicParamKind::NumerusArray {
-            if hir_array_has_shape_hole(&arg.expr) {
-                if tensor_shape_hole_argument(entry.faber_name, arg_index) {
-                    check_tensor_shape_hole_argument(checker, arg);
-                } else {
-                    checker.invalid_operand_types(
-                        super::aggregate::ISSUE_SHAPE_HOLE_REQUIRES_SHAPE_ARGUMENT,
-                        arg.span,
-                    );
-                    check_tensor_shape_hole_argument(checker, arg);
-                }
-            } else {
-                check_integer_index_vector_arg(checker, arg, span);
-            }
-        } else if *kind == IntrinsicParamKind::NumerusIndex
-            && arg_is_symbolic_size(checker, &arg.expr)
+    checker.with_cleared_shape_boundary(|tc| {
+        for (arg_index, ((arg, kind), param)) in args
+            .iter_mut()
+            .zip(entry.params.iter())
+            .zip(params.iter())
+            .enumerate()
         {
-            // A body-visible size parameter carries a rigid Type::Param marker.
-            // Checking without an expected runtime type preserves that identity;
-            // this exception is local to numeric index slots, not general values.
-            checker.check_expr(&mut arg.expr);
-        } else {
-            let arg_ty = checker.check_expr_with_expected(&mut arg.expr, Some(param.ty));
-            checker.unify_assign_issue(arg_ty, param.ty, arg.span, ISSUE_ARGUMENT_TYPE_MISMATCH);
+            if *kind == IntrinsicParamKind::NumerusArray {
+                if hir_array_has_shape_hole(&arg.expr) {
+                    if tensor_shape_hole_argument(entry.faber_name, arg_index) {
+                        check_tensor_shape_hole_argument(tc, arg);
+                    } else {
+                        tc.invalid_operand_types(
+                            super::aggregate::ISSUE_SHAPE_HOLE_REQUIRES_SHAPE_ARGUMENT,
+                            arg.span,
+                        );
+                        check_tensor_shape_hole_argument(tc, arg);
+                    }
+                } else {
+                    check_integer_index_vector_arg(tc, arg, span);
+                }
+            } else if *kind == IntrinsicParamKind::NumerusIndex
+                && arg_is_symbolic_size(tc, &arg.expr)
+            {
+                // A body-visible size parameter carries a rigid Type::Param marker.
+                // Checking without an expected runtime type preserves that identity;
+                // this exception is local to numeric index slots, not general values.
+                tc.check_expr(&mut arg.expr);
+            } else {
+                let arg_ty = tc.check_expr_with_expected(&mut arg.expr, Some(param.ty));
+                tc.unify_assign_issue(arg_ty, param.ty, arg.span, ISSUE_ARGUMENT_TYPE_MISMATCH);
+            }
         }
-    }
-    let extra = params.len().min(args.len());
-    checker.typecheck_call_arg_exprs(&mut args[extra..]);
-    checker.current_shape_argument = previous_shape_argument;
-    checker.current_shape_return_expr = previous_shape_return_expr;
+        let extra = params.len().min(args.len());
+        tc.typecheck_call_arg_exprs(&mut args[extra..]);
+    });
     ret
 }
 
@@ -2306,7 +2304,7 @@ fn check_tensor_shift(
 
     let optional_element = checker.types.option(element);
     let result = checker.types.tensor_with_shape(optional_element, shape);
-    if let (Some(call), Some(offsets)) = (checker.current_shape_call, args.first()) {
+    if let (Some(call), Some(offsets)) = (checker.shape_site.call, args.first()) {
         checker
             .tensor_edge_policies
             .shifted_expressions
@@ -2418,7 +2416,7 @@ fn check_tensor_limes(
             }
         }
     };
-    if let Some(call) = checker.current_shape_call {
+    if let Some(call) = checker.shape_site.call {
         checker.tensor_edge_policies.calls.insert(call, policy);
         checker
             .tensor_edge_policies

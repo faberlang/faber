@@ -566,10 +566,9 @@ impl TypeChecker<'_> {
             (Type::Array(a), Type::Array(b)) => {
                 // A list of tensors relates its elements through the first one; only an
                 // outermost list, with no record path above it, names such a carrier.
-                let outer = !self.current_shape_element && self.current_shape_fields.is_empty();
-                self.current_shape_element |= outer;
+                let outer = self.shape_site.enter_element();
                 let inner = self.unify_with_policy(a, b, span, issue, UnifyPolicy::Invariant);
-                self.current_shape_element &= !outer;
+                self.shape_site.exit_element(outer);
                 return self.types.array(inner);
             }
             (Type::Queue(a), Type::Queue(b)) => {
@@ -665,9 +664,9 @@ impl TypeChecker<'_> {
                     };
                     // Preserve the field path while relating tensor children so a
                     // retained equation reads this field, not the outer record's axes.
-                    self.current_shape_fields.push(name);
+                    self.shape_site.fields.push(name);
                     let unified = self.unify_with_policy(from_ty, to_ty, span, issue, policy);
-                    self.current_shape_fields.pop();
+                    self.shape_site.fields.pop();
                     fields.push((name, unified));
                 }
                 return self.types.record(fields);
@@ -1136,12 +1135,10 @@ impl TypeChecker<'_> {
         expected: crate::IndexId,
         span: radix_lexer::Span,
     ) -> Option<crate::IndexId> {
-        let boundary = if self.current_shape_argument.is_some() {
-            ShapeRelationBoundary::Call
-        } else if self.current_shape_return_expr.is_some() {
-            ShapeRelationBoundary::FunctionReturn
-        } else {
-            return None;
+        let boundary = match self.shape_site.active_boundary() {
+            ShapeBoundaryKind::Argument(_) => ShapeRelationBoundary::Call,
+            ShapeBoundaryKind::ReturnExpr(_) => ShapeRelationBoundary::FunctionReturn,
+            ShapeBoundaryKind::None => return None,
         };
         let actual = self.resolve_index(actual);
         let expected = self.runtime_substitute_shape_params(expected);
@@ -1587,7 +1584,7 @@ impl TypeChecker<'_> {
     /// leaving that context. This sets the flag even before members are accumulated;
     /// subsequent ordinary unification contributes the actual payload type.
     pub(crate) fn trap_sink_type(&mut self, var: InferVar) -> TypeId {
-        self.trap_error_flow = true;
+        self.body.mark_trap_flow(var);
         self.union_hole_type_id(var)
     }
 

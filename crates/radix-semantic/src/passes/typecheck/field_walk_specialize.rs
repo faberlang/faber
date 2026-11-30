@@ -277,10 +277,10 @@ impl TypeChecker<'_> {
 
             let mangled_name =
                 self.mangle_field_walk_instance_name(template_func.name, &key.1, &mut used_names);
-            let instance_def_id = DefId(self.next_synthetic_def);
-            self.next_synthetic_def += 1;
-            let instance_hir_id = HirId(self.next_hir_id);
-            self.next_hir_id += 1;
+            let instance_def_id = DefId(self.ids.next_synthetic_def);
+            self.ids.next_synthetic_def += 1;
+            let instance_hir_id = HirId(self.ids.next_hir_id);
+            self.ids.next_hir_id += 1;
 
             self.types
                 .field_walk_instance_names
@@ -313,8 +313,8 @@ impl TypeChecker<'_> {
 
             if let HirItemKind::Function(func) = &mut instance_item.kind {
                 super::itera_campi::freshen_function_defs(
-                    &mut self.next_synthetic_def,
-                    &mut self.next_hir_id,
+                    &mut self.ids.next_synthetic_def,
+                    &mut self.ids.next_hir_id,
                     func,
                 );
                 self.substitute_hir_function_types(func, &mut param_vars, &mut shape_vars);
@@ -349,7 +349,7 @@ impl TypeChecker<'_> {
         hir.items.extend(new_items);
 
         for (caller_owner, call_span, retarget_kind, new_callee) in retargets {
-            let next_hir_id = &mut self.next_hir_id;
+            let next_hir_id = &mut self.ids.next_hir_id;
             match caller_owner {
                 None => {
                     for item in &mut hir.items {

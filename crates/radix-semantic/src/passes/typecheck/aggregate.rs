@@ -334,7 +334,7 @@ impl TypeChecker<'_> {
                     ISSUE_CLOSURE_PARAMETER_TYPE_MISMATCH,
                 );
             }
-            let scalar_text = self.mark_chorda_scalar_closure_param && idx == 0;
+            let scalar_text = self.expr_handoff.mark_chorda_scalar_closure_param && idx == 0;
             let mutable =
                 matches!(param.mode, HirParamMode::In) || self.types.is_exclusive_value(param.ty);
             if !mutable {
@@ -342,7 +342,7 @@ impl TypeChecker<'_> {
             }
             self.insert_binding_with_scalar(param.def_id, param.ty, scalar_text, mutable);
         }
-        self.mark_chorda_scalar_closure_param = false;
+        self.expr_handoff.mark_chorda_scalar_closure_param = false;
 
         let explicit_ret = ret.as_ref().map(|ty| **ty);
         let explicit_err = err.as_ref().map(|ty| **ty);
@@ -358,17 +358,19 @@ impl TypeChecker<'_> {
                 | HirExpressionKind::Handled { .. }
                 | HirExpressionKind::Loop(_)
         );
+        let return_channel = if body_uses_statement_returns {
+            match explicit_ret {
+                Some(ty) => ReturnChannel::Expected(ty),
+                None => ReturnChannel::Disallowed,
+            }
+        } else {
+            match expected_ret {
+                Some(ty) => ReturnChannel::Expected(ty),
+                None => ReturnChannel::Infer(None),
+            }
+        };
         let (body_ty, inferred_return) = self.with_body_frame(
-            super::BodyFrame {
-                current_return: if body_uses_statement_returns {
-                    explicit_ret
-                } else {
-                    expected_ret
-                },
-                current_error: explicit_err.map(ErrorSink::Function),
-                allow_inferred_return: !body_uses_statement_returns,
-                ..self.nested_body_frame()
-            },
+            self.nested_body_frame(return_channel, explicit_err.map(ErrorSink::Function)),
             |tc| match (body_uses_statement_returns, expected_ret) {
                 (true, _) => tc.check_expr(body),
                 (false, Some(ret_slot)) => {

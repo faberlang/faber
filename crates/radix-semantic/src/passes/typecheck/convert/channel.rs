@@ -56,7 +56,7 @@ impl TypeChecker<'_> {
         target_resolved: TypeId,
         span: radix_lexer::Span,
     ) -> bool {
-        if self.in_main_frame {
+        if self.body.posture.in_main_frame() {
             return false;
         }
         let source = self.format_union_constituent_type(self.resolve_inferred_type(source_ty));
@@ -87,9 +87,9 @@ impl TypeChecker<'_> {
         target_resolved: TypeId,
         span: radix_lexer::Span,
     ) {
-        let Some(error_ty) = self.current_error.map(|sink| match sink {
+        let Some(error_ty) = self.body.error_sink.map(|sink| match sink {
             ErrorSink::Function(ty) | ErrorSink::Local(ty) => ty,
-            ErrorSink::Trap(var) => self.trap_sink_type(var),
+            ErrorSink::Trap { hole: var, .. } => self.trap_sink_type(var),
         }) else {
             self.reject_unhandled_conversion(source_ty, target_resolved, span);
             return;
@@ -97,7 +97,7 @@ impl TypeChecker<'_> {
         // A bare failable `↦` inside a `capta` accumulates its text
         // failure payload into the trap hole, exactly as a failable call's
         // error type does (`reject_failable_call`).
-        if matches!(self.current_error, Some(ErrorSink::Trap(_))) {
+        if matches!(self.body.error_sink, Some(ErrorSink::Trap { .. })) {
             let text = self.text_type();
             self.unify_assign_issue(
                 text,
@@ -153,9 +153,9 @@ impl TypeChecker<'_> {
         faber_served: bool,
         span: radix_lexer::Span,
     ) {
-        let Some(error_ty) = self.current_error.map(|sink| match sink {
+        let Some(error_ty) = self.body.error_sink.map(|sink| match sink {
             ErrorSink::Function(ty) | ErrorSink::Local(ty) => ty,
-            ErrorSink::Trap(var) => self.trap_sink_type(var),
+            ErrorSink::Trap { hole: var, .. } => self.trap_sink_type(var),
         }) else {
             return;
         };
@@ -167,7 +167,7 @@ impl TypeChecker<'_> {
         // A bare failable `↦` inside a `capta` accumulates its failure
         // payload into the trap hole, exactly as a failable call's error type
         // does (`reject_failable_call`).
-        if matches!(self.current_error, Some(ErrorSink::Trap(_))) {
+        if matches!(self.body.error_sink, Some(ErrorSink::Trap { .. })) {
             self.unify_assign_issue(
                 value_ty,
                 error_ty,
@@ -200,7 +200,7 @@ impl TypeChecker<'_> {
             {
                 return;
             }
-            self.pending_conversion = Some(fn_id);
+            self.expr_handoff.pending_conversion = Some(fn_id);
             return;
         }
         self.invalid_conversion(ISSUE_CONVERSION_FAILURE_CHANNEL_VALUE_REQUIRED, span);
@@ -230,9 +230,9 @@ impl TypeChecker<'_> {
         channel: TypeId,
         span: radix_lexer::Span,
     ) -> bool {
-        let Some(error_ty) = self.current_error.map(|sink| match sink {
+        let Some(error_ty) = self.body.error_sink.map(|sink| match sink {
             ErrorSink::Function(ty) | ErrorSink::Local(ty) => ty,
-            ErrorSink::Trap(var) => self.trap_sink_type(var),
+            ErrorSink::Trap { hole: var, .. } => self.trap_sink_type(var),
         }) else {
             return true;
         };

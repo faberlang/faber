@@ -89,6 +89,7 @@ impl TypeChecker<'_> {
         // authored method symbol for ordinary locale-aware call checking.
         let surface = interner.resolve(*name).to_owned();
         let canonical = self
+            .config
             .locale_pack
             .and_then(|pack| {
                 pack.intrinsic_canonical(radix_intrinsics::IntrinsicReceiver::Tensor, &surface)
@@ -100,7 +101,7 @@ impl TypeChecker<'_> {
         let receiver_ty = self.check_expr(receiver);
         // The receiver is checked exactly once, whether the probe declines or
         // the call is rewritten (see `twin_probed_receiver`).
-        self.twin_probed_receiver = Some((receiver.id, receiver_ty));
+        self.expr_handoff.twin_probed_receiver = Some((receiver.id, receiver_ty));
         let resolved = self.resolve_inferred_type(receiver_ty);
         let dispatch = self.types.peel_access_marker(resolved).1;
         let shape = match self.types.get(dispatch) {

@@ -75,7 +75,7 @@ fn bits_builtin_row_carries_no_declared_channel() {
         .expect("builtin row enrollment");
 
     let mut checker = TypeChecker::new(&resolver, &mut types, Some(&interner), Target::HirRust);
-    checker.current_error = Some(super::ErrorSink::Function(f32));
+    checker.body.error_sink = Some(super::ErrorSink::Function(f32));
     let vacuum = checker.vacuum_type();
     let sig = FuncSig {
         type_params: Vec::new(),
@@ -90,7 +90,7 @@ fn bits_builtin_row_carries_no_declared_channel() {
     let admitted = checker.reject_failable_call(&sig, crate::test_support::test_span());
     assert!(!admitted);
     assert_eq!(
-        checker.pending_conversion, None,
+        checker.expr_handoff.pending_conversion, None,
         "a builtin row must not select a conversion function"
     );
     let err = checker

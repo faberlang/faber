@@ -208,7 +208,8 @@ impl TypeChecker<'_> {
         let HirExpressionKind::Path(def_id) = expr.kind else {
             return false;
         };
-        self.dimension_binders.contains(&def_id) || self.current_size_param_defs.contains(&def_id)
+        self.dimension_binders.contains(&def_id)
+            || self.fn_scope.size_params.defs().contains(&def_id)
     }
 
     /// Whether `expr` is integer arithmetic over dimension reads and constants only, with at
@@ -276,7 +277,7 @@ impl TypeChecker<'_> {
             }
             (IntFamily::Plain, Some(NumericWidth::U32)) => Some(self.number_type()),
             (IntFamily::Plain, Some(width))
-                if width.int_bit_width().is_some() && !self.current_device_function =>
+                if width.int_bit_width().is_some() && !self.body.posture.is_device_function() =>
             {
                 Some(self.number_type())
             }
@@ -404,7 +405,9 @@ impl TypeChecker<'_> {
         // must be a written conversion, and keeps the `u64`/signed refusal that
         // host typing reaches through the range path.
         if lhs_shape.prim != rhs_shape.prim || lhs_shape.is_decimal() != rhs_shape.is_decimal() {
-            let issue = if self.current_device_function && float_f64_shape(lhs_shape, rhs_shape) {
+            let issue = if self.body.posture.is_device_function()
+                && float_f64_shape(lhs_shape, rhs_shape)
+            {
                 KERNEL_FLOAT_WIDENING_REQUIRES_CONVERSION
             } else {
                 integer_range::NUMERIC_FAMILY_CROSSING_REQUIRES_CONVERSION
@@ -412,7 +415,7 @@ impl TypeChecker<'_> {
             self.invalid_operand_types(issue, span);
             return Some(self.error_type);
         }
-        if self.current_device_function
+        if self.body.posture.is_device_function()
             && lhs_shape.family == IntFamily::Plain
             && rhs_shape.family == IntFamily::Plain
             && let (Some(lw), Some(rw)) = (lhs_shape.width, rhs_shape.width)
@@ -452,7 +455,7 @@ impl TypeChecker<'_> {
         } else {
             return None;
         };
-        if !self.current_device_function {
+        if !self.body.posture.is_device_function() {
             return Some(joined_ty);
         }
         // A kernel rounds floats at their written width, so joining
@@ -778,7 +781,7 @@ impl TypeChecker<'_> {
         ) {
             return self.unify_join(a, b, span, COMMON_TYPE_MISMATCH);
         }
-        if !self.current_device_function
+        if !self.body.posture.is_device_function()
             && let Some(joined) = self.integer_hull_type(left, right, span)
         {
             // A branch join must hold either interval, rather than the arithmetic result range.

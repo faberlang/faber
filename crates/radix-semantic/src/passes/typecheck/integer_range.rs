@@ -437,7 +437,7 @@ impl TypeChecker<'_> {
     /// comparison rules to judge their value. Other expressions and device functions
     /// use ordinary checking. Returns the checked type and may annotate HIR or diagnose.
     pub(super) fn check_comparison_operand(&mut self, expr: &mut HirExpression) -> TypeId {
-        if !self.current_device_function && is_const_int(expr) {
+        if !self.body.posture.is_device_function() && is_const_int(expr) {
             return self.check_const_operand(expr);
         }
         self.check_expr(expr)
@@ -927,13 +927,13 @@ impl TypeChecker<'_> {
                     | radix_intrinsics::IntrinsicReceiver::Vector
                     | radix_intrinsics::IntrinsicReceiver::Matrix
             )
-            && !self.current_device_function
+            && !self.body.posture.is_device_function()
         {
             return self.tensor_abs_range_type(receiver_ty, result);
         }
         if !matches!(entry.faber_name, "abs" | "power" | "sinistrata" | "divisa")
             || !matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Numeric)
-            || self.current_device_function
+            || self.body.posture.is_device_function()
         {
             return result;
         }
@@ -1024,7 +1024,7 @@ impl TypeChecker<'_> {
     /// return `false` here; constant fit checks and device policy use separate paths.
     /// An unavailable interval also returns `false`, not a general proof of safety.
     pub(super) fn exceeds_i64(&self, expr: &HirExpression, ty: TypeId) -> bool {
-        if self.current_device_function || is_const_int(expr) {
+        if self.body.posture.is_device_function() || is_const_int(expr) {
             return false;
         }
         self.value_range(expr, Some(ty))
@@ -1329,7 +1329,7 @@ impl TypeChecker<'_> {
         lhs_ty: TypeId,
         rhs_ty: TypeId,
     ) -> Option<(Operand, Operand)> {
-        if self.current_device_function {
+        if self.body.posture.is_device_function() {
             return None;
         }
         for ty in [lhs_ty, rhs_ty] {
@@ -1358,7 +1358,7 @@ impl TypeChecker<'_> {
         operand: &HirExpression,
         operand_ty: TypeId,
     ) -> Option<TypeId> {
-        if self.current_device_function
+        if self.body.posture.is_device_function()
             || is_const_int(operand)
             || self.in_word_ring(operand, &[operand_ty])
         {
@@ -1414,7 +1414,7 @@ impl TypeChecker<'_> {
         b: (TypeId, Option<i128>),
         span: radix_lexer::Span,
     ) -> Option<TypeId> {
-        if self.current_device_function {
+        if self.body.posture.is_device_function() {
             return None;
         }
         // Both sides must be integers even where a constant supplies the range.
@@ -1445,7 +1445,7 @@ impl TypeChecker<'_> {
         r: (TypeId, Option<i128>),
         span: radix_lexer::Span,
     ) -> Option<TypeId> {
-        if self.current_device_function {
+        if self.body.posture.is_device_function() {
             return None;
         }
         let (wa, wb) = (self.plain_int_width(l.0)?, self.plain_int_width(r.0)?);
@@ -1508,7 +1508,7 @@ impl TypeChecker<'_> {
         };
         let Some(width) = self
             .plain_int_width(typed)
-            .filter(|_| !self.current_device_function)
+            .filter(|_| !self.body.posture.is_device_function())
         else {
             return self.common_type(a.0, b.0, span);
         };
@@ -1568,7 +1568,7 @@ impl TypeChecker<'_> {
     /// intermediate here. Noninteger/unbounded terms and device functions retain `elem`.
     /// Returns an arena-local type; store checks still own whether the total fits its slot.
     pub(super) fn sum_result_type(&mut self, elem: TypeId) -> TypeId {
-        if self.current_device_function {
+        if self.body.posture.is_device_function() {
             return elem;
         }
         let Some((lo, _)) = self
@@ -1595,7 +1595,7 @@ impl TypeChecker<'_> {
         operand: &HirExpression,
         expected: Option<TypeId>,
     ) -> Option<TypeId> {
-        if self.current_device_function || is_const_int(operand) {
+        if self.body.posture.is_device_function() || is_const_int(operand) {
             return expected;
         }
         // A non-constant operand keeps its own type, so a plain integer slot
@@ -1615,7 +1615,7 @@ impl TypeChecker<'_> {
     /// `None`; union holes remain open for accumulation. Device contexts preserve the
     /// original hint. This helper does not compute the eventual branch join.
     pub(super) fn branch_expected(&self, expected: Option<TypeId>) -> Option<TypeId> {
-        if self.current_device_function {
+        if self.body.posture.is_device_function() {
             return expected;
         }
         expected.filter(|ty| {

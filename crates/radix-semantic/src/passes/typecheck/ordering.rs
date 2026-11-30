@@ -206,7 +206,7 @@ impl TypeChecker<'_> {
             let Some(contract) = contract else {
                 return false;
             };
-            self.current_generic_bounds.get(&sym).is_some_and(|bounds| {
+            self.fn_scope.generic_bounds.bounds.get(&sym).is_some_and(|bounds| {
                 bounds.iter().any(|bound| {
                     bound.contract == contract
                         && matches!(bound.args.as_slice(),
@@ -376,8 +376,8 @@ impl TypeChecker<'_> {
     ///
     /// Panics on counter overflow when overflow checks are enabled.
     pub(super) fn fresh_hir_id(&mut self) -> HirId {
-        let id = HirId(self.next_hir_id);
-        self.next_hir_id += 1;
+        let id = HirId(self.ids.next_hir_id);
+        self.ids.next_hir_id += 1;
         id
     }
 }

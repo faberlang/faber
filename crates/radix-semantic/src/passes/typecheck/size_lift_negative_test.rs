@@ -26,7 +26,7 @@ fn negative_constant_size_arg_is_a_compile_error_at_the_call() {
         base: zero,
         offset: -1,
     });
-    checker.current_shape_call = Some(HirId(7));
+    checker.shape_site.call = Some(HirId(7));
     let mut shape_vars = FxHashMap::default();
     shape_vars.insert(h, witness);
     let params = size_params(&[h]);
@@ -71,7 +71,7 @@ fn positive_constant_and_runtime_size_args_stay_clean() {
         }));
     let runtime_witness = radix_types::add_index_constant(&mut checker.types, scalar, -1)
         .expect("runtime affine extent");
-    checker.current_shape_call = Some(HirId(7));
+    checker.shape_site.call = Some(HirId(7));
     let params = size_params(&[h]);
 
     let mut shape_vars = FxHashMap::default();

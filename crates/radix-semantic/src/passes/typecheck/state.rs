@@ -1,0 +1,1209 @@
+//! Pure scoped state machines and checker-local context frames for HIR typechecking.
+//!
+//! `TypeChecker` delegates per-body posture, normal/error exit channels, interval
+//! admission, lexical binding scopes, assertion-refinement undo stacks, function-scope
+//! generic metadata, shape-obligation boundary tracking, store/access handoffs, and
+//! pass configuration to the explicit state types in this module.
+//!
+//! Every transition here is pure (no HIR traversal, no diagnostics, no I/O, no FFI)
+//! and obeys three structural invariants:
+//! - Illegal mode combinations are unrepresentable by construction: `BodyPosture`
+//!   prevents a module entry from becoming a device/kernel/AIR/generator/`reddet`
+//!   context and prevents `nucleum_entry` outside a device body; `CallableSuspension`
+//!   prevents `reddet` without `tacebit` or inside a generator; `ReturnChannel`
+//!   prevents an explicit return annotation from accumulating an inferred return;
+//!   `ErrorSink::Trap` owns its `error_flowed` flag so trap flow cannot leak outside
+//!   an active `capta` boundary; `IntervallumMode` prevents unbounded `±∞` admission
+//!   without direct-step admission.
+//! - Inherit-vs-reset policies at nested boundaries (`BodyFrame::nested`,
+//!   `BodyPosture::nested`) are explicit and exhaustive rather than using
+//!   `..Default::default()`.
+//! - `ScopeStack` keeps its O(1) `shadow` cache coherent with the innermost lexical
+//!   scope entry across push, pop, insert, refinement override, snapshot restore,
+//!   and owning-scope rewrites, while `AssertRefinementStack` keeps binding-type
+//!   and interval/equal-length undo records in a single synchronized stack.
+//!
+//! Bounded BFS model checks in `state_proof_test.rs` verify these coupled state
+//! machines across their full transition alphabets.
+
+use crate::locale::LocalePack;
+use crate::types::InferVar;
+use crate::{IndexId, TypeId};
+use handroll::{FxHashMap, FxHashSet};
+use radix_hir::{DefId, HirId, HirTypeParam};
+use radix_lexer::{Span, Symbol};
+use radix_syntax::{GenericParamKind, NumericParamKind};
+use radix_target::Target;
+use radix_types::ContractRef;
+use std::hash::Hash;
+use std::sync::Arc;
+
+use super::{BindingInfo, flow_range, store};
+
+/// Async and generator suspension posture of a callable body.
+///
+/// Couples `tacebit` (`await`), `reddet` (`await` + return), and `cede` (`yield`)
+/// permissions so impossible combinations (`reddet` without `tacebit`, or `reddet`
+/// inside a generator) are unrepresentable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum CallableSuspension {
+    /// Ordinary synchronous body: no `tacebit`, `reddet`, or `cede`.
+    Sync,
+    /// Async non-generator function: `tacebit` and `reddet` allowed, no `cede`.
+    AsyncFunction,
+    /// Synchronous cursor generator: `cede` allowed, no `tacebit` or `reddet`.
+    SyncGenerator,
+    /// Async cursor generator: `tacebit` and `cede` allowed, no `reddet`.
+    AsyncGenerator,
+}
+
+impl CallableSuspension {
+    /// Construct the exact suspension posture from declaration `is_async` and `is_generator` flags.
+    #[must_use]
+    pub(crate) const fn from_flags(is_async: bool, is_generator: bool) -> Self {
+        match (is_async, is_generator) {
+            (false, false) => Self::Sync,
+            (true, false) => Self::AsyncFunction,
+            (false, true) => Self::SyncGenerator,
+            (true, true) => Self::AsyncGenerator,
+        }
+    }
+
+    /// Whether `cede` (`yield`) is permitted in this body.
+    #[must_use]
+    pub(crate) const fn is_generator(self) -> bool {
+        match self {
+            Self::Sync | Self::AsyncFunction => false,
+            Self::SyncGenerator | Self::AsyncGenerator => true,
+        }
+    }
+
+    /// Whether `tacebit` (`await`) is permitted in this body.
+    #[must_use]
+    pub(crate) const fn allows_await(self) -> bool {
+        match self {
+            Self::Sync | Self::SyncGenerator => false,
+            Self::AsyncFunction | Self::AsyncGenerator => true,
+        }
+    }
+
+    /// Whether `reddet` (await-and-return) is permitted in this body.
+    #[must_use]
+    pub(crate) const fn allows_await_return(self) -> bool {
+        match self {
+            Self::AsyncFunction => true,
+            Self::Sync | Self::SyncGenerator | Self::AsyncGenerator => false,
+        }
+    }
+}
+
+/// Execution domain and suspension posture of the active body.
+///
+/// Couples main-entry, host/device, AIR-lane, kernel-entry, and suspension
+/// capabilities so illegal combinations are unrepresentable:
+/// - `MainEntry` can never be a device/kernel/AIR body, generator, or `reddet` context.
+/// - `nucleum_entry` can only exist inside a `Device` body.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum BodyPosture {
+    /// Module entry block (`incipit` or top-level statements).
+    /// Entry permits unhandled failable calls and awaits (when `is_async`); helpers
+    /// and closures drop back to `Host` via [`Self::nested`].
+    MainEntry { is_async: bool },
+    /// Ordinary host function, closure, or `praefixum` block.
+    Host {
+        air_lane: bool,
+        suspension: CallableSuspension,
+    },
+    /// Systems device entry (`@ nucleum`) or device helper body.
+    Device {
+        nucleum_entry: bool,
+        air_lane: bool,
+        suspension: CallableSuspension,
+    },
+}
+
+impl BodyPosture {
+    /// Default synchronous host posture outside any declaration body.
+    #[must_use]
+    pub(crate) const fn default_host() -> Self {
+        Self::Host {
+            air_lane: false,
+            suspension: CallableSuspension::Sync,
+        }
+    }
+
+    /// Posture for a module entry block.
+    #[must_use]
+    pub(crate) const fn for_main_entry(is_async: bool) -> Self {
+        Self::MainEntry { is_async }
+    }
+
+    /// Posture for a declared function or method body.
+    #[must_use]
+    pub(crate) const fn for_function(
+        is_kernel: bool,
+        air_lane: bool,
+        suspension: CallableSuspension,
+    ) -> Self {
+        if is_kernel {
+            Self::Device {
+                nucleum_entry: true,
+                air_lane,
+                suspension,
+            }
+        } else {
+            Self::Host {
+                air_lane,
+                suspension,
+            }
+        }
+    }
+
+    /// Posture for a nested body (closure or `praefixum` block).
+    ///
+    /// Explicit inherit-vs-reset contract:
+    /// - Inherits: device execution domain, `nucleum_entry`, and `air_lane`.
+    /// - Resets: `MainEntry` becomes `Host { air_lane: false }`; suspension always
+    ///   resets to [`CallableSuspension::Sync`].
+    #[must_use]
+    pub(crate) const fn nested(self) -> Self {
+        match self {
+            Self::MainEntry { .. } => Self::Host {
+                air_lane: false,
+                suspension: CallableSuspension::Sync,
+            },
+            Self::Host { air_lane, .. } => Self::Host {
+                air_lane,
+                suspension: CallableSuspension::Sync,
+            },
+            Self::Device {
+                nucleum_entry,
+                air_lane,
+                ..
+            } => Self::Device {
+                nucleum_entry,
+                air_lane,
+                suspension: CallableSuspension::Sync,
+            },
+        }
+    }
+
+    /// Whether the active frame is the module entry block itself.
+    #[must_use]
+    pub(crate) const fn in_main_frame(self) -> bool {
+        match self {
+            Self::MainEntry { .. } => true,
+            Self::Host { .. } | Self::Device { .. } => false,
+        }
+    }
+
+    /// Whether the active body is a systems device entry or helper.
+    #[must_use]
+    pub(crate) const fn is_device_function(self) -> bool {
+        match self {
+            Self::Device { .. } => true,
+            Self::MainEntry { .. } | Self::Host { .. } => false,
+        }
+    }
+
+    /// Whether the active body is an `@ radix lane "air"` function.
+    #[must_use]
+    pub(crate) const fn is_air_function(self) -> bool {
+        match self {
+            Self::MainEntry { .. } => false,
+            Self::Host { air_lane, .. } | Self::Device { air_lane, .. } => air_lane,
+        }
+    }
+
+    /// Whether the active body is an `@ nucleum` device-entry kernel.
+    #[must_use]
+    pub(crate) const fn is_nucleum_entry(self) -> bool {
+        match self {
+            Self::Device { nucleum_entry, .. } => nucleum_entry,
+            Self::MainEntry { .. } | Self::Host { .. } => false,
+        }
+    }
+
+    /// Whether the active body is a cursor generator.
+    #[must_use]
+    pub(crate) const fn is_generator(self) -> bool {
+        match self {
+            Self::MainEntry { .. } => false,
+            Self::Host { suspension, .. } | Self::Device { suspension, .. } => {
+                suspension.is_generator()
+            }
+        }
+    }
+
+    /// Whether the active body may consume `promissum` values with await forms.
+    #[must_use]
+    pub(crate) const fn allows_await(self) -> bool {
+        match self {
+            Self::MainEntry { is_async } => is_async,
+            Self::Host { suspension, .. } | Self::Device { suspension, .. } => {
+                suspension.allows_await()
+            }
+        }
+    }
+
+    /// Whether the active body may use `reddet` to await and return.
+    #[must_use]
+    pub(crate) const fn allows_await_return(self) -> bool {
+        match self {
+            Self::MainEntry { .. } => false,
+            Self::Host { suspension, .. } | Self::Device { suspension, .. } => {
+                suspension.allows_await_return()
+            }
+        }
+    }
+}
+
+/// Active normal-return contract for `redde` and `cede` statements.
+///
+/// Replaces the coupled `(current_return, inferred_return, allow_inferred_return)`
+/// triple so an explicit return annotation can never accumulate an inferred return
+/// and a disallowed context can never hold a synthesized return type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum ReturnChannel<T = TypeId> {
+    /// Return statements are disallowed (e.g., omitted return annotation on a named function or entry).
+    Disallowed,
+    /// Explicit expected return type; `redde` checks against `T` and never synthesizes.
+    Expected(T),
+    /// Synthesize the normal return type from `redde` statements.
+    Infer(Option<T>),
+}
+
+impl<T: Copy> ReturnChannel<T> {
+    /// Expected return type when an explicit contract is active.
+    #[must_use]
+    pub(crate) const fn expected(self) -> Option<T> {
+        match self {
+            Self::Expected(ty) => Some(ty),
+            Self::Disallowed | Self::Infer(_) => None,
+        }
+    }
+
+    /// Whether a `redde` statement is permitted in this channel.
+    #[must_use]
+    pub(crate) const fn allows_return(self) -> bool {
+        match self {
+            Self::Disallowed => false,
+            Self::Expected(_) | Self::Infer(_) => true,
+        }
+    }
+
+    /// Record a synthesized return type in [`Self::Infer`].
+    ///
+    /// Returns `None` when seeding the first inferred return (or when not in
+    /// `Infer` mode), or `Some(existing)` when a prior inferred return must be
+    /// joined against `ty`.
+    pub(crate) fn record_inferred(&mut self, ty: T) -> Option<T> {
+        match self {
+            Self::Infer(slot @ None) => {
+                *slot = Some(ty);
+                None
+            }
+            Self::Infer(Some(existing)) => Some(*existing),
+            Self::Disallowed | Self::Expected(_) => None,
+        }
+    }
+
+    /// Take the synthesized return type on exit from an inferred-return body.
+    pub(crate) fn take_inferred(&mut self) -> Option<T> {
+        match self {
+            Self::Infer(slot) => slot.take(),
+            Self::Disallowed | Self::Expected(_) => None,
+        }
+    }
+}
+
+/// Current alternate-exit context for `iace` and handled failable calls.
+///
+/// Coupling `error_flowed` inside [`Self::Trap`] makes it impossible for
+/// trap-flow state to exist outside an active `capta` boundary.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum ErrorSink<T = TypeId, V = InferVar> {
+    /// Function-level alternate-exit type declared on the current function.
+    Function(T),
+    /// Local handler type introduced by `fac/cape` or handled blocks.
+    Local(T),
+    /// Union hole collecting escaping error types inside `capta { ... }`.
+    ///
+    /// The hole supplies only the error parameter of the tagged `trapped` result;
+    /// `error_flowed` distinguishes "the T slot received error types" from
+    /// "nothing inside the boundary can fail" (`trap_error_channel_empty`).
+    Trap { hole: V, error_flowed: bool },
+}
+
+/// Complete per-body checking context swapped atomically at every body boundary
+/// (functions, `praefixum` blocks, closures, and module entry) so no mode flag
+/// or channel can leak across nested bodies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct BodyFrame<T = TypeId, V = InferVar> {
+    pub(crate) posture: BodyPosture,
+    pub(crate) return_channel: ReturnChannel<T>,
+    pub(crate) error_sink: Option<ErrorSink<T, V>>,
+}
+
+impl<T: Copy, V: Copy + PartialEq> BodyFrame<T, V> {
+    /// Root synchronous host frame before entering any item or entry body.
+    #[must_use]
+    pub(crate) const fn root_host() -> Self {
+        Self {
+            posture: BodyPosture::default_host(),
+            return_channel: ReturnChannel::Disallowed,
+            error_sink: None,
+        }
+    }
+
+    /// Frame for a module entry block (`incipit` or top-level statements).
+    #[must_use]
+    pub(crate) const fn for_main_entry(is_async: bool) -> Self {
+        Self {
+            posture: BodyPosture::for_main_entry(is_async),
+            return_channel: ReturnChannel::Disallowed,
+            error_sink: None,
+        }
+    }
+
+    /// Frame for a named function or method body.
+    #[must_use]
+    pub(crate) fn for_function(
+        is_kernel: bool,
+        air_lane: bool,
+        suspension: CallableSuspension,
+        ret_ty: Option<T>,
+        err_ty: Option<T>,
+    ) -> Self {
+        Self {
+            posture: BodyPosture::for_function(is_kernel, air_lane, suspension),
+            return_channel: match ret_ty {
+                Some(ty) => ReturnChannel::Expected(ty),
+                None => ReturnChannel::Disallowed,
+            },
+            error_sink: err_ty.map(ErrorSink::Function),
+        }
+    }
+
+    /// Frame for a nested body (closure or `praefixum` block) with explicit
+    /// return and error channels.
+    ///
+    /// Inherits device, kernel-entry, and AIR-lane posture via
+    /// [`BodyPosture::nested`]; resets main-entry and suspension permissions.
+    #[must_use]
+    pub(crate) const fn nested(
+        self,
+        return_channel: ReturnChannel<T>,
+        error_sink: Option<ErrorSink<T, V>>,
+    ) -> Self {
+        Self {
+            posture: self.posture.nested(),
+            return_channel,
+            error_sink,
+        }
+    }
+
+    /// Swap this frame with `other` in place for atomic entry/exit at body boundaries.
+    pub(crate) fn swap_with(&mut self, other: &mut Self) {
+        std::mem::swap(self, other);
+    }
+
+    /// Enter a fresh inferred-return channel, returning the previous channel for restoration.
+    pub(crate) fn enter_inferred_return(&mut self) -> ReturnChannel<T> {
+        std::mem::replace(&mut self.return_channel, ReturnChannel::Infer(None))
+    }
+
+    /// Exit an inferred-return channel, restoring `previous` and returning any synthesized type.
+    pub(crate) fn exit_inferred_return(&mut self, previous: ReturnChannel<T>) -> Option<T> {
+        let inferred = self.return_channel.take_inferred();
+        self.return_channel = previous;
+        inferred
+    }
+
+    /// Install a temporary alternate-exit sink, returning the previous sink for restoration.
+    pub(crate) fn enter_error_sink(
+        &mut self,
+        sink: Option<ErrorSink<T, V>>,
+    ) -> Option<ErrorSink<T, V>> {
+        std::mem::replace(&mut self.error_sink, sink)
+    }
+
+    /// Restore an alternate-exit sink saved by [`Self::enter_error_sink`].
+    pub(crate) fn restore_error_sink(&mut self, previous: Option<ErrorSink<T, V>>) {
+        self.error_sink = previous;
+    }
+
+    /// Enter a `capta` trap boundary, returning the previous error sink to restore on exit.
+    pub(crate) fn enter_trap(&mut self, hole: V) -> Option<ErrorSink<T, V>> {
+        self.error_sink.replace(ErrorSink::Trap {
+            hole,
+            error_flowed: false,
+        })
+    }
+
+    /// Exit a `capta` trap boundary, restoring `previous` and returning whether
+    /// any error flowed into the exited trap sink.
+    pub(crate) fn exit_trap(&mut self, previous: Option<ErrorSink<T, V>>) -> bool {
+        let exited = std::mem::replace(&mut self.error_sink, previous);
+        match exited {
+            Some(ErrorSink::Trap { error_flowed, .. }) => error_flowed,
+            Some(ErrorSink::Function(_) | ErrorSink::Local(_)) | None => false,
+        }
+    }
+
+    /// Mark alternate-exit flow toward the active `capta` trap hole.
+    ///
+    /// Returns `true` when `hole` matches the currently active `ErrorSink::Trap`.
+    pub(crate) fn mark_trap_flow(&mut self, hole: V) -> bool {
+        match &mut self.error_sink {
+            Some(ErrorSink::Trap {
+                hole: active,
+                error_flowed,
+            }) if *active == hole => {
+                *error_flowed = true;
+                true
+            }
+            Some(ErrorSink::Trap { .. } | ErrorSink::Function(_) | ErrorSink::Local(_)) | None => {
+                false
+            }
+        }
+    }
+}
+
+/// Admission posture for interval expressions (`a ‥ b [per step]`).
+///
+/// Couples dynamic `per` step admission with root unbounded `±∞` loop-head
+/// admission so an unbounded loop head without direct-step admission is
+/// unrepresentable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum IntervallumMode {
+    /// Stored interval value: neither dynamic `per` steps nor unbounded `±∞` endpoints admitted.
+    Stored,
+    /// Direct consumer (range loop head or slice window): dynamic `per` step admitted; bounded endpoints only.
+    DirectStep,
+    /// Direct host `itera` range loop head: both dynamic `per` step and root `±∞` endpoint admitted.
+    DirectUnboundedLoopHead,
+}
+
+impl IntervallumMode {
+    /// Whether the current interval expression may carry a dynamic `per` step.
+    #[must_use]
+    pub(crate) const fn allows_direct_step(self) -> bool {
+        match self {
+            Self::Stored => false,
+            Self::DirectStep | Self::DirectUnboundedLoopHead => true,
+        }
+    }
+
+    /// Whether the current root interval expression may use an unbounded `±∞` endpoint.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) const fn allows_unbounded(self) -> bool {
+        match self {
+            Self::Stored | Self::DirectStep => false,
+            Self::DirectUnboundedLoopHead => true,
+        }
+    }
+
+    /// Enable direct-step admission while preserving any active root unbounded admission.
+    /// Returns the previous mode for exact restoration.
+    pub(crate) fn enter_direct_step(&mut self) -> Self {
+        let next = match *self {
+            Self::Stored | Self::DirectStep => Self::DirectStep,
+            Self::DirectUnboundedLoopHead => Self::DirectUnboundedLoopHead,
+        };
+        std::mem::replace(self, next)
+    }
+
+    /// Enable both direct-step and root unbounded `±∞` admission for a direct `itera` loop head.
+    /// Returns the previous mode for exact restoration.
+    pub(crate) fn enter_unbounded_loop_head(&mut self) -> Self {
+        std::mem::replace(self, Self::DirectUnboundedLoopHead)
+    }
+
+    /// Consume root unbounded `±∞` admission so nested intervals inside `start`,
+    /// `end`, or `step` are checked as ordinary bounded intervals while preserving
+    /// direct-step admission.
+    pub(crate) fn consume_root_unbounded(&mut self) -> bool {
+        match *self {
+            Self::DirectUnboundedLoopHead => {
+                *self = Self::DirectStep;
+                true
+            }
+            Self::Stored | Self::DirectStep => false,
+        }
+    }
+
+    /// Restore a mode previously returned by [`Self::enter_direct_step`] or
+    /// [`Self::enter_unbounded_loop_head`].
+    pub(crate) fn restore(&mut self, previous: Self) {
+        *self = previous;
+    }
+}
+
+/// Lexical binding scope stack paired with an O(1) nearest-binding shadow index.
+///
+/// Keeping both representations behind one state type enforces shadow coherence:
+/// every insert, scope pop, refinement override, snapshot restore, and owning-scope
+/// rewrite updates both maps together.
+#[derive(Debug, Clone)]
+pub(crate) struct ScopeStack<D = DefId, B = BindingInfo> {
+    scopes: Vec<FxHashMap<D, B>>,
+    shadow: FxHashMap<D, B>,
+}
+
+impl<D, B> Default for ScopeStack<D, B> {
+    fn default() -> Self {
+        Self {
+            scopes: Vec::new(),
+            shadow: FxHashMap::default(),
+        }
+    }
+}
+
+impl<D: Copy + Eq + Hash, B: Copy> ScopeStack<D, B> {
+    /// Open a new empty lexical scope.
+    pub(crate) fn push_scope(&mut self) {
+        self.scopes.push(FxHashMap::default());
+    }
+
+    /// Close the innermost lexical scope and restore shadowed outer bindings in `shadow`.
+    /// No-op when no scope is active.
+    pub(crate) fn pop_scope(&mut self) {
+        let Some(popped) = self.scopes.pop() else {
+            return;
+        };
+        for def_id in popped.keys() {
+            let outer = self
+                .scopes
+                .iter()
+                .rev()
+                .find_map(|scope| scope.get(def_id).copied());
+            match outer {
+                Some(info) => {
+                    self.shadow.insert(*def_id, info);
+                }
+                None => {
+                    self.shadow.remove(def_id);
+                }
+            }
+        }
+    }
+
+    /// Insert a binding into the innermost active scope and update the shadow index.
+    /// No-op when no lexical scope is open.
+    pub(crate) fn insert(&mut self, def_id: D, info: B) {
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.insert(def_id, info);
+            self.shadow.insert(def_id, info);
+        }
+    }
+
+    /// Look up the nearest visible binding in O(1).
+    #[must_use]
+    pub(crate) fn lookup(&self, def_id: &D) -> Option<B> {
+        self.shadow.get(def_id).copied()
+    }
+
+    /// Look up a binding specifically in the innermost active scope (without consulting outer scopes).
+    #[must_use]
+    pub(crate) fn lookup_in_innermost(&self, def_id: &D) -> Option<B> {
+        self.scopes
+            .last()
+            .and_then(|scope| scope.get(def_id).copied())
+    }
+
+    /// Read-only view of the nearest-binding shadow map.
+    #[must_use]
+    pub(crate) fn shadow(&self) -> &FxHashMap<D, B> {
+        &self.shadow
+    }
+
+    /// Install a binding fact in the innermost active scope (if any) and the shadow map.
+    pub(crate) fn set_current(&mut self, def_id: D, info: B) {
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.insert(def_id, info);
+        }
+        self.shadow.insert(def_id, info);
+    }
+
+    /// Temporarily refine a visible binding in the innermost scope and shadow map,
+    /// returning its previous value (or `None` without mutation if absent).
+    pub(crate) fn override_visible(&mut self, def_id: D, refine: impl FnOnce(B) -> B) -> Option<B> {
+        let original = self.lookup(&def_id)?;
+        let refined = refine(original);
+        self.set_current(def_id, refined);
+        Some(original)
+    }
+
+    /// Rewrite every lexical scope currently owning `def_id` together with the shadow map.
+    pub(crate) fn rewrite_owning_scopes(&mut self, def_id: D, info: B) {
+        for scope in &mut self.scopes {
+            if scope.contains_key(&def_id) {
+                scope.insert(def_id, info);
+            }
+        }
+        self.shadow.insert(def_id, info);
+    }
+
+    /// Restore a saved flow snapshot into the shadow map and each binding's nearest owning scope.
+    pub(crate) fn restore_snapshot(&mut self, bindings: &FxHashMap<D, B>) {
+        self.shadow.clone_from(bindings);
+        for (&def_id, &info) in bindings {
+            if let Some(scope) = self
+                .scopes
+                .iter_mut()
+                .rev()
+                .find(|scope| scope.contains_key(&def_id))
+            {
+                scope.insert(def_id, info);
+            }
+        }
+    }
+
+    /// Number of currently open lexical scopes.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn depth(&self) -> usize {
+        self.scopes.len()
+    }
+
+    /// Read-only slice of open lexical scopes (outermost first) for proof verification.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn raw_scopes(&self) -> &[FxHashMap<D, B>] {
+        &self.scopes
+    }
+}
+
+/// One block's synchronized assertion-refinement undo frame: binding-type
+/// overrides paired with interval and equal-length undo records.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct AssertRefinementFrame<
+    D = DefId,
+    B = BindingInfo,
+    R = flow_range::RangeUndo,
+    P = ((DefId, u32), (DefId, u32)),
+> {
+    pub(super) bindings: Vec<(D, Option<B>)>,
+    pub(super) ranges: Vec<(D, R)>,
+    pub(super) equal_lengths: Vec<P>,
+}
+
+impl<D, B, R, P> Default for AssertRefinementFrame<D, B, R, P> {
+    fn default() -> Self {
+        Self {
+            bindings: Vec::new(),
+            ranges: Vec::new(),
+            equal_lengths: Vec::new(),
+        }
+    }
+}
+
+/// Synchronized stack of per-block assertion-refinement undo frames.
+///
+/// Replaces the parallel `assert_refinements` and `assert_range_undos` stacks so
+/// pushing and popping binding and interval undos is always atomic.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct AssertRefinementStack<
+    D = DefId,
+    B = BindingInfo,
+    R = flow_range::RangeUndo,
+    P = ((DefId, u32), (DefId, u32)),
+> {
+    frames: Vec<AssertRefinementFrame<D, B, R, P>>,
+}
+
+impl<D, B, R, P> Default for AssertRefinementStack<D, B, R, P> {
+    fn default() -> Self {
+        Self { frames: Vec::new() }
+    }
+}
+
+impl<D: Copy + Eq, B: Copy, R, P> AssertRefinementStack<D, B, R, P> {
+    /// Open an empty synchronized assertion undo frame for a block.
+    pub(crate) fn push_frame(&mut self) {
+        self.frames.push(AssertRefinementFrame::default());
+    }
+
+    /// Pop the innermost synchronized assertion undo frame, or `None` when no frame is open.
+    pub(crate) fn pop_frame(&mut self) -> Option<AssertRefinementFrame<D, B, R, P>> {
+        self.frames.pop()
+    }
+
+    /// Whether no assertion frame is currently open.
+    #[must_use]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.frames.is_empty()
+    }
+
+    /// Record a binding-type undo entry in the innermost open frame.
+    pub(crate) fn record_binding_undo(&mut self, def_id: D, saved: Option<B>) {
+        if let Some(frame) = self.frames.last_mut() {
+            frame.bindings.push((def_id, saved));
+        }
+    }
+
+    /// Record an interval undo entry in the innermost open frame.
+    pub(crate) fn record_range_undo(&mut self, def_id: D, undo: R) {
+        if let Some(frame) = self.frames.last_mut() {
+            frame.ranges.push((def_id, undo));
+        }
+    }
+
+    /// Record an equal-length assumption undo entry in the innermost open frame.
+    pub(crate) fn record_equal_length_undo(&mut self, pair: P) {
+        if let Some(frame) = self.frames.last_mut() {
+            frame.equal_lengths.push(pair);
+        }
+    }
+
+    /// Find the most recent nonempty saved binding override for `def_id` across open frames.
+    #[must_use]
+    pub(crate) fn saved_binding(&self, def_id: D) -> Option<B> {
+        self.frames
+            .iter()
+            .rev()
+            .flat_map(|frame| frame.bindings.iter().rev())
+            .find_map(|(saved_def, saved)| (*saved_def == def_id).then_some(*saved).flatten())
+    }
+
+    /// Drop binding-type undo records for `def_id` across all open frames after assignment invalidation.
+    pub(crate) fn invalidate_binding(&mut self, def_id: D) {
+        for frame in &mut self.frames {
+            frame.bindings.retain(|(saved_def, _)| *saved_def != def_id);
+        }
+    }
+
+    /// Drop equal-length undo records referencing `def_id` across all open frames.
+    pub(crate) fn retain_equal_lengths(&mut self, mut keep: impl FnMut(&P) -> bool) {
+        for frame in &mut self.frames {
+            frame.equal_lengths.retain(&mut keep);
+        }
+    }
+
+    /// Number of currently open assertion frames.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn depth(&self) -> usize {
+        self.frames.len()
+    }
+}
+
+/// Checkpoint captured on entry to a `call ⊥ default` body for nested dead-default accounting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct CallDefaultCheckpoint {
+    checked_before: u32,
+    proven_before: u32,
+}
+
+/// Failable-call and proven-in-bounds counters for dead `⊥` call-default tracking.
+///
+/// Nested call defaults consume their own proven calls on exit so an inner proven
+/// default cannot make an enclosing default with an unproven sibling appear dead.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct FailableCallTracker<S = Span> {
+    pub(crate) checked: u32,
+    pub(crate) proven: u32,
+    pub(crate) dead_defaults: Vec<S>,
+}
+
+impl<S> FailableCallTracker<S> {
+    /// Record that one failable call (or conversion) was checked.
+    pub(crate) fn record_failable_call(&mut self) {
+        self.checked += 1;
+    }
+
+    /// Record that one checked failable call was proven in range by interval facts.
+    pub(crate) fn record_proven_call(&mut self) {
+        self.proven += 1;
+    }
+
+    /// Capture counts before checking a `call ⊥ default` body.
+    #[must_use]
+    pub(crate) const fn begin_call_default(&self) -> CallDefaultCheckpoint {
+        CallDefaultCheckpoint {
+            checked_before: self.checked,
+            proven_before: self.proven,
+        }
+    }
+
+    /// Close a `call ⊥ default` body, consuming its proven-call delta and recording
+    /// `default_span` when every failable call checked inside it was proven.
+    ///
+    /// Returns `true` when the default was recorded as dead (unreachable).
+    pub(crate) fn finish_call_default(
+        &mut self,
+        checkpoint: CallDefaultCheckpoint,
+        default_span: S,
+    ) -> bool {
+        let failable_delta = self.checked - checkpoint.checked_before;
+        let proven_delta = self.proven - checkpoint.proven_before;
+        // Nested defaults consume their own proven calls so they do not make an
+        // enclosing default look dead.
+        self.proven -= proven_delta;
+        if failable_delta > 0 && failable_delta == proven_delta {
+            self.dead_defaults.push(default_span);
+            true
+        } else {
+            false
+        }
+    }
+}
+
+/// Bijective mapping of the active function's `magnitudo` (`size`) generic parameters.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct SizeParamContext {
+    defs: FxHashSet<DefId>,
+    by_name: FxHashMap<Symbol, DefId>,
+}
+
+impl SizeParamContext {
+    /// Build from a function's declared type parameters, keeping only `Magnitudo` entries.
+    #[must_use]
+    pub(crate) fn from_type_params(type_params: &[HirTypeParam]) -> Self {
+        let mut ctx = Self::default();
+        for param in type_params {
+            if matches!(param.kind, GenericParamKind::Magnitudo) {
+                ctx.insert(param.name, param.def_id);
+            }
+        }
+        ctx
+    }
+
+    /// Insert one `size` generic parameter into both views together.
+    pub(crate) fn insert(&mut self, name: Symbol, def_id: DefId) {
+        if let Some(previous) = self.by_name.insert(name, def_id) {
+            self.defs.remove(&previous);
+        }
+        self.defs.insert(def_id);
+    }
+
+    /// Whether `def_id` is a `magnitudo` generic parameter of the active function.
+    #[must_use]
+    pub(crate) fn contains_def(&self, def_id: DefId) -> bool {
+        self.defs.contains(&def_id)
+    }
+
+    /// Resolve a `magnitudo` generic parameter definition by source name.
+    #[must_use]
+    pub(crate) fn def_for_name(&self, name: Symbol) -> Option<DefId> {
+        self.by_name.get(&name).copied()
+    }
+
+    /// Resolve the source name of a `magnitudo` generic parameter definition.
+    #[must_use]
+    pub(crate) fn name_for_def(&self, def_id: DefId) -> Option<Symbol> {
+        self.by_name
+            .iter()
+            .find_map(|(&name, &def)| (def == def_id).then_some(name))
+    }
+
+    /// Read-only access to the active `size` parameter definition set.
+    #[must_use]
+    pub(crate) fn defs(&self) -> &FxHashSet<DefId> {
+        &self.defs
+    }
+}
+
+/// Active generic parameter kinds, enclosing genus parameters, and numeric families.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct GenericParamContext {
+    pub(crate) kinds: FxHashMap<Symbol, GenericParamKind>,
+    pub(crate) genus_params: FxHashSet<Symbol>,
+    pub(crate) numeric_params: FxHashMap<Symbol, NumericParamKind>,
+}
+
+/// Active `implet` bounds of generic parameters on the current function body.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct GenericBoundsContext {
+    pub(crate) bounds: FxHashMap<Symbol, Vec<ContractRef>>,
+}
+
+/// Runtime carrier axes witnessing generic size symbols for the active function and calls.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ShapeParamSources {
+    pub(crate) sources: FxHashMap<Symbol, IndexId>,
+    pub(crate) call_sources: FxHashMap<Symbol, IndexId>,
+}
+
+/// Declaration-level context swapped atomically when entering/exiting a function body.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct FunctionScopeFrame {
+    pub(crate) def_id: Option<DefId>,
+    pub(crate) generics: GenericParamContext,
+    pub(crate) size_params: SizeParamContext,
+    pub(crate) generic_bounds: GenericBoundsContext,
+    pub(crate) shape_sources: ShapeParamSources,
+}
+
+impl FunctionScopeFrame {
+    /// Swap this function scope with `other` in place for atomic entry/exit.
+    pub(crate) fn swap_with(&mut self, other: &mut Self) {
+        std::mem::swap(self, other);
+    }
+
+    /// Install enclosing genus numeric type parameters, returning the previous map.
+    pub(crate) fn enter_numeric_params(
+        &mut self,
+        next: FxHashMap<Symbol, NumericParamKind>,
+    ) -> FxHashMap<Symbol, NumericParamKind> {
+        std::mem::replace(&mut self.generics.numeric_params, next)
+    }
+
+    /// Restore numeric type parameters saved by [`Self::enter_numeric_params`].
+    pub(crate) fn restore_numeric_params(&mut self, previous: FxHashMap<Symbol, NumericParamKind>) {
+        self.generics.numeric_params = previous;
+    }
+}
+
+/// Active shape-obligation boundary, encoding argument-over-return precedence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ShapeBoundaryKind<H = HirId> {
+    /// Neither a call argument nor a return expression is active.
+    None,
+    /// Checking a call argument (takes precedence over an enclosing `return foo(arg)`).
+    Argument(u32),
+    /// Checking a return expression directly outside any nested call argument.
+    ReturnExpr(H),
+}
+
+/// Active call, argument, return-expression, field-path, and list-element boundary
+/// for runtime shape-obligation recording.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ShapeSiteState<H = HirId, S = Symbol> {
+    pub(crate) call: Option<H>,
+    pub(crate) return_expr: Option<H>,
+    pub(crate) argument: Option<u32>,
+    pub(crate) fields: Vec<S>,
+    pub(crate) element: bool,
+}
+
+impl<H, S> Default for ShapeSiteState<H, S> {
+    fn default() -> Self {
+        Self {
+            call: None,
+            return_expr: None,
+            argument: None,
+            fields: Vec::new(),
+            element: false,
+        }
+    }
+}
+
+impl<H: Copy, S> ShapeSiteState<H, S> {
+    /// Classify the active boundary, giving call arguments precedence over enclosing returns.
+    #[must_use]
+    pub(crate) const fn active_boundary(&self) -> ShapeBoundaryKind<H> {
+        if let Some(arg) = self.argument {
+            ShapeBoundaryKind::Argument(arg)
+        } else if let Some(expr) = self.return_expr {
+            ShapeBoundaryKind::ReturnExpr(expr)
+        } else {
+            ShapeBoundaryKind::None
+        }
+    }
+
+    /// Install a call-site identity and return the previous one for restoration.
+    pub(crate) fn enter_call(&mut self, call: H) -> Option<H> {
+        self.call.replace(call)
+    }
+
+    /// Restore a previous call-site identity.
+    pub(crate) fn restore_call(&mut self, previous: Option<H>) {
+        self.call = previous;
+    }
+
+    /// Install a value-argument ordinal and return the previous one for restoration.
+    pub(crate) fn enter_argument(&mut self, argument: u32) -> Option<u32> {
+        self.argument.replace(argument)
+    }
+
+    /// Restore a previous value-argument ordinal.
+    pub(crate) fn restore_argument(&mut self, previous: Option<u32>) {
+        self.argument = previous;
+    }
+
+    /// Install an optional return expression and return the previous one for restoration.
+    pub(crate) fn enter_return_expr(&mut self, expr: Option<H>) -> Option<H> {
+        match expr {
+            Some(id) => self.return_expr.replace(id),
+            None => self.return_expr,
+        }
+    }
+
+    /// Restore a previous return expression.
+    pub(crate) fn restore_return_expr(&mut self, previous: Option<H>) {
+        self.return_expr = previous;
+    }
+
+    /// Temporarily clear both argument and return boundaries, returning both for restoration.
+    pub(crate) fn clear_boundary(&mut self) -> (Option<u32>, Option<H>) {
+        (self.argument.take(), self.return_expr.take())
+    }
+
+    /// Restore a boundary pair saved by [`Self::clear_boundary`].
+    pub(crate) fn restore_boundary(&mut self, saved: (Option<u32>, Option<H>)) {
+        self.argument = saved.0;
+        self.return_expr = saved.1;
+    }
+
+    /// Enter a list-element relation when not already inside a field path or element.
+    /// Returns whether this call activated the flag (pass back to [`Self::exit_element`]).
+    pub(crate) fn enter_element(&mut self) -> bool {
+        let outer = !self.element && self.fields.is_empty();
+        self.element |= outer;
+        outer
+    }
+
+    /// Restore list-element state paired with [`Self::enter_element`].
+    pub(crate) fn exit_element(&mut self, outer: bool) {
+        self.element &= !outer;
+    }
+}
+
+/// Immutable per-run configuration supplied when constructing a [`super::TypeChecker`].
+#[derive(Clone)]
+pub(crate) struct CheckerConfig<'a> {
+    /// Backend target selected for target-aware availability gates.
+    pub(crate) target: Target,
+    /// Whether backend-specific refusals apply, independently of rewrite policy.
+    pub(crate) check_backend: bool,
+    /// Whether `apud` coordinate binders erase their loop-proven `0 ‥ E` range.
+    pub(crate) erase_coordinate_ranges: bool,
+    /// Active reader-locale pack for intrinsic surface→canonical resolution.
+    pub(crate) locale_pack: Option<&'a LocalePack>,
+    /// Analyzed source text for quoting an inferring expression in a trap.
+    pub(crate) source_text: Option<Arc<str>>,
+}
+
+impl CheckerConfig<'_> {
+    /// Default configuration for `target` with backend checks enabled and no locale/source.
+    #[must_use]
+    pub(crate) const fn for_target(target: Target) -> Self {
+        Self {
+            target,
+            check_backend: true,
+            erase_coordinate_ranges: false,
+            locale_pack: None,
+            source_text: None,
+        }
+    }
+}
+
+/// Store-boundary state consumed at landing expressions and tracked for `wrapping` rings.
+#[derive(Default)]
+pub(crate) struct StoreCheckState {
+    /// Store position of the expression about to be checked; consumed by the next expression check.
+    pub(super) pending: Option<store::StoreSite>,
+    /// Initializer expression of the declaration store currently being checked.
+    pub(crate) current_expr: Option<HirId>,
+    /// Ring operators of a store into a `wrapping<W>` slot, keyed by first-operand ID.
+    pub(crate) word_ring: FxHashMap<HirId, TypeId>,
+    /// For an inferred local (`_`): span of the inferring expression quoted in an implicit-store trap.
+    pub(crate) inferred_slot_sources: FxHashMap<DefId, Span>,
+}
+
+impl StoreCheckState {
+    /// Install the active declaration store expression, returning the previous one.
+    pub(crate) fn enter_expr(&mut self, expr: HirId) -> Option<HirId> {
+        self.current_expr.replace(expr)
+    }
+
+    /// Restore a declaration store expression saved by [`Self::enter_expr`].
+    pub(crate) fn restore_expr(&mut self, previous: Option<HirId>) {
+        self.current_expr = previous;
+    }
+}
+
+/// Member-access, lvalue-write, kernel-slice receiver, and index-proof suppression context.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct AccessCheckState {
+    /// The `genus` whose members are being checked, for `ego` vs `Genus.CONST` disambiguation.
+    pub(crate) member_owner: Option<DefId>,
+    /// Set by lvalue checking for the field access it is about to check.
+    pub(crate) place_write: bool,
+    /// Set while checking the receiver of a bracket access so a kernel slice binding is admitted.
+    pub(crate) allow_kernel_slice_receiver: bool,
+    /// Nesting depth of assignment-target checks suppressing eager index proofs.
+    pub(crate) index_proof_suppressed: u32,
+    /// Kernel-local bindings whose initializer is an admitted tensor range slice.
+    pub(crate) kernel_slice_bindings: FxHashSet<DefId>,
+}
+
+impl AccessCheckState {
+    /// Install the enclosing `genus` member owner, returning the previous owner.
+    pub(crate) fn enter_member_owner(&mut self, owner: DefId) -> Option<DefId> {
+        self.member_owner.replace(owner)
+    }
+
+    /// Restore a member owner saved by [`Self::enter_member_owner`].
+    pub(crate) fn restore_member_owner(&mut self, previous: Option<DefId>) {
+        self.member_owner = previous;
+    }
+
+    /// Set kernel-slice receiver admission, returning the previous flag.
+    pub(crate) fn enter_kernel_slice_receiver(&mut self, allowed: bool) -> bool {
+        std::mem::replace(&mut self.allow_kernel_slice_receiver, allowed)
+    }
+
+    /// Restore kernel-slice receiver admission saved by [`Self::enter_kernel_slice_receiver`].
+    pub(crate) fn restore_kernel_slice_receiver(&mut self, previous: bool) {
+        self.allow_kernel_slice_receiver = previous;
+    }
+
+    /// Set lvalue field-write posture for the upcoming field access.
+    pub(crate) fn enter_place_write(&mut self, write: bool) {
+        self.place_write = write;
+    }
+
+    /// Clear lvalue field-write posture after checking the access.
+    pub(crate) fn clear_place_write(&mut self) {
+        self.place_write = false;
+    }
+}
+
+/// Single-step expression handoff slots consumed by the next expression or closure check.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct ExprHandoffState {
+    /// Synthesized type of the last expression before expected-type unification replaced it with `error_type`.
+    pub(crate) last_synthesized_type: Option<TypeId>,
+    /// Receiver already checked by a method-rewrite probe to avoid double-checking.
+    pub(crate) twin_probed_receiver: Option<(HirId, TypeId)>,
+    /// Conversion arm selected by the innermost checked failable call.
+    pub(crate) pending_conversion: Option<DefId>,
+    /// When set, the next checked closure's first parameter is a chorda scalar predicate slot.
+    pub(crate) mark_chorda_scalar_closure_param: bool,
+}
+
+impl ExprHandoffState {
+    /// Arm or disarm the scalar-predicate closure-parameter handoff flag, returning the previous value.
+    pub(crate) fn enter_chorda_scalar_closure_param(&mut self, armed: bool) -> bool {
+        std::mem::replace(&mut self.mark_chorda_scalar_closure_param, armed)
+    }
+
+    /// Restore the flag saved by [`Self::enter_chorda_scalar_closure_param`].
+    pub(crate) fn restore_chorda_scalar_closure_param(&mut self, previous: bool) {
+        self.mark_chorda_scalar_closure_param = previous;
+    }
+}
+
+/// Monotonic allocators for synthetic HIR node and local definition identities.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct SyntheticIds {
+    pub(crate) next_hir_id: u32,
+    pub(crate) next_synthetic_def: u32,
+}
+
+impl Default for SyntheticIds {
+    fn default() -> Self {
+        Self {
+            next_hir_id: u32::MAX / 2,
+            next_synthetic_def: radix_types::HIR_SYNTHETIC_DEF_ID_BASE,
+        }
+    }
+}
+
+/// Type alias for the concrete per-checker assertion undo stack.
+pub(super) type CheckerAssertStack =
+    AssertRefinementStack<DefId, BindingInfo, flow_range::RangeUndo, ((DefId, u32), (DefId, u32))>;

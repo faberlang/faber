@@ -314,7 +314,7 @@ fn gpu_builtin_returns_declared_signature_or_u32_fallback_in_device_function() {
     resolver.register_gpu_builtin(fallback_def, MirKernelBuiltin::GlobalInvocationY);
 
     let mut checker = TypeChecker::new(&resolver, &mut types, Some(&interner), Target::HirRust);
-    checker.current_device_function = true;
+    checker.set_device_function_for_test(true);
 
     let mut declared_callee = expr(0, HirExpressionKind::Path(declared_def));
     assert_eq!(

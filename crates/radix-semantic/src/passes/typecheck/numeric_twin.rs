@@ -279,7 +279,7 @@ impl TypeChecker<'_> {
     /// Latin pack the input is returned unchanged, even if unknown; `twin_of` filters it next.
     /// This resolves vocabulary only, not whether the receiver supports the resulting method.
     fn canonical_twin_name(&self, surface: &str) -> Option<String> {
-        match self.locale_pack {
+        match self.config.locale_pack {
             Some(pack) if pack.metadata.id != "la" => pack
                 .intrinsic_canonical(IntrinsicReceiver::Numeric, surface)
                 .or_else(|| pack.intrinsic_canonical(IntrinsicReceiver::Fractus, surface))
@@ -426,8 +426,8 @@ impl TypeChecker<'_> {
             .interner
             .and_then(|interner| interner.lookup(&place_temporary_name(hoisted.len())))
             .unwrap_or(radix_lexer::Symbol(0));
-        let def_id = DefId(self.next_synthetic_def);
-        self.next_synthetic_def += 1;
+        let def_id = DefId(self.ids.next_synthetic_def);
+        self.ids.next_synthetic_def += 1;
         let span = expr.span;
         let read = self.synthesized(HirExpressionKind::Path(def_id), span);
         let init = std::mem::replace(expr, read);
@@ -478,7 +478,7 @@ impl TypeChecker<'_> {
         let receiver_ty = self.check_expr(receiver);
         // The receiver is checked exactly once, whether the probe declines or
         // the twin is rewritten (see `twin_probed_receiver`).
-        self.twin_probed_receiver = Some((receiver.id, receiver_ty));
+        self.expr_handoff.twin_probed_receiver = Some((receiver.id, receiver_ty));
         if self.errors.len() != errors_before {
             return None;
         }

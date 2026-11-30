@@ -74,13 +74,6 @@ struct FlowState {
     ranges: RangeSnapshot,
 }
 
-/// Per-block assertion undo records for intervals and equal-length assumptions.
-#[derive(Default)]
-pub(super) struct AssertRangeFrame {
-    undos: Vec<(DefId, super::flow_range::RangeUndo)>,
-    equal_lengths: Vec<((DefId, u32), (DefId, u32))>,
-}
-
 /// One leaf condition's `(then_fact, else_fact)` pair.
 ///
 /// Null probes, nominal member tests, and integer guards produce optional
@@ -178,10 +171,9 @@ impl TypeChecker<'_> {
         expected: Option<TypeId>,
     ) -> TypeId {
         let err_ty = self.fresh_infer();
-        let prev_error = self.current_error;
-        self.current_error = Some(ErrorSink::Local(err_ty));
-        let body_ty = self.check_block(body, expected);
-        self.current_error = prev_error;
+        let body_ty = self.with_error_sink(Some(ErrorSink::Local(err_ty)), |tc| {
+            tc.check_block(body, expected)
+        });
 
         self.check_cape(catch, err_ty);
         body_ty
@@ -212,12 +204,7 @@ impl TypeChecker<'_> {
     /// that compiler-ordering failure without adding a diagnostic here.
     pub fn check_trap(&mut self, body: &mut HirBlock, span: radix_lexer::Span) -> TypeId {
         let var = self.fresh_union_hole();
-
-        let prev_error = self.current_error.replace(ErrorSink::Trap(var));
-        let prev_flow = std::mem::replace(&mut self.trap_error_flow, false);
-        let success_ty = self.check_block(body, None);
-        self.current_error = prev_error;
-        let error_flowed = std::mem::replace(&mut self.trap_error_flow, prev_flow);
+        let (success_ty, error_flowed) = self.with_trap_sink(var, |tc| tc.check_block(body, None));
 
         // A single escaping error type is a valid error channel, so finalization
         // must not warn that this union hole solved monomorphically. The separate
@@ -317,31 +304,25 @@ impl TypeChecker<'_> {
         span: radix_lexer::Span,
     ) -> TypeId {
         let err_ty = self.fresh_infer();
-        let prev_error = self.current_error.replace(ErrorSink::Local(err_ty));
-        let failable_before = self.failable_calls_checked;
-        let proven_before = self.proven_failable_calls;
-        // Propagate an enclosing store site into a single-expression `expr ⊥ default`
-        // body so exact/policy computations (e.g. `saturating<u8>.sinistrata(2) ⊥ 0`)
-        // coerce into the destination slot at the store boundary rather than failing
-        // rigid unification against the slot type.
-        if body.statements.is_empty()
-            && let (Some(_), Some(site)) = (expected, store)
-        {
-            self.pending_store = Some(site);
-        }
-        let body_ty = self.check_block(body, expected);
-        self.pending_store = None;
-        let failable_delta = self.failable_calls_checked - failable_before;
-        let proven_delta = self.proven_failable_calls - proven_before;
-        // Nested defaults already consumed their own proven calls; keep them from
-        // making an enclosing default look dead.
-        self.proven_failable_calls -= proven_delta;
+        let checkpoint = self.failable_calls.begin_call_default();
+        let body_ty = self.with_error_sink(Some(ErrorSink::Local(err_ty)), |tc| {
+            // Propagate an enclosing store site into a single-expression `expr ⊥ default`
+            // body so exact/policy computations (e.g. `saturating<u8>.sinistrata(2) ⊥ 0`)
+            // coerce into the destination slot at the store boundary rather than failing
+            // rigid unification against the slot type.
+            if body.statements.is_empty()
+                && let (Some(_), Some(site)) = (expected, store)
+            {
+                tc.store_state.pending = Some(site);
+            }
+            let ty = tc.check_block(body, expected);
+            tc.store_state.pending = None;
+            ty
+        });
         // WHY: a positive delta that is entirely proven means the body cannot reach
         // the default's error path, so the authored `⊥` value is unreachable.
-        if failable_delta > 0 && failable_delta == proven_delta {
-            self.dead_call_defaults.push(default.span);
-        }
-        self.current_error = prev_error;
+        self.failable_calls
+            .finish_call_default(checkpoint, default.span);
 
         let resolved_err = self.resolve_inferred_type(err_ty);
         if self.is_infer(resolved_err) {
@@ -655,10 +636,9 @@ impl TypeChecker<'_> {
             .and_then(Self::const_join_range);
         let (then_ty, then_state) = if let Some(catch) = then_catch {
             let err_ty = self.fresh_infer();
-            let prev_error = self.current_error;
-            self.current_error = Some(ErrorSink::Local(err_ty));
-            let result = self.check_block_with_refinement(then_block, block_expected, then_refine);
-            self.current_error = prev_error;
+            let result = self.with_error_sink(Some(ErrorSink::Local(err_ty)), |tc| {
+                tc.check_block_with_refinement(then_block, block_expected, then_refine)
+            });
             self.check_cape(catch, err_ty);
             result
         } else {
@@ -834,10 +814,7 @@ impl TypeChecker<'_> {
         let read_only = |receiver: &HirExpression, name: Symbol, arg_count: usize| {
             self.is_read_only_intrinsic_call(receiver, name, arg_count)
         };
-        let mut effects = AssignmentTargetCollector {
-            read_only: Some(&read_only),
-            ..Default::default()
-        };
+        let mut effects = AssignmentTargetCollector::with_read_only(&read_only);
         effects.visit_expr(later);
         if effects.targets.is_empty() && !effects.kills_ranges {
             return;
@@ -845,11 +822,8 @@ impl TypeChecker<'_> {
         if has_equalities && effects.kills_ranges {
             facts.retain(|(key, _)| !matches!(key, FactKey::EqualLengths { .. }));
         }
-        let is_mutable = |def_id: DefId| {
-            self.binding_shadow
-                .get(&def_id)
-                .is_none_or(|info| info.mutable)
-        };
+        let is_mutable =
+            |def_id: DefId| self.scopes.lookup(&def_id).is_none_or(|info| info.mutable);
         let mut sources: Vec<DefId> = facts
             .iter()
             .filter_map(|(key, _)| match key {
@@ -1294,7 +1268,7 @@ impl TypeChecker<'_> {
     /// not included. This is an edge observation, not a full checker rollback.
     fn snapshot_flow_state(&self) -> FlowState {
         FlowState {
-            bindings: self.binding_shadow.clone(),
+            bindings: self.scopes.shadow().clone(),
             invalidated: FxHashSet::default(),
             ranges: self.range_flow.snapshot(),
         }
@@ -1307,18 +1281,8 @@ impl TypeChecker<'_> {
     /// when it rebuilds the shadow — so a later scope exit cannot resurrect
     /// the pre-edge type.
     fn restore_flow_state(&mut self, state: &FlowState) {
-        self.binding_shadow.clone_from(&state.bindings);
+        self.scopes.restore_snapshot(&state.bindings);
         self.range_flow.restore(&state.ranges);
-        for (&def_id, &info) in &state.bindings {
-            if let Some(scope) = self
-                .scopes
-                .iter_mut()
-                .rev()
-                .find(|scope| scope.contains_key(&def_id))
-            {
-                scope.insert(def_id, info);
-            }
-        }
     }
 
     /// Save a base for each visible binding that has no base recorded yet.
@@ -1540,11 +1504,7 @@ impl TypeChecker<'_> {
     /// itself be narrowed by an earlier assertion; it is not necessarily the
     /// declaration type. `None` means no frame holds a binding to restore.
     fn saved_assert_refinement(&self, def_id: DefId) -> Option<BindingInfo> {
-        self.assert_refinements
-            .iter()
-            .rev()
-            .flat_map(|frame| frame.iter().rev())
-            .find_map(|(saved_def, saved)| (*saved_def == def_id).then_some(*saved).flatten())
+        self.assert_stack.saved_binding(def_id)
     }
 
     /// Invalidate a stored binding's intervals and restore its saved base type.
@@ -1559,11 +1519,8 @@ impl TypeChecker<'_> {
         // A store re-points the cell: its interval and every fact bounded by
         // its old live length are dead whether or not a type fact existed.
         self.range_flow.drop_subject(def_id);
-        for frame in &mut self.assert_range_undos {
-            frame
-                .equal_lengths
-                .retain(|pair| pair.0.0 != def_id && pair.1.0 != def_id);
-        }
+        self.assert_stack
+            .retain_equal_lengths(|pair| pair.0.0 != def_id && pair.1.0 != def_id);
         let Some(current) = self.lookup_binding(def_id) else {
             return;
         };
@@ -1573,15 +1530,8 @@ impl TypeChecker<'_> {
             .copied()
             .or_else(|| self.saved_assert_refinement(def_id))
             .unwrap_or(current);
-        for scope in &mut self.scopes {
-            if scope.contains_key(&def_id) {
-                scope.insert(def_id, original);
-            }
-        }
-        self.binding_shadow.insert(def_id, original);
-        for frame in &mut self.assert_refinements {
-            frame.retain(|(saved_def, _)| *saved_def != def_id);
-        }
+        self.scopes.rewrite_owning_scopes(def_id, original);
+        self.assert_stack.invalidate_binding(def_id);
         // A store rooted at this binding re-points the whole place, so every
         // field fact rooted here is dropped too. Sibling-field facts go with
         // it: conservative over-invalidation, and sound.
@@ -1596,12 +1546,7 @@ impl TypeChecker<'_> {
     /// and the shadow map, but does not restore intervals or field facts.
     /// The caller must invalidate the target again after checking the value.
     pub(crate) fn reinstate_flow_fact(&mut self, def_id: DefId, info: BindingInfo) {
-        for scope in &mut self.scopes {
-            if scope.contains_key(&def_id) {
-                scope.insert(def_id, info);
-            }
-        }
-        self.binding_shadow.insert(def_id, info);
+        self.scopes.rewrite_owning_scopes(def_id, info);
     }
 
     /// Invalidate flow knowledge before an assignment target is typechecked.
@@ -1669,8 +1614,8 @@ impl TypeChecker<'_> {
             .into_iter()
             .filter(|source| self.is_list_source(*source))
             .collect();
-        let shadow = &self.binding_shadow;
-        let size_params = &self.current_size_param_defs;
+        let shadow = self.scopes.shadow();
+        let size_params = self.fn_scope.size_params.defs();
         let resolver = &self.resolver;
         self.range_flow.kill_mutable_sources(
             |def_id| {
@@ -1711,10 +1656,7 @@ impl TypeChecker<'_> {
             // The body has not been checked yet, so method names are still reader surfaces.
             self.is_read_only_intrinsic_surface_call(receiver, name, arg_count)
         };
-        let mut collector = AssignmentTargetCollector {
-            read_only: Some(&read_only),
-            ..Default::default()
-        };
+        let mut collector = AssignmentTargetCollector::with_read_only(&read_only);
         collector.visit_block(block);
         let kills = collector.kills_ranges;
         if kills {
@@ -1748,10 +1690,7 @@ impl TypeChecker<'_> {
     /// this continuation fact visible to following statements without making
     /// it survive the enclosing block's lexical cleanup.
     fn set_current_binding(&mut self, def_id: DefId, info: BindingInfo) {
-        if let Some(scope) = self.scopes.last_mut() {
-            scope.insert(def_id, info);
-        }
-        self.binding_shadow.insert(def_id, info);
+        self.scopes.set_current(def_id, info);
     }
 
     /// Temporarily replace a visible binding's type, preserving its other facts.
@@ -1761,13 +1700,8 @@ impl TypeChecker<'_> {
     /// shadow map so nested blocks see the override. Callers must have an
     /// active lexical scope and undo multiple overrides in reverse order.
     fn override_binding(&mut self, def_id: DefId, ty: TypeId) -> Option<BindingInfo> {
-        let original = self.lookup_binding(def_id)?;
-        let refined = BindingInfo { ty, ..original };
-        if let Some(scope) = self.scopes.last_mut() {
-            scope.insert(def_id, refined);
-        }
-        self.binding_shadow.insert(def_id, refined);
-        Some(original)
+        self.scopes
+            .override_visible(def_id, |original| BindingInfo { ty, ..original })
     }
 
     /// Restore a saved binding in the current scope and nearest-binding map.
@@ -1775,10 +1709,7 @@ impl TypeChecker<'_> {
     /// Pair with `override_binding` in reverse order after nested scopes have
     /// closed; this does not search for the original owning scope.
     fn restore_binding(&mut self, def_id: DefId, original: BindingInfo) {
-        if let Some(scope) = self.scopes.last_mut() {
-            scope.insert(def_id, original);
-        }
-        self.binding_shadow.insert(def_id, original);
+        self.scopes.set_current(def_id, original);
     }
 
     /// Open an empty assertion-undo frame for the block about to be checked.
@@ -1789,8 +1720,7 @@ impl TypeChecker<'_> {
     /// not installed by assertions. Opening a frame does not itself change any
     /// visible type or diagnose anything.
     pub fn push_assert_refinement_frame(&mut self) {
-        self.assert_refinements.push(Vec::new());
-        self.assert_range_undos.push(AssertRangeFrame::default());
+        self.assert_stack.push_frame();
     }
 
     /// Close the innermost assertion frame and restore its saved bindings and intervals.
@@ -1801,19 +1731,16 @@ impl TypeChecker<'_> {
     /// the lexical scope in which the overrides were installed; no diagnostics
     /// or HIR changes are undone.
     pub fn pop_assert_refinement_frame(&mut self) {
-        let Some(frame) = self.assert_refinements.pop() else {
-            return;
-        };
-        for (def_id, saved) in frame.into_iter().rev() {
-            if let Some(original) = saved {
-                self.restore_binding(def_id, original);
+        if let Some(frame) = self.assert_stack.pop_frame() {
+            for (def_id, saved) in frame.bindings.into_iter().rev() {
+                if let Some(original) = saved {
+                    self.restore_binding(def_id, original);
+                }
             }
-        }
-        if let Some(range_frame) = self.assert_range_undos.pop() {
-            for pair in range_frame.equal_lengths.into_iter().rev() {
+            for pair in frame.equal_lengths.into_iter().rev() {
                 self.range_flow.retract_equal_length(pair);
             }
-            for (def_id, undo) in range_frame.undos.into_iter().rev() {
+            for (def_id, undo) in frame.ranges.into_iter().rev() {
                 self.range_flow.retract(def_id, undo);
             }
         }
@@ -1835,24 +1762,20 @@ impl TypeChecker<'_> {
             return;
         };
         let facts = self.condition_refinement(cond).0;
-        if self.assert_refinements.is_empty() {
+        if self.assert_stack.is_empty() {
             return;
         }
         for (key, value) in facts {
             match &key {
                 FactKey::EqualLengths { left, right } => {
-                    if let Some(pair) = self.range_flow.assume_equal_length(*left, *right)
-                        && let Some(frame) = self.assert_range_undos.last_mut()
-                    {
-                        frame.equal_lengths.push(pair);
+                    if let Some(pair) = self.range_flow.assume_equal_length(*left, *right) {
+                        self.assert_stack.record_equal_length_undo(pair);
                     }
                 }
                 FactKey::Binding(def_id) => {
                     if let Some(range) = &value.range {
                         let undo = self.range_flow.assume(*def_id, range);
-                        if let Some(frame) = self.assert_range_undos.last_mut() {
-                            frame.undos.push((*def_id, undo));
-                        }
+                        self.assert_stack.record_range_undo(*def_id, undo);
                     }
                 }
                 FactKey::Field { .. } => {}
@@ -1861,9 +1784,7 @@ impl TypeChecker<'_> {
                 continue;
             };
             let saved = self.override_binding(def_id, ty);
-            if let Some(frame) = self.assert_refinements.last_mut() {
-                frame.push((def_id, saved));
-            }
+            self.assert_stack.record_binding_undo(def_id, saved);
         }
     }
 
@@ -2003,6 +1924,17 @@ struct AssignmentTargetCollector<'a> {
     /// Whether a method call is a registry intrinsic that only reads and so
     /// writes no list. Absent where only assignment targets are wanted.
     read_only: Option<&'a ReadOnlyCall<'a>>,
+}
+
+impl<'a> AssignmentTargetCollector<'a> {
+    fn with_read_only(read_only: &'a ReadOnlyCall<'a>) -> Self {
+        Self {
+            targets: FxHashSet::default(),
+            field_roots: FxHashSet::default(),
+            kills_ranges: false,
+            read_only: Some(read_only),
+        }
+    }
 }
 
 impl HirVisitor for AssignmentTargetCollector<'_> {

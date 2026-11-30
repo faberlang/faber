@@ -651,11 +651,11 @@ fn failable_call_propagation_composes_declared_row_channel() {
 
     let mut checker = h.checker();
     checker.functions.insert(row_fn, row_sig);
-    checker.current_error = Some(super::ErrorSink::Function(number));
+    checker.body.error_sink = Some(super::ErrorSink::Function(number));
 
     let admitted = checker.reject_failable_call(&call_sig, crate::test_support::test_span());
     assert!(!admitted, "registered row admits the failable call");
-    assert_eq!(checker.pending_conversion, Some(row_fn));
+    assert_eq!(checker.expr_handoff.pending_conversion, Some(row_fn));
     assert!(
         checker.errors.is_empty(),
         "no diagnostics expected: {:?}",
@@ -681,12 +681,12 @@ fn failable_call_propagation_rejects_declared_channel_mismatch() {
 
     let mut checker = h.checker();
     checker.functions.insert(row_fn, row_sig);
-    checker.current_error = Some(super::ErrorSink::Function(number));
+    checker.body.error_sink = Some(super::ErrorSink::Function(number));
 
     let admitted = checker.reject_failable_call(&call_sig, crate::test_support::test_span());
     assert!(!admitted);
     assert_eq!(
-        checker.pending_conversion, None,
+        checker.expr_handoff.pending_conversion, None,
         "a channel mismatch must not select the row"
     );
     let err = checker
@@ -721,11 +721,11 @@ fn failable_call_propagation_requires_direct_row_only() {
     call_sig.err = Some(text);
 
     let mut checker = h.checker();
-    checker.current_error = Some(super::ErrorSink::Function(float));
+    checker.body.error_sink = Some(super::ErrorSink::Function(float));
 
     let admitted = checker.reject_failable_call(&call_sig, crate::test_support::test_span());
     assert!(!admitted);
-    assert_eq!(checker.pending_conversion, None);
+    assert_eq!(checker.expr_handoff.pending_conversion, None);
     let err = checker
         .errors
         .iter()
@@ -760,12 +760,12 @@ fn local_handler_keeps_original_error_with_registered_row_present() {
 
     let mut checker = h.checker();
     checker.functions.insert(row_fn, row_sig);
-    checker.current_error = Some(super::ErrorSink::Local(text));
+    checker.body.error_sink = Some(super::ErrorSink::Local(text));
 
     let admitted = checker.reject_failable_call(&call_sig, crate::test_support::test_span());
     assert!(!admitted, "local handler admits the call");
     assert_eq!(
-        checker.pending_conversion, None,
+        checker.expr_handoff.pending_conversion, None,
         "the local handler must not select the registry row"
     );
     assert!(
@@ -792,11 +792,11 @@ fn local_handler_mismatch_keeps_handler_issue_not_registry_seam() {
 
     let mut checker = h.checker();
     checker.functions.insert(row_fn, row_sig);
-    checker.current_error = Some(super::ErrorSink::Local(number));
+    checker.body.error_sink = Some(super::ErrorSink::Local(number));
 
     let admitted = checker.reject_failable_call(&call_sig, crate::test_support::test_span());
     assert!(!admitted);
-    assert_eq!(checker.pending_conversion, None);
+    assert_eq!(checker.expr_handoff.pending_conversion, None);
     assert!(has_issue(
         &checker,
         "failable_call_handler_error_type_mismatch"
@@ -824,7 +824,7 @@ fn raise_throw_never_consults_registry_seam() {
 
     let mut checker = h.checker();
     checker.functions.insert(row_fn, row_sig);
-    checker.current_error = Some(super::ErrorSink::Function(number));
+    checker.body.error_sink = Some(super::ErrorSink::Function(number));
 
     let thrown = text_literal_expr(1);
     let mut throw_expr = HirExpression {
@@ -858,7 +858,7 @@ fn bare_arrow_through_registered_row_composes_declared_channel() {
 
     let mut checker = h.checker();
     checker.functions.insert(row_fn, row_sig);
-    checker.current_error = Some(super::ErrorSink::Function(number));
+    checker.body.error_sink = Some(super::ErrorSink::Function(number));
 
     let mut source = text_literal_expr(1);
     let mut target = HirConversioTarget::Type(number);
@@ -901,7 +901,7 @@ fn bare_arrow_through_registered_row_accepts_assignable_declared_channel() {
 
     let mut checker = h.checker();
     checker.functions.insert(row_fn, row_sig);
-    checker.current_error = Some(super::ErrorSink::Function(number));
+    checker.body.error_sink = Some(super::ErrorSink::Function(number));
 
     let mut source = text_literal_expr(1);
     let mut target = HirConversioTarget::Type(number);
@@ -937,7 +937,7 @@ fn inline_recovery_stays_target_typed() {
 
     let mut checker = h.checker();
     checker.functions.insert(row_fn, row_sig);
-    checker.current_error = Some(super::ErrorSink::Function(number));
+    checker.body.error_sink = Some(super::ErrorSink::Function(number));
 
     // Target-typed recovery: `⊥ 0` (number) admits, despite the declared channel.
     let mut source = text_literal_expr(1);
@@ -993,7 +993,7 @@ fn conversion_assign_composes_declared_channel_through_conversion_seam() {
 
     let mut checker = h.checker();
     checker.functions.insert(row_fn, row_sig);
-    checker.current_error = Some(super::ErrorSink::Function(number));
+    checker.body.error_sink = Some(super::ErrorSink::Function(number));
     checker.push_scope();
     checker.insert_binding(DefId(500), number);
 
@@ -1034,7 +1034,7 @@ fn conversion_assign_channel_mismatch_keeps_sem010_shape() {
 
     let mut checker = h.checker();
     checker.functions.insert(row_fn, row_sig);
-    checker.current_error = Some(super::ErrorSink::Function(number));
+    checker.body.error_sink = Some(super::ErrorSink::Function(number));
     checker.push_scope();
     checker.insert_binding(DefId(501), number);
 

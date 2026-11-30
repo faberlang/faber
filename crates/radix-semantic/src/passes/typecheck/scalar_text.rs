@@ -74,10 +74,7 @@ impl TypeChecker<'_> {
         body: impl FnOnce(&mut Self) -> T,
     ) -> T {
         let armed = self.marks_scalar_predicate_context(method);
-        let prev = std::mem::replace(&mut self.mark_chorda_scalar_closure_param, armed);
-        let result = body(self);
-        self.mark_chorda_scalar_closure_param = prev;
-        result
+        self.with_chorda_scalar_closure_param(armed, body)
     }
 
     /// Decide whether a function parameter receives the helper's single-scalar text evidence.

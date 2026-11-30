@@ -95,20 +95,16 @@ impl TypeChecker<'_> {
         true
     }
 
-    /// Replace the active generic-bound scope with a callable's validated bounds.
+    /// Validate a callable's generic `implet` bounds and build its [`GenericBoundsContext`].
     ///
     /// Requires collected interfaces and owner parameter rows. Invalid references
     /// diagnose at their type parameter's span and are removed. Parameters with
     /// other constraint kinds have no row; an `implet` parameter retains an empty
-    /// row if all its references were rejected. Empty input installs an empty
-    /// scope, not the enclosing one.
-    ///
-    /// Returns the previous map for the caller to restore after body checking.
-    /// This is replacement, not scope merging, and has no automatic restoration.
-    pub(super) fn enter_generic_bounds(
+    /// row if all its references were rejected.
+    pub(super) fn collect_validated_generic_bounds(
         &mut self,
         type_params: &[HirTypeParam],
-    ) -> FxHashMap<Symbol, Vec<ContractRef>> {
+    ) -> super::GenericBoundsContext {
         let mut bounds = FxHashMap::default();
         for param in type_params {
             let HirTypeParamConstraint::Implet(contracts) = &param.constraint else {
@@ -121,7 +117,7 @@ impl TypeChecker<'_> {
                 .collect();
             bounds.insert(param.name, valid);
         }
-        std::mem::replace(&mut self.current_generic_bounds, bounds)
+        super::GenericBoundsContext { bounds }
     }
 
     /// Check a method call found through a type parameter's active contract bounds.
@@ -170,7 +166,7 @@ impl TypeChecker<'_> {
         name: Symbol,
     ) -> Option<FuncSig> {
         let param = self.bounded_param_of(receiver_ty)?;
-        let bounds = self.current_generic_bounds.get(&param)?.clone();
+        let bounds = self.fn_scope.generic_bounds.bounds.get(&param)?.clone();
         for bound in bounds {
             let Some(sig) = self
                 .interfaces
@@ -355,7 +351,7 @@ impl TypeChecker<'_> {
         let ty = self.resolve_inferred_type(ty);
         let (_, ty) = self.types.peel_access_marker(ty);
         match self.types.get(ty) {
-            Type::Param(sym) if self.current_generic_bounds.contains_key(sym) => Some(*sym),
+            Type::Param(sym) if self.fn_scope.generic_bounds.bounds.contains_key(sym) => Some(*sym),
             Type::Ref(_, inner) => self.bounded_param_of(*inner),
             _ => None,
         }
@@ -448,7 +444,7 @@ impl TypeChecker<'_> {
     fn witness_declares(&self, witness: TypeId, required: &ContractRef) -> bool {
         let (_, witness) = self.types.peel_access_marker(witness);
         let declared = if let Type::Param(sym) = self.types.get(witness) {
-            self.current_generic_bounds.get(sym)
+            self.fn_scope.generic_bounds.bounds.get(sym)
         } else {
             self.struct_def_from_type(witness)
                 .and_then(|def| self.implemented_contracts.get(&def))

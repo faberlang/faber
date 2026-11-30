@@ -131,8 +131,8 @@ pub(super) fn check_field_walk(
     for (name, ty) in fields {
         let mut step_body = body.clone();
         freshen_defs(
-            &mut checker.next_synthetic_def,
-            &mut checker.next_hir_id,
+            &mut checker.ids.next_synthetic_def,
+            &mut checker.ids.next_hir_id,
             &mut step_body,
         );
         prune_field_walk_matches(checker, name, ty, binding, &mut step_body);

@@ -581,100 +581,103 @@ impl TypeChecker<'_> {
         }
 
         for (argument, (arg, param)) in args.iter_mut().zip(sig.params.iter()).enumerate() {
-            let previous_shape_argument = self
-                .current_shape_argument
-                .replace(crate::ordinal_u32(argument));
-            let site = argument_site(arg.name).optional_slot(param.sponte);
-            let errors_before = self.errors.len();
-            if markers {
-                self.check_call_marker(arg, param);
-            }
-            if let Some(axis) = axis {
-                let declared = axis.get(argument).copied().unwrap_or(false);
-                self.check_axis_marker(arg, declared);
-            }
-            let arg_ty = self.check_store_expr(&mut arg.expr, param.ty, site);
-            if !arg.spread
-                && (matches!(param.mode, SemanticParamMode::MutRef)
-                    || self.types.is_mut_view(self.resolve_inferred_type(param.ty)))
-            {
-                self.check_place_write_modifiers(&arg.expr);
-            }
-            // A shifted tensor view must acquire an edge policy before it crosses an argument
-            // boundary. Its carrier type alone cannot establish that policy, so stop this
-            // argument's compatibility checks after reporting the missing resolution.
-            if self
-                .tensor_edge_policies
-                .shifted_expressions
-                .contains(&arg.expr.id)
-            {
-                self.invalid_operand_types(
-                    super::intrinsics::ISSUE_TENSOR_EDGE_VIEW_REQUIRES_RESOLUTION,
-                    arg.span,
-                );
-                self.current_shape_argument = previous_shape_argument;
-                continue;
-            }
-            if user_function
-                && self.errors.len() > errors_before
-                && self
-                    .last_synthesized_type
-                    .is_some_and(|ty| self.is_lifting_attempt(ty, param.ty))
-            {
-                self.replace_mismatch_with_lift_issue(errors_before, arg.span);
-                lifted = true;
-                self.current_shape_argument = previous_shape_argument;
-                continue;
-            }
-            if self.types.is_ref_view(arg_ty)
-                && (matches!(
-                    param.mode,
-                    SemanticParamMode::MutRef | SemanticParamMode::Move
-                ) || self.types.is_mut_or_own_view(param.ty))
-            {
-                self.error_issue(
-                    SemanticErrorKind::ModeMismatch,
-                    crate::ISSUE_REF_TO_MUT_OR_OWN_POSITION,
-                    arg.span,
-                );
-            }
-            // A generic `copy T` parameter duplicates at entry with the
-            // concrete argument the caller echoed, so the argument decides;
-            // a concrete declared payload was refused at its declaration.
-            if matches!(
-                self.types
-                    .peel_access_marker(self.resolve_inferred_type(param.ty))
-                    .0,
-                Some(radix_types::AccessMarker::Copy)
-            ) && let Some(declared) = self.current_call_declared_params.get(argument)
-            {
-                let declared_payload = self
-                    .types
-                    .peel_access_marker(self.resolve_inferred_type(*declared))
-                    .1;
-                if self.type_is_generic_carrier(declared_payload) {
-                    let argument_payload = self
-                        .types
-                        .peel_access_marker(self.resolve_inferred_type(arg_ty))
-                        .1;
-                    self.refuse_copy_of_nonduplicable(argument_payload, arg.span);
+            let arg_lifted = self.with_shape_argument(crate::ordinal_u32(argument), |tc| {
+                let site = argument_site(arg.name).optional_slot(param.sponte);
+                let errors_before = tc.errors.len();
+                if markers {
+                    tc.check_call_marker(arg, param);
                 }
-            }
-            let errors_before_unify = self.errors.len();
-            let bounded_ascii_text_refusal = self.errors[errors_before..]
-                .iter()
-                .any(|error| error.issue() == Some(ISSUE_BOUNDED_ASCII_REQUIRES_TEXT_CONVERSION));
-            // A named text-slot refusal was already emitted while checking the argument in its
-            // expected-type context; do not add the generic argument mismatch as a cascade.
-            if !bounded_ascii_text_refusal {
-                self.unify_carrier_assign(arg_ty, param.ty, arg.span, ISSUE_ARGUMENT_TYPE_MISMATCH);
-            }
-            // Only add the cell-exactness diagnostic once ordinary carrier compatibility holds;
-            // otherwise it would duplicate an already sufficient argument mismatch.
-            if self.errors.len() == errors_before_unify {
-                self.check_mut_scalar_argument_is_exact(param, arg_ty, arg.span);
-            }
-            self.current_shape_argument = previous_shape_argument;
+                if let Some(axis) = axis {
+                    let declared = axis.get(argument).copied().unwrap_or(false);
+                    tc.check_axis_marker(arg, declared);
+                }
+                let arg_ty = tc.check_store_expr(&mut arg.expr, param.ty, site);
+                if !arg.spread
+                    && (matches!(param.mode, SemanticParamMode::MutRef)
+                        || tc.types.is_mut_view(tc.resolve_inferred_type(param.ty)))
+                {
+                    tc.check_place_write_modifiers(&arg.expr);
+                }
+                // A shifted tensor view must acquire an edge policy before it crosses an argument
+                // boundary. Its carrier type alone cannot establish that policy, so stop this
+                // argument's compatibility checks after reporting the missing resolution.
+                if tc
+                    .tensor_edge_policies
+                    .shifted_expressions
+                    .contains(&arg.expr.id)
+                {
+                    tc.invalid_operand_types(
+                        super::intrinsics::ISSUE_TENSOR_EDGE_VIEW_REQUIRES_RESOLUTION,
+                        arg.span,
+                    );
+                    return false;
+                }
+                if user_function
+                    && tc.errors.len() > errors_before
+                    && tc
+                        .expr_handoff
+                        .last_synthesized_type
+                        .is_some_and(|ty| tc.is_lifting_attempt(ty, param.ty))
+                {
+                    tc.replace_mismatch_with_lift_issue(errors_before, arg.span);
+                    return true;
+                }
+                if tc.types.is_ref_view(arg_ty)
+                    && (matches!(
+                        param.mode,
+                        SemanticParamMode::MutRef | SemanticParamMode::Move
+                    ) || tc.types.is_mut_or_own_view(param.ty))
+                {
+                    tc.error_issue(
+                        SemanticErrorKind::ModeMismatch,
+                        crate::ISSUE_REF_TO_MUT_OR_OWN_POSITION,
+                        arg.span,
+                    );
+                }
+                // A generic `copy T` parameter duplicates at entry with the
+                // concrete argument the caller echoed, so the argument decides;
+                // a concrete declared payload was refused at its declaration.
+                if matches!(
+                    tc.types
+                        .peel_access_marker(tc.resolve_inferred_type(param.ty))
+                        .0,
+                    Some(radix_types::AccessMarker::Copy)
+                ) && let Some(declared) = tc.current_call_declared_params.get(argument)
+                {
+                    let declared_payload = tc
+                        .types
+                        .peel_access_marker(tc.resolve_inferred_type(*declared))
+                        .1;
+                    if tc.type_is_generic_carrier(declared_payload) {
+                        let argument_payload = tc
+                            .types
+                            .peel_access_marker(tc.resolve_inferred_type(arg_ty))
+                            .1;
+                        tc.refuse_copy_of_nonduplicable(argument_payload, arg.span);
+                    }
+                }
+                let errors_before_unify = tc.errors.len();
+                let bounded_ascii_text_refusal = tc.errors[errors_before..].iter().any(|error| {
+                    error.issue() == Some(ISSUE_BOUNDED_ASCII_REQUIRES_TEXT_CONVERSION)
+                });
+                // A named text-slot refusal was already emitted while checking the argument in its
+                // expected-type context; do not add the generic argument mismatch as a cascade.
+                if !bounded_ascii_text_refusal {
+                    tc.unify_carrier_assign(
+                        arg_ty,
+                        param.ty,
+                        arg.span,
+                        ISSUE_ARGUMENT_TYPE_MISMATCH,
+                    );
+                }
+                // Only add the cell-exactness diagnostic once ordinary carrier compatibility holds;
+                // otherwise it would duplicate an already sufficient argument mismatch.
+                if tc.errors.len() == errors_before_unify {
+                    tc.check_mut_scalar_argument_is_exact(param, arg_ty, arg.span);
+                }
+                false
+            });
+            lifted |= arg_lifted;
         }
         lifted
     }
@@ -930,6 +933,7 @@ impl TypeChecker<'_> {
     /// The ordinary intrinsic checker is responsible for canonicalizing the accepted call again.
     fn intrinsic_surface_name(&self, canonical: &str, name: &mut Symbol) -> String {
         let surface = self
+            .config
             .locale_pack
             .map_or(canonical, |pack| pack.intrinsic_surface(canonical));
         if let Some(interner) = self.interner
@@ -1085,6 +1089,7 @@ impl TypeChecker<'_> {
             .contains(&receiver.id)
         {
             let edge_intrinsic = self
+                .config
                 .locale_pack
                 .and_then(|pack| {
                     pack.intrinsic_canonical(
@@ -1677,7 +1682,7 @@ impl TypeChecker<'_> {
     /// caller reports `unknown_method`. Missing pack/interner, non-conversation receivers, and
     /// unrelated names return `false` without a wrong-locale diagnostic.
     fn canonicalize_sermo_view_method(&self, receiver_ty: TypeId, name: &mut Symbol) -> bool {
-        let (Some(pack), Some(interner)) = (self.locale_pack, self.interner) else {
+        let (Some(pack), Some(interner)) = (self.config.locale_pack, self.interner) else {
             return false;
         };
         if !self.is_sermo_receiver(receiver_ty) {
@@ -1709,7 +1714,7 @@ impl TypeChecker<'_> {
     /// spelling returns `true` when it names a canonical catalog entry for this view, letting the
     /// caller report a wrong-locale miss. `sink` is not a projected catalog row and passes through.
     fn canonicalize_directional_view_method(&self, receiver_ty: TypeId, name: &mut Symbol) -> bool {
-        let (Some(pack), Some(interner)) = (self.locale_pack, self.interner) else {
+        let (Some(pack), Some(interner)) = (self.config.locale_pack, self.interner) else {
             return false;
         };
         if pack.metadata.id == "la" {
@@ -2006,7 +2011,7 @@ impl TypeChecker<'_> {
             self.wrong_arity("gpu_builtin_expects_no_arguments", site.span);
             return self.error_type;
         }
-        if !self.current_device_function {
+        if !self.body.posture.is_device_function() {
             self.invalid_operand_types(ISSUE_GPU_BUILTIN_DEVICE_FUNCTION_REQUIRED, site.span);
             return self.error_type;
         }
@@ -2582,9 +2587,9 @@ impl TypeChecker<'_> {
         if sig.is_async {
             return false;
         }
-        self.failable_calls_checked += 1;
+        self.failable_calls.record_failable_call();
 
-        match self.current_error {
+        match self.body.error_sink {
             Some(ErrorSink::Local(handler_ty)) => {
                 self.unify_assign_issue(
                     err_ty,
@@ -2596,7 +2601,7 @@ impl TypeChecker<'_> {
             }
             // A capture boundary accumulates error alternatives in its trap hole rather than
             // requiring each call to match an independently declared function channel.
-            Some(ErrorSink::Trap(var)) => {
+            Some(ErrorSink::Trap { hole: var, .. }) => {
                 let hole = self.trap_sink_type(var);
                 self.unify_assign_issue(
                     err_ty,
@@ -2620,7 +2625,7 @@ impl TypeChecker<'_> {
                         {
                             return false;
                         }
-                        self.pending_conversion = Some(fn_id);
+                        self.expr_handoff.pending_conversion = Some(fn_id);
                         return false;
                     }
                     self.conversion_absent_diagnostic(source_ty, destination_ty, span);
@@ -2639,7 +2644,7 @@ impl TypeChecker<'_> {
 
         // The exemption belongs to the active module-entry frame, not to its transitive callees.
         // Runtime failure handling is a downstream concern; this only admits the call for typing.
-        if self.in_main_frame {
+        if self.body.posture.in_main_frame() {
             return false;
         }
         self.invalid_operand_types(ISSUE_FAILABLE_CALL_REQUIRES_HANDLER, span);
@@ -2985,7 +2990,9 @@ impl TypeChecker<'_> {
             }
             Type::Param(sym) => {
                 let contract = self.types.sinking_contract?;
-                self.current_generic_bounds
+                self.fn_scope
+                    .generic_bounds
+                    .bounds
                     .get(&sym)?
                     .iter()
                     .find(|bound| bound.contract == contract)

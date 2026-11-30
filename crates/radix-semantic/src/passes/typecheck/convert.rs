@@ -819,12 +819,13 @@ impl TypeChecker<'_> {
         *route = None;
         // An integer constant is untyped and exact, so a constant beyond every
         // 64-bit type enters the conversion typed `inf`, not as an error.
-        let source_ty =
-            if !self.current_device_function && super::integer_range::is_const_int(source) {
-                self.check_const_operand(source)
-            } else {
-                self.check_expr(source)
-            };
+        let source_ty = if !self.body.posture.is_device_function()
+            && super::integer_range::is_const_int(source)
+        {
+            self.check_const_operand(source)
+        } else {
+            self.check_expr(source)
+        };
         let HirConversioTarget::Type(target) = target;
         let target_resolved = self.resolve_inferred_type(*target);
         let (target_marker, target_payload) = self.types.peel_access_marker(target_resolved);
@@ -965,7 +966,7 @@ impl TypeChecker<'_> {
             if recovery.is_some() {
                 self.invalid_conversion(ISSUE_WORD_CONVERSION_RECOVERY_UNSUPPORTED, span);
             } else if self.float_word_conversion_can_fail(source, source_ty)
-                && self.current_error.is_some()
+                && self.body.error_sink.is_some()
             {
                 // A float into a word fails only at NaN and ±∞: an active
                 // channel carries the text payload like any other failable
@@ -1339,7 +1340,7 @@ impl TypeChecker<'_> {
             if let Some(channel) = channel {
                 if let Some(recovery) = recovery {
                     self.note_conversion_recovery_checked(recovery, target_resolved);
-                } else if self.current_error.is_none() {
+                } else if self.body.error_sink.is_none() {
                     if self.reject_unhandled_conversion(source_ty, target_resolved, span) {
                         return self.error_type;
                     }

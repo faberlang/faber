@@ -121,9 +121,11 @@ impl TypeChecker<'_> {
         // useful retirement diagnostic. `crea` remains a Vector canonical name;
         // the removed English `from_flat` surface needs its own literal check.
         let crea_surface = self
+            .config
             .locale_pack
             .map_or("crea", |pack| pack.intrinsic_surface("crea"));
         let strue_surface = self
+            .config
             .locale_pack
             .map_or("strue", |pack| pack.intrinsic_surface("strue"));
         // `lower_construct` and the empty-literal rewrite synthesize a Vacua

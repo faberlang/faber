@@ -171,7 +171,7 @@ impl TypeChecker<'_> {
             self.invalid_operand_types(super::call::ISSUE_DIRECTIONAL_VIEW_METHOD_TYPE_ARGS, span);
             return Some(self.error_type);
         }
-        if self.check_backend && !self.target.supports_resource_identity() {
+        if self.config.check_backend && !self.config.target.supports_resource_identity() {
             self.typecheck_call_arg_exprs(args);
             self.invalid_operand_types("sermo_resource_target_unsupported", span);
             return Some(self.error_type);

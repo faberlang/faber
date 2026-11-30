@@ -155,7 +155,7 @@ impl TypeChecker<'_> {
         }
         match self.types.get(resolved) {
             Type::Param(symbol) => {
-                self.current_generic_param_kinds.get(symbol)
+                self.fn_scope.generics.kinds.get(symbol)
                     == Some(&radix_syntax::GenericParamKind::Typus)
             }
             _ => false,
@@ -480,11 +480,9 @@ impl TypeChecker<'_> {
             let axis_key = callee.or(if user_function { None } else { policy_callee });
             axis_key.and_then(|key| self.axis_params.get(&key).cloned())
         });
-        let previous_declared_params =
-            std::mem::replace(&mut self.current_call_declared_params, declared_params);
-        let lifted =
-            self.check_call_args_lifting(&sig, args, span, user_function, markers, axis.as_deref());
-        self.current_call_declared_params = previous_declared_params;
+        let lifted = self.with_call_declared_params(declared_params, |tc| {
+            tc.check_call_args_lifting(&sig, args, span, user_function, markers, axis.as_deref())
+        });
         if lifted {
             return expected.unwrap_or(self.error_type);
         }
@@ -501,19 +499,19 @@ impl TypeChecker<'_> {
             // boundary contexts: otherwise the hole meeting a ranked
             // expectation reports `cannot_infer_tensor_shape`. Returns whose
             // shape is not a bare callee hole keep the boundary path.
-            let binds_return_hole = self.return_shape_is_unbound_hole(sig.ret);
-            let saved = binds_return_hole.then(|| {
-                (
-                    self.current_shape_argument.take(),
-                    self.current_shape_return_expr.take(),
-                    self.current_store_expr.take(),
-                )
-            });
-            self.unify_carrier_assign(sig.ret, expected, span, ISSUE_EXPRESSION_TYPE_MISMATCH);
-            if let Some((argument, return_expr, store_expr)) = saved {
-                self.current_shape_argument = argument;
-                self.current_shape_return_expr = return_expr;
-                self.current_store_expr = store_expr;
+            if self.return_shape_is_unbound_hole(sig.ret) {
+                self.with_cleared_shape_boundary(|tc| {
+                    let saved_store = tc.store_state.current_expr.take();
+                    tc.unify_carrier_assign(
+                        sig.ret,
+                        expected,
+                        span,
+                        ISSUE_EXPRESSION_TYPE_MISMATCH,
+                    );
+                    tc.store_state.current_expr = saved_store;
+                });
+            } else {
+                self.unify_carrier_assign(sig.ret, expected, span, ISSUE_EXPRESSION_TYPE_MISMATCH);
             }
         }
         // Arguments and the result context take precedence over defaults.
@@ -560,7 +558,7 @@ impl TypeChecker<'_> {
             if !resolved_call.bindings.is_empty() {
                 self.tensor_edge_generic_calls.push(
                     super::tensor_edge_policy_generic::GenericPolicyCall {
-                        caller: self.current_function_def,
+                        caller: self.fn_scope.def_id,
                         callee: policy_callee,
                         span,
                         bindings: resolved_call.bindings.clone(),
@@ -641,7 +639,7 @@ impl TypeChecker<'_> {
         sig: &FuncSig,
         param_vars: &mut FxHashMap<Symbol, TypeId>,
     ) {
-        if self.current_generic_param_kinds.is_empty() && self.current_genus_type_params.is_empty()
+        if self.fn_scope.generics.kinds.is_empty() && self.fn_scope.generics.genus_params.is_empty()
         {
             return;
         }
@@ -657,8 +655,8 @@ impl TypeChecker<'_> {
         }
         for sym in symbols {
             if own.contains(&sym)
-                || !(self.current_generic_param_kinds.contains_key(&sym)
-                    || self.current_genus_type_params.contains(&sym))
+                || !(self.fn_scope.generics.kinds.contains_key(&sym)
+                    || self.fn_scope.generics.genus_params.contains(&sym))
             {
                 continue;
             }
@@ -903,7 +901,7 @@ impl TypeChecker<'_> {
             let name = name.to_owned();
             if let Some(sym) = self.interner.and_then(|interner| interner.lookup(&name)) {
                 if matches!(
-                    self.current_generic_param_kinds.get(&sym),
+                    self.fn_scope.generics.kinds.get(&sym),
                     Some(
                         radix_syntax::GenericParamKind::Typus
                             | radix_syntax::GenericParamKind::Magnitudo
@@ -916,7 +914,7 @@ impl TypeChecker<'_> {
                     continue;
                 }
             }
-            if !is_valid_concrete_policy_name(&name, self.locale_pack) {
+            if !is_valid_concrete_policy_name(&name, self.config.locale_pack) {
                 self.invalid_operand_types_with_args(
                     ISSUE_GENERIC_POLICY_ARG_INVALID,
                     span,
@@ -2104,7 +2102,7 @@ impl TypeChecker<'_> {
 
     /// Whether `sym` names a caller-owned compile-time policy parameter (`via V`).
     fn is_policy_param_symbol(&self, sym: Symbol) -> bool {
-        if let Some(kind) = self.current_generic_param_kinds.get(&sym) {
+        if let Some(kind) = self.fn_scope.generics.kinds.get(&sym) {
             return *kind == radix_syntax::GenericParamKind::Via;
         }
         self.resolver
@@ -2152,7 +2150,7 @@ impl TypeChecker<'_> {
     /// so the active function declaration supplies the lexical sort while the
     /// resolver covers imported index parameters.
     fn is_size_param_symbol(&self, sym: Symbol) -> bool {
-        if let Some(kind) = self.current_generic_param_kinds.get(&sym) {
+        if let Some(kind) = self.fn_scope.generics.kinds.get(&sym) {
             return *kind == radix_syntax::GenericParamKind::Magnitudo;
         }
         self.resolver
@@ -2203,7 +2201,8 @@ impl TypeChecker<'_> {
         &self,
         sym: radix_lexer::Symbol,
     ) -> Option<radix_hir::DefId> {
-        self.binding_shadow
+        self.scopes
+            .shadow()
             .keys()
             .copied()
             .find(|def_id| self.binding_names.get(def_id) == Some(&sym))
@@ -2316,7 +2315,10 @@ impl TypeChecker<'_> {
                                 .map(|interner| interner.resolve(member).to_owned())
                                 .filter(|name| {
                                     !name.is_empty()
-                                        && !is_valid_concrete_policy_name(name, self.locale_pack)
+                                        && !is_valid_concrete_policy_name(
+                                            name,
+                                            self.config.locale_pack,
+                                        )
                                 });
                             if let Some(name) = invalid {
                                 self.invalid_operand_types_with_args(
@@ -2595,7 +2597,7 @@ impl TypeChecker<'_> {
                                 continue;
                             };
                             if !name.is_empty()
-                                && !is_valid_concrete_policy_name(&name, self.locale_pack)
+                                && !is_valid_concrete_policy_name(&name, self.config.locale_pack)
                             {
                                 self.invalid_operand_types_with_args(
                                     ISSUE_GENERIC_POLICY_ARG_INVALID,

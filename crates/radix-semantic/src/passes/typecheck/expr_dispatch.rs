@@ -109,12 +109,12 @@ impl TypeChecker<'_> {
             HirExpressionKind::Call(callee, type_args, args, conversion) => {
                 // Nested calls each own their argument contracts; the id is
                 // the diagnostic anchor while the arguments are checked.
-                let previous_shape_call = self.current_shape_call.replace(expr.id);
-                let ty = self.check_call(callee, type_args, args, expected);
-                self.current_shape_call = previous_shape_call;
+                let ty = self.with_shape_call(expr.id, |tc| {
+                    tc.check_call(callee, type_args, args, expected)
+                });
                 // A conversion-function route resolved while checking the
                 // callee or arguments is attached to the node here.
-                *conversion = self.pending_conversion.take();
+                *conversion = self.expr_handoff.pending_conversion.take();
                 // A call may write any mutable source it can reach;
                 // arguments were evaluated first.
                 self.kill_mutable_source_ranges();
@@ -152,10 +152,10 @@ impl TypeChecker<'_> {
                 super::format::check_format_expr(self, value, *spec, expr.span)
             }
             HirExpressionKind::MethodCall(receiver, name, type_args, args, conversion) => {
-                let previous_shape_call = self.current_shape_call.replace(expr.id);
-                let ty = self.check_method_call(receiver, name, type_args, args, expected);
-                self.current_shape_call = previous_shape_call;
-                *conversion = self.pending_conversion.take();
+                let ty = self.with_shape_call(expr.id, |tc| {
+                    tc.check_method_call(receiver, name, type_args, args, expected)
+                });
+                *conversion = self.expr_handoff.pending_conversion.take();
                 self.record_inferred_sermo_view_type_arg(receiver, *name, type_args, ty);
                 // Mutating intrinsic, closure call or ordinary method: any of
                 // them may write a reachable mutable source. The exemption is
@@ -618,7 +618,7 @@ impl TypeChecker<'_> {
             }
             HirExpressionKind::ReturnAwait(inner) => {
                 // `reddet future` — await a promissum<T> and produce T.
-                if !self.current_await_return_context {
+                if !self.body.posture.allows_await_return() {
                     self.error_issue(
                         SemanticErrorKind::TypeMismatch,
                         ISSUE_REDDET_REQUIRES_ASYNC_FUNCTION,
@@ -630,7 +630,7 @@ impl TypeChecker<'_> {
             }
             HirExpressionKind::Await(inner) => {
                 // `tacebit future` — await to completion, discard success T.
-                if !self.current_await_context {
+                if !self.body.posture.allows_await() {
                     self.error_issue(
                         SemanticErrorKind::TypeMismatch,
                         ISSUE_TACEBIT_REQUIRES_ASYNC_CONTEXT,
@@ -643,7 +643,7 @@ impl TypeChecker<'_> {
             }
             HirExpressionKind::Yield(inner) => {
                 // `cede value` — yield one item. It is no longer an await form.
-                if !self.current_generator_function {
+                if !self.body.posture.is_generator() {
                     self.error_issue(
                         SemanticErrorKind::TypeMismatch,
                         ISSUE_CEDE_REQUIRES_GENERATOR,
@@ -653,7 +653,7 @@ impl TypeChecker<'_> {
                 }
                 // The declared element type is a slot: yielding `cede e` is a
                 // store into it.
-                match self.current_return {
+                match self.body.return_channel.expected() {
                     Some(element) => {
                         let site = StoreSite::new(HirStoreKind::Yield);
                         let ty = self.check_store_by_type(inner, element, site);

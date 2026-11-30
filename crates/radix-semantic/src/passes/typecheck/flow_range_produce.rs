@@ -276,7 +276,9 @@ impl TypeChecker<'_> {
         let (name, locale_pack) = match name {
             IntrinsicName::Surface(name) => (
                 name,
-                self.locale_pack.filter(|pack| pack.metadata.id != "la"),
+                self.config
+                    .locale_pack
+                    .filter(|pack| pack.metadata.id != "la"),
             ),
             IntrinsicName::Canonical(name) => (name, None),
         };
@@ -369,10 +371,8 @@ impl TypeChecker<'_> {
     /// `None` means no recognized parameter identity. Names use the current checker context;
     /// callers must not compare unrelated modules' interned symbols.
     fn size_param_bound(&self, def_id: DefId) -> Option<BoundKey> {
-        let name = if self.current_size_param_defs.contains(&def_id) {
-            self.current_size_param_by_name
-                .iter()
-                .find_map(|(name, def)| (*def == def_id).then_some(*name))?
+        let name = if self.fn_scope.size_params.contains_def(def_id) {
+            self.fn_scope.size_params.name_for_def(def_id)?
         } else {
             let symbol = self.resolver.get_symbol(def_id)?;
             (symbol.kind == crate::SymbolKind::IndexParam).then_some(symbol.name)?
@@ -514,7 +514,7 @@ impl TypeChecker<'_> {
         };
         // Device arithmetic can keep a narrow operand width instead of widening like host
         // arithmetic. Do not use mathematical bounds as a proof if that computation may wrap.
-        if self.current_device_function
+        if self.body.posture.is_device_function()
             && width.integer_range().is_none_or(|(lo, hi)| {
                 lo_const(&range).is_none_or(|value| value < lo)
                     || hi_const(&range).is_none_or(|value| value > hi)
