@@ -831,3 +831,28 @@ fn reduction_binder_type_before_name_is_refused() {
         );
     }
 }
+
+#[test]
+fn retired_lockstep_and_reduction() {
+    for source in [
+        "reduce via sum from a and b let x and y { return x }",
+        "reduce via sum from a and b and c let x and y and z { return x }",
+        "reduce via sum from a.items() and b.items() let x and y { return x }",
+    ] {
+        let result = parse(lex_with_locale_pack(source, &ReductionEnPack));
+        assert!(
+            result.errors.iter().any(|error| error
+                .args
+                .iter()
+                .any(|arg| arg.name == "issue" && arg.value == "lockstep_and_retired")),
+            "{source}: {:?}",
+            result.errors
+        );
+    }
+    assert_parse_error_issue_la(
+        "reducta via summa ex a et b sit x et y { redde x }",
+        "lockstep_and_retired",
+    );
+    parse_ok_en("reduce via sum from (a and b) let x { return x }");
+    parse_ok_en("reduce via sum from a with b let x with y { return x }");
+}

@@ -1,0 +1,17 @@
++++ toml
+term = "lockstep-and-retired-reduce-en"
+kind = "reject"
+category = "reduction"
+grammar = ["reducta_expr"]
+locale = "en"
+diagnostics = ["PARSE001:lockstep_and_retired"]
+
+[case.expect]
+check_only = true
+
++++ faber
+fn f(list<int> a, list<int> b) → int {
+    return reduce via sum from a and b let x and y {
+        return x * y
+    }
+}

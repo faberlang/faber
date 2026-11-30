@@ -450,6 +450,10 @@ help = "fix the lexer error first; parsing continues from clean tokens"
 message = "expected token"
 help = "ensure the expected token is present in this position"
 
+[diagnostics.PARSE001.issues.lockstep_and_retired]
+message = "fontes et ligamina coniuncta non iam '{old}' utuntur"
+help = "ab 1.26 fontes et ligamina coniuncta per '{replacement}' iunge"
+
 [diagnostics.PARSE001.issues.ratio_field_list_hole_not_sole]
 message = "a `…` hole in a ratio field list must be the only element"
 help = "use at most one hole in the field list"

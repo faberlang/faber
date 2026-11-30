@@ -885,3 +885,69 @@ fn postfix_conversion_expression_parses_unchanged() {
         result.errors
     );
 }
+
+#[test]
+fn retired_lockstep_and_loop() {
+    let source = "for from a and b let x and y { }";
+    let result = parse(lex_with_locale_pack(source, &LoopHeadEnPack));
+    let error = result
+        .errors
+        .iter()
+        .find(|error| {
+            error
+                .args
+                .iter()
+                .any(|arg| arg.name == "issue" && arg.value == "lockstep_and_retired")
+        })
+        .unwrap();
+    assert_eq!(error.kind, ParseErrorKind::Expected);
+    assert!(
+        error
+            .args
+            .iter()
+            .any(|arg| arg.name == "old" && arg.value == "and")
+    );
+    assert!(
+        error
+            .args
+            .iter()
+            .any(|arg| arg.name == "replacement" && arg.value == "with")
+    );
+    let latin = parse_program_la("itera ex a et b sit x et y { }");
+    let error = latin
+        .errors
+        .iter()
+        .find(|error| {
+            error
+                .args
+                .iter()
+                .any(|arg| arg.name == "issue" && arg.value == "lockstep_and_retired")
+        })
+        .unwrap();
+    assert!(
+        error
+            .args
+            .iter()
+            .any(|arg| arg.name == "old" && arg.value == "et")
+    );
+    assert!(
+        error
+            .args
+            .iter()
+            .any(|arg| arg.name == "replacement" && arg.value == "cum")
+    );
+    assert_en_issue(
+        "for from a and b and c let x and y and z { }",
+        "lockstep_and_retired",
+    );
+    assert_parse_error_matches_la(
+        "itera ex a et b sit x et y { }",
+        ParseExpectation::Args(&[("issue", "lockstep_and_retired")]),
+    );
+    assert_en_issue(
+        "for from a.items() and b.items() let x and y { }",
+        "lockstep_and_retired",
+    );
+    parse_ok_en("for from (a and b) let x { }");
+    parse_ok_en("for from a with b let x with y { }");
+}

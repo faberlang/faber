@@ -796,6 +796,10 @@ help = "fix the lexer error first; parsing continues from clean tokens"
 message = "expected token"
 help = "ensure the expected token is present in this position"
 
+[diagnostics.PARSE001.issues.lockstep_and_retired]
+message = "lockstep sources and binders no longer use '{old}'"
+help = "since 1.26, join lockstep sources and binders with '{replacement}'"
+
 [diagnostics.PARSE001.issues.ratio_field_list_hole_not_sole]
 message = "a `…` hole in a `{ratio}` field list must be the only element"
 help = "Use `{ratio}<*>` to infer the whole field list; do not combine `*` with named fields."

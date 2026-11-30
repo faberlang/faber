@@ -1121,6 +1121,45 @@ impl Parser {
         }
     }
 
+    /// Find an old top-level source conjunction followed by old binder syntax.
+    /// Nested boolean expressions are not lockstep separators.
+    fn retired_lockstep_and(&self, offset: usize) -> Option<ParseError> {
+        let mut i = offset;
+        let mut depth = 0usize;
+        let mut first_and = None;
+        loop {
+            let token = self.peek_at(i);
+            match token.kind {
+                TokenKind::Eof | TokenKind::LBrace | TokenKind::RBrace | TokenKind::Semicolon => {
+                    return None;
+                }
+                TokenKind::Comma if depth == 0 => return None,
+                TokenKind::LParen | TokenKind::LBracket => depth += 1,
+                TokenKind::RParen | TokenKind::RBracket if depth == 0 => return None,
+                TokenKind::RParen | TokenKind::RBracket => depth -= 1,
+                _ if depth == 0 && self.keyword_ident_at(i) == Some(TokenKind::Sit) => break,
+                _ if depth == 0 && self.keyword_ident_at(i) == Some(TokenKind::Et) => {
+                    first_and.get_or_insert(token.span);
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        let first_and = first_and?;
+        if !matches!(self.peek_at(i + 1).kind, TokenKind::Ident(_))
+            || self.keyword_ident_at(i + 2) != Some(TokenKind::Et)
+            || !matches!(self.peek_at(i + 3).kind, TokenKind::Ident(_))
+        {
+            return None;
+        }
+        Some(
+            ParseError::structured(ParseErrorKind::Expected, first_and)
+                .with_arg("issue", "lockstep_and_retired")
+                .with_arg("old", self.keyword_surface(KeywordId::Et))
+                .with_arg("replacement", self.keyword_surface(KeywordId::Cum)),
+        )
+    }
+
     /// Check whether the current word is the given keyword, by identity.
     ///
     /// Keywords are locale items: this matches the registry identity, not a

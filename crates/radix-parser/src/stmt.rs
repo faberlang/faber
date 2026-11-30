@@ -345,6 +345,9 @@ impl Parser {
                     )
                     .with_arg("issue", "itera_bare_comma_source"));
                 };
+                if let Some(error) = self.retired_lockstep_and(0) {
+                    return Err(error);
+                }
                 let first_source = if unbounded_range_clause {
                     self.parse_unbounded_range(false)?
                 } else if implied_range_clause {

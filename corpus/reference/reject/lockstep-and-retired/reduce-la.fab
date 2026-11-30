@@ -1,0 +1,17 @@
++++ toml
+term = "lockstep-and-retired-reduce-la"
+kind = "reject"
+category = "reduction"
+grammar = ["reducta_expr"]
+locale = "la"
+diagnostics = ["PARSE001:lockstep_and_retired"]
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f(lista<numerus> a, lista<numerus> b) → numerus {
+    redde reducta via summa ex a et b sit x et y {
+        redde x * y
+    }
+}

@@ -1,0 +1,17 @@
++++ toml
+term = "lockstep-and-retired-loop-en"
+kind = "reject"
+category = "loop"
+grammar = ["itera_stmt"]
+locale = "en"
+diagnostics = ["PARSE001:lockstep_and_retired"]
+
+[case.expect]
+check_only = true
+
++++ faber
+fn f(list<int> a, list<int> b) → void {
+    for from a and b let x and y {
+        print x
+    }
+}

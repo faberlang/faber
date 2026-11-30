@@ -1,0 +1,17 @@
++++ toml
+term = "lockstep-and-retired-loop-la"
+kind = "reject"
+category = "loop"
+grammar = ["itera_stmt"]
+locale = "la"
+diagnostics = ["PARSE001:lockstep_and_retired"]
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f(lista<numerus> a, lista<numerus> b) → vacuum {
+    itera ex a et b sit x et y {
+        scribe x
+    }
+}

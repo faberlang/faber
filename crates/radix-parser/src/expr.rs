@@ -2522,6 +2522,11 @@ impl Parser {
         // The source is tight (ruling 2026-11-16): one operand, a parenthesized expression, or
         // a written range with operand bounds. A following operator, including `vel`, applies to
         // the reduction's result, so `reducta via summa ex xs + 1` is `(… ex xs) + 1`.
+        if self.check_keyword_ident(TokenKind::Ex)
+            && let Some(error) = self.retired_lockstep_and(1)
+        {
+            return Err(error);
+        }
         let source = self.parse_reducta_source(true)?;
         // `et` joins lockstep sources, except at a loop-head depth where the
         // enclosing clause owns it.
