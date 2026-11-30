@@ -3,7 +3,8 @@
 //! Authored `et` clauses can join sources onto a reduction head, and the analyzed HIR keeps
 //! them as `lockstep` entries. Supported tensor heads are desugared before this scan;
 //! remaining heads are refused by name except plain range forms supported by Haskell and
-//! COBOL. Faber re-emission and the FHIR artifact return before this check. The visitor
+//! COBOL, and the range-led heads C folds over its reduction walk. Faber re-emission and
+//! the FHIR artifact return before this check. The visitor
 //! reads the module without mutation, loading, or I/O and reports the first offending
 //! reduction in walk order.
 
