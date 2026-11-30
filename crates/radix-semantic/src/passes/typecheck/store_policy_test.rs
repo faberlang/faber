@@ -156,3 +156,25 @@ fn wider_wrapping_word_stores_into_narrower_wrapping_word() {
     let source = "incipit {\nsit modulus<u16> a ← 300\nsit modulus<u8> b ← a\nnota b\n}\n";
     assert_one_declaration_store(source, is_modular_u8);
 }
+
+#[test]
+fn cross_policy_assignment_uses_destination_store() {
+    let source =
+        "incipit {\nsit saturatus<u16> s ← 300\nvaria modulus<u8> w ← 0\nw ← s\nnota w\n}\n";
+    let (stores, result) = stores_of(source);
+    assert_eq!(stores.len(), 1, "expected one implicit assignment store");
+    assert_eq!(stores[0].kind, HirStoreKind::Assignment);
+    assert!(is_modular_u8(result.types.get(stores[0].target)));
+}
+
+#[test]
+fn word_assignment_to_inf_uses_inf_store() {
+    let source = "incipit {\nsit modulus<u8> w ← 200\nvaria inf x ← 0\nx ← w\nnota x\n}\n";
+    let (stores, result) = stores_of(source);
+    assert_eq!(stores.len(), 1, "expected one implicit assignment store");
+    assert_eq!(stores[0].kind, HirStoreKind::Assignment);
+    assert!(radix_types::numeric_width::is_unbounded_integer_type(
+        &result.types,
+        stores[0].target
+    ));
+}
