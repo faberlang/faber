@@ -1,6 +1,26 @@
 use super::*;
 
 #[test]
+fn tensor_handle_cells_remain_indexable_in_single_and_multiple_result_lists() {
+    let arena = crate::test_arena_ptr();
+    let list = __faber_clif_v1_list_new(arena);
+    let first = 0x1_0000_0009_i64;
+    let second = 0x1_0000_000a_i64;
+    // SAFETY: the list and its arena remain live throughout the test.
+    unsafe {
+        __faber_clif_v1_list_push(arena, list, crate::TAG_TENSOR, first);
+        assert_eq!(__faber_clif_v1_list_len(arena, list), 1);
+        assert_eq!(__faber_clif_v1_list_tag(arena, list, 0), crate::TAG_TENSOR);
+        assert_eq!(__faber_clif_v1_list_get(arena, list, 0), first);
+        __faber_clif_v1_list_push(arena, list, crate::TAG_TENSOR, second);
+        assert_eq!(__faber_clif_v1_list_len(arena, list), 2);
+        assert_eq!(__faber_clif_v1_list_get(arena, list, 0), first);
+        assert_eq!(__faber_clif_v1_list_tag(arena, list, 1), crate::TAG_TENSOR);
+        assert_eq!(__faber_clif_v1_list_get(arena, list, 1), second);
+    }
+}
+
+#[test]
 fn arg_extremum_handles_signed_unsigned_floats_nans_and_ties() {
     let arena = crate::test_arena_ptr();
     let empty = list_new_from(arena, &[]);
