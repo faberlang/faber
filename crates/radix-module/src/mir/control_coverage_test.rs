@@ -445,3 +445,64 @@ main {}
     let errors = lower(source, KernelLowering::Device).expect_err("a `thread` first reduction has no device lowering");
     assert!(issues(&errors).contains(&"first_reduce_device_unsupported"), "{errors:?}");
 }
+
+#[test]
+fn kernel_call_default_rank_two_shift_bounds_both_axes_and_reads_row_major() {
+    // The shifted-coordinate rank-two read of
+    // `behavior/kernel-call-default/rank-two-shifted-coordinates`: both shifted
+    // coordinates take the bounds check and the in-range read recomposes the
+    // row-major linear index from the snapshots, not from the loop locals.
+    let source = r"
+@ kernel
+@ public
+fn gather(tensor<f32, [2, 3]> src, mut tensor<f32, [2, 3]> out) → void {
+    for from src at [i, j] thread lane let v {
+        out[[i, j]] ← src.get([i + 1, j + 1]) ⊥ 99.0
+    }
+}
+main {}
+";
+    let dump = lower(source, KernelLowering::Device).unwrap_or_else(|errors| panic!("{errors:?}"));
+    // Pin the full data flow, including which successor reads and which supplies
+    // the fallback. The snapshots checked here must also form the read index.
+    assert!(
+        dump.contains(
+            r"    %2 = _2 % const int 3: ty#17
+    %3 = _2 / const int 3: ty#17
+    _3 = %3: ty#1
+    _4 = %2: ty#1
+    _5 = _0[_2]: ty#29
+    %4 = _3 * const int 3: ty#35
+    %5 = %4 + _4: ty#35
+    %6 = _3 + const int 1: ty#35
+    %7 = %6: ty#35
+    %8 = _4 + const int 1: ty#35
+    %9 = %8: ty#35
+    %10 = %7 >= const int 0: ty#3
+    %11 = %7 < const int 2: ty#3
+    %12 = %10 and %11: ty#3
+    %13 = %9 >= const int 0: ty#3
+    %14 = %9 < const int 3: ty#3
+    %15 = %13 and %14: ty#3
+    %16 = %12 and %15: ty#3
+    branch %16 bb4 bb5"
+        ),
+        "shifted snapshots and bounds branch:\n{dump}"
+    );
+    assert!(
+        dump.contains(
+            r"  bb4:
+    %18 = %7 * const int 3: ty#35
+    %19 = %18 + %9: ty#35
+    %17 = _0[%19]: ty#29
+    goto bb6
+  bb5:
+    %20 = const float 99.0: ty#29
+    %17 = %20: ty#29
+    goto bb6
+  bb6:
+    _1[%5] = %17: ty#29"
+        ),
+        "guarded row-major read and fallback join:\n{dump}"
+    );
+}
