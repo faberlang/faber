@@ -1617,3 +1617,34 @@ fn matrix_conversion_firewall_alias_corpus_sources() {
         }
     }
 }
+
+#[test]
+fn matrix_conversion_firewall_preserves_staged_scalar_bridges() {
+    for (locale, fixture) in [
+        (
+            "la",
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../corpus/behavior/matrix-conversio/staged-scalar-bridges-la-accepts/main.fab"
+            )),
+        ),
+        (
+            "en",
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../corpus/behavior/matrix-conversio/staged-scalar-bridges-en-accepts/main.fab"
+            )),
+        ),
+    ] {
+        let source = fixture.split_once("+++ faber\n").unwrap().1;
+        let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+        config.locale_pack = Some(
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
+                locale,
+            ))
+            .expect("locale pack"),
+        );
+        let result = test_support::analyze_source_with_config(source, config);
+        assert!(result.is_ok(), "{locale}: {:?}", result.diagnostics);
+    }
+}
