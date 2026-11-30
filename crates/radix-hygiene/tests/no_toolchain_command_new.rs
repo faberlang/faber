@@ -138,6 +138,20 @@ fn scanned_roots(workspace: &Path) -> (Vec<PathBuf>, usize) {
 }
 
 #[test]
+fn workspace_uses_runtime_manifest_directory() {
+    let manifest = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap());
+    let root = workspace();
+    assert_eq!(root.join("crates/radix-hygiene"), manifest);
+    assert!(root.join("Cargo.toml").is_file());
+    let (roots, _) = scanned_roots(&root);
+    assert!(
+        roots
+            .iter()
+            .any(|path| path == &root.join("crates/radix-mir/src"))
+    );
+}
+
+#[test]
 fn workspace_root_is_the_current_checkout() {
     let root = workspace();
     let manifest =

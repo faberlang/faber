@@ -550,6 +550,35 @@ fn kernel_package_round_trip_preserves_visibility_roles() {
 }
 
 #[test]
+fn package_build_rejects_signature_only_public_kernel() {
+    let session = Session::new(
+        Config::default()
+            .with_latin_locale()
+            .with_bodyless_functions(),
+    );
+    let unit = analyze_source(
+        &session,
+        "iface.fab",
+        "@ publica\n@ nucleum\nfunctio helper(f32 x) → f32\n",
+        AnalyzeRequest::default(),
+    )
+    .expect("bodyless kernel declaration analyzes");
+    let result = build_package(
+        PackageIdentityWire { name: "nucleum".to_owned(), version: "1.0.0".to_owned(), edition: "2026".to_owned() },
+        "iface.fab",
+        None,
+        vec![kernel_input("iface.fab", &unit)],
+        vec![],
+    );
+    assert!(matches!(
+        result,
+        Err(FhirPackageError::MalformedUnit { module, detail })
+            if module == "iface.fab"
+                && detail == "signature-only nucleum device function `helper` cannot be imported"
+    ));
+}
+
+#[test]
 fn signature_only_public_kernel_import_fails_closed() {
     let session = Session::new(
         Config::default()
