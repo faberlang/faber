@@ -1,0 +1,26 @@
++++ toml
+term = "bounded-buffer"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "type_annotation", "owned_type", "base_type", "type_arguments", "type_argument", "clausura_expr", "clausura_signature", "expression", "array_literal", "nota_stmt"]
+category = "binding"
+canonical = false
+summary = "A closure cannot capture a bounded function parameter; pass it as a closure parameter instead."
+syntax = "sit () → numerus read ← () → numerus ∴ values[0] — rejected"
+related = ["clausura", "copy", "own", "ref"]
+locale = "la"
+diagnostic = "SEM067:bounded_buffer_capture"
+diagnostics = ["SEM067:bounded_buffer_capture"]
+
+[case.expect]
+check_only = true
+
++++ faber
+functio inspect(lista<numerus, magnitudo 4> values) {
+    sit () → numerus read ← () → numerus ∴ values[0]
+    nota read()
+}
+
+incipit {
+    sit lista<numerus, magnitudo 4> values ← [1]
+    inspect(values)
+}

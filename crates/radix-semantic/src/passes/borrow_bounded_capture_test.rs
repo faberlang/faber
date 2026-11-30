@@ -1173,6 +1173,20 @@ fn bounded_value_reference_exemplars_have_expected_semantics() {
             true,
             Some(CAPTURE),
         ),
+        (
+            include_str!(
+                "../../../../corpus/reference/reject/bounded-buffer-closure-capture/parameter-capture-en.fab"
+            ),
+            false,
+            Some(CAPTURE),
+        ),
+        (
+            include_str!(
+                "../../../../corpus/reference/reject/bounded-buffer-closure-capture/parameter-capture-la.fab"
+            ),
+            true,
+            Some(CAPTURE),
+        ),
     ];
     for (case, latin, expected) in cases {
         let source = case
