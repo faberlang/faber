@@ -420,21 +420,22 @@ fn package_mir_transitive_variant_payload_types_do_not_require_struct_schema() {
         &crate::test_support::test_mir_seams(),
         |_| {},
     );
-    let Err(errors) = result else { return };
-    assert_eq!(errors[0].code, Some("PKG001"));
-    assert!(
-        errors[0]
-            .args
-            .iter()
-            .any(|arg| arg.name == "table" && arg.value == "struct_fields")
+    result.expect("transitive norma import must retain all linked schemas");
+}
+
+#[test]
+fn package_mir_transitive_norma_math_import_keeps_linked_schemas() {
+    let dir = crate::test_support::test_temp_dir("norma-math-type-arena");
+    let entry = write_nominal_package(
+        &dir,
+        "import from \"norma:math\" let math\n\n@ public\nfn value() → int {\n    return 1\n}\n",
+        "import from \"./util\" util\n\nmain {\n    print util.value()\n}\n",
     );
-    let def = errors[0]
-        .args
-        .iter()
-        .find(|arg| arg.name == "def_id")
-        .unwrap();
-    assert!(
-        def.value.parse::<u32>().unwrap() >= 2_000_000_000,
-        "expected the remaining synthetic identity, got {def:?}"
-    );
+    with_interpreted_lowered_package_mir(
+        &Config::default(),
+        &entry,
+        &crate::test_support::test_mir_seams(),
+        |_| {},
+    )
+    .expect("transitive norma math import must link");
 }
