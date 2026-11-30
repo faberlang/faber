@@ -1,8 +1,7 @@
 +++ toml
 term = "liber"
-explains = ["liber"]
 kind = "modifier"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "func_modifier", "callable_purity", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "function_type", "clausura_expr", "compact_clausura_expr", "clausura_signature", "clausura_joint", "incipit_stmt", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "func_modifier", "callable_purity", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "function_type", "clausura_expr", "compact_clausura_expr", "clausura_signature", "clausura_joint", "incipit_stmt", "typus_decl", "sit_decl", "si_stmt", "equality", "equality_tail", "unary_expr", "expression", "literal", "nota_stmt"]
 category = "function"
 canonical = true
 summary = "Marks a closure or function type as capture-free."
@@ -23,12 +22,30 @@ functio applica((numerus) → numerus f, numerus v) → numerus {
     redde f(v)
 }
 
+typus LiberCallback = (numerus) liber → numerus
+
 incipit {
     sit (numerus) liber → numerus f ← numerus x liber → numerus ∴ adde_unum(x)
     nota f(41)
     nota applica(f, 9)
+    sit LiberCallback ∪ nihil opt ← numerus x liber → numerus ∴ x + 100
+
+    si opt non est nihil {
+        nota opt(1)
+    }
+
+    sit textus ∪ (numerus) liber → numerus mixta ← numerus x liber → numerus ∴ x + 200
+
+    si mixta est textus {
+        nota mixta
+    }
+    secus {
+        nota mixta(2)
+    }
 }
 
 +++ text stdout
 42
 10
+101
+202

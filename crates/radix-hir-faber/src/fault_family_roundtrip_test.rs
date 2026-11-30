@@ -138,3 +138,81 @@ fn widened_closure_qualifiers_reemit_in_both_locales() {
         );
     }
 }
+
+#[test]
+fn widened_closure_format_fixtures_reemit() {
+    for (fixture, expected, locale, marker, count) in [
+        (
+            include_str!("../../../corpus/format/modifier-free-pure.fab"),
+            include_str!("../../../corpus/format/modifier-free-pure.format.expected"),
+            "en",
+            "x free pure →",
+            3,
+        ),
+        (
+            include_str!("../../../corpus/format/modifier-liber.fab"),
+            include_str!("../../../corpus/format/modifier-liber.format.expected"),
+            "la",
+            "x liber →",
+            3,
+        ),
+        (
+            include_str!("../../../corpus/format/modifier-purus.fab"),
+            include_str!("../../../corpus/format/modifier-purus.format.expected"),
+            "la",
+            "n purus →",
+            3,
+        ),
+    ] {
+        let source = fixture
+            .split_once("+++ faber\n")
+            .unwrap()
+            .1
+            .split_once("\n+++ text stdout")
+            .unwrap()
+            .0;
+        let pack = radix_semantic::locale::LocalePack::from_toml_path(
+            radix_semantic::locale::workspace_locale_pack_path(locale),
+        )
+        .unwrap();
+        let mut parsed = parse(lex_with_locale_pack(source, &pack));
+        assert!(parsed.success(), "{:?}", parsed.errors);
+        let program = parsed.program.take().unwrap();
+        let mut config = PassConfig::base();
+        config.locale_pack = Some(pack);
+        let analysis = radix_semantic::analyze(&program, &config, &mut parsed.interner);
+        assert!(analysis.success(), "{:?}", analysis.diagnostics);
+        let surface = EnSurface(radix_semantic::locale::KeywordSurface::locale(
+            config.locale_pack.as_ref().unwrap(),
+        ));
+        let emitted = FaberCodegen::new(&analysis.types, &parsed.interner)
+            .generate(
+                analysis.hir.as_ref().unwrap(),
+                &analysis.presentation,
+                &surface,
+            )
+            .unwrap()
+            .code;
+        assert_eq!(emitted.matches(marker).count(), count, "{emitted}");
+        let expected_body = expected
+            .split_once("+++ faber\n")
+            .unwrap()
+            .1
+            .split_once("\n+++ text stdout")
+            .unwrap()
+            .0;
+        assert_eq!(emitted.trim(), expected_body.trim());
+        let mut reparsed = parse(lex_with_locale_pack(
+            &emitted,
+            config.locale_pack.as_ref().unwrap(),
+        ));
+        assert!(reparsed.success(), "{:?}\n{emitted}", reparsed.errors);
+        let program = reparsed.program.take().unwrap();
+        let reanalysis = radix_semantic::analyze(&program, &config, &mut reparsed.interner);
+        assert!(
+            reanalysis.success(),
+            "{:?}\n{emitted}",
+            reanalysis.diagnostics
+        );
+    }
+}
