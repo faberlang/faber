@@ -88,3 +88,11 @@ fn integer_tensor_hadamard_and_scalar_times_use_elementwise_lowering() {
         "[8, 15]\n[4, 6]\n"
     );
 }
+
+#[test]
+fn grouped_extrema_evaluate_each_term_once() {
+    let body = "fn grouped(tensor<f32, [2, 3]> grid) → tf32[2] {\n    return reduce via max from grid at [i, j] per [i] let value { return value * 2.0 } coalesce each 0.0\n}\nmain {\n    let list<f32> flat ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]\n    let tf32[2, 3] grid ← flat ↦ tensor<f32, [2, 3]>\n    print grouped(grid)\n}";
+    let code = crate::test_support::emitted(body);
+    assert_eq!(code.matches("(l_value * 2.0f)").count(), 1);
+    assert_eq!(run_c(body), "[6.0, 12.0]\n");
+}

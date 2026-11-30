@@ -1817,7 +1817,7 @@ impl Emitter<'_> {
         text.push_str("{ ");
         let element = format!("faber_tensor_{src_marker}_flat_at({src}, {lin})");
         text.push_str(&cell_offset(&cell, &kept, &counters, &shape_at));
-        let term_operand = if let Some((name, binding_id, term)) = &term {
+        let mut term_operand = if let Some((name, binding_id, term)) = &term {
             let binder = self.declare(src_elem.ty(), name, false)?;
             text.push_str(&format!("{binder} = {element}; "));
             let previous = self.locals.insert(
@@ -1837,6 +1837,8 @@ impl Emitter<'_> {
         } else {
             Operand::new(element, Value::from(src_elem.ty()))
         };
+        // Extrema compare a term more than once; evaluate it only once per cell.
+        text.push_str(&self.bind(&mut term_operand)?);
         let first_term = (0..coordinates.len())
             .filter(|axis| !kept.contains(axis))
             .map(|axis| format!("{} == 0", counters[axis]))
