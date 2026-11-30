@@ -76,6 +76,55 @@ fn explicit_nonzero_start_is_valid_but_implied_nonzero_is_not() {
 }
 
 #[test]
+fn nonliteral_zero_start_is_rejected_only_for_implied_ranges() {
+    for implied in [true, false] {
+        let mut artifact = range_artifact(HirLiteral::Int(0), implied);
+        let HirItemKind::Function(function) = &mut artifact.hir.items[0].kind else {
+            panic!("expected function");
+        };
+        let range = function.body.as_mut().unwrap().expr.as_mut().unwrap();
+        let HirExpressionKind::Intervallum { start, .. } = &mut range.kind else {
+            panic!("expected interval");
+        };
+        start.kind = HirExpressionKind::Block(HirBlock::simple(
+            Vec::new(),
+            Some(Box::new(HirExpression {
+                id: HirId(80),
+                kind: HirExpressionKind::Literal(HirLiteral::Int(0)),
+                ty: None,
+                span: Span::default(),
+            })),
+            Span::default(),
+        ));
+        let postcard = decode(&encode(&artifact).expect("encode postcard"));
+        let msgpack = crate::msgpack::decode_msgpack(
+            &crate::msgpack::encode_msgpack(&artifact).expect("encode msgpack"),
+        );
+        if implied {
+            assert!(matches!(
+                postcard,
+                Err(HirArtifactError::InvalidPresentation {
+                    issue: "implied_range_start_not_zero",
+                    anchor: 77
+                })
+            ));
+            assert!(matches!(
+                msgpack,
+                Err(crate::msgpack::MsgpackError::Invalid(
+                    HirArtifactError::InvalidPresentation {
+                        issue: "implied_range_start_not_zero",
+                        anchor: 77
+                    }
+                ))
+            ));
+        } else {
+            postcard.expect("explicit nonliteral start is valid in postcard");
+            msgpack.expect("explicit nonliteral start is valid in msgpack");
+        }
+    }
+}
+
+#[test]
 fn implied_and_explicit_ranges_survive_both_wire_formats() {
     for (implied_start, inclusive_step) in [(true, true), (false, false)] {
         let mut artifact = range_artifact(HirLiteral::Int(0), implied_start);
