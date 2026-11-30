@@ -1822,6 +1822,18 @@ pub enum ScanTotal {
     Exclusive,
 }
 
+/// A built-in reduction operator or an authored policy parameter in a `via` slot.
+///
+/// This representation is not yet used by expression nodes; parsing and lowering
+/// must be updated together before policy parameters can be admitted.
+#[derive(Debug, Clone)]
+pub enum ReductionOperator {
+    /// A locale-defined built-in operator.
+    Word(ReductaOp),
+    /// An authored policy parameter name.
+    Param(Ident),
+}
+
 /// The ten operations; surface spellings belong to the active locale pack.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReductaOp {
@@ -1863,6 +1875,18 @@ pub struct SortExpr {
     pub binding: Option<Ident>,
     /// Optional key-producing block; absent together with `binding`.
     pub body: Option<BlockStmt>,
+}
+
+/// A built-in sort direction or an authored policy parameter in a `via` slot.
+///
+/// This representation is not yet used by expression nodes; the scan order
+/// clause remains a literal [`SortDirection`].
+#[derive(Debug, Clone)]
+pub enum SortOrder {
+    /// A locale-defined built-in direction.
+    Word(SortDirection),
+    /// An authored policy parameter name.
+    Param(Ident),
 }
 
 /// Sort direction; the surface words belong to the active locale pack.
@@ -3312,3 +3336,7 @@ pub enum AnnotationFieldValue {
     /// Written type-position field value, not a checked semantic type.
     Type(TypeExpr),
 }
+
+#[cfg(test)]
+#[path = "ast_test.rs"]
+mod tests;

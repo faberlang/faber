@@ -1,0 +1,17 @@
++++ toml
+term = "scan-via-argminima"
+kind = "reject"
+category = "tensor"
+grammar = ["scan_expr", "scan_op"]
+locale = "la"
+diagnostics = ["SEM010:scan_operator_unsupported"]
+
+[case.expect]
+check_only = true
+
++++ faber
+
+@ nucleum
+functio prefixes(tensor<f32, [4]> xs) → tensor<f32, [4]> {
+    redde scan via argminima ex xs apud [i] filum lane sit value { redde value }
+}
