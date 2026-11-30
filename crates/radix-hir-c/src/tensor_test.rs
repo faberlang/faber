@@ -1429,6 +1429,12 @@ fn whole_tensor_norm_squares_into_binary64_and_rounds_to_the_element() {
 }
 
 #[test]
+fn whole_tensor_float_sums_use_the_list_accumulator_and_empty_identity() {
+    let body = "main {\n    let tensor<f32, [2]> single ← [16777216.0, 1.0] ↦ tensor<f32, [2]>\n    let tensor<f64, [3]> double ← [10000000000000000.0, 1.0, -10000000000000000.0] ↦ tensor<f64, [3]>\n    let tensor<f64, [0]> none ← empty\n    print single.sum()\n    print double.sum()\n    print none.sum()\n}";
+    assert_eq!(crate::test_support::run_c(body), "16777217.0\n1.0\n0.0\n");
+}
+
+#[test]
 fn vector_norm_and_length_read_the_fixed_lanes() {
     let body = "main {\n    let vf32[4] v ← [3.0, 4.0, 0.0, 0.0] ↦ vector<f32, size 4>\n    print v.length()\n    print v.norm()\n    let vector<int, size 2> i ← [3, 4] ↦ vector<int, size 2>\n    print i.norm()\n}";
     assert_eq!(crate::test_support::run_c(body), "4\n5.0\n5\n");

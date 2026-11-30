@@ -2,12 +2,12 @@
 //!
 //! The carrier owns a flat, shape-carrying heap buffer. Empty construction, element count,
 //! rank and shape queries, full-coordinate reads and writes, checked `accipe`/`ponde`,
-//! `reple`, flatten, iteration, whole-tensor binary64 `sum`, float-family elementwise
-//! arithmetic and rank-two matmul, integer-element arithmetic under the store-time range
-//! rule, unary float math and integer absolute value, elementwise extrema, materialized
-//! rank-two transpose, and the whole-tensor reductions `summa` (exact float and checked
-//! integer), `mean`, and `norm` use that carrier; extrema, `forma`, slices,
-//! axis reductions, and other tensor methods remain named refusals.
+//! `reple`, flatten, iteration, float-family elementwise arithmetic and rank-two matmul,
+//! integer-element arithmetic under the store-time range rule, unary float math and integer
+//! absolute value, elementwise extrema, materialized rank-two transpose, and the
+//! whole-tensor reductions `summa` (exact float and checked integer), `mean`, and `norm`
+//! use that carrier; extrema, `forma`, slices, axis reductions, and other tensor methods
+//! remain named refusals.
 
 use crate::Emitter;
 use crate::Local;
