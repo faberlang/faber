@@ -492,6 +492,7 @@ The public website https://faberlang.dev holds the language guide, reference, ch
 
 ## References
 
+- `references/naming.md` — Seam 2 Latin/English architectural wall, internal naming rules (R1–R7), and `radix-hygiene` ratchets
 - `references/source-map.md` — first stops per concern, lookup and grep hints
 - `references/compiler-work.md` — parser, AST, diagnostics and lowering work: stance, workflow, review format
 

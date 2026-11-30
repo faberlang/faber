@@ -24,6 +24,50 @@ const ROWLESS_LATIN_STEMS: &[&str] = &[
     "activatio",
 ];
 
+/// Crate that owns the Latin Zone lexical keyword/token registry and is exempt
+/// from English Zone ratchets. Every other crate under `crates/` belongs to the
+/// Entry Wall, English Zone, or Exit Projection Wall and is scanned.
+const SEAM2_LATIN_ZONE_CRATE: &str = "radix-lexer";
+
+/// Non-lexer files allowed to hold canonical Latin key strings under Seam 2:
+/// bidirectional locale projection tables, static `*_SPECS` surface tables, and
+/// diagnostic catalogs (whose prose is guarded separately at budget `0`).
+const SEAM2_LATIN_LITERAL_ALLOWLIST: &[&str] = &[
+    "crates/radix-semantic/src/locale.rs",
+    "crates/radix-intrinsics/src/registry.rs",
+    "crates/radix-types/src/types.rs",
+    "crates/radix-semantic/src/catalog_syntax.rs",
+    "crates/radix-semantic/src/catalog_semantic.rs",
+    "crates/radix-semantic/src/builtins/faults.rs",
+];
+
+/// Rowless Latin stems counted in English Zone `pub enum` variants.
+///
+/// Excludes `signum`, which is a universal mathematical term (`MirCollectionOp::Signum`).
+const SEAM2_ROWLESS_ENUM_STEMS: &[&str] = &[
+    "octeti",
+    "forma",
+    "exemplum",
+    "nativum",
+    "proba",
+    "assertio",
+    "causa",
+    "exempla",
+    "figura",
+    "genera",
+    "membrum",
+    "nexum",
+    "nuntius",
+    "punctum",
+    "structa",
+    "activatio",
+];
+
+/// Short (< 4 chars) Latin construct heads that unambiguously identify Latin
+/// enum variants in the English Zone (for example `Fac`, `FacBatch`, `De`, `Ex`, `Si`).
+const SEAM2_SHORT_LATIN_VARIANTS: &[&str] =
+    &["fac", "dum", "cum", "fer", "sit", "si", "ad", "de", "ex"];
+
 #[test]
 fn declaration_scan_covers_functions_types_modules_variants_and_test_names() {
     let source = r"
@@ -265,6 +309,209 @@ fn en_explain_text_follows_latin_placeholder_ratchet() {
     );
 }
 
+#[test]
+fn seam2_raw_string_scanner_matches_exact_latin_literals_only() {
+    let root = workspace_root();
+    let (la_only, _) = seam2_vocab(&root);
+    let source = r##"
+        fn probe(ch: char) -> bool {
+            let quote = '"';
+            let raw = r#"reducta"#;
+            let raw_plain = r"lista";
+            let bytes = b"reducta";
+            let raw_bytes = br#"numerus"#;
+            // "reducta" in line comment
+            /* nested /* "numerus" */ "lista" */
+            let prose = "use reducta here";
+            let trig = "sin";
+            let shared = "per";
+            let hit1 = "reducta";
+            let hit2 = "filtrata";
+            ch == quote && !raw.is_empty() && !raw_plain.is_empty()
+                && !bytes.is_empty() && !raw_bytes.is_empty()
+                && !prose.is_empty() && trig != shared && hit1 != hit2
+        }
+    "##;
+    let hits: Vec<String> = rust_string_literals(source)
+        .into_iter()
+        .map(|(_, literal)| literal)
+        .filter(|literal| la_only.contains(literal))
+        .collect();
+    assert_eq!(
+        hits,
+        vec![
+            "reducta".to_owned(),
+            "lista".to_owned(),
+            "reducta".to_owned(),
+            "filtrata".to_owned(),
+        ]
+    );
+}
+
+#[test]
+fn seam2_mixed_enum_detector_flags_mixed_and_ignores_uniform_enums() {
+    let root = workspace_root();
+    let (la_only, en_only) = seam2_vocab(&root);
+    let la_stems = seam2_enum_latin_stems(&la_only);
+    let source = r"
+        pub enum FacModifier {
+            None,
+            Omnia,
+            Batch,
+            Machina,
+            Idonea,
+        }
+        pub enum HirBreakableKind {
+            Fac,
+            FacOmnia,
+            FacBatch,
+        }
+        pub(crate) enum FieldModifier {
+            Fixum,
+            Varia,
+            Const,
+        }
+        pub enum PureEnglish {
+            None,
+            All,
+            Batch,
+            Device,
+            Eligible,
+        }
+        enum PrivateOnly {
+            Fixum,
+            Const,
+        }
+    ";
+    let scrubbed = radix_hygiene::scrub_rust_source(source);
+    let flagged: Vec<String> = pub_enum_declarations(&scrubbed)
+        .into_iter()
+        .filter(|(_, variants)| enum_mixes_latin_and_english(variants, &la_stems, &en_only))
+        .map(|(name, _)| name)
+        .collect();
+    assert_eq!(
+        flagged,
+        vec![
+            "FacModifier".to_owned(),
+            "HirBreakableKind".to_owned(),
+            "FieldModifier".to_owned(),
+        ]
+    );
+}
+
+#[test]
+fn seam2_ratchet_enforces_public_budget_as_ceiling_and_floor() {
+    let public_root = Path::new("nonexistent-public-export-root");
+    let public_budget = budget("mixed_language_enums_public");
+    assert_seam2_ratchet("mixed_language_enums", public_budget, public_root, "test");
+    let over = std::panic::catch_unwind(|| {
+        assert_seam2_ratchet(
+            "mixed_language_enums",
+            public_budget + 1,
+            public_root,
+            "test",
+        );
+    });
+    assert!(
+        over.is_err(),
+        "public export Seam 2 ratchet must reject counts above *_public"
+    );
+    let under = std::panic::catch_unwind(|| {
+        assert_seam2_ratchet(
+            "mixed_language_enums",
+            public_budget.saturating_sub(1),
+            public_root,
+            "test",
+        );
+    });
+    assert!(
+        under.is_err(),
+        "public export Seam 2 ratchet must require lowering *_public when count falls"
+    );
+}
+
+#[test]
+fn english_zone_latin_string_literals_follow_seam2_ratchet() {
+    let root = workspace_root();
+    let (la_only, _) = seam2_vocab(&root);
+    let allowlist: BTreeSet<&str> = SEAM2_LATIN_LITERAL_ALLOWLIST.iter().copied().collect();
+    let files = collect_english_zone_production_rust_files(&root);
+    assert!(
+        !files.is_empty(),
+        "Seam 2 English Zone scan found no production Rust files"
+    );
+
+    let mut per_file: BTreeMap<String, usize> = BTreeMap::new();
+    let mut observed = 0_usize;
+    for path in files {
+        let rel = relative_unix_path(&root, &path);
+        if allowlist.contains(rel.as_str()) {
+            continue;
+        }
+        let Ok(source) = fs::read_to_string(&path) else {
+            continue;
+        };
+        let count = rust_string_literals(&source)
+            .into_iter()
+            .filter(|(_, literal)| la_only.contains(literal))
+            .count();
+        if count > 0 {
+            observed += count;
+            per_file.insert(rel, count);
+        }
+    }
+
+    println!("zone_latin_string_literals baseline: {observed}");
+    let mut ranked: Vec<(String, usize)> = per_file.into_iter().collect();
+    ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let preview: Vec<_> = ranked.into_iter().take(15).collect();
+    assert_seam2_ratchet(
+        "zone_latin_string_literals",
+        observed,
+        &root,
+        &format!(
+            "replace raw Latin string literals with typed identities (KeywordId / BuiltinType / AnnotationKey / IntrinsicId) per skills/faberlang/references/naming.md. Top files: {preview:?}"
+        ),
+    );
+}
+
+#[test]
+fn english_zone_pub_enums_follow_mixed_language_ratchet() {
+    let root = workspace_root();
+    let (la_only, en_only) = seam2_vocab(&root);
+    let la_stems = seam2_enum_latin_stems(&la_only);
+    let files = collect_english_zone_production_rust_files(&root);
+    assert!(
+        !files.is_empty(),
+        "Seam 2 enum scan found no production Rust files"
+    );
+
+    let mut mixed = Vec::new();
+    for path in files {
+        let Ok(source) = fs::read_to_string(&path) else {
+            continue;
+        };
+        let scrubbed = radix_hygiene::scrub_rust_source(&source);
+        let rel = relative_unix_path(&root, &path);
+        for (name, variants) in pub_enum_declarations(&scrubbed) {
+            if enum_mixes_latin_and_english(&variants, &la_stems, &en_only) {
+                mixed.push(format!("{rel}:{name}"));
+            }
+        }
+    }
+
+    let observed = mixed.len();
+    println!("mixed_language_enums baseline: {observed}");
+    assert_seam2_ratchet(
+        "mixed_language_enums",
+        observed,
+        &root,
+        &format!(
+            "keep every English Zone pub enum uniformly English per skills/faberlang/references/naming.md. Offending enums: {mixed:?}"
+        ),
+    );
+}
+
 /// The identity-word to reader-spelling map the explain projection builds from
 /// the en pack: keyword then type rows whose spelling differs from the
 /// identity, restricted to ASCII identifier-like keys (types last so they win;
@@ -433,17 +680,19 @@ fn redirect_messages(path: &Path) -> Vec<(String, String)> {
     messages
 }
 
-/// Extract the contents of ordinary `"…"` string literals with their line numbers.
+/// Extract the contents of ordinary `"…"` and raw `r"…"` / `r#"…"#` string literals
+/// with their starting line numbers.
 ///
-/// `"…"` literals with `\\` escapes are the only form the diagnostic catalogs
-/// use; raw strings, byte strings, and `char` literals yield nothing here.
+/// Byte strings (`b"…"`, `br#"…"#`) and `char` literals (`'"'`) are skipped cleanly
+/// so their quotes never desynchronize the scan.
 fn rust_string_literals(source: &str) -> Vec<(usize, String)> {
     let mut literals = Vec::new();
     let mut line = 1;
     let mut chars = source.chars().peekable();
     let mut in_string = false;
     let mut in_line_comment = false;
-    let mut in_block_comment = false;
+    let mut block_comment_depth = 0_usize;
+    let mut prev_ident = false;
     let mut current = String::new();
     let mut start_line = 1;
     while let Some(ch) = chars.next() {
@@ -454,10 +703,13 @@ fn rust_string_literals(source: &str) -> Vec<(usize, String)> {
         if in_line_comment {
             continue;
         }
-        if in_block_comment {
-            if ch == '*' && chars.peek() == Some(&'/') {
+        if block_comment_depth > 0 {
+            if ch == '/' && chars.peek() == Some(&'*') {
                 chars.next();
-                in_block_comment = false;
+                block_comment_depth += 1;
+            } else if ch == '*' && chars.peek() == Some(&'/') {
+                chars.next();
+                block_comment_depth -= 1;
             }
             continue;
         }
@@ -466,6 +718,7 @@ fn rust_string_literals(source: &str) -> Vec<(usize, String)> {
                 '"' => {
                     literals.push((start_line, std::mem::take(&mut current)));
                     in_string = false;
+                    prev_ident = false;
                 }
                 '\\' => {
                     if let Some(escaped) = chars.next() {
@@ -480,52 +733,134 @@ fn rust_string_literals(source: &str) -> Vec<(usize, String)> {
             }
             continue;
         }
+        let was_ident = prev_ident;
+        prev_ident = ch.is_ascii_alphanumeric() || ch == '_';
         match ch {
             '/' if chars.peek() == Some(&'/') => {
                 chars.next();
                 in_line_comment = true;
+                prev_ident = false;
             }
             '/' if chars.peek() == Some(&'*') => {
                 chars.next();
-                in_block_comment = true;
+                block_comment_depth = 1;
+                prev_ident = false;
             }
             '"' => {
                 in_string = true;
                 start_line = line;
+                prev_ident = false;
             }
-            'r' if chars.peek() == Some(&'"') || chars.peek() == Some(&'#') => {
-                // A raw string: skip it whole so its quotes never open a scan.
-                let mut hashes = 0;
-                while chars.peek() == Some(&'#') {
-                    chars.next();
-                    hashes += 1;
-                }
-                if chars.peek() != Some(&'"') {
-                    continue;
-                }
+            '\'' => {
+                skip_char_literal(&mut chars, &mut line);
+                prev_ident = false;
+            }
+            'b' if !was_ident && chars.peek() == Some(&'"') => {
                 chars.next();
-                let mut closing = String::from("\"");
-                for _ in 0..hashes {
-                    closing.push('#');
+                skip_quoted_literal(&mut chars, &mut line);
+                prev_ident = false;
+            }
+            'b' if !was_ident && chars.peek() == Some(&'r') => {
+                let mut lookahead = chars.clone();
+                lookahead.next();
+                if matches!(lookahead.peek(), Some(&'"' | &'#')) {
+                    chars.next();
+                    let _ = read_raw_string(&mut chars, &mut line);
+                    prev_ident = false;
                 }
-                let mut pending = String::new();
-                for c in chars.by_ref() {
-                    if c == '\n' {
-                        line += 1;
-                    }
-                    pending.push(c);
-                    if pending.ends_with(&closing) {
-                        break;
-                    }
-                    if pending.len() > closing.len() {
-                        pending.remove(0);
-                    }
+            }
+            'r' if !was_ident && matches!(chars.peek(), Some(&'"' | &'#')) => {
+                let raw_start = line;
+                if let Some(content) = read_raw_string(&mut chars, &mut line) {
+                    literals.push((raw_start, content));
+                    prev_ident = false;
                 }
             }
             _ => {}
         }
     }
     literals
+}
+
+fn skip_quoted_literal(chars: &mut std::iter::Peekable<std::str::Chars<'_>>, line: &mut usize) {
+    while let Some(c) = chars.next() {
+        if c == '\n' {
+            *line += 1;
+        } else if c == '\\' {
+            if let Some(escaped) = chars.next()
+                && escaped == '\n'
+            {
+                *line += 1;
+            }
+        } else if c == '"' {
+            return;
+        }
+    }
+}
+
+fn skip_char_literal(chars: &mut std::iter::Peekable<std::str::Chars<'_>>, line: &mut usize) {
+    let mut lookahead = chars.clone();
+    let Some(first) = lookahead.next() else {
+        return;
+    };
+    let is_char_literal = match first {
+        '\\' => true,
+        c if c != '\'' && c != '\n' => lookahead.next() == Some('\''),
+        _ => false,
+    };
+    if !is_char_literal {
+        return;
+    }
+    while let Some(c) = chars.next() {
+        if c == '\n' {
+            *line += 1;
+            return;
+        }
+        if c == '\\' {
+            if let Some(escaped) = chars.next()
+                && escaped == '\n'
+            {
+                *line += 1;
+            }
+        } else if c == '\'' {
+            return;
+        }
+    }
+}
+
+fn read_raw_string(
+    chars: &mut std::iter::Peekable<std::str::Chars<'_>>,
+    line: &mut usize,
+) -> Option<String> {
+    let mut lookahead = chars.clone();
+    let mut hashes = 0_usize;
+    while lookahead.peek() == Some(&'#') {
+        lookahead.next();
+        hashes += 1;
+    }
+    if lookahead.peek() != Some(&'"') {
+        return None;
+    }
+    for _ in 0..=hashes {
+        chars.next();
+    }
+    let mut closing = String::from("\"");
+    for _ in 0..hashes {
+        closing.push('#');
+    }
+    let mut content = String::new();
+    for c in chars.by_ref() {
+        if c == '\n' {
+            *line += 1;
+        }
+        content.push(c);
+        if content.ends_with(&closing) {
+            let trimmed_len = content.len() - closing.len();
+            content.truncate(trimmed_len);
+            return Some(content);
+        }
+    }
+    Some(content)
 }
 
 fn workspace_root() -> PathBuf {
@@ -880,4 +1215,239 @@ fn rust_tokens(source: &str) -> Vec<Token> {
         }
     }
     tokens
+}
+
+/// Build the Seam 2 `(la_only, en_only)` construct vocabularies from the `la` and `en` packs.
+///
+/// Combines `[keywords]` and `[types]` from both packs with `[intrinsics]` from `en/pack.toml`
+/// (where each row's key is the canonical Latin spelling and its value is the English spelling).
+/// Spellings shared across both locales and universal mathematical terms (`sin`) are excluded.
+fn seam2_vocab(root: &Path) -> (BTreeSet<String>, BTreeSet<String>) {
+    let la_rows = pack_rows(&root.join("locale/la/pack.toml"));
+    let en_rows = pack_rows(&root.join("locale/en/pack.toml"));
+    let mut all_la = BTreeSet::new();
+    let mut all_en = BTreeSet::new();
+    let mut distinct_la = BTreeSet::new();
+    let mut distinct_en = BTreeSet::new();
+
+    for (section, key, la_spelling) in &la_rows {
+        if !matches!(section.as_str(), "keywords" | "types") {
+            continue;
+        }
+        if let Some((_, _, en_spelling)) = en_rows
+            .iter()
+            .find(|(en_section, en_key, _)| en_section == section && en_key == key)
+        {
+            all_la.insert(la_spelling.clone());
+            all_en.insert(en_spelling.clone());
+            if la_spelling != en_spelling {
+                distinct_la.insert(la_spelling.clone());
+                distinct_en.insert(en_spelling.clone());
+            }
+        }
+    }
+
+    for (section, key, en_spelling) in &en_rows {
+        if section != "intrinsics" {
+            continue;
+        }
+        all_la.insert(key.clone());
+        all_en.insert(en_spelling.clone());
+        if key != en_spelling {
+            distinct_la.insert(key.clone());
+            distinct_en.insert(en_spelling.clone());
+        }
+    }
+
+    let la_only = distinct_la
+        .into_iter()
+        .filter(|spelling| !all_en.contains(spelling) && spelling != "sin")
+        .collect();
+    let en_only = distinct_en
+        .into_iter()
+        .filter(|spelling| !all_la.contains(spelling))
+        .collect();
+    (la_only, en_only)
+}
+
+fn seam2_enum_latin_stems(la_only: &BTreeSet<String>) -> BTreeSet<String> {
+    let mut stems = la_only.clone();
+    for stem in SEAM2_ROWLESS_ENUM_STEMS {
+        stems.insert((*stem).to_owned());
+    }
+    stems
+}
+
+fn assert_seam2_ratchet(name: &str, observed: usize, root: &Path, guidance: &str) {
+    // radix-kir-msl is private-only and omitted by the public export, so its
+    // presence distinguishes the private workspace from the exported tree.
+    let (key, expected) = if root.join("crates/radix-kir-msl").is_dir() {
+        (name.to_owned(), budget(name))
+    } else {
+        let public_key = format!("{name}_public");
+        let public_budget = budget(&public_key);
+        (public_key, public_budget)
+    };
+    assert!(
+        observed <= expected,
+        "{key} ratchet exceeded: found {observed}, budget {expected}; {guidance}"
+    );
+    assert!(
+        observed >= expected,
+        "{key} count fell to {observed} from budget {expected}; lower {key} in crates/radix-hygiene/tests/naming_budgets.toml"
+    );
+}
+
+fn collect_english_zone_production_rust_files(root: &Path) -> Vec<PathBuf> {
+    let crates_dir = root.join("crates");
+    let Ok(entries) = fs::read_dir(&crates_dir) else {
+        return Vec::new();
+    };
+    let mut crate_dirs: Vec<PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.is_dir()
+                && path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name != SEAM2_LATIN_ZONE_CRATE)
+        })
+        .collect();
+    crate_dirs.sort();
+    let mut files = Vec::new();
+    for crate_dir in crate_dirs {
+        collect_production_rust_files_in(&crate_dir.join("src"), &mut files);
+    }
+    files.sort();
+    files
+}
+
+fn collect_production_rust_files_in(directory: &Path, files: &mut Vec<PathBuf>) {
+    let Ok(entries) = fs::read_dir(directory) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if file_type.is_symlink() {
+            continue;
+        }
+        if file_type.is_dir() {
+            if path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| matches!(name, "tests" | "benches" | "examples"))
+            {
+                continue;
+            }
+            collect_production_rust_files_in(&path, files);
+        } else if path.extension().is_some_and(|ext| ext == "rs")
+            && !is_non_production_rust_file(&path)
+        {
+            files.push(path);
+        }
+    }
+}
+
+fn is_non_production_rust_file(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| {
+            name.ends_with("_test.rs")
+                || name.ends_with("_tests.rs")
+                || matches!(name, "tests.rs" | "test_support.rs")
+        })
+}
+
+fn relative_unix_path(root: &Path, path: &Path) -> String {
+    let rel = path.strip_prefix(root).unwrap_or(path);
+    rel.components()
+        .map(|component| component.as_os_str().to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+fn pub_enum_declarations(source: &str) -> Vec<(String, Vec<String>)> {
+    let tokens = rust_tokens(source);
+    let mut result = Vec::new();
+    let mut index = 0_usize;
+    while index < tokens.len() {
+        if tokens[index].text != "pub" {
+            index += 1;
+            continue;
+        }
+        let mut next = index + 1;
+        if tokens.get(next).is_some_and(|token| token.text == "(") {
+            let mut depth = 1_usize;
+            next += 1;
+            while next < tokens.len() && depth > 0 {
+                match tokens[next].text.as_str() {
+                    "(" => depth += 1,
+                    ")" => depth -= 1,
+                    _ => {}
+                }
+                next += 1;
+            }
+        }
+        if tokens.get(next).is_some_and(|token| token.text == "enum")
+            && let Some(name) = tokens.get(next + 1).filter(|token| token.identifier)
+        {
+            let variants = enum_variants(&tokens, next);
+            result.push((name.text.clone(), variants));
+            index = next + 2;
+        } else {
+            index += 1;
+        }
+    }
+    result
+}
+
+fn enum_mixes_latin_and_english(
+    variants: &[String],
+    la_stems: &BTreeSet<String>,
+    en_only: &BTreeSet<String>,
+) -> bool {
+    let mut has_latin_variant = false;
+    let mut has_non_latin_variant = false;
+    for variant in variants {
+        let is_latin = variant_has_latin_stem(variant, la_stems);
+        if is_latin {
+            has_latin_variant = true;
+            if variant_has_english_only_stem(variant, en_only) {
+                return true;
+            }
+        } else {
+            has_non_latin_variant = true;
+        }
+    }
+    has_latin_variant && has_non_latin_variant
+}
+
+fn variant_has_latin_stem(variant: &str, la_stems: &BTreeSet<String>) -> bool {
+    let split = words(variant);
+    if split.is_empty() {
+        return false;
+    }
+    let joined = split.join("_");
+    if la_stems.contains(&joined) {
+        return true;
+    }
+    for (index, word) in split.iter().enumerate() {
+        if word.len() >= 4 && la_stems.contains(word) {
+            return true;
+        }
+        if index == 0 && SEAM2_SHORT_LATIN_VARIANTS.contains(&word.as_str()) {
+            return true;
+        }
+    }
+    false
+}
+
+fn variant_has_english_only_stem(variant: &str, en_only: &BTreeSet<String>) -> bool {
+    words(variant)
+        .iter()
+        .any(|word| word.len() >= 3 && en_only.contains(word))
 }

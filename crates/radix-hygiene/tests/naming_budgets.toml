@@ -14,3 +14,15 @@ rust_catalog_syntax_strings = 0
 # redirect messages) is scanned after the reader projection, so bare Latin that
 # `faber explain` would render is what counts.
 en_explain_strings = 0
+# Seam 2 (skills/faberlang/references/naming.md): raw canonical Latin keyword,
+# type, or intrinsic string literals (ordinary and raw strings) across English
+# Zone crates (`crates/*` excluding `radix-lexer`) outside allowlisted
+# boundary/spec files (`locale.rs`, `registry.rs`, `types.rs`, `catalog*.rs`,
+# `faults.rs`).
+zone_latin_string_literals = 2770
+zone_latin_string_literals_public = 1593
+# Seam 2: production `pub enum` definitions across English Zone crates
+# (`crates/*` excluding `radix-lexer`) whose variants mix Latin and English
+# construct spellings.
+mixed_language_enums = 112
+mixed_language_enums_public = 88
