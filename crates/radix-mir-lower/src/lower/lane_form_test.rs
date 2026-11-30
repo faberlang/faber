@@ -208,6 +208,38 @@ fn a_whole_grid_reduction_result_cell_takes_a_scalar_or_an_optional_scalar() {
     assert!(grid_result_form(&types, optional_sized));
 }
 
+#[test]
+fn grid_arg_coordinate_form_requires_matching_uniform_sized_integers() {
+    use crate::lower::lane_form::grid_arg_coordinate_form;
+    let GridReductionFixture { mut types, result_ty: f32_ty, .. } = GridReductionFixture::new();
+    let integer = types
+        .types()
+        .iter()
+        .find_map(|ty| match ty {
+            Type::SizedNumeric(primitive, NumericWidth::U32) => Some(*primitive),
+            _ => None,
+        })
+        .expect("fixture interns the lane word");
+    let i32_ty = types.sized_numeric(integer, NumericWidth::I32);
+    let i64_ty = types.sized_numeric(integer, NumericWidth::I64);
+    let decimal_ty = types.sized_numeric(integer, NumericWidth::D64);
+    let alias = types.intern(Type::Alias(DefId(1), i32_ty));
+    let tuple = types.intern(Type::Tuple(vec![i32_ty, alias]));
+    let optional = types.option(tuple);
+    let alias_optional = types.intern(Type::Alias(DefId(2), optional));
+    let mixed = types.intern(Type::Tuple(vec![i32_ty, i64_ty]));
+    let floats = types.intern(Type::Tuple(vec![f32_ty, f32_ty]));
+    let decimals = types.intern(Type::Tuple(vec![decimal_ty, decimal_ty]));
+    let singleton = types.intern(Type::Tuple(vec![i32_ty]));
+    assert!(grid_arg_coordinate_form(&types, tuple, 2));
+    assert!(grid_arg_coordinate_form(&types, alias_optional, 2));
+    assert!(!grid_arg_coordinate_form(&types, tuple, 3));
+    assert!(!grid_arg_coordinate_form(&types, mixed, 2));
+    assert!(!grid_arg_coordinate_form(&types, floats, 2));
+    assert!(!grid_arg_coordinate_form(&types, decimals, 2));
+    assert!(!grid_arg_coordinate_form(&types, singleton, 1));
+}
+
 /// The coalesce route early-returns into the probe, so the probe itself must
 /// refuse carried binder-conversion fields by name: a plain decline would be
 /// silent. A typed reduction with nothing carried specializes on the same route.

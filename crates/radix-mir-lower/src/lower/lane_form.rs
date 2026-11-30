@@ -689,6 +689,31 @@ pub(in crate::lower) fn grid_result_form(types: &TypeTable, ty: TypeId) -> bool 
             .is_some_and(|inner| scalar(types, inner))
 }
 
+/// Recognize a rank-matched tuple of identical sized integer coordinates.
+/// This is a building block; grid selection must also check the reduction operation and rank.
+#[allow(dead_code)]
+pub(in crate::lower) fn grid_arg_coordinate_form(types: &TypeTable, ty: TypeId, rank: usize) -> bool {
+    fn peel(types: &TypeTable, mut ty: TypeId) -> TypeId {
+        while let Type::Alias(_, inner) = types.get(ty) {
+            ty = *inner;
+        }
+        ty
+    }
+    let ty = peel(types, ty);
+    let ty = peel(types, types.nullable_inner(ty).unwrap_or(ty));
+    let Type::Tuple(elements) = types.get(ty) else {
+        return false;
+    };
+    if rank < 2 || elements.len() != rank {
+        return false;
+    }
+    let first = peel(types, elements[0]);
+    matches!(types.get(first), Type::SizedNumeric(_, width) if width.integer_range().is_some())
+        && elements
+            .iter()
+            .all(|element| peel(types, *element) == first)
+}
+
 /// Recover a tensor local behind a shift-view construction, limes wrapper, or whole-value copy.
 ///
 /// Searches the builder's open-block statements, not a validated dominance/use-def graph. `None`
