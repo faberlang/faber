@@ -1308,6 +1308,48 @@ fn tensor_math_discarded_results_release_float_and_integer_carriers() {
 }
 
 #[test]
+fn tensor_math_reference_program_prints_its_corpus_stdout() {
+    // The corpus/reference/method/tensor/math-functions.fab program, which is also
+    // corpus/behavior/tensor/runner-runs-tensor-math-functions-fixture/main.fab, run
+    // end to end on the C route: every lifted function, the i32 abs row, and shape.
+    let source = r#"+++ toml
+locale = "la"
++++ faber
+incipit {
+    sit lista<f32> squares ← [4.0, 9.0, 16.0, 1.0]
+    sit tensor<f32, [2, 2]> grid ← squares ↦ tensor<f32, [2, 2]>
+    nota grid.sqrt().flatten()
+    sit lista<f32> signed ← [-1.0, 2.0, -3.0, 4.0]
+    sit tensor<f32, [4]> mixed ← signed ↦ tensor<f32, [4]>
+    nota mixed.abs().flatten()
+    sit lista<f32> zeros ← [0.0, 0.0]
+    sit tensor<f32, [2]> origin ← zeros ↦ tensor<f32, [2]>
+    nota origin.exp().flatten()
+    nota origin.sin().flatten()
+    sit lista<f32> decades ← [100.0, 1000.0]
+    sit tensor<f32, [2]> powers ← decades ↦ tensor<f32, [2]>
+    nota powers.log10().flatten()
+    sit lista<f32> units ← [1.0, 1.0]
+    sit tensor<f32, [2]> ones ← units ↦ tensor<f32, [2]>
+    nota ones.ln().flatten()
+    nota origin.cos().flatten()
+    sit lista<f32> edge ← [1.0, -1.0]
+    sit tensor<f32, [2]> domain ← edge ↦ tensor<f32, [2]>
+    nota domain.sqrt().flatten()
+    sit lista<i32> counts ← [-3, 0, 5]
+    sit tensor<i32, [3]> whole ← counts ↦ tensor<i32, [3]>
+    nota whole.abs().flatten()
+    nota whole.abs().shape()
+}
+"#;
+    let code = crate::test_support::program("tensor_math_corpus.fab", source);
+    assert_eq!(
+        run_c_code(&code),
+        "[2.0, 3.0, 4.0, 1.0]\n[1.0, 2.0, 3.0, 4.0]\n[1.0, 1.0]\n[0.0, 0.0]\n[2.0, 3.0]\n[0.0, 0.0]\n[1.0, 1.0]\n[1.0, NaN]\n[3, 0, 5]\n[3]\n"
+    );
+}
+
+#[test]
 fn whole_tensor_float_sums_round_the_exact_f64_total_once() {
     // Naive binary32 accumulation loses the 1.0 between the two large cells;
     // the exact binary64 accumulator keeps it and rounds once at the store.
