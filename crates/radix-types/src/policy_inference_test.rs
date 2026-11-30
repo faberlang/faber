@@ -2,6 +2,25 @@ use super::*;
 use radix_lexer::Symbol;
 
 #[test]
+fn policy_var_serialization_preserves_identity() {
+    let mut inference = PolicyInference::default();
+    let first = inference.fresh();
+    let second = inference.fresh();
+    let encoded = serde_json::to_string(&second).unwrap();
+    let decoded: PolicyVar = serde_json::from_str(&encoded).unwrap();
+    assert_eq!(decoded, second);
+    assert_ne!(decoded, first);
+    inference
+        .bind(decoded, GenericPolicyArg::Policy(Symbol(1)))
+        .unwrap();
+    assert_eq!(
+        inference.witness(second),
+        Some(GenericPolicyArg::Policy(Symbol(1)))
+    );
+    assert_eq!(inference.witness(first), None);
+}
+
+#[test]
 fn policy_holes_unify_without_defaulting() {
     let mut inference = PolicyInference::default();
     let a = inference.fresh();

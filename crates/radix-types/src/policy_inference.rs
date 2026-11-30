@@ -8,7 +8,7 @@ use crate::GenericPolicyArg;
 /// Identity of a policy hole within one inference table.
 ///
 /// Use only with the table that allocated it; an out-of-range handle panics.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct PolicyVar(usize);
 
 /// A policy slot participating in an inference constraint.
