@@ -220,9 +220,13 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                     .ok_or_else(|| {
                         RunnerError::internal(span, "tensor list<b8> conversio component width")
                     })?;
-                TensorValue::try_contiguous_typed(DenseStorage::Values(values), shape).ok_or_else(
-                    || RunnerError::internal(span, "tensor shape has unrepresentable strides"),
-                )?
+                let storage =
+                    DenseStorage::complex_from_values(format, values).ok_or_else(|| {
+                        RunnerError::internal(span, "tensor list<b8> conversio component width")
+                    })?;
+                TensorValue::try_contiguous_typed(storage, shape).ok_or_else(|| {
+                    RunnerError::internal(span, "tensor shape has unrepresentable strides")
+                })?
             }
             Element::Boxed(element) => {
                 TensorValue::try_contiguous_typed(decode_boxed(element, &bytes, endian), shape)

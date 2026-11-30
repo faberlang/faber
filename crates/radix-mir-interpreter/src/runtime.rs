@@ -1432,6 +1432,27 @@ pub(crate) fn tensor_value_typed(
     shape: Vec<i64>,
     span: Span,
 ) -> Result<Value, RunnerError> {
+    // Only a component with a native `{ T re; T im; }` carrier has packed storage. A ruled
+    // component without a contiguous boundary (for example `float[4, 7]`) keeps the boxed
+    // backing it had before, so ordinary fills and elemental results still construct.
+    if let Some(format) = element
+        .and_then(|element| types.complex_float_format(element))
+        .filter(|format| radix_mir_values::complex_abi::ComplexAbiLayout::new(*format).is_some())
+    {
+        let storage = DenseStorage::complex_from_values(format, data).ok_or_else(|| {
+            RunnerError::internal(
+                span,
+                format!(
+                    "complex tensor element mismatch for `{}`",
+                    format.format_spelling("float")
+                ),
+            )
+        })?;
+        let tensor = TensorValue::try_contiguous_typed(storage, shape).ok_or_else(|| {
+            RunnerError::internal(span, "tensor shape has unrepresentable strides")
+        })?;
+        return Ok(Value::Tensor(Rc::new(RefCell::new(tensor))));
+    }
     if let Some((bits, signed)) = element.and_then(|element| packed_int_of_type(types, element))
         && let Some(dims) = shape
             .iter()

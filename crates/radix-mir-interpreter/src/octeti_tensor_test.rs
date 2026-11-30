@@ -3,7 +3,7 @@
 //! Identity is asserted by `code` and `issue`, never by message text.
 
 use super::*;
-use crate::dense::DenseKind;
+use crate::dense::{DenseKind, DenseStorage};
 use crate::value::TensorValue;
 use radix_lexer::{Interner, Span};
 use radix_mir::{
@@ -156,6 +156,18 @@ fn complex_tensor_byte_images_and_lengths() {
             let values = tensor.borrow().logical_values().unwrap();
             assert!(
                 matches!(values.as_slice(), [Value::Complex(re, im)] if *re == 1.0 && *im == -2.0)
+            );
+            // The decoded tensor keeps the ruled contiguous `[re, im]` backing, not boxed values.
+            let data = &tensor.borrow().data;
+            assert_eq!(
+                data.complex_layout().map(|layout| layout.size()),
+                Some(le.len()),
+                "{width:?}"
+            );
+            assert_eq!(
+                data.with_byte_slice(0..1, <[u8]>::to_vec),
+                Some(le.clone()),
+                "{width:?}"
             );
             let encoded = runner
                 .convert_tensor_to_octeti(&tensor.borrow(), target, &[other_hint], Span::default())
@@ -569,4 +581,32 @@ fn the_shared_dense_decoder_requires_the_exact_byte_count() {
         decode_dense_tensor(vec![0; 4], DenseKind::F32, false, vec![0]).map(|_| ()),
         Err(DenseDecodeError::Length)
     );
+}
+
+/// A ruled component without a contiguous boundary (`float[4, 7]`) keeps ordinary boxed
+/// tensor storage instead of failing construction, so fills and elemental results still work.
+#[test]
+fn non_byte_aligned_complex_tensor_keeps_boxed_storage() {
+    use crate::runtime::tensor_value_typed;
+
+    let mut types = TypeTable::new();
+    let width = NumericWidth::float_bits(true, 4, 7).expect("float[4, 7] width");
+    let component = types.sized_numeric(Primitive::Fractus, width);
+    let complex = types.complex(component);
+    let value = tensor_value_typed(
+        &types,
+        vec![Value::Complex(1.0, 2.0), Value::Complex(-3.0, 4.0)],
+        Some(complex),
+        vec![2],
+        Span::default(),
+    )
+    .expect("a narrow complex tensor still constructs");
+    let tensor = tensor(value);
+    let borrowed = tensor.borrow();
+    assert!(
+        matches!(borrowed.data.clone_storage(), DenseStorage::Values(items) if items.len() == 2),
+        "narrow components keep boxed storage: {:?}",
+        borrowed.data
+    );
+    assert_eq!(borrowed.data.get(0), Some(Value::Complex(1.0, 2.0)));
 }
