@@ -164,6 +164,21 @@ fn named_function<'a>(
 }
 
 #[test]
+fn recursive_applied_field_with_unchanged_argument_analyzes() {
+    let source = r"
+genus Rec<T> {
+    varia Rec<T> ∪ nihil next
+}
+
+functio pede(Rec<numerus> r) → vacuum { }
+
+@ nucleum
+functio k(f32 x) → f32 { redde x }
+";
+    analyze(source).unwrap_or_else(|errors| panic!("finite recursion must analyze: {errors:?}"));
+}
+
+#[test]
 fn transitive_ordinary_helpers_compose_into_the_kernel_body() {
     let source = r"
 functio leaf(f32 x) → f32 {
