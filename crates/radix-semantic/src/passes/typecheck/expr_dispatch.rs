@@ -1,0 +1,728 @@
+//! Whole-expression kind dispatch for `TypeChecker::check_expr_with_expected`.
+//!
+//! One match arm per HIR expression kind, between the caller's desugar/preflight
+//! stage and its store/expected-type funnel. The arms mutate the node in place:
+//! inferred targets, comma-head coordinates, conversion routes, and tensor edge
+//! facts are written onto the same HIR. Two arms refuse with an early return
+//! that skips the caller's common tail; `KindCheck::Refused` carries that result
+//! so the caller can return it before annotating or coercing the node. A
+//! concrete field walk is unrolled by the caller after this borrow is released.
+//!
+//! The dispatch owns no state of its own: it reads and mutates only the
+//! checker, the node, and the expected/store context the caller hands it.
+//! Diagnostics accumulate as in the rest of typechecking, and recovery uses
+//! `error_type` or a context-specific type, never a backend fallback.
+
+use super::expr::{
+    ISSUE_ASSERT_CONDITION_TYPE_MISMATCH, ISSUE_CEDE_REQUIRES_GENERATOR,
+    ISSUE_CEDE_REQUIRES_PROMISSUM, ISSUE_GRADIENT_EXPRESSION_UNSUPPORTED,
+    ISSUE_INVALID_LOWERED_EXPRESSION, ISSUE_REDDET_REQUIRES_ASYNC_FUNCTION,
+    ISSUE_TACEBIT_REQUIRES_ASYNC_CONTEXT,
+};
+use super::store::StoreSite;
+#[allow(clippy::wildcard_imports)]
+// parent module provides shared imports for typechecking
+use super::*;
+use radix_hir::HirStoreKind;
+
+/// Result of the whole-expression kind dispatch.
+pub(super) enum KindCheck {
+    /// An arm returned early; the caller returns this type without its tail.
+    Refused(TypeId),
+    /// The node was checked; the caller applies the in-place rewrites the
+    /// match prepared and then runs its store/expected-type funnel.
+    Checked {
+        ty: TypeId,
+        field_walk: Option<super::itera_campi::FieldWalk>,
+        rewrite_copy_into_to_sink: bool,
+    },
+}
+
+impl TypeChecker<'_> {
+    /// Check one node by kind and return its synthesized type.
+    ///
+    /// `expected` is the constructor context the preflight stage selected and
+    /// `store` is this node's own store site. `empty_refused` marks an `empty`
+    /// whose dense refusal was already named, so the node takes its slot type.
+    /// Arms that refuse return `KindCheck::Refused`; every other arm mutates the
+    /// node and returns its type with the field walk and copy-into rewrite the
+    /// caller applies once the borrow on `expr.kind` ends.
+    pub(super) fn dispatch_expr_kind(
+        &mut self,
+        expr: &mut HirExpression,
+        expected: Option<TypeId>,
+        store: Option<StoreSite>,
+        empty_refused: bool,
+    ) -> KindCheck {
+        let mut rewrite_copy_into_to_sink = false;
+        // A concrete field walk is unrolled at typecheck; the checked pieces
+        // replace the authored `Itera` node after the caller releases the borrow.
+        let mut field_walk: Option<super::itera_campi::FieldWalk> = None;
+        let ty = match &mut expr.kind {
+            HirExpressionKind::Path(def_id) => self.check_path(*def_id, expr.span),
+            // A math atom is an exact real: a decimal slot rounds its digits
+            // half-even at the store (`decimal_text_to_carrier`), where a
+            // written literal with excess digits is a precision error.
+            HirExpressionKind::Literal(HirLiteral::FloatText { .. })
+                if self.glyph_ids.contains(&expr.id)
+                    && let Some(decimal_ty) = self.expected_decimal_slot_type(expected) =>
+            {
+                decimal_ty
+            }
+            HirExpressionKind::Literal(lit) => {
+                let ty = self.literal_type(lit, expr.span, expected);
+                self.retype_integer_constant_as_float(lit, ty);
+                ty
+            }
+            // The refusal is already named; typing the node as its slot keeps
+            // the follow-on store checks from piling mismatches on top of it.
+            HirExpressionKind::Vacua if empty_refused => expected.unwrap_or(self.error_type),
+            HirExpressionKind::Vacua => self.check_vacua(expected, expr.span),
+            HirExpressionKind::Binary(op, lhs, rhs)
+                if matches!(
+                    *op,
+                    HirBinOp::Between
+                        | HirBinOp::NotBetween
+                        | HirBinOp::InRange
+                        | HirBinOp::NotInRange
+                ) =>
+            {
+                // The right operand's type picks range or collection, including
+                // when a previously resolved range-membership node is rechecked.
+                self.check_membership(op, lhs, rhs)
+            }
+            HirExpressionKind::Binary(op, lhs, rhs) => {
+                let ty = if *op == HirBinOp::Coalesce && self.coalesce_each_ids.contains(&expr.id) {
+                    self.check_coalesce_each(lhs, rhs)
+                } else {
+                    self.check_binary(*op, lhs, rhs, expected)
+                };
+                self.tensor_edge_policies.word_routes.remove(&expr.id);
+                if let Some(route) =
+                    radix_hir::word_route_for_binary(*op, lhs.ty, rhs.ty, self.types)
+                {
+                    self.tensor_edge_policies.word_routes.insert(expr.id, route);
+                }
+                ty
+            }
+            HirExpressionKind::Unary(op, operand) => self.check_unary(*op, operand, expected),
+            HirExpressionKind::Call(callee, type_args, args, conversion) => {
+                // Nested calls each own their argument contracts; the id is
+                // the diagnostic anchor while the arguments are checked.
+                let previous_shape_call = self.current_shape_call.replace(expr.id);
+                let ty = self.check_call(callee, type_args, args, expected);
+                self.current_shape_call = previous_shape_call;
+                // A conversion-function route resolved while checking the
+                // callee or arguments is attached to the node here.
+                *conversion = self.pending_conversion.take();
+                // A call may write any mutable source it can reach;
+                // arguments were evaluated first.
+                self.kill_mutable_source_ranges();
+                ty
+            }
+            HirExpressionKind::Gradient { .. } => {
+                // Fail closed: this dispatcher has no implemented operand,
+                // selector, or result typing for gradients. Do not let the
+                // represented HIR form reach a consumer as an accepted value.
+                self.error_issue(
+                    SemanticErrorKind::TypeMismatch,
+                    ISSUE_GRADIENT_EXPRESSION_UNSUPPORTED,
+                    expr.span,
+                );
+                self.error_type
+            }
+            HirExpressionKind::CopyInto { target, value } => {
+                let decision = self.check_copy_into(target, value, expr.span);
+                let ty = match decision {
+                    super::call::CopyIntoDecision::Checked(ty) => ty,
+                    super::call::CopyIntoDecision::Sink(resolved) => {
+                        rewrite_copy_into_to_sink = true;
+                        self.check_sink_pair(target, value, resolved, expr.span)
+                    }
+                };
+                self.kill_mutable_source_ranges();
+                ty
+            }
+            HirExpressionKind::SinkInto { sink, item } => {
+                let ty = self.check_sink_into(sink, item, expr.span);
+                self.kill_mutable_source_ranges();
+                ty
+            }
+            HirExpressionKind::Format { value, spec } => {
+                super::format::check_format_expr(self, value, *spec, expr.span)
+            }
+            HirExpressionKind::MethodCall(receiver, name, type_args, args, conversion) => {
+                let previous_shape_call = self.current_shape_call.replace(expr.id);
+                let ty = self.check_method_call(receiver, name, type_args, args, expected);
+                self.current_shape_call = previous_shape_call;
+                *conversion = self.pending_conversion.take();
+                self.record_inferred_sermo_view_type_arg(receiver, *name, type_args, ty);
+                // Mutating intrinsic, closure call or ordinary method: any of
+                // them may write a reachable mutable source. The exemption is
+                // a registry intrinsic that only reads (`longitudo`, `apud`,
+                // `sectio`, ...): it cannot write any list.
+                // `check_method_call` has canonicalized intrinsic names; do not translate
+                // them as reader surfaces again when classifying the outer call's effect.
+                if !self.is_read_only_intrinsic_call(receiver, *name, args.len()) {
+                    self.kill_mutable_source_ranges();
+                }
+                ty
+            }
+            HirExpressionKind::Field(object, name) => self.check_field(object, *name),
+            HirExpressionKind::Index(object, index) => {
+                let ty = self.check_index(object, index);
+                super::tensor_index::check_kernel_slice_access(self, object, index);
+                // An index read whose components are all proven records its
+                // proof, keyed by node id, for the shape-obligation discharge.
+                self.record_index_proof(expr.id, object, index);
+                ty
+            }
+            HirExpressionKind::OptionalChain(object, chain) => {
+                self.check_optional_chain(object, chain, expr.span)
+            }
+            HirExpressionKind::NonNull(object, chain) => {
+                self.check_non_null(object, chain, expr.span)
+            }
+            HirExpressionKind::Block(block) => self.check_block(block, expected),
+            HirExpressionKind::Si {
+                cond,
+                then_block,
+                then_catch,
+                else_block,
+            } => self.check_if(
+                cond,
+                then_block,
+                then_catch.as_deref_mut(),
+                else_block.as_mut(),
+                expected,
+            ),
+            HirExpressionKind::Discerne {
+                scrutinees, arms, ..
+            } => self.check_match(scrutinees, arms, expected),
+            HirExpressionKind::Loop(block) => {
+                self.check_loop_block(block);
+                self.vacuum_type()
+            }
+            HirExpressionKind::Dum(cond, block) => {
+                self.check_condition(cond);
+                self.check_dum_block(cond, block);
+                self.vacuum_type()
+            }
+            HirExpressionKind::Itera {
+                mode,
+                coordinates: coordinate_bindings,
+                binding,
+                binding_name,
+                binding_ty,
+                iter,
+                body: block,
+                mutable,
+                filum,
+                ..
+            } => self.check_itera_expr(
+                expr.id,
+                *mode,
+                coordinate_bindings,
+                (*binding, *binding_name),
+                *mutable,
+                filum.is_some(),
+                binding_ty,
+                iter,
+                block,
+                &mut field_walk,
+            ),
+            HirExpressionKind::IteraLockstep {
+                sources,
+                coordinates,
+                bindings,
+                body,
+                mutable,
+            } => {
+                let in_comma_head = self.is_active_comma_head_clause(expr.id);
+                if in_comma_head {
+                    for source in sources.iter_mut() {
+                        self.rewrite_unclaimed_comma_head_coords(source);
+                    }
+                }
+                let unclaimed = if in_comma_head {
+                    let (claimed, unclaimed) = self.claim_comma_head_coordinates(1, false);
+                    *coordinates = claimed;
+                    unclaimed
+                } else {
+                    Vec::new()
+                };
+                if in_comma_head && self.has_more_comma_head_clauses() {
+                    let prefix_len = body.statements.len().saturating_sub(1);
+                    for stmt in &mut body.statements[..prefix_len] {
+                        self.rewrite_unclaimed_comma_head_coords_in_stmt(stmt);
+                    }
+                }
+                if unclaimed.is_empty() {
+                    super::lockstep::check_lockstep_expr(
+                        self,
+                        sources,
+                        coordinates,
+                        bindings,
+                        *mutable,
+                        body,
+                        expr.span,
+                    )
+                } else {
+                    let number = self.number_type();
+                    self.push_scope();
+                    for (def_id, _) in &unclaimed {
+                        self.insert_binding(*def_id, number);
+                    }
+                    let ty = super::lockstep::check_lockstep_expr(
+                        self,
+                        sources,
+                        coordinates,
+                        bindings,
+                        *mutable,
+                        body,
+                        expr.span,
+                    );
+                    self.pop_scope();
+                    ty
+                }
+            }
+            HirExpressionKind::IteraRange {
+                ranges,
+                bindings,
+                body,
+                mutable,
+            } => {
+                let in_comma_head = self.is_active_comma_head_clause(expr.id);
+                if in_comma_head {
+                    for range in ranges.iter_mut() {
+                        self.rewrite_unclaimed_comma_head_coords(range);
+                    }
+                }
+                let unclaimed = if in_comma_head {
+                    self.claim_comma_head_coordinates(0, true).1
+                } else {
+                    Vec::new()
+                };
+                if unclaimed.is_empty() {
+                    super::range::check_range_product_expr(
+                        self, ranges, bindings, *mutable, body, expr.span,
+                    )
+                } else {
+                    let number = self.number_type();
+                    self.push_scope();
+                    for (def_id, _) in &unclaimed {
+                        self.insert_binding(*def_id, number);
+                    }
+                    let ty = super::range::check_range_product_expr(
+                        self, ranges, bindings, *mutable, body, expr.span,
+                    );
+                    self.pop_scope();
+                    ty
+                }
+            }
+            HirExpressionKind::IteraCampi {
+                source,
+                authored_body,
+                steps,
+                ..
+            } => {
+                // No producer unrolls a field walk yet; check the children so
+                // independent errors still surface, then recover as vacuum.
+                self.check_expr(source);
+                self.check_block(authored_body, None);
+                for step in steps.iter_mut() {
+                    self.check_block(&mut step.body, None);
+                }
+                self.vacuum_type()
+            }
+            HirExpressionKind::Reduction {
+                op,
+                source,
+                lockstep,
+                coordinates,
+                walk_coordinates,
+                group,
+                filum: thread,
+                binding,
+                filter,
+                body,
+                identity,
+                prelude,
+                raw_binding,
+                ..
+            } => {
+                // An axis expansion supplies its own bucket shape.
+                let expected = self.axis_reduction_results.remove(&expr.id).or(expected);
+                let expected_rank = self.axis_reduction_ranks.remove(&expr.id);
+                super::reduction::check_reduction_expr(
+                    self,
+                    *op,
+                    source,
+                    lockstep,
+                    coordinates,
+                    walk_coordinates,
+                    group.as_mut(),
+                    *thread,
+                    *binding,
+                    filter.as_deref_mut(),
+                    body.as_mut(),
+                    identity.as_mut(),
+                    prelude,
+                    *raw_binding,
+                    expected,
+                    expected_rank,
+                    expr.span,
+                )
+            }
+            HirExpressionKind::CarriedReduction { .. } => {
+                self.error_issue(
+                    SemanticErrorKind::TypeMismatch,
+                    "reducta_carry_check_pending",
+                    expr.span,
+                );
+                self.error_type
+            }
+            HirExpressionKind::CarriedReduce {
+                init,
+                carry,
+                state_ty,
+                nest,
+                ..
+            } => super::reduction::check_carried_reduce_expr(
+                self, init, *carry, state_ty, nest, expected, expr.span,
+            ),
+            HirExpressionKind::Scan {
+                op,
+                total,
+                source,
+                coordinates,
+                group,
+                group_domain,
+                binding,
+                body,
+                ..
+            } => super::scan::check_scan_expr(
+                self,
+                *op,
+                *total,
+                source,
+                coordinates,
+                group.as_mut(),
+                group_domain,
+                *binding,
+                body,
+                expr.span,
+            ),
+            HirExpressionKind::Intervallum {
+                start,
+                end,
+                step,
+                implied_start,
+                kind,
+            } => self.check_intervallum_expr(start, end, step, *implied_start, *kind, expr.span),
+            HirExpressionKind::Assign(target, value) => self.check_assign(target, value),
+            HirExpressionKind::Marked {
+                marker,
+                expr: inner,
+            } => {
+                // Value-side `copy` (`b ← copy c`): the value has the type of
+                // its operand; a scalar carrier takes no access marker, the
+                // same refusal the binding-side form gets at the type.
+                let inner_span = inner.span;
+                let ty = self.check_expr_with_expected(inner, expected);
+                if matches!(marker, radix_hir::HirArgMarker::Copy) && ty != self.error_type {
+                    let resolved = self.resolve_inferred_type(ty);
+                    if self.types.is_scalar_for_access_marker(resolved) {
+                        self.error_issue_with_args(
+                            SemanticErrorKind::LoweringError,
+                            crate::ISSUE_SCALAR_ACCESS_MARKER,
+                            inner_span,
+                            &[],
+                        );
+                    } else {
+                        // A deep duplicate must never silently share a member
+                        // with identity.
+                        let (_, payload) = self.types.peel_access_marker(resolved);
+                        self.refuse_copy_of_nonduplicable(payload, inner_span);
+                    }
+                }
+                ty
+            }
+            HirExpressionKind::ConversioAssign {
+                target,
+                source,
+                recovery,
+                params,
+            } => self.check_conversion_assign(
+                target,
+                source,
+                recovery.as_deref_mut(),
+                params,
+                expr.span,
+            ),
+            HirExpressionKind::Array(elements) => self.check_array(elements, expr.span, expected),
+            HirExpressionKind::Struct(def_id, fields) => self.check_struct_literal(*def_id, fields),
+            HirExpressionKind::Verte {
+                source,
+                target,
+                entries,
+            } => {
+                // `_ /pattern/`: the inferred regex hole takes its type from
+                // the expected slot and is a named error without one. The
+                // explicit `regex /pattern/` form stays a self-typed literal
+                // and never reaches this hole shape.
+                if entries.is_none()
+                    && self.is_infer(self.resolve_inferred_type(*target))
+                    && matches!(
+                        &source.kind,
+                        HirExpressionKind::Literal(HirLiteral::Regex(..))
+                    )
+                    && expected.is_none_or(|ty| self.is_infer(self.resolve_inferred_type(ty)))
+                {
+                    self.invalid_conversion(
+                        super::convert::ISSUE_INFERRED_CONSTRUCTOR_NO_EXPECTED_TYPE,
+                        expr.span,
+                    );
+                    return KindCheck::Refused(self.error_type);
+                }
+                let default_record =
+                    if entries.is_some() && self.is_infer(self.resolve_inferred_type(*target)) {
+                        match expected.map(|ty| self.resolve_inferred_type(ty)) {
+                            Some(ty) if !self.is_infer(ty) => {
+                                *target = ty;
+                                None
+                            }
+                            _ => {
+                                // Bare `{ field = value }` with no typed cell, or
+                                // the explicit `record<*>` field-list hole, builds
+                                // a record from its own entries. Keep the result in
+                                // the ordinary expression flow below so its type
+                                // is written onto the HIR node before MIR lowering.
+                                let Some(record_ty) = entries.as_deref_mut().and_then(|fields| {
+                                    self.check_default_record_literal(target, fields, expr.span)
+                                }) else {
+                                    self.invalid_conversion(
+                                        super::convert::ISSUE_INFERRED_CONSTRUCTOR_NO_EXPECTED_TYPE,
+                                        expr.span,
+                                    );
+                                    return KindCheck::Refused(self.error_type);
+                                };
+                                Some(record_ty)
+                            }
+                        }
+                    } else {
+                        None
+                    };
+                if let Some(record_ty) = default_record {
+                    record_ty
+                } else {
+                    let checked =
+                        self.check_verte(source, *target, entries.as_mut(), expected, expr.span);
+                    // WHY: the authored target of `list<_>[1, 2]` keeps the
+                    // unsolved hole id while the element checks bind it in the
+                    // substitution table. Lowering reads this field, not the
+                    // expression type finalization rewrites, so write the solved
+                    // canonical shape back. The memoized cache may hold the
+                    // pre-solve shape, so drop it first.
+                    if self.verte_type_has_inference_hole(*target) {
+                        self.canonical_cache.clear();
+                        *target = self.canonicalize_type(*target);
+                    }
+                    checked
+                }
+            }
+            // An implicit store node is the checker's own output; re-checking
+            // it re-derives the slot type and never re-runs `↦` admission.
+            HirExpressionKind::Conversio {
+                source,
+                target: HirConversioTarget::Type(slot),
+                implicit: Some(_),
+                ..
+            } => {
+                self.check_expr(source);
+                *slot
+            }
+            HirExpressionKind::Conversio {
+                route,
+                source,
+                target,
+                params,
+                recovery,
+                ..
+            } => self.check_conversion(
+                source,
+                target,
+                params,
+                recovery.as_deref_mut(),
+                route,
+                expr.span,
+            ),
+            HirExpressionKind::Tuple(items, type_args) => {
+                self.check_tuple(items, type_args.as_ref(), expected)
+            }
+            HirExpressionKind::Scribe(_, items) => {
+                for item in items {
+                    self.check_expr(item);
+                }
+                self.vacuum_type()
+            }
+            HirExpressionKind::Scriptum(_template, args) => {
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                self.text_type()
+            }
+            HirExpressionKind::ReadLine(_) => {
+                let text = self.text_type();
+                self.types.option(text)
+            }
+            HirExpressionKind::Adfirma(cond, message) => {
+                let cond_ty = self.check_expr(cond);
+                let bool_ty = self.bool_type();
+                self.unify_assign_issue(
+                    cond_ty,
+                    bool_ty,
+                    cond.span,
+                    ISSUE_ASSERT_CONDITION_TYPE_MISMATCH,
+                );
+                if let Some(message) = message {
+                    self.check_expr(message);
+                }
+                self.vacuum_type()
+            }
+            HirExpressionKind::Panic(value) => {
+                self.check_expr(value);
+                self.vacuum_type()
+            }
+            HirExpressionKind::Throw(value) => self.check_throw(value, expr.span),
+            HirExpressionKind::Handled { body, catch } => {
+                self.check_handled_block(body, catch, expected)
+            }
+            HirExpressionKind::Trap(body) => self.check_trap(body, expr.span),
+            HirExpressionKind::CallDefault {
+                body,
+                default,
+                err_ty,
+            } => self.check_call_default(body, default, err_ty, expected, store, expr.span),
+            HirExpressionKind::Clausura(params, ret, err, body) => {
+                self.check_closure(expr.id, params, ret.as_mut(), err.as_mut(), body, expected)
+            }
+            HirExpressionKind::Cede(inner) => {
+                self.check_expr(inner);
+                self.error_issue(
+                    SemanticErrorKind::LoweringError,
+                    ISSUE_INVALID_LOWERED_EXPRESSION,
+                    expr.span,
+                );
+                self.error_type
+            }
+            HirExpressionKind::ReturnAwait(inner) => {
+                // `reddet future` — await a promissum<T> and produce T.
+                if !self.current_await_return_context {
+                    self.error_issue(
+                        SemanticErrorKind::TypeMismatch,
+                        ISSUE_REDDET_REQUIRES_ASYNC_FUNCTION,
+                        expr.span,
+                    );
+                }
+                let inner_ty = self.check_expr(inner);
+                self.await_success_type(inner_ty, inner.span, ISSUE_CEDE_REQUIRES_PROMISSUM)
+            }
+            HirExpressionKind::Await(inner) => {
+                // `tacebit future` — await to completion, discard success T.
+                if !self.current_await_context {
+                    self.error_issue(
+                        SemanticErrorKind::TypeMismatch,
+                        ISSUE_TACEBIT_REQUIRES_ASYNC_CONTEXT,
+                        expr.span,
+                    );
+                }
+                let inner_ty = self.check_expr(inner);
+                self.await_success_type(inner_ty, inner.span, ISSUE_CEDE_REQUIRES_PROMISSUM);
+                self.vacuum_type()
+            }
+            HirExpressionKind::Yield(inner) => {
+                // `cede value` — yield one item. It is no longer an await form.
+                if !self.current_generator_function {
+                    self.error_issue(
+                        SemanticErrorKind::TypeMismatch,
+                        ISSUE_CEDE_REQUIRES_GENERATOR,
+                        inner.span,
+                    );
+                    return KindCheck::Refused(self.error_type);
+                }
+                // The declared element type is a slot: yielding `cede e` is a
+                // store into it.
+                match self.current_return {
+                    Some(element) => {
+                        let site = StoreSite::new(HirStoreKind::Yield);
+                        let ty = self.check_store_by_type(inner, element, site);
+                        self.unify_expected(ty, element, inner.span);
+                        ty
+                    }
+                    None => self.check_expr(inner),
+                }
+            }
+            HirExpressionKind::Ref(kind, inner) => {
+                let inner_ty = self.check_expr(inner);
+                let mutability = match kind {
+                    radix_hir::HirRefKind::Shared => crate::SemanticMutability::Immutable,
+                    radix_hir::HirRefKind::Mutable => crate::SemanticMutability::Mutable,
+                };
+                self.types.reference(mutability, inner_ty)
+            }
+            HirExpressionKind::Deref(inner) => self.check_deref(inner, expr.span),
+            HirExpressionKind::Ad { route, opener } => {
+                self.check_ad_expr(*route, opener.as_deref_mut(), expr.span)
+            }
+            HirExpressionKind::TypeCheck {
+                positive: _,
+                expr,
+                ty,
+                ..
+            } => {
+                let operand_ty = self.check_expr(expr);
+                self.warn_dead_type_test(operand_ty, *ty, expr.span);
+                self.bool_type()
+            }
+            HirExpressionKind::Widen { operand, to, .. } => {
+                // Typecheck inserts this node itself; a re-check keeps it.
+                self.check_expr(operand);
+                *to
+            }
+            HirExpressionKind::Praefixum(inner) => self.check_praefixum(inner, expected),
+            HirExpressionKind::Insere(path) => {
+                super::insere::check_insere(self, *path, expected, expr.span)
+            }
+            HirExpressionKind::Sort {
+                source_mode,
+                source,
+                binding,
+                body,
+                ..
+            } => super::sort_expr::check_sort_expr(
+                self,
+                *source_mode,
+                source,
+                *binding,
+                body.as_mut(),
+                expr.span,
+            ),
+            HirExpressionKind::Error => {
+                if self.errored_exprs.insert(expr.id) {
+                    self.error_issue(
+                        SemanticErrorKind::LoweringError,
+                        ISSUE_INVALID_LOWERED_EXPRESSION,
+                        expr.span,
+                    );
+                }
+                self.error_type
+            }
+        };
+        KindCheck::Checked {
+            ty,
+            field_walk,
+            rewrite_copy_into_to_sink,
+        }
+    }
+}

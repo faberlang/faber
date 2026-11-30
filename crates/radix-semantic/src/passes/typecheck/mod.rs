@@ -104,6 +104,11 @@ mod empty_dense;
 mod enum_access_honesty_test;
 /// Expression dispatch and propagation of expected types into child expressions.
 pub mod expr;
+/// Whole-expression kind dispatch for the expression entry point.
+mod expr_dispatch;
+#[cfg(test)]
+#[path = "expr_exit_test.rs"]
+mod expr_exit_test;
 #[cfg(test)]
 #[path = "failable_float_round_test.rs"]
 mod failable_float_round_test;
