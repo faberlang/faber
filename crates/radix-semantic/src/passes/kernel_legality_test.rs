@@ -928,6 +928,59 @@ functio k(i32 x) → bivalens {
         assert_eq!(err.kind, SemanticErrorKind::LoweringError);
     }
 }
+
+/// A kernel may carry its rotary position as a sized integer parameter.
+///
+/// The rope intrinsic's position slot is a numeric index, so an `i32`
+/// parameter widens into it; the written unsized `int` is the only refusal
+/// (see `written_int_in_kernel_is_refused`).
+#[test]
+fn sized_integer_kernel_parameter_feeds_a_rope_position() {
+    let english_pack = || {
+        let mut config = PassConfig::for_target(Target::HirRust);
+        config.locale_pack = Some(
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
+                "en",
+            ))
+            .expect("load English locale pack"),
+        );
+        config
+    };
+    let source = r"const size D = 4
+
+@ public
+kernel rope<size T, size N, size R, size P>(i32 pos, tensor<f32, [T, N]> x, tensor<f32, [R, P, 3]> table) → tensor<f32, [T, N]> {
+    return x.rope<size D>(pos, table)
+}
+
+fn runtime(int value) → int {
+    return value
+}
+
+fn runtime_i32(i32 value) → i32 {
+    return value
+}
+
+main {
+    let size T ← runtime(2)
+    let size N ← runtime(4)
+    let size R ← runtime(2)
+    let size P ← runtime(2)
+    let list<f32> x_flat ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]
+    let tensor<f32, [T, N]> x ← x_flat ↦ tensor<f32, [T, N]>
+    let list<f32> t_flat ← [0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0]
+    let tensor<f32, [R, P, 3]> table ← t_flat ↦ tensor<f32, [R, P, 3]>
+    let tensor<f32, [T, N]> y ← rope<size T, size N, size R, size P>(runtime_i32(1), x, table)
+    print y
+}
+";
+    let half = source.replace("x.rope<size D>", "x.rope<size D, via half>");
+    for rope in [source, half.as_str()] {
+        let result = crate::test_support::analyze_source_with_config(rope, english_pack());
+        assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);
+    }
+}
+
 #[test]
 fn ranged_integer_policies_are_admitted_in_kernels() {
     assert_accepts_la(
