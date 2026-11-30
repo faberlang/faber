@@ -14,19 +14,14 @@ genus Person {
     varia numerus age
 }
 
+functio append_name(textus out, Person p) → textus {
+    si out ≡ "" ergo redde p.name
+
+    redde out + " " + p.name
+}
+
 functio names(lista<Person> ps) → textus {
-    varia textus out ← ""
-
-    itera ex ps sit p {
-        si out ≡ "" {
-            out ← p.name
-        }
-        secus {
-            out ← out + " " + p.name
-        }
-    }
-
-    redde out
+    redde ps.reducta((textus out, Person p) ∴ append_name(out, p), "")
 }
 
 incipit {
