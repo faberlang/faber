@@ -1501,6 +1501,8 @@ pub struct RejectStmt {
 /// A source output/diagnostic statement and ordered argument expressions.
 #[derive(Debug)]
 pub struct ScribeStmt {
+    /// Authored output word and its source span.
+    pub word: Ident,
     /// Output family selected by the source keyword.
     pub kind: ScribeKind,
     /// Output arguments in source order; the parser requires at least one expression.

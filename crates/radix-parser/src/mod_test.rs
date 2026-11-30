@@ -5721,3 +5721,28 @@ fn stated_keyed_constructor_keeps_field_form() {
         assert_eq!(symbol_name(result, field.name), "x");
     });
 }
+
+#[test]
+fn output_statement_preserves_authored_word_and_span() {
+    for (source, expected, english) in [
+        ("  nota 5", "nota", false),
+        ("  print 5", "print", true),
+        ("  write 5", "write", true),
+    ] {
+        let result = if english {
+            parse_surface_args(source)
+        } else {
+            parse_ok_la(source)
+        };
+        let program = result.program.as_ref().expect("program");
+        let StmtKind::Scribe(stmt) = &program.statements[0].kind else {
+            panic!("expected output statement")
+        };
+        assert_eq!(result.interner.resolve(stmt.word.name), expected);
+        assert_eq!(
+            &source[stmt.word.span.start as usize..stmt.word.span.end as usize],
+            expected
+        );
+        assert_eq!(stmt.word.span.start, 2);
+    }
+}

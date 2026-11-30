@@ -1292,6 +1292,7 @@ impl Parser {
     /// no output side effect. The dispatcher leaves keyword-plus-`(` forms to user calls.
     /// Missing separators, trailing commas at statement boundaries, or invalid values fail.
     pub(super) fn parse_scribe_stmt(&mut self) -> Result<StmtKind, ParseError> {
+        let token = self.peek_at(0).clone();
         let kind = if self.eat_keyword_ident(TokenKind::Scribe) {
             ScribeKind::Scribe
         } else if self.eat_keyword_ident(TokenKind::Vide) {
@@ -1308,6 +1309,17 @@ impl Parser {
             ));
         };
 
+        let TokenKind::Ident(name) = token.kind else {
+            return Err(self.expected_issue_with_keywords(
+                "expected_scribe_keyword",
+                token.span,
+                &["scribe", "vide", "mone", "nota"],
+            ));
+        };
+        let word = Ident {
+            name,
+            span: token.span,
+        };
         let mut args = Vec::new();
         loop {
             args.push(self.parse_expression()?);
@@ -1316,7 +1328,7 @@ impl Parser {
             }
         }
 
-        Ok(StmtKind::Scribe(ScribeStmt { kind, args }))
+        Ok(StmtKind::Scribe(ScribeStmt { word, kind, args }))
     }
 
     // SPECIAL STATEMENTS
