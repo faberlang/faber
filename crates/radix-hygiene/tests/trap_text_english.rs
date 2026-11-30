@@ -520,6 +520,78 @@ fn violations(source: &str, words: &HashSet<String>) -> Vec<String> {
         .collect()
 }
 
+// Check constant initializers separately from the Latin input keys in type_word.
+fn contract_constant_violations(source: &str, words: &HashSet<String>) -> Vec<String> {
+    let mut in_constant = false;
+    let mut declaration = String::new();
+    let mut hits = Vec::new();
+    for line in source.lines() {
+        if !in_constant
+            && line.trim_start().starts_with("pub const ")
+            && !line.trim_start().starts_with("pub const CALLER_LABELS:")
+        {
+            in_constant = true;
+        }
+        if in_constant {
+            declaration.push_str(line);
+            declaration.push('\n');
+            if line.contains(';') {
+                hits.extend(violations(&declaration, words));
+                declaration.clear();
+                in_constant = false;
+            }
+        }
+    }
+    hits
+}
+
+#[test]
+fn contract_trap_constants_are_english() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut words = pack_words(&fs::read_to_string(root.join("locale/en/pack.toml")).unwrap());
+    // These canonical type labels are unambiguous in runtime prose. Other pack
+    // keys include ordinary English words such as "in" and "be".
+    words.retain(|word| {
+        matches!(
+            word.as_str(),
+            "numerus"
+                | "fractus"
+                | "textus"
+                | "bivalens"
+                | "instans"
+                | "littera"
+                | "valor"
+                | "lista"
+                | "tabula"
+                | "genus"
+                | "nihil"
+                | "sermo"
+                | "itera"
+        )
+    });
+    let source =
+        fs::read_to_string(root.join("crates/radix-runtime-contract/src/trap.rs")).unwrap();
+    let text = source
+        .split_once("pub mod text {")
+        .unwrap()
+        .1
+        .split_once("\n}\n")
+        .unwrap()
+        .0;
+    let hits = contract_constant_violations(text, &words);
+    assert!(
+        hits.is_empty(),
+        "Latin words in contract constants: {hits:?}"
+    );
+}
+
+#[test]
+fn contract_constant_scan_detects_multiline_literals() {
+    let words = HashSet::from(["numerus".to_owned(), "itera".to_owned()]);
+    let source = "pub const BAD: &str =\n    \"numerus overflow\";\npub const GOOD: &str = \"integer overflow\";\n// pub const COMMENT: &str = \"itera\";\n";
+    assert_eq!(contract_constant_violations(source, &words), ["numerus"]);
+}
+
 #[test]
 fn allowed_tokens_do_not_hide_other_violations() {
     let words = [
