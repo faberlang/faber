@@ -1316,3 +1316,33 @@ fn conversio_endian_read_length_distinguishes_window_and_capacity() {
     assert_eq!(endian_read_length_issue(4, None, Some(8)), None);
     assert_eq!(endian_read_length_issue(4, None, None), None);
 }
+
+#[test]
+fn conversio_decimal_target_policy_verdict() {
+    use super::convert::decimal_target_policy_issue;
+
+    for hint in ["hex", "bin", "oct"] {
+        assert_eq!(
+            decimal_target_policy_issue(true, [hint]),
+            Some("decimal_radix_hint_rejected")
+        );
+        assert_eq!(decimal_target_policy_issue(false, [hint]), None);
+    }
+    for hint in ["be", "le"] {
+        assert_eq!(
+            decimal_target_policy_issue(true, [hint]),
+            Some("decimal_endianness_hint_rejected")
+        );
+        assert_eq!(decimal_target_policy_issue(false, [hint]), None);
+    }
+    assert_eq!(decimal_target_policy_issue(true, ["trunc"]), None);
+    assert_eq!(
+        decimal_target_policy_issue(true, ["other", "le", "hex"]),
+        Some("decimal_endianness_hint_rejected")
+    );
+    assert_eq!(
+        decimal_target_policy_issue(true, ["hex", "le"]),
+        Some("decimal_radix_hint_rejected")
+    );
+    assert_eq!(decimal_target_policy_issue(true, []), None);
+}

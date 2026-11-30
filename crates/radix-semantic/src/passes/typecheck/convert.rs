@@ -666,6 +666,22 @@ pub(super) fn rounding_conversion_issue(
     }
 }
 
+/// Select the first radix or endian refusal for a decimal target. Other
+/// hints are left to their own conversion rows.
+pub(super) fn decimal_target_policy_issue<'a>(
+    is_decimal_target: bool,
+    hints: impl IntoIterator<Item = &'a str>,
+) -> Option<&'static str> {
+    if !is_decimal_target {
+        return None;
+    }
+    hints.into_iter().find_map(|hint| match hint {
+        "hex" | "bin" | "oct" => Some(ISSUE_DECIMAL_RADIX_HINT_REJECTED),
+        "be" | "le" => Some(ISSUE_DECIMAL_ENDIAN_HINT_REJECTED),
+        _ => None,
+    })
+}
+
 /// Check the literal-dependent part of a bounded ASCII radix pack. The
 /// caller handles recovery and resolves the capacity before calling this. A
 /// supplied radix must be at least two. A non-literal source or capacity has
@@ -2068,20 +2084,15 @@ impl TypeChecker<'_> {
         target_resolved: TypeId,
         params: &[Symbol],
     ) -> Option<&'static str> {
-        if !matches!(
+        let is_decimal_target = matches!(
             self.types.get(target_resolved),
             Type::SizedNumeric(Primitive::Numerus, width) if width.is_decimal()
-        ) {
-            return None;
-        }
+        );
         let interner = self.interner?;
-        params
-            .iter()
-            .find_map(|param| match interner.resolve(*param) {
-                "hex" | "bin" | "oct" => Some(ISSUE_DECIMAL_RADIX_HINT_REJECTED),
-                "be" | "le" => Some(ISSUE_DECIMAL_ENDIAN_HINT_REJECTED),
-                _ => None,
-            })
+        decimal_target_policy_issue(
+            is_decimal_target,
+            params.iter().map(|param| interner.resolve(*param)),
+        )
     }
 
     /// Recognize integer digit packing into `ascii<N>` with a radix hint.
