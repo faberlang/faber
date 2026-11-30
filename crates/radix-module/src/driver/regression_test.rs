@@ -4,9 +4,23 @@
 
 use super::compile;
 use crate::codegen::Target;
-use crate::driver::{AnalyzeRequest, Config, ModuleCompileRequest, Session};
+use crate::driver::{AnalyzeRequest, Config, ModuleCompileRequest, Session, analyze_source};
+use crate::locale::LocalePack;
 use crate::test_support::test_session_la;
 use std::path::PathBuf;
+
+/// Session over the workspace `en` pack: the locale the implied-range concept
+/// case declares in its frontmatter.
+fn test_session_en(target: Target) -> Session {
+    let pack = LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+        .expect("installed pack should load");
+    Session::new(
+        Config::default()
+            .with_target(target)
+            .with_latin_locale()
+            .with_locale_pack(pack),
+    )
+}
 
 #[cfg(feature = "mir-clif")]
 #[test]
@@ -2308,5 +2322,73 @@ main {
         result.success(),
         "gradus lm cursor shapes must lower on clif: {:?}",
         result.diagnostics
+    );
+}
+
+/// The implied-range concept case reads every comparison through the canonical
+/// glyphs (`≻`, `≡`), so the declared `en` locale parses and compiles it
+/// without `PARSE030 comparison_ascii_retired`; the declared stdout oracle
+/// stays in place for the per-target corpus runs.
+#[test]
+fn implied_range_concept_case_parses_with_canonical_comparison_glyphs() {
+    let source = include_str!("../../../../corpus/reference/concept/range-head-sugar-en/mir-implied-ranges.fab");
+    assert!(source.contains("+++ text stdout"), "declared stdout oracle");
+    assert!(
+        source.contains('≻') && source.contains('≡'),
+        "comparisons use the canonical glyphs"
+    );
+    let result = compile(
+        &test_session_en(Target::HirRust),
+        "mir-implied-ranges.fab",
+        source,
+        ModuleCompileRequest::default(),
+    );
+    assert!(
+        result.success(),
+        "the concept case must compile without a retired-comparison cascade: {:?}",
+        result.diagnostics
+    );
+    assert!(!result.diagnostics.iter().any(|diagnostic| {
+        diagnostic.code == Some("PARSE030")
+            && radix_semantic::arg_value(&diagnostic.args, "issue") == Some("comparison_ascii_retired")
+    }));
+}
+
+/// Neighbour of the concept case: the same construct it used before the
+/// canonical-glyph rewrite — an ASCII `>` inside a reduce body — still
+/// refuses with the pinned identity (`PARSE030`, `comparison_ascii_retired`,
+/// args `operator` as written and `glyph` as the canonical replacement).
+#[test]
+fn ascii_comparison_in_reduce_body_records_the_retirement_identity() {
+    let source = r#"+++ toml
+locale = "en"
+
++++ faber
+fn negative() → int {
+    return -3
+}
+
+main {
+    print reduce via all inclusive negative() let i {
+        return i > 0
+    }
+}
+"#;
+    let diagnostics = analyze_source(
+        &test_session_en(Target::HirRust),
+        "reduce-body-ascii.fab",
+        source,
+        AnalyzeRequest::default(),
+    )
+    .err()
+    .expect("the retired ASCII comparison must refuse");
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == Some("PARSE030")
+                && radix_semantic::arg_value(&diagnostic.args, "issue") == Some("comparison_ascii_retired")
+                && radix_semantic::arg_value(&diagnostic.args, "operator") == Some(">")
+                && radix_semantic::arg_value(&diagnostic.args, "glyph") == Some("≻")
+        }),
+        "no retirement identity in: {diagnostics:?}"
     );
 }
