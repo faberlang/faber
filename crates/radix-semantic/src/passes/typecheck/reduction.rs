@@ -1760,7 +1760,6 @@ struct CarriedBodyState<'a, 'b> {
     closure_depth: usize,
 }
 
-#[allow(dead_code)]
 fn check_carried_body_laws(checker: &mut TypeChecker<'_>, walk: &HirExpression) {
     use radix_hir::visit::HirVisitor;
     CarriedBodyState {
@@ -1832,8 +1831,7 @@ impl radix_hir::visit::HirVisitor for CarriedBodyState<'_, '_> {
     }
 }
 
-/// Type the source-shaped carried reduction once its lowering and body laws are ready.
-/// Kept unreachable until the carried walk has its own body-law validation.
+/// Type and validate a source-shaped carried reduction before lowering is connected.
 #[allow(dead_code)]
 pub(super) fn check_carried_reduction_expr(
     checker: &mut TypeChecker<'_>,
@@ -1843,6 +1841,7 @@ pub(super) fn check_carried_reduction_expr(
     span: Span,
 ) -> TypeId {
     let state = checker.check_expr(init);
+    check_carried_body_laws(checker, walk);
     checker.push_scope();
     checker.insert_binding_with_scalar(carry.0, state, false, false);
     let (_, term) = checker.with_inferred_return(|checker| checker.check_expr(walk));

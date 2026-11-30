@@ -709,6 +709,26 @@ fn carried_source_shaped_typecheck_building_block() {
             .count(),
         1
     );
+
+    let mut init = expr(9, HirExpressionKind::Literal(HirLiteral::Int(0)));
+    let mut walk = expr(
+        10,
+        HirExpressionKind::Block(HirBlock::simple(
+            vec![HirStatement {
+                id: HirId(11),
+                kind: HirStatementKind::Rumpe,
+                span: span(),
+            }],
+            None,
+            span(),
+        )),
+    );
+    check_carried_reduction_expr(&mut checker, &mut init, (BINDER, NAME), &mut walk, span());
+    assert!(
+        has_issue(&checker, "reducta_body_forbids_rumpe"),
+        "{:?}",
+        checker.errors
+    );
 }
 
 #[test]
