@@ -207,23 +207,19 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             }
             Element::Complex(format) => {
                 let width = element.width() / 2;
+                let big_endian = matches!(endian, EndianHint::Be);
                 let values = bytes
                     .chunks_exact(width * 2)
                     .map(|chunk| {
-                        Value::Complex(
-                            decode_component_bytes(
-                                &chunk[..width],
-                                format,
-                                matches!(endian, EndianHint::Be),
-                            ),
-                            decode_component_bytes(
-                                &chunk[width..],
-                                format,
-                                matches!(endian, EndianHint::Be),
-                            ),
-                        )
+                        Some(Value::Complex(
+                            decode_component_bytes(&chunk[..width], format, big_endian)?,
+                            decode_component_bytes(&chunk[width..], format, big_endian)?,
+                        ))
                     })
-                    .collect();
+                    .collect::<Option<Vec<_>>>()
+                    .ok_or_else(|| {
+                        RunnerError::internal(span, "tensor list<b8> conversio component width")
+                    })?;
                 TensorValue::try_contiguous_typed(DenseStorage::Values(values), shape).ok_or_else(
                     || RunnerError::internal(span, "tensor shape has unrepresentable strides"),
                 )?
@@ -412,8 +408,15 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                         "tensor list<b8> conversio met a non-complex element",
                     ));
                 };
-                encode_component_bytes(*re, *format, matches!(endian, EndianHint::Be), &mut bytes);
-                encode_component_bytes(*im, *format, matches!(endian, EndianHint::Be), &mut bytes);
+                let big_endian = matches!(endian, EndianHint::Be);
+                if encode_component_bytes(*re, *format, big_endian, &mut bytes).is_none()
+                    || encode_component_bytes(*im, *format, big_endian, &mut bytes).is_none()
+                {
+                    return Err(RunnerError::internal(
+                        span,
+                        "tensor list<b8> conversio component width",
+                    ));
+                }
                 continue;
             }
             let bits: u64 = match (value, float) {

@@ -281,8 +281,18 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
         if bytes.len() != pair_bytes {
             return self.recover_or_fail(recovery, span, trap_text::BYTES_ENDIAN_WIDTH_MISMATCH);
         }
-        let re = decode_component_bytes(&bytes[..comp_bytes], format, big_endian);
-        let im = decode_component_bytes(&bytes[comp_bytes..], format, big_endian);
+        let Some(re) = decode_component_bytes(&bytes[..comp_bytes], format, big_endian) else {
+            return Err(RunnerError::internal(
+                span,
+                "complex scalar byte decode component width",
+            ));
+        };
+        let Some(im) = decode_component_bytes(&bytes[comp_bytes..], format, big_endian) else {
+            return Err(RunnerError::internal(
+                span,
+                "complex scalar byte decode component width",
+            ));
+        };
         Ok(Value::Complex(re, im))
     }
 
@@ -359,8 +369,14 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
         };
         let comp_bytes = usize::from(format.total_bits()) / 8;
         let mut out = Vec::with_capacity(comp_bytes * 2);
-        encode_component_bytes(*re, format, big_endian, &mut out);
-        encode_component_bytes(*im, format, big_endian, &mut out);
+        if encode_component_bytes(*re, format, big_endian, &mut out).is_none()
+            || encode_component_bytes(*im, format, big_endian, &mut out).is_none()
+        {
+            return Err(RunnerError::internal(
+                span,
+                "complex scalar byte encode component width",
+            ));
+        }
         let len = out.len();
         let wrapped = self.wrap_output_bytes(out, dst_ty);
         self.enforce_complex_collection_bounds(wrapped, len, dst_ty, recovery, span)
@@ -390,8 +406,18 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
         }
         let mut items = Vec::with_capacity(bytes.len() / pair_bytes);
         for chunk in bytes.chunks_exact(pair_bytes) {
-            let re = decode_component_bytes(&chunk[..comp_bytes], format, big_endian);
-            let im = decode_component_bytes(&chunk[comp_bytes..], format, big_endian);
+            let Some(re) = decode_component_bytes(&chunk[..comp_bytes], format, big_endian) else {
+                return Err(RunnerError::internal(
+                    span,
+                    "complex list byte decode component width",
+                ));
+            };
+            let Some(im) = decode_component_bytes(&chunk[comp_bytes..], format, big_endian) else {
+                return Err(RunnerError::internal(
+                    span,
+                    "complex list byte decode component width",
+                ));
+            };
             items.push(Value::Complex(re, im));
         }
         let len = items.len();
@@ -425,8 +451,14 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                     "complex list element is not a complex value",
                 ));
             };
-            encode_component_bytes(*re, format, big_endian, &mut out);
-            encode_component_bytes(*im, format, big_endian, &mut out);
+            if encode_component_bytes(*re, format, big_endian, &mut out).is_none()
+                || encode_component_bytes(*im, format, big_endian, &mut out).is_none()
+            {
+                return Err(RunnerError::internal(
+                    span,
+                    "complex list byte encode component width",
+                ));
+            }
         }
         drop(items);
         let len = out.len();
@@ -435,18 +467,12 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
     }
 }
 
-pub(super) fn decode_component_bytes(chunk: &[u8], format: FloatFormat, big_endian: bool) -> f64 {
-    let mut raw: u64 = 0;
-    if big_endian {
-        for &byte in chunk {
-            raw = (raw << 8) | u64::from(byte);
-        }
-    } else {
-        for (i, &byte) in chunk.iter().enumerate() {
-            raw |= u64::from(byte) << (i * 8);
-        }
-    }
-    format.decode_to_f64(raw)
+pub(super) fn decode_component_bytes(
+    chunk: &[u8],
+    format: FloatFormat,
+    big_endian: bool,
+) -> Option<f64> {
+    radix_mir_values::complex_abi::decode_component(chunk, format, big_endian)
 }
 
 pub(super) fn encode_component_bytes(
@@ -454,16 +480,6 @@ pub(super) fn encode_component_bytes(
     format: FloatFormat,
     big_endian: bool,
     out: &mut Vec<u8>,
-) {
-    let raw = format.encode_f64(value);
-    let comp_bytes = usize::from(format.total_bits()) / 8;
-    if big_endian {
-        for i in (0..comp_bytes).rev() {
-            out.push(((raw >> (i * 8)) & 0xFF) as u8);
-        }
-    } else {
-        for i in 0..comp_bytes {
-            out.push(((raw >> (i * 8)) & 0xFF) as u8);
-        }
-    }
+) -> Option<usize> {
+    radix_mir_values::complex_abi::encode_component(value, format, big_endian, out)
 }
