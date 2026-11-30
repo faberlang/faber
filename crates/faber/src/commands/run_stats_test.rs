@@ -298,6 +298,8 @@ fn device_stats_artifact_round_trips_counters_phases_and_entries() {
             ],
         }),
         stream: run_stats::DeviceStreamMetadata {
+            chunk_bytes: 512,
+            inter_chunk_idle_ns: Some(42),
             launches: 3,
             chunks: 5,
             h2d_bytes: 2048,
@@ -393,6 +395,8 @@ fn device_stats_artifact_round_trips_counters_phases_and_entries() {
     assert_eq!(value["device"]["gpu_timer_available"], true);
     assert_eq!(value["device"]["gpu_sample_launch_capacity"], 1_024);
     assert_eq!(value["device"]["stream"]["launches"], 3);
+    assert_eq!(value["device"]["stream"]["chunk_bytes"], 512);
+    assert_eq!(value["device"]["stream"]["inter_chunk_idle_ns"], 42);
     // The interim `eligible` counter is gone: stats artifacts no longer carry it.
     assert!(value["device"]["stream"].get("eligible").is_none());
     assert_eq!(
@@ -1900,4 +1904,17 @@ fn run_stats_cpu_entry_evaluation_roundtrip_optional() {
         serde_json::from_value::<run_stats::DeviceCpuEntryCoverage>(value).unwrap(),
         entry
     );
+}
+
+#[test]
+fn stream_metadata_untimed_and_legacy_defaults() {
+    let metadata = run_stats::DeviceStreamMetadata::default();
+    let value = serde_json::to_value(&metadata).unwrap();
+    assert!(value.get("inter_chunk_idle_ns").is_none());
+    assert!(value.get("chunk_bytes").is_none());
+    let decoded: run_stats::DeviceStreamMetadata = serde_json::from_value(value).unwrap();
+    assert_eq!(decoded, metadata);
+    let old: run_stats::DeviceStreamMetadata = serde_json::from_str(r#"{"launches":1}"#).unwrap();
+    assert_eq!(old.chunk_bytes, 0);
+    assert_eq!(old.inter_chunk_idle_ns, None);
 }

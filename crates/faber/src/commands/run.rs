@@ -655,16 +655,34 @@ fn default_engine_route(
                             "device: peak allocated {} bytes",
                             device.runtime.peak_allocated_bytes
                         );
+                        let stream_note = (device.stream.launches > 0).then(|| {
+                            let idle = device
+                                .stream
+                                .inter_chunk_idle_ns
+                                .map_or_else(|| "untimed".to_owned(), |ns| format!("{ns}ns"));
+                            format!(
+                                "device: stream launches={} chunks={} chunk_bytes={} idle={idle}",
+                                device.stream.launches,
+                                device.stream.chunks,
+                                device.stream.chunk_bytes
+                            )
+                        });
                         if stdout_stats {
                             let mut stdout = io::stdout().lock();
                             drop(writeln!(stdout, "device: dispatched (measured)"));
                             drop(stdout.flush());
                             eprintln!("{launch_note}");
                             eprintln!("{peak_note}");
+                            if let Some(note) = &stream_note {
+                                eprintln!("{note}");
+                            }
                         } else {
                             println!("device: dispatched (measured)");
                             println!("{launch_note}");
                             println!("{peak_note}");
+                            if let Some(note) = &stream_note {
+                                println!("{note}");
+                            }
                         }
                         if let Err(error) =
                             run_stats::emit(&artifact, stdout_stats, stats_file.as_ref())

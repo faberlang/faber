@@ -84,6 +84,9 @@ main {
         String::from_utf8_lossy(&whole)
     );
     assert_eq!(whole_stats["device"]["stream"]["launches"], 0);
+    assert!(whole_stats["device"]["stream"].get("chunk_bytes").is_none());
+    assert!(streamed_stats["device"]["stream"]["chunk_bytes"].as_u64().unwrap() > 0);
+    assert!(streamed_stats["device"]["stream"].get("inter_chunk_idle_ns").is_none());
     assert!(
         streamed_stats["device"]["stream"]["launches"]
             .as_u64()

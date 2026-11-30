@@ -487,6 +487,21 @@ pub(super) fn finish_device_run(
         } else {
             writeln!(out, "{launch_note}").ok();
         }
+        if device.stream.launches > 0 {
+            let idle = device
+                .stream
+                .inter_chunk_idle_ns
+                .map_or_else(|| "untimed".to_owned(), |ns| format!("{ns}ns"));
+            let note = format!(
+                "device: stream launches={} chunks={} chunk_bytes={} idle={idle}",
+                device.stream.launches, device.stream.chunks, device.stream.chunk_bytes
+            );
+            if stats {
+                eprintln!("{note}");
+            } else {
+                writeln!(out, "{note}").ok();
+            }
+        }
         let mut artifact =
             RunStatsArtifact::new(metadata, runner_stats, elapsed_wall_ms(started), exit)
                 .with_engine("interpreter", None, kernel_engine)

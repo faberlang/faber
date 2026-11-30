@@ -314,6 +314,10 @@ pub(crate) struct DeviceMetadata {
 #[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct DeviceStreamMetadata {
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub(crate) chunk_bytes: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) inter_chunk_idle_ns: Option<u64>,
     pub(crate) launches: u64,
     pub(crate) chunks: u64,
     pub(crate) h2d_bytes: u64,
@@ -1390,6 +1394,8 @@ impl DeviceMetadata {
                 .map(DeviceClusterMetadata::from_stats),
             kir: DeviceKirMetadata::from_receipt(receipt),
             stream: DeviceStreamMetadata {
+                chunk_bytes: receipt.stream.chunk_bytes,
+                inter_chunk_idle_ns: receipt.stream.inter_chunk_idle_ns,
                 launches: receipt.stream.launches,
                 chunks: receipt.stream.chunks,
                 h2d_bytes: receipt.stream.h2d_bytes,

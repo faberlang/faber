@@ -640,6 +640,10 @@ pub struct StreamReceipt {
     pub h2d_bytes: u64,
     /// Bytes downloaded for streaming outputs.
     pub d2h_bytes: u64,
+    /// Largest lane byte count per chunk across streamed calls.
+    pub chunk_bytes: u64,
+    /// Total inter-chunk idle, absent if any call was untimed.
+    pub inter_chunk_idle_ns: Option<u64>,
     /// Stable per-entry fallback classifications.
     pub fallbacks: Vec<StreamFallbackReceipt>,
 }
